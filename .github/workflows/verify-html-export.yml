@@ -1,0 +1,19 @@
+name: Verify HTML export fix
+on:
+  push:
+    branches: ['verify/html-only-1060']
+permissions:
+  contents: read
+jobs:
+  full-suite:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Test exact PR commit
+        run: |
+          git switch --detach HEAD^
+          git rev-parse HEAD
+          scripts/test.sh
