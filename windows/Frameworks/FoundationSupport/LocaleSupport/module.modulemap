@@ -1,0 +1,4 @@
+module CraLocaleSupport {
+    header "LocaleSupport.h"
+    export *
+}

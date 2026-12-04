@@ -32,6 +32,7 @@ private final class FrameworkChecks {
     var queueReturnedToWindowThread = false
     #endif
     var stage = 0, attempts = 0
+    private var runningStage = false
     var caption = "Opening the original Swift views"
     var checks: [String] = []
     var failed = false
@@ -140,7 +141,11 @@ private final class FrameworkChecks {
     }
 
     func tick() {
-        guard let hwnd = native.handle else { return }
+        // Foundation can pump window messages while waiting for a child process.
+        // Finish the current interaction before allowing another timer tick.
+        guard !runningStage, let hwnd = native.handle else { return }
+        runningStage = true
+        defer { runningStage = false }
         if stage == 0 && testIsForeground(hwnd) == 0 && attempts < 15 {
             attempts += 1
             return

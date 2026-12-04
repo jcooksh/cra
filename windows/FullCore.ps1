@@ -1,6 +1,5 @@
-# Compile the same CraCore package that the Mac app imports. The one Objective-C
-# equality call is lowered from its original syntax tree. All other inputs are
-# direct paths into the upstream package.
+# Compile the same CraCore package that the Mac app imports. Generate the
+# supported Objective-C and Foundation adaptations at their original locations.
 function Build-CraCompleteCore {
     param(
         [string] $Compiler,
@@ -12,10 +11,16 @@ function Build-CraCompleteCore {
     )
     $sourceDirectory = Join-Path $PackageDirectory 'Sources/CraCore'
     $originals = @(Get-ChildItem $sourceDirectory -Recurse -Filter '*.swift' -File | Sort-Object FullName)
-    $settings = (Get-Item -LiteralPath (Join-Path $sourceDirectory 'SettingsMerge.swift')).FullName
-    $generated = Join-Path $IntermediateDirectory 'SettingsMerge.windows.swift'
-    & $Translator $settings $generated
-    $files = @($originals | ForEach-Object { if ($_.FullName -eq $settings) { $generated } else { $_.FullName } })
+    $adapted = @{}
+    foreach ($name in 'ArcThemeImport', 'ChromiumLocale', 'CommandBarScore', 'SettingsMerge') {
+        $source = (Get-Item -LiteralPath (Join-Path $sourceDirectory "$name.swift")).FullName
+        $generated = Join-Path $IntermediateDirectory "$name.windows.swift"
+        & $Translator $source $generated | Out-Host
+        $adapted[$source] = $generated
+    }
+    $files = @($originals | ForEach-Object {
+        if ($adapted.ContainsKey($_.FullName)) { $adapted[$_.FullName] } else { $_.FullName }
+    })
     $list = Join-Path $IntermediateDirectory 'full-core-inputs.rsp'
     ($files + $PlatformSources) | ForEach-Object { '"{0}"' -f ($_.Replace('\','/')) } | Set-Content -LiteralPath $list -Encoding utf8
     $module = Join-Path $IntermediateDirectory 'CraCore.swiftmodule'

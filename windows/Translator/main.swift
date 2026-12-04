@@ -7,7 +7,11 @@ private struct Edit {
     let replacement: String
 
     init(_ node: some SyntaxProtocol, _ replacement: String) {
-        range = node.positionAfterSkippingLeadingTrivia.utf8Offset..<node.endPositionBeforeTrailingTrivia.utf8Offset
+        self.init(from: node, through: node, replacement)
+    }
+
+    init(from first: some SyntaxProtocol, through last: some SyntaxProtocol, _ replacement: String) {
+        range = first.positionAfterSkippingLeadingTrivia.utf8Offset..<last.endPositionBeforeTrailingTrivia.utf8Offset
         self.replacement = replacement
     }
 }
@@ -83,6 +87,28 @@ private final class CompatibilityEdits: SyntaxVisitor {
     }
 
     override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+        if let call = node.calledExpression.as(MemberAccessExprSyntax.self),
+           let base = call.base, let function = ancestor(FunctionDeclSyntax.self, from: Syntax(node)),
+           let owner = ancestor(EnumDeclSyntax.self, from: Syntax(function)) {
+            if fileName == "ChromiumLocale.swift", owner.name.text == "ChromiumLocale", function.name.text == "pick",
+               base.trimmedDescription == "Bundle", call.declName.baseName.text == "preferredLocalizations" {
+                guard node.arguments.map({ $0.label?.text }) == ["from", "forPreferences"] else {
+                    report(node, "Unsupported Bundle localization arguments")
+                    return .skipChildren
+                }
+                edits.append(Edit(base, "CraWindowsFoundation"))
+            } else if fileName == "CommandBarScore.swift", owner.name.text == "CommandBarScore",
+                      ["unicodeScore", "stringScore"].contains(function.name.text),
+                      call.declName.baseName.text == "contains",
+                      ["(t + \" \" + u)", "t", "u", "bareHost", "hay"].contains(base.trimmedDescription) {
+                guard node.arguments.count == 1, node.arguments.first?.label == nil,
+                      node.trailingClosure == nil, node.additionalTrailingClosures.isEmpty else {
+                    report(node, "Unsupported command-bar String.contains arguments")
+                    return .skipChildren
+                }
+                edits.append(Edit(call.declName.baseName, "craContainsWholeCharacters"))
+            }
+        }
         guard fileName == "SettingsMerge.swift",
               let call = node.calledExpression.as(MemberAccessExprSyntax.self),
               call.declName.baseName.text == "isEqual" else { return .visitChildren }
@@ -102,6 +128,24 @@ private final class CompatibilityEdits: SyntaxVisitor {
         // Foundation comparison is available on a typed NSObject receiver.
         edits.append(Edit(node, "((a as? NSObject)?.isEqual(b as AnyObject) ?? false)"))
         return .skipChildren
+    }
+
+    override func visit(_ node: SequenceExprSyntax) -> SyntaxVisitorContinueKind {
+        guard fileName == "ArcThemeImport.swift",
+              let owner = ancestor(EnumDeclSyntax.self, from: Syntax(node)), owner.name.text == "ArcThemeImport"
+        else { return .visitChildren }
+        let parts = Array(node.elements)
+        let casts = parts.indices.dropLast().filter { index in
+            parts[index].as(UnresolvedAsExprSyntax.self)?.questionOrExclamationMark?.text == "?" &&
+            parts[index + 1].as(TypeExprSyntax.self)?.type.as(IdentifierTypeSyntax.self)?.name.text == "Double"
+        }
+        if casts.isEmpty { return .visitChildren }
+        guard casts == [1] else {
+            report(node, "Unsupported position of an Arc theme optional Double cast")
+            return .skipChildren
+        }
+        edits.append(Edit(from: parts[0], through: parts[2], "CraWindowsFoundation.double(\(parts[0].trimmedDescription))"))
+        return .visitChildren
     }
 
     private func anyObjectOperand(_ expression: ExprSyntax) -> String? {

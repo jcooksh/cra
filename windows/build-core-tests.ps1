@@ -88,12 +88,13 @@ $flags = @(
     '-I', (Join-Path $frameworks 'CoreGraphics/WindowsDrawing/include'),
     '-I', (Join-Path $frameworks 'Darwin/SocketSupport'),
     '-I', (Join-Path $frameworks 'FoundationSupport/Compression'),
+    '-I', (Join-Path $frameworks 'FoundationSupport/LocaleSupport'),
     '-external-plugin-path', "$pluginDirectory#$pluginServer"
 )
-$objects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'CraGraphics', 'Files', 'SocketSupport', 'RawDeflate',
+$objects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'CraGraphics', 'Files', 'SocketSupport', 'RawDeflate', 'LocaleSupport',
     'adler32', 'crc32', 'deflate', 'inffast', 'inflate', 'inftrees', 'trees', 'zutil' |
     ForEach-Object { (Get-Item -LiteralPath (Join-Path $core "$_.obj")).FullName })
-$system = @('user32', 'gdi32', 'gdiplus', 'ntdll', 'ws2_32' | ForEach-Object { '-Xlinker'; "$_.lib" })
+$system = @('user32', 'gdi32', 'gdiplus', 'ntdll', 'ws2_32', 'icu' | ForEach-Object { '-Xlinker'; "$_.lib" })
 $executable = Join-Path $app 'CraCoreTests.exe'
 $builtExecutable = Join-Path $work 'CraCoreTests.exe'
 $testObject = Join-Path $work 'CraCoreTests.obj'

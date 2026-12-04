@@ -49,7 +49,14 @@ After building with `-FullCore`, run Swift Testing against that library and the 
 ./windows/build-core-tests.ps1 -CoreBuildDirectory ./build/windows-frameworks
 ```
 
-Use `-BuildOnly` to compile without running the tests. Use `-Suite` with original test file names without the `.swift` extension to compile a focused set, including any shared test helpers those files use.
+For a visible test from SSH, build first and launch the executable on the primary desktop of the signed-in user. The receipt records the foreground window and the result. The original Swift Testing report is stored next to it.
+
+```powershell
+./windows/build-core-tests.ps1 -CoreBuildDirectory ./build/windows-frameworks -BuildOnly
+./windows/Tests/run-on-desktop.ps1 -Executable ./build/windows-core-tests/app/CraCoreTests.exe -ResultDirectory ./build/windows-receipts -SwiftTesting
+```
+
+Use `-Suite` with original test file names without the `.swift` extension to compile a focused set, including any shared test helpers those files use.
 
 ## CEF link summaries
 
@@ -70,6 +77,6 @@ The Windows Sparkle adapter validates a signed feed, checks package bytes and pr
 
 ## CI and release status
 
-The Windows compatibility workflow uses Swift 6.4.3 and builds the complete CraCore package on changes to Windows or shared source. It compiles the same CraCore sources used by macOS and translates the settings equality call at build time. The workflow runs the desktop checks when its runner has an interactive session and records when only compilation was verified. Enable **Also build and check the sandboxed CEF link summary** when manually dispatching the workflow. To enforce the Windows check before merging, require **Full CraCore (Windows)** in the repository’s branch rules. [Workflow](../.github/workflows/windows-frameworks.yml), [CraCore package](../Packages/CraCore/Package.swift), [settings equality call](../Packages/CraCore/Sources/CraCore/SettingsMerge.swift)
+The Windows compatibility workflow uses Swift 6.4.3 to build the complete CraCore package and run original Swift tests. The compiler reads the macOS sources directly except where a Windows Foundation or Objective-C compatibility call is generated during the build. The workflow also runs the window and input checks when an interactive desktop is available. Enable **Also build and check the sandboxed CEF link summary** when manually dispatching the workflow. A maintainer can require **Full CraCore (Windows)** in the repository’s branch rules. [Workflow](../.github/workflows/windows-frameworks.yml), [CraCore package](../Packages/CraCore/Package.swift), [source translation](Translator/main.swift)
 
 Use `./windows/build.ps1 -FullCore -CheckApplication -OutputDirectory ./build/windows-audit` to report the remaining gaps when type-checking the entire original browser target. The executables above are compatibility tests. The full browser, Windows installer, end-to-end upgrade of an installed copy, and publication alongside macOS are still pending for this port. The release workflow publishes the macOS build. [Release workflow](../.github/workflows/release.yml)
