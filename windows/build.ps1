@@ -21,6 +21,7 @@ $drawing = Join-Path $frameworks 'SwiftUI/Drawing'
 $graphicsDrawing = Join-Path $frameworks 'CoreGraphics/WindowsDrawing'
 $controls = Join-Path $frameworks 'AppKit/Drawing'
 $sockets = Join-Path $frameworks 'Darwin/SocketSupport'
+$fileAssociations = Join-Path $frameworks 'UniformTypeIdentifiers/Native'
 $compression = Join-Path $frameworks 'FoundationSupport/Compression'
 $localeSupport = Join-Path $frameworks 'FoundationSupport/LocaleSupport'
 $support = Join-Path $test 'Support'
@@ -47,7 +48,7 @@ $swift = Find-CraSwiftCompiler
 
 $target = 'x86_64-unknown-windows-msvc'
 $common = @('-target', $target, '-swift-version', '5', '-module-cache-path', (Join-Path $work 'module-cache'),
-    '-I', $work, '-I', $native, '-I', $sockets, '-I', $compression, '-I', $localeSupport,
+    '-I', $work, '-I', $native, '-I', $sockets, '-I', $compression, '-I', $localeSupport, '-I', $fileAssociations,
     '-I', (Join-Path $drawing 'include'), '-I', (Join-Path $graphicsDrawing 'include'), '-I', (Join-Path $controls 'include'))
 $cl = (Get-Command cl.exe).Source
 & $swift --version
@@ -64,6 +65,7 @@ function Build-Framework([string] $Name, [string[]] $GeneratedSources = @()) {
         -emit-module-path (Join-Path $work "$Name.swiftmodule") -o (Join-Path $work "$Name.obj") @sources
 }
 
+Build-Framework 'UniformTypeIdentifiers'
 Build-Framework 'CoreFoundation'
 Build-Framework 'CoreGraphics'
 Build-Framework 'Darwin'
@@ -184,6 +186,7 @@ $nativeSources = @(
     @{ Directory = $controls; File = 'ControlDrawing.cpp'; Standard = '/std:c++17' }
     @{ Directory = $sockets; File = 'SocketSupport.c'; Standard = '/std:c17' }
     @{ Directory = $sockets; File = 'Files.c'; Standard = '/std:c17' }
+    @{ Directory = $fileAssociations; File = 'FileAssociations.c'; Standard = '/std:c17' }
     @{ Directory = $compression; File = 'RawDeflate.c'; Standard = '/std:c17' }
     @{ Directory = $localeSupport; File = 'LocaleSupport.cpp'; Standard = '/std:c++17' }
     @{ Directory = $support; File = 'TestSupport.c'; Standard = '/std:c17' }
@@ -205,6 +208,7 @@ $sourcePaths = @(
         'Sources/Cra/Perf/Perf.swift'
         'Sources/Cra/Services/CraLog.swift'
         'Sources/Cra/Services/Persistence.swift'
+        'Sources/Cra/Services/AskOnPageDocument.swift'
         'Sources/Cra/Services/Scheduler.swift'
     }
     else { Get-Content -LiteralPath (Join-Path $test 'core-sources.txt') }
@@ -219,6 +223,7 @@ $coreArguments = @()
 if ($FullCore) { $coreArguments = @('-D', 'CRA_COMPLETE_CORE', $coreLibrary)
     $sources += Get-SwiftSources (Join-Path $frameworks 'AppSupport')
     $sources += Join-Path $test 'PersistenceChecks.swift'
+    $sources += Join-Path $test 'DocumentTypeChecks.swift'
     $sources += $loopObserver, (Join-Path $test 'MainLoopChecks.swift')
     $sources += (Join-Path $repo 'Sources/Cra/UI/ReduceTransparency.swift'), (Join-Path $test 'DisplayAccessibilityChecks.swift')
     $coreArguments += (Join-Path $work 'os.obj'), '-Xlinker', 'runtimeobject.lib'
@@ -228,7 +233,7 @@ else { $sources += $foundationSupport }
 $sources += Join-Path $test 'CompressionChecks.swift'
 $sources += Join-Path $test 'LibraryDrawingChecks.swift'
 $sources += Join-Path $test 'main.swift'
-$frameworkObjects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'AppKit', 'SwiftUI' | ForEach-Object { Join-Path $work "$_.obj" })
+$frameworkObjects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'AppKit', 'SwiftUI', 'UniformTypeIdentifiers' | ForEach-Object { Join-Path $work "$_.obj" })
 $system = @('user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32', 'icu' |
     ForEach-Object { '-Xlinker'; "$_.lib" })
 

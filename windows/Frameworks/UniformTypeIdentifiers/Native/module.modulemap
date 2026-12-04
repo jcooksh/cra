@@ -1,0 +1,5 @@
+module CraFileAssociations {
+    header "FileAssociations.h"
+    link "advapi32"
+    export *
+}

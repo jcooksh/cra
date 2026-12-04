@@ -1,6 +1,5 @@
 import AppKit
 import CraCEF
-import UniformTypeIdentifiers
 
 /// Captured browser ownership, not a URL cache key. Reloading the same address changes the revision.
 struct AskOnPageContext: Equatable {
@@ -158,39 +157,6 @@ extension BrowserManager: AskOnPagePageSource {
 struct AskOnPageDocumentSnapshot {
     let context: AskOnPageContext
     let mimeType: String
-}
-
-/// App-side UTType resolution; Core receives only the classification. No remote resource lookup.
-enum AskOnPageDocument {
-    /// The page's address and type, without its text, for `mimeType`.
-    static let probe = "(() => ({url: document.URL.slice(0, 8192), contentType: (document.contentType || '').slice(0, 128)}))()"
-
-    /// The type `probe` read, when the page still had that address.
-    static func mimeType(_ result: String?, url: String) -> String? {
-        guard let result, result.utf8.count <= 20_000,
-              let data = result.data(using: .utf8),
-              let response = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              response["exceptionDetails"] == nil,
-              let value = (response["result"] as? [String: Any])?["value"] as? [String: Any],
-              value["url"] as? String == url,
-              let mime = value["contentType"] as? String, !mime.isEmpty, mime.utf8.count <= 128 else { return nil }
-        return mime
-    }
-
-    static func kind(url: URL, mimeType: String? = nil) -> AskOnPagePolicy.DocumentKind {
-        let mime = mimeType?.split(separator: ";", maxSplits: 1).first.map(String.init)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        // Real document MIME takes priority over a misleading filename when that evidence is available.
-        let type = mime.flatMap { UTType(mimeType: $0) }
-            ?? (url.isFileURL ? (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType) : nil)
-            ?? UTType(filenameExtension: url.pathExtension)
-        guard let type else { return .unknown }
-        if type.conforms(to: .pdf) { return .pdf }
-        if type.conforms(to: .image) { return .image }
-        if type.conforms(to: .movie) { return .movie }
-        if type.conforms(to: .html) { return .html }
-        return .other
-    }
 }
 
 /// Transient callback ownership only; request.id is the existing Find generation, not a second token registry.
