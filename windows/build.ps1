@@ -78,6 +78,7 @@ if ($FullCore) {
     . (Join-Path $PSScriptRoot 'DisplayProjection.ps1')
     $displayProjection = Build-CraDisplayProjection -Compiler $swift -CompilerFlags $common -IntermediateDirectory $work
     $common += '-I', $displayProjection.Include
+    Build-Framework 'AVFoundation'
     . (Join-Path $PSScriptRoot 'FullCore.ps1')
     if (!$TranslatorExecutable) {
         if (!$TranslatorBuildDirectory) { $TranslatorBuildDirectory = Join-Path $work 'translator-build' }
@@ -209,6 +210,7 @@ $sourcePaths = @(
         'Sources/Cra/Services/CraLog.swift'
         'Sources/Cra/Services/Persistence.swift'
         'Sources/Cra/Services/AskOnPageDocument.swift'
+        'Sources/Cra/Services/CaptureAccess.swift'
         'Sources/Cra/Services/Scheduler.swift'
     }
     else { Get-Content -LiteralPath (Join-Path $test 'core-sources.txt') }
@@ -224,9 +226,10 @@ if ($FullCore) { $coreArguments = @('-D', 'CRA_COMPLETE_CORE', $coreLibrary)
     $sources += Get-SwiftSources (Join-Path $frameworks 'AppSupport')
     $sources += Join-Path $test 'PersistenceChecks.swift'
     $sources += Join-Path $test 'DocumentTypeChecks.swift'
+    $sources += Join-Path $test 'CaptureAccessChecks.swift'
     $sources += $loopObserver, (Join-Path $test 'MainLoopChecks.swift')
     $sources += (Join-Path $repo 'Sources/Cra/UI/ReduceTransparency.swift'), (Join-Path $test 'DisplayAccessibilityChecks.swift')
-    $coreArguments += (Join-Path $work 'os.obj'), '-Xlinker', 'runtimeobject.lib'
+    $coreArguments += (Join-Path $work 'os.obj'), (Join-Path $work 'AVFoundation.obj'), '-Xlinker', 'runtimeobject.lib'
     $coreArguments += $displayProjection.Objects
 }
 else { $sources += $foundationSupport }

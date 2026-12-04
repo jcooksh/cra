@@ -49,6 +49,7 @@ function Build-CraDisplayProjection {
     @(
         ('-output "{0}"' -f $generated)
         '-include Windows.UI.ViewManagement.UISettings'
+        '-include Windows.Security.Authorization.AppCapabilityAccess.AppCapability'
         # The generator's bundled Swift support refers to Foundation collections and property values.
         '-include Windows.Foundation'
         '-include Windows.Foundation.Collections'

@@ -18,9 +18,8 @@ public enum PermissionAsk {
     /// line until its tab is shown again, as Chrome's bubble does.
     public static func stepsAside(tabShown: Bool) -> Bool { !tabShown }
 
-    /// What macOS says about Cra using the camera or microphone (AVCaptureDevice's
-    /// authorization status). A page can only reach the device past `.notAsked` after macOS's
-    /// own question, which Chrome's media code puts up when the page opens the device.
+    /// The platform's authorization status for Cra using the camera or microphone.
+    /// Chromium handles any system prompt when the page opens the device.
     public enum DeviceAccess: String, Sendable {
         case allowed
         case denied
@@ -58,7 +57,14 @@ public enum PermissionAsk {
         var devices: [String] = []
         if kinds & 1 != 0, let camera { devices.append("camera: \(camera.rawValue)") }
         if kinds & 2 != 0, let microphone { devices.append("microphone: \(microphone.rawValue)") }
-        if !devices.isEmpty { context.append("macOS " + devices.joined(separator: ", ")) }
+        if !devices.isEmpty {
+            #if os(Windows)
+            let platform = "Windows"
+            #else
+            let platform = "macOS"
+            #endif
+            context.append(platform + " " + devices.joined(separator: ", "))
+        }
         let next = waits ? (shown ? "waits for the sheet before it" : "waits for its tab") : "asks"
         return "permission: \(host(origin)) wants \(kindNames(kinds)) (\(context.joined(separator: "; "))) → \(next)"
     }

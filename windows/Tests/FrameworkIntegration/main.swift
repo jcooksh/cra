@@ -180,6 +180,11 @@ private final class FrameworkChecks {
             } catch {
                 check(false, "original document type checks: \(error)")
             }
+            do {
+                for (passed, message) in try checkCaptureAccess() { check(passed, message) }
+            } catch {
+                check(false, "original camera and microphone authorization checks: \(error)")
+            }
             check(schedulerRuns == 1 && !cancelledTimerRan && queueReturnedToWindowThread,
                   "original LiveScheduler timer and main-queue callback ran on the Windows UI thread, cancelled timer stayed silent")
             MainActor.assumeIsolated {

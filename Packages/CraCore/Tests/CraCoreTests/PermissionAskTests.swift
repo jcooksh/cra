@@ -23,13 +23,18 @@ struct PermissionAskTests {
                 == "permission: router.example wants permission bits 0x80 → waits for its tab again")
     }
 
-    @Test func requestLineNamesTheSiteTabAndMacOS() {
+    @Test func requestLineNamesTheSiteTabAndPlatform() {
+        #if os(Windows)
+        let platform = "Windows"
+        #else
+        let platform = "macOS"
+        #endif
         #expect(PermissionAsk.requestLine(origin: "https://meet.google.com/", kinds: 2, tab: "1a2b3c4d", shown: false, waits: true,
                                           camera: .allowed, microphone: .notAsked)
-                == "permission: meet.google.com wants microphone (tab 1a2b3c4d, behind; macOS microphone: not asked yet) → waits for its tab")
+                == "permission: meet.google.com wants microphone (tab 1a2b3c4d, behind; \(platform) microphone: not asked yet) → waits for its tab")
         #expect(PermissionAsk.requestLine(origin: "https://meet.google.com", kinds: 1 | 2, tab: "1a2b3c4d", shown: true, waits: false,
                                           camera: .denied, microphone: .allowed)
-                == "permission: meet.google.com wants camera and microphone (tab 1a2b3c4d, in front; macOS camera: denied, microphone: allowed) → asks")
+                == "permission: meet.google.com wants camera and microphone (tab 1a2b3c4d, in front; \(platform) camera: denied, microphone: allowed) → asks")
         #expect(PermissionAsk.requestLine(origin: "http://127.0.0.1:8080", kinds: 8, tab: "1a2b3c4d", shown: true, waits: true,
                                           camera: .allowed, microphone: .allowed)
                 == "permission: 127.0.0.1 wants notifications (tab 1a2b3c4d, in front) → waits for the sheet before it")
