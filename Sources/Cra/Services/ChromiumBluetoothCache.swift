@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import ObjectiveC
 
@@ -46,3 +47,4 @@ enum ChromiumBluetoothCache {
         }
     }
 }
+#endif

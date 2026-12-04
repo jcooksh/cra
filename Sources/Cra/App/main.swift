@@ -107,7 +107,9 @@ MainActor.assumeIsolated {
     CraCEFRuntime.whenReady {
         ready = true
         ChromiumFilterLists.finishStartupProfileInstall()
+        #if os(macOS)
         ChromiumBluetoothCache.install()
+        #endif
         ChromiumDockTile.install()
         ChromiumHistorySwipe.install()
         ChromiumQuitCancel.install { delegate.quitWasCancelled() }
