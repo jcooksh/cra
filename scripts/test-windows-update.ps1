@@ -22,6 +22,7 @@ $next = Join-Path $temp 'next'
 $profile = Join-Path $temp 'profile'
 $install = Join-Path $env:LOCALAPPDATA $id
 $exe = Join-Path $install 'current/Cra.exe'
+$updateExe = Join-Path $install 'Update.exe'
 $packageScript = Join-Path $PSScriptRoot 'package-windows.ps1'
 
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or (Test-Path $temp) -or (Test-Path $install)) {
@@ -153,7 +154,7 @@ try {
     }
     Wait-For 'the local update feed to start' { Test-Path -LiteralPath $log }
 
-    $installer = Start-WithArguments (Join-Path $old 'Cra-Windows-x64-Setup.exe') @('--silent')
+    $installer = Start-WithArguments (Join-Path $old 'Cra-Windows-x64-Setup.exe') @('--silent', '--installto', $install)
     if (!$installer.WaitForExit(120000) -or $installer.ExitCode -ne 0) {
         throw 'The old Cra installer failed.'
     }
@@ -210,6 +211,9 @@ try {
     Wait-For 'Cra 0.0.2 to replace the old installation' {
         (Get-Item -LiteralPath $exe -ErrorAction SilentlyContinue).VersionInfo.FileVersion -eq '0.0.2.0'
     }
+    Wait-For 'the installer to finish applying the update' {
+        !(Get-Process -Name Update -ErrorAction SilentlyContinue | Where-Object Path -eq $updateExe)
+    }
     $app = Start-WithArguments $exe @('--data-root', $profile)
     Wait-For 'Cra 0.0.2 to reopen and save the working profile' {
         (Get-Item -LiteralPath $sidebarPath -ErrorAction SilentlyContinue).LastWriteTimeUtc -gt $oldSave
@@ -227,9 +231,8 @@ try {
 } finally {
     if ($app -and !$app.HasExited) { $app.Kill(); $null = $app.WaitForExit(5000) }
     if ($server) { Remove-Job -Job $server -Force }
-    $uninstaller = Join-Path $install 'Update.exe'
-    if (Test-Path -LiteralPath $uninstaller) {
-        $process = Start-WithArguments $uninstaller @('uninstall', '--silent')
+    if (Test-Path -LiteralPath $updateExe) {
+        $process = Start-WithArguments $updateExe @('uninstall', '--silent')
         $null = $process.WaitForExit(60000)
     }
     $env:CRA_WINDOWS_UPDATE_KEY = $savedKey

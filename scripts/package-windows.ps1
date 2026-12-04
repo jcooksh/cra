@@ -84,6 +84,7 @@ try {
             '--packId', $PackageId, '--packTitle', $PackageTitle, '--packAuthors', 'Cra contributors',
             '--packVersion', $Version, '--packDir', $publish, '--outputDir', $packages,
             '--mainExe', 'Cra.exe', '--icon', $icon, '--framework', 'webview2,vcredist143-x64',
+            '--exclude', '.*\.(pdb|exp|lib)$',
             '--delta', 'None', '--noPortable', '--shortcuts', 'StartMenuRoot'
         )
         if ($SigningConfiguration) {

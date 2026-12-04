@@ -29,13 +29,17 @@ $dumpbin = (Get-Command dumpbin.exe -ErrorAction Stop).Source
 $target = 'x86_64-unknown-windows-msvc'
 $infoJson = & $swift -print-target-info -target $target
 if ($LASTEXITCODE -ne 0) { throw 'Swift target info failed.' }
-$info = $infoJson | ConvertFrom-Json
+$info = ($infoJson -join "`n") | ConvertFrom-Json
 
 $destination = Join-Path ([IO.Path]::GetFullPath($OutputDirectory)) 'Core'
 $null = New-Item -Path $destination -ItemType Directory -Force
 $executable = Join-Path $destination 'CraCore.exe'
 & $swift -O -target $target -module-name CraWindowsCore -o $executable @bridge @files
 if ($LASTEXITCODE -ne 0) { throw 'Cra Core compilation failed.' }
+foreach ($linkOutput in 'CraCore.exp', 'CraCore.lib') {
+    $linkFile = Join-Path $destination $linkOutput
+    if (Test-Path -LiteralPath $linkFile) { Remove-Item -LiteralPath $linkFile }
+}
 
 # Find app-local runtime dependencies in the Swift and MSVC installations. Windows system DLLs stay in Windows.
 $swiftBin = Split-Path $swift -Parent
@@ -78,7 +82,8 @@ while ($pending.Count -gt 0) {
     }
 }
 
-Copy-Item -LiteralPath (Join-Path $root 'windows/Core/SWIFT-LICENSE.txt') -Destination $destination -Force
+Get-ChildItem (Join-Path $root 'windows/Core') -Filter 'SWIFT*-LICENSE.txt' |
+    Copy-Item -Destination $destination -Force
 
 # Confirm the staged executable runs without the developer toolchain on PATH.
 $previousPath = $env:PATH
