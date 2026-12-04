@@ -235,7 +235,19 @@ jobs:
       - name: Verify signed WinUI installer and upgrade
         if: inputs.shell == 'winui' && inputs.installer_upgrade
         run: |
-          ./scripts/test-windows-update.ps1 -SwiftWinUI *>&1 |
+          $runtimeOptions = @{}
+          if (Test-Path -LiteralPath 'windows/Swift/WinRT/runtime.json' -PathType Leaf) {
+            if ('${{ runner.environment }}' -ne 'github-hosted') {
+              throw 'Clean runtime provisioning must be tested on a disposable GitHub-hosted runner.'
+            }
+            $runtime = Get-Content -LiteralPath 'windows/Swift/WinRT/runtime.json' -Raw | ConvertFrom-Json
+            $minimum = [version] ($runtime.version + '.0')
+            Get-AppxPackage -Name 'Microsoft.WindowsAppRuntime.2' |
+              Where-Object { $_.Architecture -eq 'X64' -and [version] $_.Version -ge $minimum } |
+              Remove-AppxPackage -ErrorAction Stop
+            $runtimeOptions.RequireRuntimeInstall = $true
+          }
+          ./scripts/test-windows-update.ps1 -SwiftWinUI @runtimeOptions *>&1 |
             Tee-Object -FilePath "$env:RUNNER_TEMP/cra-swift/installer-smoke.log"
 
       - uses: actions/upload-artifact@v7
