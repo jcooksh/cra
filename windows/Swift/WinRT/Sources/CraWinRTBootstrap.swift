@@ -69,7 +69,8 @@ private final class CraWinRTBootstrap {
         guard let mutex else { throw failure("Could not start Windows App Runtime setup", Int32(bitPattern: GetLastError())) }
         defer { CloseHandle(mutex) }
         let result = WaitForSingleObject(mutex, 420_000)
-        guard result == WAIT_OBJECT_0 || result == WAIT_ABANDONED else {
+        // WAIT_ABANDONED (0x80) also transfers ownership of the mutex.
+        guard result == WAIT_OBJECT_0 || result == 0x80 else {
             throw failure("Could not wait for Windows App Runtime setup", Int32(bitPattern: result))
         }
         defer { ReleaseMutex(mutex) }
