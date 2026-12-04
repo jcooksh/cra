@@ -89,8 +89,12 @@ if ($CheckApplication) {
     $core = Get-SwiftSources (Join-Path $repo 'Packages/CraCore/Sources/CraCore')
     $app = Get-SwiftSources (Join-Path $repo 'Sources/Cra')
     if ($FullCore) {
-        $common += @('-I', (Join-Path $frameworks 'Sparkle/UpdateHost/include'))
+        $common += @('-I', (Join-Path $frameworks 'Sparkle/UpdateHost/include'),
+            '-I', (Join-Path $frameworks 'CraCEF/Transport/include'), '-I', (Join-Path $frameworks 'Carbon/Native'),
+            '-I', (Join-Path $frameworks 'IOKitPowerSources/Native'))
         $PSNativeCommandUseErrorActionPreference = $true
+        Build-Framework 'Carbon'
+        Build-Framework 'IOKitPowerSources'
         Build-Framework 'CraCEF'
         . (Join-Path $PSScriptRoot 'UpdateConfiguration.ps1')
         $updateConfig = Join-Path $audit 'WindowsUpdateBuildConfiguration.swift'
@@ -101,7 +105,27 @@ if ($CheckApplication) {
     $coreList = Join-Path $audit 'core-sources.rsp'
     $appList = Join-Path $audit 'app-sources.rsp'
     ($core + $foundationSupport) | ForEach-Object { '"{0}"' -f $_ } | Set-Content -LiteralPath $coreList -Encoding utf8
-    $app | ForEach-Object { '"{0}"' -f $_ } | Set-Content -LiteralPath $appList -Encoding utf8
+    $appInputs = @($app)
+    if ($FullCore) {
+        $PSNativeCommandUseErrorActionPreference = $true
+        $appInputs = @(foreach ($file in $app) {
+            $adaptation = if (Select-String -LiteralPath $file -Pattern '^\s*import\s+Carbon\.HIToolbox\s*$' -Quiet) {
+                '--adapt-carbon-import'
+            } elseif (Select-String -LiteralPath $file -Pattern '^\s*import\s+IOKit\.ps\s*$' -Quiet) {
+                '--adapt-power-source-import'
+            }
+            if ($adaptation) {
+                $relative = [IO.Path]::GetRelativePath($repo, $file)
+                $translated = Join-Path $audit "generated/$relative"
+                $null = New-Item -ItemType Directory -Force -Path (Split-Path $translated)
+                & $TranslatorExecutable $adaptation $file $translated | Out-Host
+                $translated
+            } else { $file }
+        })
+        $appInputs += Get-SwiftSources (Join-Path $frameworks 'AppSupport')
+        $PSNativeCommandUseErrorActionPreference = $false
+    }
+    $appInputs | ForEach-Object { '"{0}"' -f $_ } | Set-Content -LiteralPath $appList -Encoding utf8
     $coreStatus = 0
     if (!$FullCore) {
         Write-Host "Checking the original CraCore module ($($core.Count) Swift files)."
@@ -166,6 +190,7 @@ $sourcePaths = @(
         'Sources/Cra/Perf/Perf.swift'
         'Sources/Cra/Services/CraLog.swift'
         'Sources/Cra/Services/Persistence.swift'
+        'Sources/Cra/Services/Scheduler.swift'
     }
     else { Get-Content -LiteralPath (Join-Path $test 'core-sources.txt') }
     'Sources/Cra/UI/DevToolsResizeHandle.swift'

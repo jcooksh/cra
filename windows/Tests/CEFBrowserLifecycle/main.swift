@@ -1,12 +1,13 @@
 import AppKit
 import CraCEF
 import CraCefFixture
+import CraCefTransport
 import Foundation
 import FrameworkTestSupport
 
 @MainActor
 private final class BrowserLifecycleTest: CraBrowserDelegate {
-    private enum Phase { case reserve, adopt, firstPage, secondPage, visible, closing, done }
+    private enum Phase { case reserve, adopt, firstPage, secondPage, visible, closing, deadline, done }
 
     private let window = NSWindow()
     private let content = NSView()
@@ -19,6 +20,9 @@ private final class BrowserLifecycleTest: CraBrowserDelegate {
     private var visibleSince: TimeInterval?
     private var phase = Phase.reserve
     private var browser: CraBrowser?
+    private var scratch: URL?
+    private var deadlineChild: OpaquePointer?
+    private var deadlineSignal: URL?
     private var origin = ""
     private var transcript: [String] = []
     private var title = ""
@@ -43,6 +47,7 @@ private final class BrowserLifecycleTest: CraBrowserDelegate {
         }
         defer { craCefFixtureStop(server) }
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("Cra-CEF-page-\(UUID().uuidString)", isDirectory: true)
+        self.scratch = scratch
         defer { try? FileManager.default.removeItem(at: scratch) }
         CraCEFRuntime.configureIsolatedPages(helper: helper, profile: scratch, fixturePort: port)
         origin = "http://cra-cef-fixture.test:\(port)"
@@ -82,7 +87,11 @@ private final class BrowserLifecycleTest: CraBrowserDelegate {
         guard phase != .done, let handle = native.handle else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard now - started < 39 else {
-            finish(error: "Timed out during \(phase); browser created \(browser?.isCreated == true), title \(title), painted \(firstPaint)/\(secondPaint)")
+            let finished = loaded.map { "\($0.status) \($0.url) title '\($0.title)'" } ?? "none"
+            finish(error: "Timed out during \(phase). Title '\(title)', finish \(finished), " +
+                "current URL '\(browser?.currentURL ?? "")', navigating '\(browser?.navigatingURL ?? "")', " +
+                "starts \(browser?.navigationStarts ?? 0), started loading \(startedLoading), committed \(committed), " +
+                "spare \(browser?.isSpare == true), painted \(firstPaint)/\(secondPaint).")
             return
         }
         CraCEFRuntime.pumpIsolatedPages()
@@ -129,7 +138,13 @@ private final class BrowserLifecycleTest: CraBrowserDelegate {
             guard let browser, secondPaint, title == "Cra CEF next document",
                   loaded?.url == origin + "/browser-next", loaded?.status == 200, loaded?.title == title,
                   browser.currentURL == loaded?.url, browser.navigationStarts == 2, browser.canGoBack else { return }
+            guard let scratch, let paths = FileManager.default.enumerator(at: scratch, includingPropertiesForKeys: nil),
+                  !paths.contains(where: { ($0 as? URL)?.pathExtension.lowercased() == "bgra" }) else {
+                finish(error: "The CEF probe left a BGRA frame file in its scratch area")
+                return
+            }
             transcript.append("PASS loadURL navigated the same CEF browser, retained back history, and painted the next document")
+            transcript.append("PASS both documents painted from shared memory without a scratch BGRA file")
             phase = .visible
             visibleSince = now
             native.invalidate()
@@ -144,14 +159,50 @@ private final class BrowserLifecycleTest: CraBrowserDelegate {
                 return
             }
             transcript.append("PASS close delivered browserDidClose after the real CEF browser lifecycle ended")
+            checkDeadline()
+        case .deadline:
+            guard let deadlineSignal, FileManager.default.fileExists(atPath: deadlineSignal.path),
+                  let deadlineChild else { return }
+            craCefProcessSetTimeout(deadlineChild, 180)
+            // While this UI thread is deliberately asleep, the Windows timer has to terminate the job.
+            Thread.sleep(forTimeInterval: 0.85)
+            guard craCefProcessIsRunning(deadlineChild) == 0 else {
+                finish(error: "The native close watchdog did not stop an owned child while the UI thread was blocked")
+                return
+            }
+            transcript.append("PASS the native process job terminated an owned stalled child while the UI thread was blocked")
             finish(error: nil)
         case .done: break
         }
     }
 
+    private func checkDeadline() {
+        guard let scratch else { finish(error: "Missing the isolated watchdog scratch directory"); return }
+        let directory = scratch.appendingPathComponent("watchdog child", isDirectory: true)
+        do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        catch { finish(error: "Couldn't create the disposable watchdog directory"); return }
+        let exe = Array(URL(fileURLWithPath: CommandLine.arguments[0]).path.utf16) + [0]
+        let path = Array(directory.path.utf16) + [0]
+        let key = Array(UUID().uuidString.utf16) + [0]
+        deadlineChild = exe.withUnsafeBufferPointer { exe in
+            path.withUnsafeBufferPointer { path in
+                key.withUnsafeBufferPointer { key in
+                    craCefProcessStart(exe.baseAddress, path.baseAddress, key.baseAddress, 1)
+                }
+            }
+        }
+        guard deadlineChild != nil else { finish(error: "Couldn't start the owned watchdog test child"); return }
+        deadlineSignal = directory.appendingPathComponent("ready")
+        phase = .deadline
+    }
+
     private func finish(error: String?) {
         guard phase != .done else { return }
         phase = .done
+        if let deadlineChild {
+            craCefProcessRelease(deadlineChild)
+            self.deadlineChild = nil
+        }
         SparePages.shared.dropAll()
         if let error {
             transcript.append("FAIL " + error)
@@ -189,6 +240,14 @@ private struct Main {
     @MainActor
     static func main() {
         let args = CommandLine.arguments
+        if args.contains("--cra-fixture-port=1"),
+           let argument = args.first(where: { $0.hasPrefix("--cra-page=") }) {
+            let directory = URL(fileURLWithPath: String(argument.dropFirst("--cra-page=".count)), isDirectory: true)
+            do { try Data().write(to: directory.appendingPathComponent("ready"), options: .atomic) }
+            catch { exit(1) }
+            Thread.sleep(forTimeInterval: 30)
+            exit(0)
+        }
         func argument(_ flag: String) -> URL? {
             guard let i = args.firstIndex(of: flag), args.indices.contains(i + 1) else { return nil }
             return URL(fileURLWithPath: args[i + 1])

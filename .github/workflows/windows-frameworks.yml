@@ -87,6 +87,26 @@ jobs:
           ./windows/build.ps1 -OutputDirectory "$output/frameworks" -FullCore -IncludeTranslatedControls -TranslatorBuildDirectory "$output/translator"
           'Built the complete CraCore library and original-view test executables with Swift 6.4.3.' >> $env:GITHUB_STEP_SUMMARY
 
+      - name: Run the original shared Swift tests
+        if: steps.scope.outputs.build == 'true'
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'cra-checks'
+          $suites = @(
+            'SplitPaneLayoutTests', 'SidebarModelTests', 'SettingsMergeTests', 'LinkSummaryTests',
+            'SplitGridLayoutTests', 'PowerSavingTests', 'AutoPictureInPictureMomentTests',
+            'ExtensionPopupFocusTests', 'LocalAgentsSwitchTests', 'SidebarFolderCardsTests',
+            'TabGroupHeaderTests', 'ModelFixtureTests'
+          )
+          ./windows/build-core-tests.ps1 -CoreBuildDirectory "$output/frameworks" -OutputDirectory "$output/core-tests" -Suite $suites -BuildOnly
+          $report = Join-Path $output 'receipts/original-swift-tests.xml'
+          $null = New-Item -ItemType Directory -Force -Path (Split-Path $report)
+          & "$output/core-tests/app/CraCoreTests.exe" --xunit-output $report
+          if ($LASTEXITCODE) { throw "Original Swift tests failed (exit $LASTEXITCODE)." }
+          [xml]$xml = Get-Content $report -Raw
+          $cases = $xml.SelectNodes('//testcase').Count
+          if (!$cases -or $xml.SelectNodes('//testcase[failure or error]').Count) { throw 'Invalid Swift Testing report.' }
+          "$cases original Swift test cases ran on Windows." >> $env:GITHUB_STEP_SUMMARY
+
       - name: Build the sandboxed CEF link-summary test
         if: steps.scope.outputs.build == 'true' && inputs.cef_link_summary
         run: |

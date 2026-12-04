@@ -26,6 +26,11 @@ private final class FrameworkChecks {
     var monoPixel: UInt32?
     var pillPixel: UInt32?
     var libraryRendered = false
+    #if CRA_COMPLETE_CORE
+    var schedulerRuns = 0
+    var cancelledTimerRan = false
+    var queueReturnedToWindowThread = false
+    #endif
     var stage = 0, attempts = 0
     var caption = "Opening the original Swift views"
     var checks: [String] = []
@@ -59,6 +64,16 @@ private final class FrameworkChecks {
         native.didPaint = { [unowned self] in paint($0) }
         native.didTick = { [unowned self] in tick() }
         guard native.open(title: "Cra compatibility tests — original macOS Swift views", maximized: true) else { return false }
+        #if CRA_COMPLETE_CORE
+        MainActor.assumeIsolated {
+            LiveScheduler.shared.after(0.10) { [weak self] in self?.schedulerRuns += 1 }
+            let cancelled = LiveScheduler.shared.after(0.15) { [weak self] in self?.cancelledTimerRan = true }
+            cancelled.cancel()
+        }
+        DispatchQueue.global().async { [weak self] in
+            DispatchQueue.main.async { [weak self] in self?.queueReturnedToWindowThread = Thread.isMainThread }
+        }
+        #endif
         native.setTimer(milliseconds: 950)
         return PlatformWindow.run() == 0 && completed && !failed
     }
@@ -153,6 +168,8 @@ private final class FrameworkChecks {
             } catch {
                 check(false, "original persistence checks: \(error)")
             }
+            check(schedulerRuns == 1 && !cancelledTimerRan && queueReturnedToWindowThread,
+                  "original LiveScheduler timer and main-queue callback ran on the Windows UI thread, cancelled timer stayed silent")
             let base = AppSettings()
             var local = base
             local.setAutoArchive(.never, profileID: nil, otherProfiles: [])

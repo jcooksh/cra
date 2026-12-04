@@ -42,7 +42,15 @@ public final class PlatformWindow {
         return true
     }
 
-    public static func run() -> Int32 { craRunEventLoop() }
+    public static func run() -> Int32 {
+        craRunEventLoop {
+            // limitDate services ready Foundation work and returns the next timer.
+            // The bounded wait also catches a Foundation source scheduled by another thread.
+            guard let date = RunLoop.main.limitDate(forMode: .default) else { return 1000 }
+            let milliseconds = ceil(date.timeIntervalSinceNow * 1000)
+            return UInt32(min(1000, max(0, milliseconds)))
+        }
+    }
 
     public func close() { if let host { craWindowClose(host) } }
     public func invalidate() { if let host { craWindowInvalidate(host) } }

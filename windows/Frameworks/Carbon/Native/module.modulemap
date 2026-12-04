@@ -1,0 +1,4 @@
+module CarbonWindowsNative {
+    header "CarbonKeyboard.h"
+    export *
+}

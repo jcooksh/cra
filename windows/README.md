@@ -2,6 +2,12 @@
 
 The Windows compatibility build uses Cra’s original Swift source with Windows implementations of the framework APIs it imports. Win32 handles windows and input, GDI+ draws shapes and transparency layers, and Windows Imaging Component decodes the original brand artwork. The original source stays in the same tree as the macOS build.
 
+## How an upstream change reaches Windows
+
+Both builds read the same application and CraCore source trees. On this branch, merging eight upstream commits through `37dd8d5c` brought across the four-pane split grid. The same 35 upstream tests for seven affected features passed on macOS and on a physical Windows desktop. The new power-saving option also added an IOKit dependency. Cra’s original power service now uses Windows AC/DC notifications through a framework adapter. The Windows test observed AC power and an actual system notification. [Split grid](../Packages/CraCore/Sources/CraCore/SplitGridLayout.swift), [original power service](../Sources/Cra/Services/PowerSource.swift)
+
+An update that uses an additional macOS API needs a Windows implementation and tests. An installed browser also needs a release built from that revision, a signed package and a successful upgrade from the preceding version. These are separate checks from compiling shared Swift.
+
 ## Build and run the checks
 
 Use x64 Windows, Swift 6.4.3, PowerShell 7.4 or newer, Visual Studio C++ build tools and the Windows SDK. The build verifies the SHA-256 of its pinned zlib source. The SwiftSyntax translator emits generated source into the build directory and preserves the original source locations. [Swift for Windows](https://www.swift.org/install/windows/)
@@ -28,8 +34,22 @@ foreach ($test in 'CraFrameworkTests', 'CraInfoBarTests', 'CraLibraryAnimationTe
 | `CraFrameworkTests.exe` | The split divider and DevTools handle responded to dragging. Sidebar wheel paging, tooltip hit-testing and the SwiftUI brand mark ran. The renderer produced two-color pixels for all six Library icons and verified clipping and transparency. | [Split divider](../Sources/Cra/UI/SplitView/SplitDraggerHandleView.swift), [DevTools handle](../Sources/Cra/UI/DevToolsResizeHandle.swift), [sidebar wheel](../Sources/Cra/UI/Windows/SidebarWheel.swift), [tooltip hit test](../Sources/Cra/UI/TooltipCover.swift), [brand mark](../Sources/Cra/UI/BrandMark.swift), [Library icons](../Packages/CraCore/Sources/CraCore/LibraryRailIcons.swift) |
 | `CraInfoBarTests.exe` | The information bar drew its message and buttons, dispatched actions, and ignored releases outside a control or following capture cancellation. | [Information bar](../Sources/Cra/UI/SplitView/InfoBarStrip.swift) |
 | `CraLibraryAnimationTests.exe` | The glyph and rail views drew native pixels, produced intermediate and settled frames, and stopped an active animation when its view was removed. The test checked increasing display timestamps on the Windows UI thread and follows the machine’s Reduce Motion setting. | [Library glyph](../Sources/Cra/UI/Sidebar/LibraryGlyphView.swift), [Library rail views](../Sources/Cra/UI/Sidebar/LibraryRailIconView.swift) |
+| `CarbonCompatibilityChecks.exe` | The original keyboard service resolved keys on the active Windows layout. The original global hotkey received a registered Win32 shortcut from scoped test input and released it for reuse. | [Global shortcut](../Sources/Cra/Services/GlobalHotkey.swift), [keyboard layout](../Sources/Cra/Services/KeyboardLayoutCharacters.swift) |
+| `PowerSourceCompatibilityChecks.exe` | The original battery service read AC status and received Windows’ initial power notification. Its debug override restored the observed state when cleared. | [Power source](../Sources/Cra/Services/PowerSource.swift) |
+
+The full-core run also checks three unchanged application services. The original persistence code saves and reopens JSON, retains the preceding version and quarantines damaged bytes. The original scheduler delivers timers on the Windows UI thread and honors cancellation. [Persistence](../Sources/Cra/Services/Persistence.swift), [log](../Sources/Cra/Services/CraLog.swift), [scheduler](../Sources/Cra/Services/Scheduler.swift)
 
 The action and display-link selectors in these tests are translated to typed Swift callbacks during the build. The original source files are the translator inputs. The translator reports unsupported selector forms.
+
+## CraCore unit tests
+
+After building with `-FullCore`, run Swift Testing against that library and the original test sources and fixtures. The script reports excluded source files and their reasons, records test failures in `build/windows-core-tests/CraCoreTests.xml`, and returns Swift Testing’s exit code. [Original tests](../Packages/CraCore/Tests/CraCoreTests), [Windows build script](build-core-tests.ps1)
+
+```powershell
+./windows/build-core-tests.ps1 -CoreBuildDirectory ./build/windows-frameworks
+```
+
+Use `-BuildOnly` to compile without running the tests. Use `-Suite` with original test file names without the `.swift` extension to compile a focused set, including any shared test helpers those files use.
 
 ## CEF link summaries
 
@@ -41,6 +61,12 @@ The build requires CMake 3.21 or newer and verifies the download against the pin
 ./windows/build-cef-probe.ps1 -OutputDirectory ./build/windows-cef-probe
 ./windows/Tests/run-on-desktop.ps1 -Executable ./build/windows-cef-probe/app/CraCefLinkSummaryTests.exe -ResultDirectory ./build/windows-receipts
 ```
+
+## Engine and installation
+
+The sandboxed CEF test uses Chromium 156 to exercise original page scheduling, navigation, script execution, title and HTTP status delivery, rendered pixels and browser closure in an isolated profile. Cra’s default Chromium 159 needs its patched Windows engine, including its profile and WebContents bridge. The matching upstream assets contain macOS frameworks. Protected-media playback also depends on Apple’s platform FairPlay service. [Page lifecycle build](build-cef-page-probe.ps1), [engine assets](https://github.com/VictorKildahl/cra/releases/tag/engine-159.0.8154.74-11), [protected media](../docs/protected-media.md)
+
+The Windows Sparkle adapter validates a signed feed, checks package bytes and preserves the user’s download and quit choices. Its tests exercise a fixture at the installation handoff. [Updater implementation and release integration](Frameworks/Sparkle/README.md)
 
 ## CI and release status
 

@@ -210,12 +210,25 @@ void craWindowInvalidate(CraWindow *w) { InvalidateRect(w->hwnd, NULL, FALSE); }
 void craWindowSetTimer(CraWindow *w, unsigned ms) { SetTimer(w->hwnd, timerID, ms, NULL); }
 void craWindowStopTimer(CraWindow *w) { KillTimer(w->hwnd, timerID); }
 
-int craRunEventLoop(void) {
-    MSG message;
-    BOOL result;
-    while ((result = GetMessageW(&message, NULL, 0, 0)) > 0) {
-        TranslateMessage(&message);
-        DispatchMessageW(&message);
+// These two libdispatch entry points are also used by Swift CoreFoundation on
+// Windows to wait for main-queue work alongside Win32 messages.
+__declspec(dllimport) HANDLE _dispatch_get_main_queue_handle_4CF(void);
+__declspec(dllimport) void _dispatch_main_queue_callback_4CF(void *);
+
+int craRunEventLoop(CraRunLoopDeadline foundationDeadline) {
+    HANDLE mainQueue = _dispatch_get_main_queue_handle_4CF();
+    if (!mainQueue || mainQueue == INVALID_HANDLE_VALUE || !foundationDeadline) return -1;
+    for (;;) {
+        DWORD timeout = foundationDeadline();
+        DWORD ready = MsgWaitForMultipleObjectsEx(1, &mainQueue, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (ready == WAIT_FAILED) return -1;
+        if (ready == WAIT_OBJECT_0) _dispatch_main_queue_callback_4CF(NULL);
+        // Bound the batch so heavy native input cannot starve Foundation timers.
+        MSG message;
+        for (unsigned i = 0; i < 32 && PeekMessageW(&message, NULL, 0, 0, PM_REMOVE); ++i) {
+            if (message.message == WM_QUIT) return (int)message.wParam;
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
     }
-    return result < 0 ? -1 : (int)message.wParam;
 }

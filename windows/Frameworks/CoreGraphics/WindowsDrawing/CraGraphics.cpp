@@ -133,6 +133,20 @@ struct CraGraphicsCanvas {
 };
 
 namespace {
+std::unique_ptr<CraGraphicsCanvas> makeCanvas(HDC dc, int x, int y, int width, int height) {
+    static GraphicsSession session;
+    constexpr int64_t maxPixels = 16 * 1024 * 1024;
+    if (!session || width <= 0 || height <= 0 || int64_t(width) * height > maxPixels) return nullptr;
+    auto canvas = std::make_unique<CraGraphicsCanvas>();
+    canvas->dc = dc;
+    canvas->x = x;
+    canvas->y = y;
+    canvas->width = width;
+    canvas->height = height;
+    if (!canvas->newLayer(1, false)) return nullptr;
+    return canvas;
+}
+
 bool coordinate(double value) {
     return std::isfinite(value) && value > std::numeric_limits<int>::min() && value < std::numeric_limits<int>::max();
 }
@@ -171,33 +185,61 @@ bool strokePath(CraGraphicsCanvas &canvas, GraphicsPath &path, const CraGraphics
 } // namespace
 
 CraGraphicsCanvas *craGraphicsCreate(void *dc, double x, double y, double width, double height) {
-    static GraphicsSession session;
-    if (!session || !dc || width <= 0 || height <= 0 ||
+    if (!dc || width <= 0 || height <= 0 ||
         !coordinate(x) || !coordinate(y) || !coordinate(x + width) || !coordinate(y + height)) return nullptr;
     const double left = std::floor(x), top = std::floor(y);
     const double pixelWidth = std::ceil(x + width) - left;
     const double pixelHeight = std::ceil(y + height) - top;
-    constexpr double maxPixels = 16 * 1024 * 1024;
-    if (pixelWidth * pixelHeight > maxPixels) return nullptr;
-
+    if (!coordinate(pixelWidth) || !coordinate(pixelHeight)) return nullptr;
     try {
-        auto canvas = std::make_unique<CraGraphicsCanvas>();
-        canvas->dc = static_cast<HDC>(dc);
-        canvas->x = int(left);
-        canvas->y = int(top);
-        canvas->width = int(pixelWidth);
-        canvas->height = int(pixelHeight);
-        if (!canvas->newLayer(1, false)) return nullptr;
-        return canvas.release();
+        return makeCanvas(static_cast<HDC>(dc), int(left), int(top), int(pixelWidth), int(pixelHeight)).release();
     } catch (...) {
         return nullptr;
     }
 }
 
+CraGraphicsCanvas *craGraphicsCreateBitmap(int width, int height) {
+    try {
+        return makeCanvas(nullptr, 0, 0, width, height).release();
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+int craGraphicsTransferBitmap(CraGraphicsCanvas *canvas, void *pixels, int stride,
+                             CraGraphicsPixelOrder order, int intoCanvas) {
+    const auto channel = [](int index) { return index >= 0 && index < 4; };
+    if (!canvas || canvas->dc || canvas->drawing || !pixels || stride < canvas->width * 4 ||
+        !channel(order.red) || !channel(order.green) || !channel(order.blue) || !channel(order.alpha)) return 0;
+    const Rect rect(0, 0, canvas->width, canvas->height);
+    auto &bitmap = *canvas->layers.front().bitmap;
+    BitmapData data{};
+    if (bitmap.LockBits(&rect, intoCanvas ? ImageLockModeWrite : ImageLockModeRead,
+                        PixelFormat32bppPARGB, &data) != Ok) return 0;
+    for (int y = 0; y < rect.Height; ++y) {
+        auto *native = static_cast<BYTE *>(data.Scan0) + std::ptrdiff_t(y) * data.Stride;
+        auto *buffer = static_cast<BYTE *>(pixels) + std::ptrdiff_t(y) * stride;
+        for (int x = 0; x < rect.Width; ++x, native += 4, buffer += 4) {
+            if (intoCanvas) {
+                native[0] = buffer[order.blue];
+                native[1] = buffer[order.green];
+                native[2] = buffer[order.red];
+                native[3] = order.opaque ? 255 : buffer[order.alpha];
+            } else {
+                buffer[order.red] = native[2];
+                buffer[order.green] = native[1];
+                buffer[order.blue] = native[0];
+                buffer[order.alpha] = order.opaque ? 255 : native[3];
+            }
+        }
+    }
+    return bitmap.UnlockBits(&data) == Ok;
+}
+
 void craGraphicsDestroy(CraGraphicsCanvas *canvas) { delete canvas; }
 
 int craGraphicsFinish(CraGraphicsCanvas *canvas) {
-    if (!canvas || canvas->layers.size() != 1 || canvas->drawing) return 0;
+    if (!canvas || !canvas->dc || canvas->layers.size() != 1 || canvas->drawing) return 0;
     Graphics graphics(canvas->dc);
     configure(graphics);
     return blend(graphics, *canvas->layers.back().bitmap,
@@ -217,32 +259,34 @@ int craGraphicsEndLayer(CraGraphicsCanvas *canvas) {
     if (!canvas || canvas->drawing || canvas->layers.size() <= 1) return 0;
     auto layer = std::move(canvas->layers.back());
     canvas->layers.pop_back();
-    if (layer.clear) {
-        // Erase the destination in proportion to the layer's alpha mask.
-        const Rect rect(0, 0, canvas->width, canvas->height);
-        BitmapData src{}, dst{};
-        if (layer.bitmap->LockBits(&rect, ImageLockModeRead, PixelFormat32bppPARGB, &src) != Ok) return 0;
-        auto &target = *canvas->layers.back().bitmap;
-        if (target.LockBits(&rect, ImageLockModeRead | ImageLockModeWrite, PixelFormat32bppPARGB, &dst) != Ok) {
-            layer.bitmap->UnlockBits(&src);
-            return 0;
-        }
-        for (int y = 0; y < rect.Height; ++y) {
-            const auto *in = static_cast<const BYTE *>(src.Scan0) + std::ptrdiff_t(y) * src.Stride;
-            auto *out = static_cast<BYTE *>(dst.Scan0) + std::ptrdiff_t(y) * dst.Stride;
-            for (int x = 0; x < rect.Width; ++x, in += 4, out += 4) {
-                const auto coverage = unsigned(std::round(float(in[3]) * layer.alpha));
-                for (int channel = 0; channel < 4; ++channel)
-                    out[channel] = BYTE((unsigned(out[channel]) * (255 - coverage) + 127) / 255);
+    if (layer.alpha == 0) return 1;
+
+    // Both surfaces are aligned, premultiplied rasters. Composite each pixel
+    // once so no sampling or unpremultiplication alters a group's coverage.
+    const Rect rect(0, 0, canvas->width, canvas->height);
+    BitmapData src{}, dst{};
+    if (layer.bitmap->LockBits(&rect, ImageLockModeRead, PixelFormat32bppPARGB, &src) != Ok) return 0;
+    auto &target = *canvas->layers.back().bitmap;
+    if (target.LockBits(&rect, ImageLockModeRead | ImageLockModeWrite, PixelFormat32bppPARGB, &dst) != Ok) {
+        layer.bitmap->UnlockBits(&src);
+        return 0;
+    }
+    for (int y = 0; y < rect.Height; ++y) {
+        const auto *in = static_cast<const BYTE *>(src.Scan0) + std::ptrdiff_t(y) * src.Stride;
+        auto *out = static_cast<BYTE *>(dst.Scan0) + std::ptrdiff_t(y) * dst.Stride;
+        for (int x = 0; x < rect.Width; ++x, in += 4, out += 4) {
+            if (!in[3]) continue;
+            const float source = layer.clear ? 0 : layer.alpha;
+            const float retained = 1 - float(in[3]) * layer.alpha / 255;
+            for (int channel = 0; channel < 4; ++channel) {
+                const float mixed = float(in[channel]) * source + float(out[channel]) * retained;
+                out[channel] = BYTE(std::clamp(std::lround(mixed), 0L, 255L));
             }
         }
-        const auto sourceStatus = layer.bitmap->UnlockBits(&src);
-        const auto destinationStatus = target.UnlockBits(&dst);
-        return sourceStatus == Ok && destinationStatus == Ok;
     }
-    Graphics graphics(canvas->layers.back().bitmap.get());
-    configure(graphics);
-    return blend(graphics, *layer.bitmap, Rect(0, 0, canvas->width, canvas->height), layer.alpha);
+    const auto sourceStatus = layer.bitmap->UnlockBits(&src);
+    const auto destinationStatus = target.UnlockBits(&dst);
+    return sourceStatus == Ok && destinationStatus == Ok;
 }
 
 int craGraphicsBeginPath(CraGraphicsCanvas *canvas) {

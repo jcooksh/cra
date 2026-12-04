@@ -1,0 +1,4 @@
+module CraPowerNative {
+    header "PowerSource.h"
+    export *
+}

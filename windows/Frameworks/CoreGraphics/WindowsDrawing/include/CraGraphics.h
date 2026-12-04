@@ -28,6 +28,11 @@ typedef struct {
     int clear;
 } CraGraphicsStyle;
 
+typedef struct { int red, green, blue, alpha, opaque; } CraGraphicsPixelOrder;
+
+CraGraphicsCanvas *craGraphicsCreateBitmap(int width, int height);
+int craGraphicsTransferBitmap(CraGraphicsCanvas *canvas, void *pixels, int stride,
+                             CraGraphicsPixelOrder order, int intoCanvas);
 CraGraphicsCanvas *craGraphicsCreate(void *dc, double x, double y, double width, double height);
 void craGraphicsDestroy(CraGraphicsCanvas *canvas);
 int craGraphicsFinish(CraGraphicsCanvas *canvas);

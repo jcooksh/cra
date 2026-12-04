@@ -29,6 +29,10 @@ public struct CGColor: Equatable, Sendable {
         self.alpha = Self.component(alpha)
     }
 
+    public init(srgbRed: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
+        self.init(red: srgbRed, green: green, blue: blue, alpha: alpha)
+    }
+
     public init(gray: CGFloat, alpha: CGFloat) {
         self.init(red: gray, green: gray, blue: gray, alpha: alpha)
     }
@@ -93,6 +97,25 @@ public final class CGContext {
 
     public init(output: @escaping (CGDrawingCommand) -> Void) { self.output = output }
 
+    #if os(Windows)
+    private var bitmap: WindowsBitmapContext?
+
+    public convenience init?(data: UnsafeMutableRawPointer?, width: Int, height: Int, bitsPerComponent: Int,
+                             bytesPerRow: Int, space: CGColorSpace, bitmapInfo: UInt32) {
+        guard let bitmap = WindowsBitmapContext(data: data, width: width, height: height, bitsPerComponent: bitsPerComponent,
+                                                bytesPerRow: bytesPerRow, space: space, bitmapInfo: bitmapInfo) else { return nil }
+        self.init(output: bitmap.consume)
+        self.bitmap = bitmap
+        // Quartz starts in lower-left user coordinates. The native surface is top-down.
+        concatenate(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGFloat(height)))
+    }
+
+    public var data: UnsafeMutableRawPointer? { bitmap?.data }
+    public var width: Int { bitmap?.width ?? 0 }
+    public var height: Int { bitmap?.height ?? 0 }
+    public var bytesPerRow: Int { bitmap?.bytesPerRow ?? 0 }
+    #endif
+
     public func saveGState() { savedStates.append(state) }
 
     public func restoreGState() {
@@ -118,6 +141,19 @@ public final class CGContext {
     }
 
     public func strokePath() { drawPath(using: .stroke) }
+
+    public func fill(_ rect: CGRect) {
+        var transform = state.transform
+        let rectPath = CGPath(rect: rect, transform: &transform)
+        output(.draw(path: rectPath, mode: .fill, state: state))
+    }
+
+    public func clear(_ rect: CGRect) {
+        saveGState()
+        setBlendMode(.clear)
+        fill(rect)
+        restoreGState()
+    }
 
     public func fillEllipse(in rect: CGRect) {
         let previous = path

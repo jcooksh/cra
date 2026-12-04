@@ -16,19 +16,20 @@ public enum WindowsCoreGraphics {
         return renderer.finish()
     }
 
-    private final class Canvas {
-        let dc: UnsafeMutableRawPointer
+    final class Canvas {
+        let dc: UnsafeMutableRawPointer?
         let clip: CGRect
         var handle: OpaquePointer?
         var failed = false
         var finished = false
 
         init(dc: UnsafeMutableRawPointer, clip: CGRect) { self.dc = dc; self.clip = clip }
+        init(bitmap: OpaquePointer) { dc = nil; clip = .zero; handle = bitmap }
         deinit { if let handle { craGraphicsDestroy(handle) } }
 
         func consume(_ command: CGDrawingCommand) {
             guard !failed, !finished else { return }
-            if handle == nil {
+            if handle == nil, let dc {
                 handle = craGraphicsCreate(dc, Double(clip.minX), Double(clip.minY), Double(clip.width), Double(clip.height))
             }
             guard let handle else { failed = true; return }

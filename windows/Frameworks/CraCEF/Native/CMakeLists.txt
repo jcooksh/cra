@@ -16,9 +16,12 @@ foreach(client IN ITEMS CraCefFetch CraCefPage)
     SET_LIBRARY_TARGET_PROPERTIES(${client})
     target_compile_features(${client} PRIVATE cxx_std_20)
     target_link_libraries(${client} PRIVATE
-        libcef_dll_wrapper "${CEF_LIB_RELEASE}" ${CEF_STANDARD_LIBS})
+        libcef_dll_wrapper "${CEF_LIB_RELEASE}" ${CEF_STANDARD_LIBS} shell32)
     target_link_options(${client} PRIVATE /DELAYLOAD:libcef.dll)
     set_target_properties(${client} PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/native"
         RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/native")
 endforeach()
+target_sources(CraCefPage PRIVATE ../Transport/CraCefTransport.cpp)
+set_property(SOURCE ../Transport/CraCefTransport.cpp APPEND PROPERTY COMPILE_OPTIONS /EHsc)
+target_link_libraries(CraCefPage PRIVATE advapi32)

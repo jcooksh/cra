@@ -1,0 +1,4 @@
+module CarbonProbeSupport {
+    header "CarbonProbe.h"
+    export *
+}

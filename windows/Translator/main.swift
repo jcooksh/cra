@@ -181,12 +181,28 @@ private func siteKeySource(from tree: SourceFileSyntax, input: URL) throws -> St
         + declaration.trimmedDescription + "\n#sourceLocation()\n"
 }
 
+private func platformImportSource(_ source: String, tree: SourceFileSyntax, input: URL,
+                                  oldPath: String, newPath: String) throws -> String {
+    let imports = tree.statements.compactMap { $0.item.as(ImportDeclSyntax.self) }
+        .filter { $0.path.trimmedDescription == oldPath && $0.importKindSpecifier == nil }
+    guard imports.count == 1, let entry = imports.first else {
+        throw TranslationError(message: "Expected exactly one top-level \(oldPath) import in \(input.lastPathComponent).")
+    }
+    let edit = Edit(entry.path, newPath)
+    var bytes = Array(source.utf8)
+    bytes.replaceSubrange(edit.range, with: edit.replacement.utf8)
+    return "#sourceLocation(file: \(String(reflecting: input.path)), line: 1)\n"
+        + String(decoding: bytes, as: UTF8.self) + "\n#sourceLocation()\n"
+}
+
 do {
     var args = Array(CommandLine.arguments.dropFirst())
     let extractSiteKey = args.first == "--extract-site-key"
-    if extractSiteKey { args.removeFirst() }
+    let adaptCarbon = args.first == "--adapt-carbon-import"
+    let adaptPower = args.first == "--adapt-power-source-import"
+    if extractSiteKey || adaptCarbon || adaptPower { args.removeFirst() }
     guard args.count == 2 else {
-        throw TranslationError(message: "Usage: translate-button-actions [--extract-site-key] source.swift generated.swift")
+        throw TranslationError(message: "Usage: translate-button-actions [--extract-site-key|--adapt-carbon-import|--adapt-power-source-import] source.swift generated.swift")
     }
     let input = URL(fileURLWithPath: args[0]).standardizedFileURL
     let output = URL(fileURLWithPath: args[1]).standardizedFileURL
@@ -199,6 +215,12 @@ do {
     let generated: String
     if extractSiteKey {
         generated = try siteKeySource(from: tree, input: input)
+    } else if adaptCarbon {
+        generated = try platformImportSource(source, tree: tree, input: input,
+                                             oldPath: "Carbon.HIToolbox", newPath: "Carbon")
+    } else if adaptPower {
+        generated = try platformImportSource(source, tree: tree, input: input,
+                                             oldPath: "IOKit.ps", newPath: "IOKitPowerSources")
     } else {
         let compatibility = CompatibilityEdits(tree: tree, file: input.path)
         compatibility.walk(tree)

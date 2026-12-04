@@ -1,4 +1,6 @@
 #include <windows.h>
+#include "CraCefBootstrap.h"
+#include "../Transport/include/CraCefTransport.h"
 
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
@@ -16,6 +18,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -66,8 +69,10 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
                          public CefLoadHandler, public CefRenderHandler, public CefRequestHandler,
                          public CefResourceRequestHandler {
 public:
-    PageClient(Path directory, CefString port)
-        : directory_(std::move(directory)), port_(std::move(port)) {}
+    using FrameWriter = std::unique_ptr<CraCefFrame, decltype(&craCefFrameRelease)>;
+
+    PageClient(Path directory, CefString port, FrameWriter frame)
+        : directory_(std::move(directory)), port_(std::move(port)), frame_(std::move(frame)) {}
 
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
     CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
@@ -162,20 +167,11 @@ public:
 
     void GetViewRect(CefRefPtr<CefBrowser>, CefRect &rect) override { rect = CefRect(0, 0, width_, height_); }
 
-    void OnPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList &, const void *pixels,
+    void OnPaint(CefRefPtr<CefBrowser> browser, PaintElementType type, const RectList &, const void *pixels,
                  int width, int height) override {
-        if (!visible_ || type != PET_VIEW || !pixels || width < 1 || height < 1 || width > 1600 || height > 1000) return;
-        const auto output = directory_ / L"page.bgra";
-        const auto temporary = temporaryPath(output);
-        const int32_t dimensions[] = { width, height };
-        std::ofstream data(temporary, std::ios::binary);
-        data.write(reinterpret_cast<const char *>(dimensions), sizeof(dimensions));
-        data.write(static_cast<const char *>(pixels), static_cast<std::streamsize>(width) * height * 4);
-        data.close();
-        if (data.good()) {
-            publish(temporary, output);
-            emit(event("paint"));
-        }
+        if (!visible_ || type != PET_VIEW || !pixels || width < 1 || height < 1 ||
+            width > CraCefFrameMaxWidth || height > CraCefFrameMaxHeight) return;
+        if (!craCefFrameWrite(frame_.get(), pixels, width, height)) browser->GetHost()->Invalidate(PET_VIEW);
     }
 
 private:
@@ -229,8 +225,8 @@ private:
                 const auto url = command->GetString("url");
                 if (allowed(url)) browser_->GetMainFrame()->LoadURL(url);
             } else if (kind == "size") {
-                width_ = std::clamp(command->GetInt("width"), 1, 1600);
-                height_ = std::clamp(command->GetInt("height"), 1, 1000);
+                width_ = std::clamp(command->GetInt("width"), 1, static_cast<int>(CraCefFrameMaxWidth));
+                height_ = std::clamp(command->GetInt("height"), 1, static_cast<int>(CraCefFrameMaxHeight));
                 const bool show = command->GetBool("visible");
                 if (show != visible_) browser_->GetHost()->WasHidden(!show);
                 visible_ = show;
@@ -265,6 +261,7 @@ private:
 
     const Path directory_;
     const CefString port_;
+    const FrameWriter frame_;
     const Clock::time_point started_ = Clock::now();
     uint32_t sequence_ = 0;
     int width_ = 800, height_ = 500;
@@ -277,7 +274,8 @@ void PageClient::schedule() { CefPostDelayedTask(TID_UI, new Poll(this), 25); }
 
 class PageApp final : public CefApp, public CefBrowserProcessHandler {
 public:
-    PageApp(Path directory, CefString port) : directory_(std::move(directory)), port_(std::move(port)) {}
+    PageApp(Path directory, CefString port, std::wstring frameKey)
+        : directory_(std::move(directory)), port_(std::move(port)), frameKey_(std::move(frameKey)) {}
     CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
     void OnBeforeCommandLineProcessing(const CefString &process, CefRefPtr<CefCommandLine> command) override {
         if (!process.empty()) return;
@@ -286,24 +284,29 @@ public:
         command->AppendSwitch("disable-background-networking");
     }
     void OnContextInitialized() override {
+        PageClient::FrameWriter frame(craCefFrameOpenWriter(reinterpret_cast<const uint16_t *>(frameKey_.c_str())),
+                                     craCefFrameRelease);
+        if (!frame) { CefQuitMessageLoop(); return; }
         CefWindowInfo view;
         view.SetAsWindowless(nullptr);
         CefBrowserSettings settings;
         settings.windowless_frame_rate = 25;
         settings.background_color = CefColorSetARGB(255, 255, 255, 255);
-        if (!CefBrowserHost::CreateBrowser(view, new PageClient(directory_, port_), "about:blank", settings, nullptr, nullptr)) {
+        if (!CefBrowserHost::CreateBrowser(view, new PageClient(directory_, port_, std::move(frame)),
+                                           "about:blank", settings, nullptr, nullptr)) {
             CefQuitMessageLoop();
         }
     }
 private:
     const Path directory_;
     const CefString port_;
+    const std::wstring frameKey_;
     IMPLEMENT_REFCOUNTING(PageApp);
 };
 } // namespace
 
 CEF_BOOTSTRAP_EXPORT int RunConsoleMain(int, char **, void *sandboxInfo, cef_version_info_t *) {
-    if (!sandboxInfo) return 10;
+    if (!sandboxInfo || craHasNoSandboxSwitch()) return 10;
     const CefMainArgs args(GetModuleHandleW(nullptr));
     const int child = CefExecuteProcess(args, nullptr, sandboxInfo);
     if (child >= 0) return child;
@@ -312,13 +315,14 @@ CEF_BOOTSTRAP_EXPORT int RunConsoleMain(int, char **, void *sandboxInfo, cef_ver
     command->InitFromString(GetCommandLineW());
     const Path directory(command->GetSwitchValue("cra-page").ToWString());
     const auto port = command->GetSwitchValue("cra-fixture-port");
-    if (directory.empty() || port.empty() || command->HasSwitch("no-sandbox")) return 12;
+    const auto frameKey = command->GetSwitchValue("cra-frame").ToWString();
+    if (directory.empty() || port.empty() || frameKey.empty()) return 12;
     CefSettings settings;
     settings.no_sandbox = false;
     settings.windowless_rendering_enabled = true;
     CefString(&settings.root_cache_path).FromWString((directory / L"profile").native());
     CefString(&settings.cache_path).FromWString((directory / L"profile").native());
-    CefRefPtr<PageApp> app(new PageApp(directory, port));
+    CefRefPtr<PageApp> app(new PageApp(directory, port, frameKey));
     if (!CefInitialize(args, settings, app, sandboxInfo)) return 13;
     CefRunMessageLoop();
     CefShutdown();

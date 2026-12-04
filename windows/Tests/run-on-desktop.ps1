@@ -5,11 +5,18 @@ param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$ResultDirectory,
     [switch]$OnDesktop,
+    [switch]$Console,
+    [switch]$SwiftTesting,
     [string]$Receipt
 )
 $ErrorActionPreference = 'Stop'
 $exe = (Get-Item -LiteralPath $Executable).FullName
 $result = [IO.Directory]::CreateDirectory($ResultDirectory).FullName
+if ($SwiftTesting) { $Console = $true }
+if ($OnDesktop -and $Console) {
+    & (Join-Path $PSScriptRoot 'console-checks.ps1') -Executable $exe -Receipt $Receipt -SwiftTesting:$SwiftTesting
+    exit $LASTEXITCODE
+}
 if ($OnDesktop) {
     Add-Type -TypeDefinition @'
 using System;
@@ -50,7 +57,11 @@ public static class CraTestForeground {
     $start.UseShellExecute = $false
     # The test creates its own window. Suppress the competing console HWND.
     $start.CreateNoWindow = $true
-    $class = if ([IO.Path]::GetFileName($exe) -eq "CraCefLinkSummaryTests.exe") { "CraCefLinkSummaryTests" } else { "CraFrameworkWindow" }
+    $class = switch ([IO.Path]::GetFileName($exe)) {
+        'CraCefLinkSummaryTests.exe' { 'CraCefLinkSummaryTests' }
+        'CarbonCompatibilityChecks.exe' { $start.Arguments += ' --windows-input'; 'Cra.CarbonKeyboard.Probe' }
+        default { 'CraFrameworkWindow' }
+    }
     $child = [Diagnostics.Process]::Start($start)
     try {
         $timeout = (Get-Date).AddSeconds(12)
@@ -72,14 +83,20 @@ $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 $shell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
 $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "{0}" -OnDesktop -Executable "{1}" -ResultDirectory "{2}" -Receipt "{3}"' -f $PSCommandPath, $exe, $result, $log
+if ($Console) {
+    $arguments = '"' + $shell + '" ' + $arguments.Replace('-WindowStyle Hidden ', '') + ' -Console'
+    if ($SwiftTesting) { $arguments += ' -SwiftTesting' }
+    $shell = Join-Path $env:SystemRoot 'System32/conhost.exe'
+}
+$timeoutMinutes = if ($SwiftTesting) { 10 } else { 2 }
 $action = New-ScheduledTaskAction -Execute $shell -Argument $arguments -WorkingDirectory (Split-Path $exe)
-$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes $timeoutMinutes) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 $registered = $false
 try {
     Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings | Out-Null
     $registered = $true
     Start-ScheduledTask -TaskName $name
-    $timeout = (Get-Date).AddMinutes(2)
+    $timeout = (Get-Date).AddMinutes($timeoutMinutes)
     do {
         Start-Sleep -Milliseconds 500
         $task = Get-ScheduledTask -TaskName $name

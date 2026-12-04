@@ -1,4 +1,5 @@
 #include <windows.h>
+#include "CraCefBootstrap.h"
 
 #include "include/cef_app.h"
 #include "include/cef_command_line.h"
@@ -176,7 +177,7 @@ private:
 } // namespace
 
 CEF_BOOTSTRAP_EXPORT int RunConsoleMain(int, char **, void *sandboxInfo, cef_version_info_t *) {
-    if (!sandboxInfo) return 10;
+    if (!sandboxInfo || craHasNoSandboxSwitch()) return 10;
     const CefMainArgs arguments(GetModuleHandleW(nullptr));
     const int childResult = CefExecuteProcess(arguments, nullptr, sandboxInfo);
     if (childResult >= 0) return childResult;
@@ -187,7 +188,7 @@ CEF_BOOTSTRAP_EXPORT int RunConsoleMain(int, char **, void *sandboxInfo, cef_ver
     const std::filesystem::path input(command->GetSwitchValue("cra-request").ToWString());
     const std::filesystem::path output(command->GetSwitchValue("cra-response").ToWString());
     const std::filesystem::path cache(command->GetSwitchValue("cra-cache").ToWString());
-    if (input.empty() || output.empty() || cache.empty() || command->HasSwitch("no-sandbox")) return 12;
+    if (input.empty() || output.empty() || cache.empty()) return 12;
 
     CefSettings settings;
     settings.no_sandbox = false;
