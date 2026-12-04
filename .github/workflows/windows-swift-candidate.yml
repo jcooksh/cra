@@ -1,0 +1,121 @@
+name: Verify Swift app on Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Exact SHA at codex/windows-swift-candidate
+        required: true
+        type: string
+      gui_smoke:
+        description: Run the native browser smoke test
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cra-swift-windows-candidate
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'jcooksh/cra'
+    name: Verify the source commit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify the candidate ref and author
+        env:
+          CRA_CANDIDATE: ${{ inputs.candidate }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$CRA_CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
+          head=$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/codex/windows-swift-candidate | cut -f1)
+          [[ "$head" == "$CRA_CANDIDATE" ]]
+          author=$(gh api "repos/$GITHUB_REPOSITORY/commits/$CRA_CANDIDATE" --jq '.author.login')
+          committer=$(gh api "repos/$GITHUB_REPOSITORY/commits/$CRA_CANDIDATE" --jq '.committer.login')
+          [[ "$author" == jcooksh && "$committer" == jcooksh ]]
+
+  build:
+    name: Build and test Swift x64
+    needs: verify
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.candidate }}
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        with:
+          arch: x64
+      - uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f
+        with:
+          swift-version: swift-6.2.4-release
+          swift-build: 6.2.4-RELEASE
+          build_arch: amd64
+
+      - name: Build native Swift app
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          swiftc --version
+          ./windows/Swift/build.ps1 -OutputDirectory "$env:RUNNER_TEMP/cra-swift/app"
+
+          $exe = Join-Path $env:RUNNER_TEMP 'cra-swift/app/Cra.exe'
+          $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($exe))
+          try {
+            if ($reader.ReadUInt16() -ne 0x5A4D) { throw 'Cra is not a Windows executable.' }
+            $reader.BaseStream.Position = 0x3C
+            $reader.BaseStream.Position = $reader.ReadUInt32()
+            if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) {
+              throw 'Cra is not an x64 Windows PE executable.'
+            }
+          } finally {
+            $reader.Dispose()
+          }
+          @{
+            commit = (git rev-parse HEAD)
+            executable_sha256 = (Get-FileHash -LiteralPath $exe).Hash
+          } | ConvertTo-Json | Set-Content "$env:RUNNER_TEMP/cra-swift/source.json" -Encoding utf8
+
+      - name: Run native Windows browser smoke
+        if: inputs.gui_smoke
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'cra-swift'
+          $appDir = Join-Path $root 'app'
+          $exe = Join-Path $appDir 'Cra.exe'
+          $profile = Join-Path $root 'test-profile'
+          $result = Join-Path $root 'smoke.json'
+          $argsForCra = @('--data-root', ('"{0}"' -f $profile), '--smoke', ('"{0}"' -f $result))
+          $app = Start-Process -FilePath $exe -WorkingDirectory $appDir -ArgumentList $argsForCra -PassThru
+          if (!$app.WaitForExit(180000)) {
+            $app.Kill()
+            throw 'Native Swift Windows browser smoke timed out.'
+          }
+          if (!(Test-Path -LiteralPath $result)) {
+            throw "Cra exited $($app.ExitCode) without browser smoke results."
+          }
+          $evidence = Get-Content -LiteralPath $result -Raw
+          Write-Host $evidence
+          if ($app.ExitCode -ne 0 -or (ConvertFrom-Json $evidence).passed -ne $true) {
+            throw 'Native Swift browser smoke failed.'
+          }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Cra-Swift-Windows-x64
+          path: |
+            ${{ runner.temp }}/cra-swift/app/
+            ${{ runner.temp }}/cra-swift/source.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always() && inputs.gui_smoke
+        with:
+          name: Cra-Swift-Windows-smoke
+          path: ${{ runner.temp }}/cra-swift/smoke.json
+          if-no-files-found: ignore
