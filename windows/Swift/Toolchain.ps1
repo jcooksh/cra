@@ -55,6 +55,11 @@ function Copy-CraSwiftRuntime([string] $Swift, [string] $Executable, [string] $D
         foreach ($line in $dump) {
             if ($line -notmatch $pattern) { continue }
             $name = $Matches[1]
+            if ($name -eq 'Microsoft.WindowsAppRuntime.dll' -and
+                [IO.Path]::GetFileName($binary) -eq 'Microsoft.WindowsAppRuntime.Bootstrap.dll') {
+                # Microsoft's bootstrapper delay-loads this DLL from the registered App Runtime framework.
+                continue
+            }
             if (!$visited.Add($name) -or $name -match '^(api-ms-|ext-ms-)') { continue }
             $staged = Join-Path $Destination $name
             $runtime = $runtimeDirectories | ForEach-Object { Join-Path $_ $name } |
@@ -63,7 +68,7 @@ function Copy-CraSwiftRuntime([string] $Swift, [string] $Executable, [string] $D
                 Copy-Item -LiteralPath $runtime -Destination $staged
                 $pending.Enqueue($staged)
             } elseif (!(Test-Path -LiteralPath (Join-Path ([Environment]::SystemDirectory) $name))) {
-                throw "Could not find app-local runtime dependency $name."
+                throw "Could not find app-local runtime dependency $name imported by $binary."
             }
         }
     }
