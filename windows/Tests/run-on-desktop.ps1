@@ -58,7 +58,10 @@ public static class CraTestForeground {
             if ([CraTestForeground]::Activate([uint32]$child.Id)) { break }
             Start-Sleep -Milliseconds 150
         }
-        $child.WaitForExit()
+        if (!$child.WaitForExit(90000)) {
+            $child.Kill()
+            throw "Foreground test timed out."
+        }
         exit $child.ExitCode
     } finally { $child.Dispose() }
 }

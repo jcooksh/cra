@@ -60,52 +60,20 @@ jobs:
             return
           }
           $output = Join-Path $env:RUNNER_TEMP 'cra-frameworks'
-          $app = Join-Path $output 'app'
-          $result = Join-Path $output 'result.txt'
-          $stdout = Join-Path $output 'stdout.txt'
-          $stderr = Join-Path $output 'stderr.txt'
-          $priorPath = $env:PATH
-          try {
-            $env:PATH = [Environment]::SystemDirectory
-            $process = Start-Process -FilePath (Join-Path $app 'CraFrameworkTests.exe') -WorkingDirectory $app -PassThru `
-              -ArgumentList @('--self-test', '--result', ('"{0}"' -f $result)) `
-              -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-          } finally {
-            $env:PATH = $priorPath
+          $tests = @('CraFrameworkTests')
+          if (Test-Path "$output/app/CraInfoBarTests.exe") { $tests += 'CraInfoBarTests' }
+          foreach ($name in $tests) {
+            $result = Join-Path $output "$name-result.txt"
+            & pwsh -NoProfile -File ./windows/Tests/run-on-desktop.ps1 -OnDesktop -Executable "$output/app/$name.exe" -ResultDirectory $output -Receipt $result
+            $status = $LASTEXITCODE
+            if (Test-Path $result) { Get-Content $result }
+            if ($status -ne 0 -or !(Test-Path $result) -or !(Select-String -LiteralPath $result -Pattern '^PASS framework integration finished$' -Quiet)) {
+              throw "$name failed to produce a passing desktop receipt (exit $status)."
+            }
           }
-          if (!$process.WaitForExit(60000)) {
-            $process.Kill()
-            throw 'The Windows framework integration check timed out.'
-          }
-          Get-Content -LiteralPath $stdout, $stderr
-          if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $result -PathType Leaf)) {
-            throw "The framework integration executable exited $($process.ExitCode)."
-          }
-          Get-Content -LiteralPath $result
-      - name: Exercise translated control actions on the Windows desktop
-        if: inputs.translated_controls
-        run: |
-          if (![Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) { return }
-          $output = Join-Path $env:RUNNER_TEMP 'cra-frameworks'
-          $app = Join-Path $output 'app'
-          $result = Join-Path $output 'infobar-result.txt'
-          $process = Start-Process -FilePath (Join-Path $app 'CraInfoBarTests.exe') -WorkingDirectory $app -PassThru `
-            -ArgumentList @('--result', ('"{0}"' -f $result))
-          if (!$process.WaitForExit(60000)) {
-            $process.Kill()
-            throw 'The translated control interaction check timed out.'
-          }
-          if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $result -PathType Leaf)) {
-            throw "The translated control interaction check exited $($process.ExitCode)."
-          }
-          Get-Content -LiteralPath $result
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
           name: Cra-Windows-Framework-Checks
-          path: |
-            ${{ runner.temp }}/cra-frameworks/result.txt
-            ${{ runner.temp }}/cra-frameworks/infobar-result.txt
-            ${{ runner.temp }}/cra-frameworks/stdout.txt
-            ${{ runner.temp }}/cra-frameworks/stderr.txt
+          path: ${{ runner.temp }}/cra-frameworks/*-result.txt
           if-no-files-found: ignore
