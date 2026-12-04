@@ -77,6 +77,7 @@ if (!$prebuilt) {
 }
 $baseUrl = "http://127.0.0.1:$port/"
 $log = Join-Path $temp 'feed.log'
+$feedStop = Join-Path $temp 'feed.stop'
 $savedKey = $env:CRA_WINDOWS_UPDATE_KEY
 New-Item -ItemType Directory -Path $temp, $profile | Out-Null
 try {
@@ -112,13 +113,17 @@ try {
     [IO.File]::WriteAllText($feedPath, ($envelope | ConvertTo-Json -Compress))
 
     # Serve only the two fixture file types, on loopback. This needs no extra runtime on the test PC.
-    $server = Start-Job -ArgumentList $port, $next, $log -ScriptBlock {
-        param($port, $root, $log)
+    $server = Start-Job -ArgumentList $port, $next, $log, $feedStop -ScriptBlock {
+        param($port, $root, $log, $feedStop)
         $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $port)
         $listener.Start()
         try {
             Set-Content -LiteralPath $log -Value 'Feed ready'
-            while ($true) {
+            while (!(Test-Path -LiteralPath $feedStop)) {
+                if (!$listener.Pending()) {
+                    Start-Sleep -Milliseconds 50
+                    continue
+                }
                 $connection = $listener.AcceptTcpClient()
                 try {
                     $connection.ReceiveTimeout = 5000
@@ -230,7 +235,11 @@ try {
     throw
 } finally {
     if ($app -and !$app.HasExited) { $app.Kill(); $null = $app.WaitForExit(5000) }
-    if ($server) { Remove-Job -Job $server -Force }
+    if ($server) {
+        New-Item -ItemType File -Path $feedStop -Force | Out-Null
+        $null = Wait-Job -Job $server -Timeout 35
+        Remove-Job -Job $server -Force
+    }
     if (Test-Path -LiteralPath $updateExe) {
         $process = Start-WithArguments $updateExe @('uninstall', '--silent')
         $null = $process.WaitForExit(60000)
