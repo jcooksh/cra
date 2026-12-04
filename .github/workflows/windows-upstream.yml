@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       candidate:
-        description: Exact SHA at codex/windows-candidate to build without publishing
-        required: false
+        description: Exact SHA at codex/windows-swift-candidate to verify without publishing
+        required: true
         type: string
 
 permissions:
@@ -59,18 +59,25 @@ jobs:
           published_commit=$(git rev-parse "refs/tags/$published_tag^{commit}")
           fork_commit=$(git rev-parse HEAD)
           source_commit="$fork_commit"
-          publish=true
-          if [[ -n "$CRA_MANUAL_CANDIDATE" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             [[ "$CRA_MANUAL_CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
-            git fetch --no-tags origin refs/heads/codex/windows-candidate
+            git fetch --no-tags origin refs/heads/codex/windows-swift-candidate
             source_commit=$(git rev-parse 'FETCH_HEAD^{commit}')
             [[ "$source_commit" == "$CRA_MANUAL_CANDIDATE" ]]
             git merge-base --is-ancestor "$fork_commit" "$source_commit"
             git merge-base --is-ancestor "$upstream_commit" "$source_commit"
             publish=false
-          elif git merge-base --is-ancestor "$upstream_commit" "$published_commit"; then
-            echo "Windows already includes Cra $upstream_tag."
-            exit 0
+          else
+            [[ "$GITHUB_EVENT_NAME" == schedule ]]
+            if git merge-base --is-ancestor "$upstream_commit" "$published_commit"; then
+              echo "Windows already includes Cra $upstream_tag."
+              exit 0
+            fi
+            if ! git cat-file -e "$source_commit:windows/Swift/WinRT/runtime.json"; then
+              echo '::error::The windows branch has no native Swift WinUI release source.'
+              exit 1
+            fi
+            publish=true
           fi
 
           # A previous upload can fail after pushing a tag. Reserve its version.
@@ -89,13 +96,14 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   build:
-    name: Test and package the upstream merge
+    name: Test and package native Swift WinUI
     needs: plan
     if: needs.plan.outputs.needed == 'true'
     runs-on: windows-2025
     timeout-minutes: 45
     outputs:
       candidate: ${{ steps.merge.outputs.candidate }}
+      native_verified: ${{ steps.verify.outputs.native_verified }}
     env:
       CRA_UPSTREAM_TAG: ${{ needs.plan.outputs.upstream_tag }}
       CRA_UPSTREAM_COMMIT: ${{ needs.plan.outputs.upstream_commit }}
@@ -124,6 +132,14 @@ jobs:
           if ($env:CRA_PUBLISH -eq 'false' -and $candidate -ne $env:CRA_SOURCE_COMMIT) {
             throw 'The manual candidate changed during the build.'
           }
+          $nativeFiles = @(
+            'windows/Swift/WinRT/build.ps1', 'windows/Swift/WinRT/generate.ps1',
+            'windows/Swift/WinRT/runtime.json', 'windows/Swift/WinRT/Sources/CraWinUIApplication.swift',
+            'windows/Swift/WinRT/Sources/CraWindowsUpdates.swift', 'windows/Swift/UpdateHost/RuntimePrerequisite.cpp'
+          )
+          foreach ($file in $nativeFiles) {
+            git cat-file -e "${candidate}:$file"
+          }
           "candidate=$candidate" >> $env:GITHUB_OUTPUT
 
       - uses: actions/setup-dotnet@v5
@@ -138,18 +154,28 @@ jobs:
           swift-build: 6.2.4-RELEASE
           build_arch: amd64
 
-      - name: Build and test Windows
+      - name: Verify clean installer, signed upgrade, profile and renderer
+        id: verify
         run: |
-          ./scripts/build-windows-core.ps1 -OutputDirectory "$env:RUNNER_TEMP/cra-windows"
-          ./scripts/test-windows-update.ps1 -CoreDirectory "$env:RUNNER_TEMP/cra-windows/Core" -RequireSharedCore
+          if ('${{ runner.environment }}' -ne 'github-hosted') {
+            throw 'Clean runtime provisioning must be tested on a disposable GitHub-hosted runner.'
+          }
+          $runtime = Get-Content -LiteralPath 'windows/Swift/WinRT/runtime.json' -Raw | ConvertFrom-Json
+          $minimum = [version] ($runtime.version + '.0')
+          Get-AppxPackage -Name 'Microsoft.WindowsAppRuntime.2' |
+            Where-Object { $_.Architecture -eq 'X64' -and [version] $_.Version -ge $minimum } |
+            Remove-AppxPackage -ErrorAction Stop
+          ./scripts/test-windows-update.ps1 -SwiftWinUI -RequireRuntimeInstall
+          'native_verified=true' >> $env:GITHUB_OUTPUT
 
       - name: Package the signed update
+        if: needs.plan.outputs.publish == 'true' && steps.verify.outputs.native_verified == 'true'
         env:
           CRA_WINDOWS_UPDATE_KEY: ${{ secrets.CRA_WINDOWS_UPDATE_KEY }}
         run: |
           $options=@{
             Version=$env:CRA_WINDOWS_VERSION
-            CoreDirectory="$env:RUNNER_TEMP/cra-windows/Core"
+            SwiftWinUI=$true
             OutputDirectory='build/windows-candidate/dist'
             PackageId='Cra.Browser.Preview'
             PackageTitle='Cra for Windows'
@@ -160,12 +186,14 @@ jobs:
             commit = (git rev-parse HEAD)
             upstream = $env:CRA_UPSTREAM_TAG
             version = $env:CRA_WINDOWS_VERSION
+            shell = 'Swift WinUI'
           } | ConvertTo-Json | Set-Content build/windows-candidate/source.json -Encoding utf8
           if ($env:CRA_PUBLISH -eq 'true' -and (git rev-parse HEAD) -ne $env:CRA_FORK_COMMIT) {
             git bundle create build/windows-candidate/candidate.bundle HEAD "^$env:CRA_FORK_COMMIT"
           }
 
       - uses: actions/upload-artifact@v7
+        if: needs.plan.outputs.publish == 'true' && steps.verify.outputs.native_verified == 'true'
         with:
           name: windows-candidate
           path: build/windows-candidate/
@@ -174,7 +202,7 @@ jobs:
   publish:
     name: Publish the verified Windows release
     needs: [plan, build]
-    if: needs.plan.outputs.publish == 'true'
+    if: github.event_name == 'schedule' && needs.plan.outputs.publish == 'true' && needs.build.outputs.native_verified == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -208,6 +236,11 @@ jobs:
             [[ "$CRA_CANDIDATE" == "$CRA_FORK_COMMIT" ]]
           fi
           git merge-base --is-ancestor "$CRA_FORK_COMMIT" "$CRA_CANDIDATE"
+          git cat-file -e "$CRA_CANDIDATE:windows/Swift/WinRT/runtime.json"
+          git cat-file -e "$CRA_CANDIDATE:windows/Swift/WinRT/Sources/CraWinUIApplication.swift"
+          jq -e --arg commit "$CRA_CANDIDATE" --arg version "$CRA_WINDOWS_VERSION" \
+            '.commit == $commit and .version == $version and .shell == "Swift WinUI"' \
+            build/windows-candidate/source.json > /dev/null
 
           dist=build/windows-candidate/dist
           package="Cra.Browser.Preview-$CRA_WINDOWS_VERSION-win-x64-full.nupkg"
@@ -217,7 +250,7 @@ jobs:
 
           notes="$RUNNER_TEMP/release-notes.txt"
           cat > "$notes" <<EOF_NOTES
-          Windows x64 preview from Jake's Cra fork, based on upstream Cra $CRA_UPSTREAM_TAG.
+          Native Swift WinUI build for Windows x64 from Jake's Cra fork, based on upstream Cra $CRA_UPSTREAM_TAG.
           Run Cra-Windows-x64-Setup.exe to install. Installed copies receive signed updates from this channel.
           EOF_NOTES
           gh release create "$tag" "$dist/Cra-Windows-x64-Setup.exe" "$dist/$package" \
