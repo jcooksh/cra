@@ -90,10 +90,13 @@ if ($CheckApplication) {
     $core = Get-SwiftSources (Join-Path $repo 'Packages/CraCore/Sources/CraCore')
     $app = Get-SwiftSources (Join-Path $repo 'Sources/Cra')
     if ($FullCore) {
+        $security = Join-Path $frameworks 'Security/Native'
         $common += @('-I', (Join-Path $frameworks 'Sparkle/UpdateHost/include'),
             '-I', (Join-Path $frameworks 'CraCEF/Transport/include'), '-I', (Join-Path $frameworks 'Carbon/Native'),
-            '-I', (Join-Path $frameworks 'IOKitPowerSources/Native'))
+            '-I', (Join-Path $frameworks 'IOKitPowerSources/Native'), '-I', $security)
         $PSNativeCommandUseErrorActionPreference = $true
+        . (Join-Path $PSScriptRoot 'SecurityCompatibility.ps1')
+        $null = Build-CraSecurityCompatibility -Compiler $swift -CompilerFlags $common -IntermediateDirectory $work
         Build-Framework 'Carbon'
         Build-Framework 'IOKitPowerSources'
         Build-Framework 'CraCEF'
@@ -114,6 +117,8 @@ if ($CheckApplication) {
                 '--adapt-carbon-import'
             } elseif (Select-String -LiteralPath $file -Pattern '^\s*import\s+IOKit\.ps\s*$' -Quiet) {
                 '--adapt-power-source-import'
+            } elseif ($file -eq (Join-Path $repo 'Sources/Cra/App/NewestCopy.swift')) {
+                '--adapt-newest-copy-signing'
             }
             if ($adaptation) {
                 $relative = [IO.Path]::GetRelativePath($repo, $file)

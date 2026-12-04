@@ -1,0 +1,6 @@
+module CraAuthenticode {
+    header "Authenticode.h"
+    link "wintrust"
+    link "crypt32"
+    export *
+}

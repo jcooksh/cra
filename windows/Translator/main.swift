@@ -21,6 +21,58 @@ private struct TranslationError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+private func newestCopySigningSource(_ source: String, tree: SourceFileSyntax, input: URL,
+                                     extract: Bool) throws -> String {
+    let candidates = tree.statements.compactMap { $0.item.as(EnumDeclSyntax.self) }.filter { $0.name.text == "NewestCopy" }
+    guard input.lastPathComponent == "NewestCopy.swift", candidates.count == 1,
+          let owner = candidates.first else {
+        throw TranslationError(message: "Expected the upstream NewestCopy.swift enum.")
+    }
+    let methods = owner.memberBlock.members.compactMap { $0.decl.as(FunctionDeclSyntax.self) }
+        .filter { $0.name.text == "teamID" }
+    guard methods.count == 1, let method = methods.first, let statements = method.body?.statements,
+          statements.count == 4,
+          let declaration = statements.dropFirst().first?.item.as(VariableDeclSyntax.self),
+          declaration.bindings.count == 1,
+          let binding = declaration.bindings.first, binding.pattern.trimmedDescription == "info",
+          let type = binding.typeAnnotation?.type, type.trimmedDescription == "CFDictionary?",
+          let validation = statements.dropFirst(2).first?.item.as(GuardStmtSyntax.self),
+          let create = validation.conditions.first?.condition.as(SequenceExprSyntax.self)?.elements.first?
+            .as(FunctionCallExprSyntax.self),
+          create.calledExpression.trimmedDescription == "SecStaticCodeCreateWithPath",
+          let path = create.arguments.first?.expression, path.trimmedDescription == "bundle as CFURL",
+          let result = statements.last?.item.as(ReturnStmtSyntax.self),
+          let lookup = result.expression?.as(SequenceExprSyntax.self)?.elements.first?
+            .as(SubscriptCallExprSyntax.self),
+          let dictionary = lookup.calledExpression.as(OptionalChainingExprSyntax.self)?.expression,
+          dictionary.trimmedDescription == "(info as? [String: Any])" else {
+        throw TranslationError(message: "Unsupported Core Foundation bridges in NewestCopy.teamID.")
+    }
+    var edits = [Edit(type, "[String: Any]?"), Edit(path, "bundle"), Edit(dictionary, "info")]
+    let locations = SourceLocationConverter(fileName: input.path, tree: tree)
+    let originalLine = locations.location(for: method.positionAfterSkippingLeadingTrivia).line
+    let methodStart = method.positionAfterSkippingLeadingTrivia.utf8Offset
+    var bytes = Array(source.utf8)
+    if extract {
+        // Give the focused check access to the same method generated for the app.
+        guard let access = method.modifiers.first(where: { $0.name.text == "private" }) else {
+            throw TranslationError(message: "Expected private NewestCopy.teamID.")
+        }
+        edits.append(Edit(access, ""))
+        bytes = Array(bytes[methodStart..<method.endPositionBeforeTrailingTrivia.utf8Offset])
+    }
+    let offset = extract ? methodStart : 0
+    for edit in edits.sorted(by: { $0.range.lowerBound > $1.range.lowerBound }) {
+        bytes.replaceSubrange((edit.range.lowerBound - offset)..<(edit.range.upperBound - offset), with: edit.replacement.utf8)
+    }
+    let translated = String(decoding: bytes, as: UTF8.self)
+    let location = "#sourceLocation(file: \(String(reflecting: input.path)), line: \(extract ? originalLine : 1))\n"
+    if extract {
+        return "import Foundation\nimport Security\nenum NewestCopy {\n" + location + translated + "\n#sourceLocation()\n}\n"
+    }
+    return location + translated + "\n#sourceLocation()\n"
+}
+
 /// Translate supported self-targeted controls and display links into typed
 /// Swift callbacks. Unsupported Objective-C entry points
 /// are reported before emitting the generated source.
@@ -244,9 +296,11 @@ do {
     let extractSiteKey = args.first == "--extract-site-key"
     let adaptCarbon = args.first == "--adapt-carbon-import"
     let adaptPower = args.first == "--adapt-power-source-import"
-    if extractSiteKey || adaptCarbon || adaptPower { args.removeFirst() }
+    let adaptSigning = args.first == "--adapt-newest-copy-signing"
+    let extractSigning = args.first == "--extract-newest-copy-signing"
+    if extractSiteKey || adaptCarbon || adaptPower || adaptSigning || extractSigning { args.removeFirst() }
     guard args.count == 2 else {
-        throw TranslationError(message: "Usage: translate-button-actions [--extract-site-key|--adapt-carbon-import|--adapt-power-source-import] source.swift generated.swift")
+        throw TranslationError(message: "Usage: translate-button-actions [--extract-site-key|--adapt-carbon-import|--adapt-power-source-import|--adapt-newest-copy-signing|--extract-newest-copy-signing] source.swift generated.swift")
     }
     let input = URL(fileURLWithPath: args[0]).standardizedFileURL
     let output = URL(fileURLWithPath: args[1]).standardizedFileURL
@@ -265,6 +319,8 @@ do {
     } else if adaptPower {
         generated = try platformImportSource(source, tree: tree, input: input,
                                              oldPath: "IOKit.ps", newPath: "IOKitPowerSources")
+    } else if adaptSigning || extractSigning {
+        generated = try newestCopySigningSource(source, tree: tree, input: input, extract: extractSigning)
     } else {
         let compatibility = CompatibilityEdits(tree: tree, file: input.path)
         compatibility.walk(tree)

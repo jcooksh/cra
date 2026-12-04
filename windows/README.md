@@ -75,6 +75,15 @@ The sandboxed CEF test uses Chromium 156 to exercise original page scheduling, n
 
 The Windows Sparkle adapter validates a signed feed, checks package bytes and preserves the user’s download and quit choices. Its tests exercise a fixture at the installation handoff. [Updater implementation and release integration](Frameworks/Sparkle/README.md)
 
+The Windows Security adapter verifies the embedded Authenticode signature on a candidate executable or on `Cra.exe` in a candidate install directory. The original newest-copy check compares the verified signer certificate's SHA-256 fingerprint. An updated copy must carry the same certificate to match. The verifier rejects multiple signatures.
+
+```powershell
+./windows/build-code-signing-probe.ps1 -TrustedExecutable <first-signed-exe> -OtherTrustedExecutable <second-signed-exe>
+./windows/Tests/run-on-desktop.ps1 -Console -Executable ./build/windows-code-signing-probe/app/CodeSigningCompatibilityChecks.exe -ResultDirectory ./build/windows-receipts
+```
+
+Use two locally trusted executables with single embedded signatures from different certificates. The probe checks the original signer lookup against those expected certificates and rejects unsigned, tampered, untrusted and multiply signed copies.
+
 ## CI and release status
 
 The Windows compatibility workflow uses Swift 6.4.3 to build the complete CraCore package and run original Swift tests. The compiler reads the macOS sources directly except where a Windows Foundation or Objective-C compatibility call is generated during the build. The workflow also runs the window and input checks when an interactive desktop is available. Enable **Also build and check the sandboxed CEF link summary** when manually dispatching the workflow. A maintainer can require **Full CraCore (Windows)** in the repository’s branch rules. [Workflow](../.github/workflows/windows-frameworks.yml), [CraCore package](../Packages/CraCore/Package.swift), [source translation](Translator/main.swift)
