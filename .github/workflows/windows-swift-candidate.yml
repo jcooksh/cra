@@ -82,6 +82,36 @@ jobs:
             executable_sha256 = (Get-FileHash -LiteralPath $exe).Hash
           } | ConvertTo-Json | Set-Content "$env:RUNNER_TEMP/cra-swift/source.json" -Encoding utf8
 
+      - name: Check shared Swift sidebar behavior
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'cra-swift'
+          $appDir = Join-Path $root 'app'
+          $exe = Join-Path $appDir 'Cra.exe'
+          $fixture = Join-Path $env:GITHUB_WORKSPACE 'Tests/Fixtures/TwoProfiles/sidebar.json'
+          $result = Join-Path $root 'model-smoke.json'
+          $arguments = @('--model-smoke', ('"{0}"' -f $result), '--model-fixture', ('"{0}"' -f $fixture))
+          $oldPath = $env:PATH
+          try {
+            $env:PATH = [Environment]::SystemDirectory
+            $model = Start-Process -FilePath $exe -WorkingDirectory $appDir -ArgumentList $arguments -PassThru
+          } finally {
+            $env:PATH = $oldPath
+          }
+          if (!$model.WaitForExit(30000)) {
+            $model.Kill()
+            throw 'Shared Swift sidebar smoke timed out.'
+          }
+          if (!(Test-Path -LiteralPath $result)) {
+            throw "Swift model smoke exited $($model.ExitCode) without results."
+          }
+          $evidence = Get-Content -LiteralPath $result -Raw
+          Write-Host $evidence
+          $checks = ConvertFrom-Json $evidence
+          if ($model.ExitCode -ne 0 -or $checks.passed -ne $true -or $checks.checks.macSidebarTreeCompatibility -ne $true) {
+            throw 'Shared Swift sidebar fixture failed.'
+          }
+
       - uses: actions/setup-python@v6
         if: inputs.gui_smoke
         with:
@@ -149,8 +179,10 @@ jobs:
             ${{ runner.temp }}/cra-swift/source.json
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
-        if: always() && inputs.gui_smoke
+        if: always()
         with:
           name: Cra-Swift-Windows-smoke
-          path: ${{ runner.temp }}/cra-swift/smoke.json
+          path: |
+            ${{ runner.temp }}/cra-swift/model-smoke.json
+            ${{ runner.temp }}/cra-swift/smoke.json
           if-no-files-found: ignore
