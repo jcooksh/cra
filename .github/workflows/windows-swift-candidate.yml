@@ -154,7 +154,8 @@ jobs:
           $port = $listener.LocalEndpoint.Port
           $listener.Stop()
           $url = "http://127.0.0.1:$port/"
-          $server = Start-Process python -WorkingDirectory $fixture -PassThru -WindowStyle Hidden -ArgumentList @(
+          $httpLog = Join-Path $root 'http-smoke.log'
+          $server = Start-Process python -WorkingDirectory $fixture -PassThru -WindowStyle Hidden -RedirectStandardError $httpLog -ArgumentList @(
             '-u', '-m', 'http.server', $port, '--bind', '127.0.0.1'
           )
           try {
@@ -174,6 +175,9 @@ jobs:
               $env:PATH = $oldPath
             }
             if (!$app.WaitForExit(180000)) {
+              $app.Refresh()
+              Write-Host "Cra process $($app.Id), window title '$($app.MainWindowTitle)'."
+              if (Test-Path -LiteralPath $result) { Get-Content -LiteralPath $result }
               $app.Kill()
               throw 'Native Swift Windows browser smoke timed out.'
             }
@@ -190,6 +194,7 @@ jobs:
             }
           } finally {
             if (!$server.HasExited) { $server.Kill(); $null = $server.WaitForExit(10000) }
+            if (Test-Path -LiteralPath $httpLog) { Get-Content -LiteralPath $httpLog -Tail 20 }
           }
 
       - uses: actions/upload-artifact@v7
@@ -206,4 +211,5 @@ jobs:
           path: |
             ${{ runner.temp }}/cra-swift/model-smoke.json
             ${{ runner.temp }}/cra-swift/smoke.json
+            ${{ runner.temp }}/cra-swift/http-smoke.log
           if-no-files-found: ignore
