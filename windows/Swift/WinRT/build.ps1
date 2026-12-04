@@ -70,10 +70,22 @@ let package = Package(
     $native = Join-Path $bindings 'Native/x64'
     Get-ChildItem -LiteralPath $native -Filter '*.dll' -File | Copy-Item -Destination $stage
     $exe = Join-Path $stage 'Cra.exe'
-    $manifest = Get-ChildItem -LiteralPath $native -Filter '*.manifest' -File | Select-Object -First 1
-    if ($manifest) {
-        & (Get-Command mt.exe).Source -nologo -manifest $manifest.FullName "-outputresource:$exe;#1"
-    }
+    $manifest = Join-Path $bindings 'Native/WebView2.WinRT.manifest'
+    $appManifest = Join-Path $work 'Cra.manifest'
+    @'
+<?xml version="1.0" encoding="utf-8"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity name="Cra.Windows" version="1.0.0.0" type="win32" processorArchitecture="amd64" />
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+</assembly>
+'@ | Set-Content -LiteralPath $appManifest -Encoding utf8
+    & (Get-Command mt.exe).Source -nologo -manifest $appManifest $manifest "-outputresource:$exe;#1"
     Copy-CraSwiftRuntime $swiftc $exe $stage
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
     Get-ChildItem -LiteralPath (Join-Path $root 'windows/Core') -Filter 'SWIFT*-LICENSE.txt' |

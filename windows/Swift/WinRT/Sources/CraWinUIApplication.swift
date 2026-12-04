@@ -282,8 +282,14 @@ private final class CraWinUIWindow {
                 }
                 options.profileName = profile
                 options.isInPrivateModeEnabled = self.privateBrowsing
-                view.coreWebView2Initialized.addHandler { [weak self, weak view] _, _ in
-                    guard let self, let view, let core = view.coreWebView2, self.views[id] != nil else { return }
+                view.coreWebView2Initialized.addHandler { [weak self, weak view] _, args in
+                    guard let self, let view, self.views[id] != nil else { return }
+                    if let args, args.exception < 0 {
+                        self.showError(NSError(domain: "Cra.WebView2", code: Int(args.exception),
+                            userInfo: [NSLocalizedDescriptionKey: "WebView2 could not create this browser profile."]))
+                        return
+                    }
+                    guard let core = view.coreWebView2 else { return }
                     core.settings?.areHostObjectsAllowed = false
                     core.settings?.isWebMessageEnabled = false
                     self.readyViews.insert(id)
