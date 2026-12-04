@@ -41,12 +41,20 @@ foreach ($command in 'git.exe', 'gclient.bat', 'gn.bat', 'autoninja.bat') {
     if (!(Get-Command $command -ErrorAction SilentlyContinue)) { $failures.Add("Missing $command from PATH.") }
 }
 
-$kits = Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -Name KitsRoot10 -ErrorAction SilentlyContinue
+$kits = @(
+    Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots' -Name KitsRoot10 -ErrorAction SilentlyContinue
+    Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -Name KitsRoot10 -ErrorAction SilentlyContinue
+) | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'Include/10.0.28000.0') -PathType Container) } |
+    Select-Object -First 1
 if ($kits) {
-    foreach ($file in 'Include/10.0.28000.0/um/windows.h', 'Lib/10.0.28000.0/um/x64/kernel32.lib', 'bin/10.0.28000.0/x64/rc.exe') {
+    foreach ($file in 'Include/10.0.28000.0/um/windows.h', 'Lib/10.0.28000.0/um/x64/kernel32.lib', 'Lib/10.0.28000.0/um/x86/kernel32.lib') {
         if (!(Test-Path -LiteralPath (Join-Path $kits $file) -PathType Leaf)) {
             $failures.Add("Windows SDK 10.0.28000.2270 is required. Missing $file.")
         }
+    }
+    $resourceCompiler = Get-Item -LiteralPath (Join-Path $kits 'bin/10.0.28000.0/x64/rc.exe') -ErrorAction SilentlyContinue
+    if (!$resourceCompiler -or $resourceCompiler.VersionInfo.FileVersionRaw -ne [version]'10.0.28000.2270') {
+        $failures.Add('Install the pinned Windows SDK with x64 rc.exe version 10.0.28000.2270.')
     }
     $debugger = Get-Item -LiteralPath (Join-Path $kits 'Debuggers/x64/dbghelp.dll') -ErrorAction SilentlyContinue
     if (!$debugger -or $debugger.VersionInfo.FileVersionRaw -lt [version]'10.0.26100.3323') {
