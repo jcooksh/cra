@@ -1,0 +1,43 @@
+#ifndef CRA_WIN_HOST_H
+#define CRA_WIN_HOST_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct CraWindow CraWindow;
+enum CraEvent {
+    CraGeometry, CraActive, CraPaint, CraPointerMove, CraPointerDown,
+    CraPointerUp, CraPointerDouble, CraPointerLeave, CraPointerCancel,
+    CraWheel, CraTimer, CraClosed, CraQueryCursor
+};
+
+typedef struct {
+    enum CraEvent kind;
+    double x, y;                /* Window points, origin at bottom left. */
+    double width, height;
+    double screenX, screenY;    /* Global bottom-left in primary-monitor coordinates. */
+    double scale, wheelX, wheelY;
+    int shift, active, visible;
+    void *dc;                   /* Borrowed, valid only for CraPaint. */
+} CraHostEvent;
+
+enum CraCursor { CraArrow, CraHorizontalResize, CraVerticalResize };
+typedef int (*CraWindowCallback)(CraWindow *, const CraHostEvent *, void *);
+CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, void *context);
+void craWindowShow(CraWindow *window, int maximized);
+int craRunEventLoop(void);
+void craWindowClose(CraWindow *window);
+void craWindowInvalidate(CraWindow *window);
+void *craWindowHandle(CraWindow *window);
+void craWindowSetTimer(CraWindow *window, unsigned milliseconds);
+void craWindowStopTimer(CraWindow *window);
+typedef struct { double x, y, width, height; } CraRect;
+void craPaintLayer(void *dc, CraRect rect, CraRect clip, double radius,
+                   uint32_t fillARGB, uint32_t borderARGB, double borderWidth);
+#ifdef __cplusplus
+}
+#endif
+#endif

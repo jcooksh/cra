@@ -1,0 +1,440 @@
+import Foundation
+#if os(macOS)
+import CoreGraphics
+#endif
+
+open class NSView: NSObject {
+    public struct AutoresizingMask: OptionSet {
+        public let rawValue: UInt
+        public init(rawValue: UInt) { self.rawValue = rawValue }
+        public static let minXMargin = Self(rawValue: 1 << 0)
+        public static let width = Self(rawValue: 1 << 1)
+        public static let maxXMargin = Self(rawValue: 1 << 2)
+        public static let minYMargin = Self(rawValue: 1 << 3)
+        public static let height = Self(rawValue: 1 << 4)
+        public static let maxYMargin = Self(rawValue: 1 << 5)
+    }
+
+    private var frameRect: NSRect
+    private var boundsRect: NSRect
+    private weak var attachedWindow: NSWindow?
+    public private(set) weak var superview: NSView?
+    public private(set) var subviews: [NSView] = []
+    public var window: NSWindow? { superview?.window ?? attachedWindow }
+
+    open var isFlipped: Bool { false }
+    open var isHidden = false {
+        didSet {
+            if oldValue != isHidden {
+                setNeedsDisplay(bounds)
+                window?.invalidateCursorRects(for: self)
+            }
+        }
+    }
+    public var isHiddenOrHasHiddenAncestor: Bool { isHidden || superview?.isHiddenOrHasHiddenAncestor == true }
+    public var identifier: NSUserInterfaceItemIdentifier?
+    open var fittingSize: NSSize { bounds.size }
+    public var clipsToBounds = false { didSet { setNeedsDisplay(bounds) } }
+    public var autoresizesSubviews = true
+    public var autoresizingMask: AutoresizingMask = []
+    public var needsLayout = true {
+        didSet { if needsLayout && !oldValue { setNeedsDisplay(bounds) } }
+    }
+    public var needsDisplay: Bool {
+        get { dirty }
+        set {
+            if newValue { setNeedsDisplay(bounds) }
+            else { dirty = false }
+        }
+    }
+    public var wantsLayer = false {
+        didSet { if wantsLayer && layer == nil { layer = CALayer() } }
+    }
+    public var layer: CALayer? {
+        didSet {
+            oldValue?.changed = nil
+            layer?.changed = { [weak self] in
+                if let self { self.setNeedsDisplay(self.bounds) }
+            }
+            setNeedsDisplay(bounds)
+        }
+    }
+    public var alphaValue: CGFloat {
+        get { alpha }
+        set { setAlpha(newValue, duration: 0) }
+    }
+
+    private struct Fade {
+        let from: CGFloat
+        let began: TimeInterval
+        let duration: TimeInterval
+    }
+
+    private var alpha: CGFloat = 1
+    private var fade: Fade?
+    private var dirty = true
+    private var cursorRectsDirty = true
+    private var trackingAreasDirty = true
+    private var cursorRects: [(NSRect, NSCursor)] = []
+    public private(set) var trackingAreas: [NSTrackingArea] = []
+
+    public override convenience init() { self.init(frame: .zero) }
+
+    public init(frame: NSRect) {
+        frameRect = frame
+        boundsRect = NSRect(origin: .zero, size: frame.size)
+        super.init()
+    }
+
+    public required init?(coder: NSCoder) {
+        guard coder.allowsKeyedCoding else { return nil }
+        frameRect = .zero
+        boundsRect = .zero
+        super.init()
+    }
+
+    open var frame: NSRect {
+        get { frameRect }
+        set {
+            guard newValue != frameRect else { return }
+            let oldFrame = frameRect
+            let oldBounds = boundsRect
+            let oldArea = convert(boundsRect, to: nil)
+            frameRect = newValue
+            if oldFrame.size != newValue.size {
+                boundsRect.size = NSSize(
+                    width: oldFrame.width == 0 ? newValue.width : oldBounds.width * newValue.width / oldFrame.width,
+                    height: oldFrame.height == 0 ? newValue.height : oldBounds.height * newValue.height / oldFrame.height)
+                if autoresizesSubviews { resizeSubviews(withOldSize: oldBounds.size) }
+                needsLayout = true
+            }
+            geometryChanged(oldArea: oldArea)
+        }
+    }
+
+    open var bounds: NSRect {
+        get { boundsRect }
+        set {
+            guard newValue != boundsRect else { return }
+            let old = boundsRect
+            let oldArea = convert(old, to: nil)
+            boundsRect = newValue
+            if old.size != newValue.size && autoresizesSubviews { resizeSubviews(withOldSize: old.size) }
+            needsLayout = true
+            geometryChanged(oldArea: oldArea)
+        }
+    }
+
+    public func setFrameOrigin(_ newOrigin: NSPoint) { frame = NSRect(origin: newOrigin, size: frame.size) }
+    public func setFrameSize(_ newSize: NSSize) { frame = NSRect(origin: frame.origin, size: newSize) }
+    public func setBoundsOrigin(_ newOrigin: NSPoint) { bounds = NSRect(origin: newOrigin, size: bounds.size) }
+    public func setBoundsSize(_ newSize: NSSize) { bounds = NSRect(origin: bounds.origin, size: newSize) }
+
+    public var visibleRect: NSRect {
+        guard !isHiddenOrHasHiddenAncestor else { return .zero }
+        var visible = bounds
+        var parent = superview
+        while let ancestor = parent, !visible.isEmpty {
+            if ancestor.clipsToBounds || ancestor.superview == nil {
+                visible = visible.intersection(convert(ancestor.bounds, from: ancestor))
+            }
+            parent = ancestor.superview
+        }
+        return visible.isNull ? .zero : visible
+    }
+
+    private func geometryChanged(oldArea: NSRect) {
+        cursorRectsDirty = true
+        trackingAreasDirty = true
+        window?.invalidateContents(oldArea)
+        setNeedsDisplay(bounds)
+    }
+
+    open func resizeSubviews(withOldSize oldSize: NSSize) {
+        let delta = NSSize(width: bounds.width - oldSize.width, height: bounds.height - oldSize.height)
+        for child in subviews {
+            let rect = child.frame
+            let mask = child.autoresizingMask
+            let x = NSView.resizedAxis(origin: rect.origin.x - bounds.minX, size: rect.width, container: oldSize.width,
+                                      delta: delta.width,
+                                      flexible: (mask.contains(.minXMargin), mask.contains(.width), mask.contains(.maxXMargin)))
+            let y = NSView.resizedAxis(origin: rect.origin.y - bounds.minY, size: rect.height, container: oldSize.height,
+                                      delta: delta.height,
+                                      flexible: (mask.contains(.minYMargin), mask.contains(.height), mask.contains(.maxYMargin)))
+            child.frame = NSRect(x: x.0 + bounds.minX, y: y.0 + bounds.minY, width: x.1, height: y.1)
+        }
+    }
+
+    private static func resizedAxis(origin: CGFloat, size: CGFloat, container: CGFloat, delta: CGFloat,
+                                    flexible: (Bool, Bool, Bool)) -> (CGFloat, CGFloat) {
+        let weights = [flexible.0 ? max(0, origin) : 0, flexible.1 ? max(0, size) : 0,
+                       flexible.2 ? max(0, container - origin - size) : 0]
+        let total = weights[0] + weights[1] + weights[2]
+        let flexibleCount = [flexible.0, flexible.1, flexible.2].filter { $0 }.count
+        guard flexibleCount > 0 else { return (origin, size) }
+        let originDelta = flexible.0 ? (total > 0 ? delta * weights[0] / total : delta / CGFloat(flexibleCount)) : 0
+        let sizeDelta = flexible.1 ? (total > 0 ? delta * weights[1] / total : delta / CGFloat(flexibleCount)) : 0
+        return (origin + originDelta, max(0, size + sizeDelta))
+    }
+
+    public func addSubview(_ view: NSView) { addSubview(view, positioned: .above, relativeTo: nil) }
+
+    public func addSubview(_ view: NSView, positioned place: NSWindowOrderingMode, relativeTo sibling: NSView?) {
+        guard self !== view, !isDescendant(of: view), sibling !== view else { return }
+        if place == .out {
+            if view.superview === self { view.removeFromSuperview() }
+            return
+        }
+        if view.superview === self {
+            subviews.removeAll { $0 === view }
+        } else {
+            let oldWindow = view.window
+            let newWindow = window
+            view.viewWillMove(toSuperview: self)
+            if oldWindow !== newWindow { view.notifyWindowWillChange(to: newWindow) }
+            view.superview?.detachChild(view)
+            if view.attachedWindow?.contentView === view { view.attachedWindow?.detachContent(view) }
+            view.attachedWindow = nil
+            view.superview = self
+            let index = insertionIndex(place, sibling: sibling)
+            subviews.insert(view, at: index)
+            view.viewDidMoveToSuperview()
+            if oldWindow !== newWindow { view.notifyWindowDidChange() }
+            view.invalidateInteractionGeometry()
+            setNeedsDisplay(bounds)
+            return
+        }
+        subviews.insert(view, at: insertionIndex(place, sibling: sibling))
+        setNeedsDisplay(bounds)
+    }
+
+    private func insertionIndex(_ place: NSWindowOrderingMode, sibling: NSView?) -> Int {
+        guard let sibling, let index = subviews.firstIndex(where: { $0 === sibling }) else {
+            return place == .above ? subviews.count : 0
+        }
+        return place == .above ? index + 1 : index
+    }
+
+    private func detachChild(_ view: NSView) {
+        let oldArea = view.convert(view.bounds, to: nil)
+        subviews.removeAll { $0 === view }
+        view.superview = nil
+        window?.invalidateContents(oldArea)
+    }
+
+    public func removeFromSuperview() {
+        guard let parent = superview else { return }
+        let hadWindow = window != nil
+        viewWillMove(toSuperview: nil)
+        if hadWindow { notifyWindowWillChange(to: nil) }
+        parent.detachChild(self)
+        viewDidMoveToSuperview()
+        if hadWindow { notifyWindowDidChange() }
+        invalidateInteractionGeometry()
+    }
+
+    func attach(to window: NSWindow?) {
+        guard attachedWindow !== window else { return }
+        notifyWindowWillChange(to: window)
+        attachedWindow = window
+        notifyWindowDidChange()
+        invalidateInteractionGeometry()
+    }
+
+    private func notifyWindowWillChange(to window: NSWindow?) {
+        viewWillMove(toWindow: window)
+        for view in subviews { view.notifyWindowWillChange(to: window) }
+    }
+
+    private func notifyWindowDidChange() {
+        viewDidMoveToWindow()
+        for view in subviews { view.notifyWindowDidChange() }
+    }
+
+    open func viewWillMove(toSuperview newSuperview: NSView?) {}
+    open func viewDidMoveToSuperview() {}
+    open func viewWillMove(toWindow newWindow: NSWindow?) {}
+    open func viewDidMoveToWindow() {}
+
+    public func isDescendant(of view: NSView) -> Bool {
+        var candidate: NSView? = self
+        while let element = candidate {
+            if element === view { return true }
+            candidate = element.superview
+        }
+        return false
+    }
+
+    public func convert(_ point: NSPoint, from source: NSView?) -> NSPoint {
+        if source === self { return point }
+        var coordinate = source?.pointInWindow(point) ?? point
+        if let origin = source?.window, let target = window, origin !== target {
+            coordinate = target.convertPoint(fromScreen: origin.convertPoint(toScreen: coordinate))
+        }
+        return pointFromWindow(coordinate)
+    }
+
+    public func convert(_ point: NSPoint, to target: NSView?) -> NSPoint {
+        if let target { return target.convert(point, from: self) }
+        return pointInWindow(point)
+    }
+
+    public func convert(_ rect: NSRect, from source: NSView?) -> NSRect {
+        NSView.transformed(rect) { convert($0, from: source) }
+    }
+
+    public func convert(_ rect: NSRect, to target: NSView?) -> NSRect {
+        NSView.transformed(rect) { convert($0, to: target) }
+    }
+
+    private static func transformed(_ rect: NSRect, by transform: (NSPoint) -> NSPoint) -> NSRect {
+        guard !rect.isNull else { return .null }
+        let a = transform(NSPoint(x: rect.minX, y: rect.minY))
+        let b = transform(NSPoint(x: rect.maxX, y: rect.maxY))
+        return NSRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+    }
+
+    private var scaleX: CGFloat { frameRect.width > 0 && boundsRect.width > 0 ? frameRect.width / boundsRect.width : 1 }
+    private var scaleY: CGFloat { frameRect.height > 0 && boundsRect.height > 0 ? frameRect.height / boundsRect.height : 1 }
+    private var changesOrientation: Bool { isFlipped != (superview?.isFlipped ?? false) }
+
+    private func pointInWindow(_ point: NSPoint) -> NSPoint {
+        let dy = (point.y - boundsRect.minY) * scaleY
+        let parentPoint = NSPoint(x: frameRect.minX + (point.x - boundsRect.minX) * scaleX,
+                                  y: changesOrientation ? frameRect.maxY - dy : frameRect.minY + dy)
+        return superview?.pointInWindow(parentPoint) ?? parentPoint
+    }
+
+    private func pointFromWindow(_ point: NSPoint) -> NSPoint {
+        let parentPoint = superview?.pointFromWindow(point) ?? point
+        let dy = changesOrientation ? frameRect.maxY - parentPoint.y : parentPoint.y - frameRect.minY
+        return NSPoint(x: boundsRect.minX + (parentPoint.x - frameRect.minX) / scaleX,
+                       y: boundsRect.minY + dy / scaleY)
+    }
+
+    open func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHiddenOrHasHiddenAncestor else { return nil }
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        for child in subviews.reversed() where !child.isHidden {
+            if let hit = child.hitTest(local) { return hit }
+        }
+        return self
+    }
+
+    open var mouseDownCanMoveWindow: Bool { false }
+    open func acceptsFirstMouse(for event: NSEvent?) -> Bool { false }
+    open func mouseDown(with event: NSEvent) {}
+    open func mouseDragged(with event: NSEvent) {}
+    open func mouseUp(with event: NSEvent) {}
+    open func mouseMoved(with event: NSEvent) {}
+    open func mouseEntered(with event: NSEvent) {}
+    open func mouseExited(with event: NSEvent) {}
+    open func cursorUpdate(with event: NSEvent) {}
+
+    open func resetCursorRects() {}
+    public func addCursorRect(_ rect: NSRect, cursor: NSCursor) { cursorRects.append((rect, cursor)) }
+    public func discardCursorRects() { cursorRects.removeAll() }
+
+    func invalidateCursorGeometry() { cursorRectsDirty = true }
+
+    func cursorForPoint(_ point: NSPoint) -> NSCursor? {
+        if cursorRectsDirty {
+            cursorRectsDirty = false
+            discardCursorRects()
+            resetCursorRects()
+        }
+        let local = convert(point, from: nil)
+        return cursorRects.reversed().first { $0.0.contains(local) }?.1
+    }
+
+    open func updateTrackingAreas() {}
+    public func addTrackingArea(_ area: NSTrackingArea) { trackingAreas.append(area) }
+    public func removeTrackingArea(_ area: NSTrackingArea) { trackingAreas.removeAll { $0 === area } }
+
+    private func invalidateInteractionGeometry() {
+        trackingAreasDirty = true
+        cursorRectsDirty = true
+        for child in subviews { child.invalidateInteractionGeometry() }
+    }
+
+    func collectTrackingAreas(at point: NSPoint, key: Bool, into result: inout [NSTrackingArea]) {
+        guard !isHidden else { return }
+        if trackingAreasDirty {
+            trackingAreasDirty = false
+            updateTrackingAreas()
+        }
+        let localPoint = convert(point, from: nil)
+        for area in trackingAreas where key || area.options.contains(.activeAlways) {
+            let rect = area.options.contains(.inVisibleRect) ? visibleRect : area.rect
+            if rect.contains(localPoint) { result.append(area) }
+        }
+        for child in subviews { child.collectTrackingAreas(at: point, key: key, into: &result) }
+    }
+
+    open func layout() {}
+    public func layoutSubtreeIfNeeded() {
+        if needsLayout {
+            needsLayout = false
+            layout()
+        }
+        for child in subviews { child.layoutSubtreeIfNeeded() }
+    }
+
+    open func draw(_ dirtyRect: NSRect) {}
+
+    public func setNeedsDisplay(_ rect: NSRect) {
+        dirty = true
+        window?.invalidateContents(convert(rect, to: nil))
+    }
+
+    public func animator() -> NSViewAnimator { NSViewAnimator(self) }
+
+    func setAlpha(_ value: CGFloat, duration: TimeInterval) {
+        let next = value.isFinite ? min(1, max(0, value)) : 0
+        guard next != alpha || (duration <= 0 && fade != nil) else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let from = presentationAlpha(at: now)
+        alpha = next
+        fade = duration.isFinite && duration > 0 && from != next ? Fade(from: from, began: now, duration: duration) : nil
+        setNeedsDisplay(bounds)
+    }
+
+    private func presentationAlpha(at now: TimeInterval) -> CGFloat {
+        guard let fade else { return alpha }
+        let progress = max(0, (now - fade.began) / fade.duration)
+        guard progress < 1 else {
+            self.fade = nil
+            return alpha
+        }
+        return fade.from + (alpha - fade.from) * CGFloat(progress)
+    }
+
+    func render(at now: TimeInterval, clip: NSRect, opacity: CGFloat,
+                drawLayer: (NSViewLayerSnapshot) -> Void,
+                drawControl: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil) -> Bool {
+        guard !isHidden, !clip.isEmpty else { return false }
+        let opacity = opacity * presentationAlpha(at: now)
+        let rect = convert(bounds, to: nil)
+        let intersection = rect.intersection(clip)
+        let layer = self.layer
+        if !intersection.isEmpty, opacity > 0 {
+            if let layer, layer.backgroundColor != nil || layer.borderColor != nil {
+                drawLayer(NSViewLayerSnapshot(rect: rect, clip: clip, fill: layer.backgroundColor,
+                                             border: layer.borderColor, borderWidth: layer.borderWidth,
+                                             cornerRadius: layer.cornerRadius, opacity: opacity))
+            }
+            dirty = false
+            if let drawControl { drawControl(self, rect, clip, opacity) }
+            else { draw(convert(intersection, from: nil)) }
+        }
+        let childClip = clipsToBounds || layer?.masksToBounds == true ? intersection : clip
+        var animating = fade != nil
+        if opacity > 0 {
+            for child in subviews {
+                if child.render(at: now, clip: childClip, opacity: opacity, drawLayer: drawLayer, drawControl: drawControl) { animating = true }
+            }
+        }
+        return animating
+    }
+}

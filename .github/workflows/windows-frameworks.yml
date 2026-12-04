@@ -1,0 +1,111 @@
+name: Windows framework integration
+
+on:
+  push:
+    paths:
+      - 'windows/**'
+      - 'Sources/Cra/UI/**'
+      - 'Packages/CraCore/Sources/**'
+      - 'resources/brand/**'
+      - '.github/workflows/windows-frameworks.yml'
+  pull_request:
+    paths:
+      - 'windows/**'
+      - 'Sources/Cra/UI/**'
+      - 'Packages/CraCore/Sources/**'
+      - 'resources/brand/**'
+      - '.github/workflows/windows-frameworks.yml'
+  workflow_dispatch:
+    inputs:
+      translated_controls:
+        description: Also build and check the translated control actions
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+      - uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f
+        with:
+          swift-version: swift-6.2.4-release
+          swift-build: 6.2.4-RELEASE
+          build_arch: amd64
+      - name: Compile the original Cra views with the Windows frameworks
+        id: build
+        env:
+          INCLUDE_TRANSLATED_CONTROLS: ${{ inputs.translated_controls }}
+        run: |
+          $includeControls = $env:INCLUDE_TRANSLATED_CONTROLS -eq 'true'
+          ./windows/build.ps1 -OutputDirectory "$env:RUNNER_TEMP/cra-frameworks" -IncludeTranslatedControls:$includeControls
+      - name: Retain the integration executable
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: Cra-Windows-Framework-Tests
+          path: ${{ runner.temp }}/cra-frameworks/app/
+          if-no-files-found: error
+      - name: Run integration checks on the Windows desktop
+        run: |
+          if (![Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) {
+            Write-Host 'The runner has no interactive desktop. Only the build was checked.'
+            return
+          }
+          $output = Join-Path $env:RUNNER_TEMP 'cra-frameworks'
+          $app = Join-Path $output 'app'
+          $result = Join-Path $output 'result.txt'
+          $stdout = Join-Path $output 'stdout.txt'
+          $stderr = Join-Path $output 'stderr.txt'
+          $priorPath = $env:PATH
+          try {
+            $env:PATH = [Environment]::SystemDirectory
+            $process = Start-Process -FilePath (Join-Path $app 'CraFrameworkTests.exe') -WorkingDirectory $app -PassThru `
+              -ArgumentList @('--self-test', '--result', ('"{0}"' -f $result)) `
+              -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          } finally {
+            $env:PATH = $priorPath
+          }
+          if (!$process.WaitForExit(60000)) {
+            $process.Kill()
+            throw 'The Windows framework integration check timed out.'
+          }
+          Get-Content -LiteralPath $stdout, $stderr
+          if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $result -PathType Leaf)) {
+            throw "The framework integration executable exited $($process.ExitCode)."
+          }
+          Get-Content -LiteralPath $result
+      - name: Exercise translated control actions on the Windows desktop
+        if: inputs.translated_controls
+        run: |
+          if (![Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) { return }
+          $output = Join-Path $env:RUNNER_TEMP 'cra-frameworks'
+          $app = Join-Path $output 'app'
+          $result = Join-Path $output 'infobar-result.txt'
+          $process = Start-Process -FilePath (Join-Path $app 'CraInfoBarTests.exe') -WorkingDirectory $app -PassThru `
+            -ArgumentList @('--result', ('"{0}"' -f $result))
+          if (!$process.WaitForExit(60000)) {
+            $process.Kill()
+            throw 'The translated control interaction check timed out.'
+          }
+          if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $result -PathType Leaf)) {
+            throw "The translated control interaction check exited $($process.ExitCode)."
+          }
+          Get-Content -LiteralPath $result
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        with:
+          name: Cra-Windows-Framework-Checks
+          path: |
+            ${{ runner.temp }}/cra-frameworks/result.txt
+            ${{ runner.temp }}/cra-frameworks/infobar-result.txt
+            ${{ runner.temp }}/cra-frameworks/stdout.txt
+            ${{ runner.temp }}/cra-frameworks/stderr.txt
+          if-no-files-found: ignore

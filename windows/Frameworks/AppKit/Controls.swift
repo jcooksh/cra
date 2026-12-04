@@ -1,0 +1,174 @@
+import Foundation
+import CraControls
+
+/// A Swift action emitted by the compatibility translator. The receiver is
+/// checked against the original declaring type before the method is called.
+public struct Selector {
+    private let action: (AnyObject) -> Bool
+
+    public init<Target: AnyObject>(_ target: Target.Type, invoke: @escaping (Target) -> Void) {
+        action = { object in
+            guard let receiver = object as? Target else { return false }
+            invoke(receiver)
+            return true
+        }
+    }
+
+    @discardableResult
+    public func perform(on target: AnyObject) -> Bool { action(target) }
+}
+
+public struct NSFont {
+    public let pointSize: CGFloat
+
+    public static func systemFont(ofSize pointSize: CGFloat) -> NSFont {
+        NSFont(pointSize: pointSize.isFinite ? min(2048, max(1, pointSize)) : 13)
+    }
+}
+
+public enum NSLineBreakMode {
+    case byClipping, byTruncatingTail
+}
+
+public extension NSColor {
+    static var windowBackgroundColor: NSColor { system(CraWindowBackground) }
+    static var labelColor: NSColor { system(CraLabelInk) }
+    static var separatorColor: NSColor { system(CraSeparator) }
+    static var secondaryLabelColor: NSColor { system(CraSecondaryInk) }
+    static var linkColor: NSColor { system(CraLinkInk) }
+
+    private static func system(_ role: CraControlColor) -> NSColor {
+        let rgb = craControlColor(role)
+        return NSColor(red: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                       blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+
+    fileprivate var nativeRGB: UInt32 {
+        UInt32((red * 255).rounded()) << 16 | UInt32((green * 255).rounded()) << 8 | UInt32((blue * 255).rounded())
+    }
+}
+
+private struct ControlAppearance {
+    let text: String
+    let font: NSFont
+    let color: NSColor
+    var truncate = false
+    var centered = false
+    var bordered = false
+    var pressed = false
+    var closeIcon = false
+}
+
+private protocol NativeControlDrawing {
+    var controlAppearance: ControlAppearance { get }
+}
+
+private func measured(_ text: String, using font: NSFont) -> NSSize {
+    let utf16 = Array(text.utf16) + [0]
+    let size = utf16.withUnsafeBufferPointer { craMeasureLabel($0.baseAddress, Int32(font.pointSize.rounded())) }
+    return NSSize(width: CGFloat(size.width), height: CGFloat(size.height))
+}
+
+open class NSTextField: NSView {
+    public var stringValue = "" { didSet { needsDisplay = true } }
+    public var font: NSFont? { didSet { needsDisplay = true } }
+    public var lineBreakMode: NSLineBreakMode = .byClipping { didSet { needsDisplay = true } }
+
+    private var resolvedFont: NSFont { font ?? .systemFont(ofSize: 13) }
+
+    public convenience init(labelWithString value: String) {
+        self.init(frame: .zero)
+        stringValue = value
+    }
+
+    open override var fittingSize: NSSize { measured(stringValue, using: resolvedFont) }
+
+    open override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+extension NSTextField: NativeControlDrawing {
+    fileprivate var controlAppearance: ControlAppearance {
+        ControlAppearance(text: stringValue, font: resolvedFont, color: .labelColor, truncate: lineBreakMode == .byTruncatingTail)
+    }
+}
+
+open class NSButton: NSView {
+    public enum BezelStyle { case push }
+    public enum ImagePosition { case noImage, imageOnly }
+
+    public var title = "" { didSet { needsDisplay = true } }
+    public var bezelStyle: BezelStyle = .push { didSet { needsDisplay = true } }
+    public var isBordered = true { didSet { needsDisplay = true } }
+    public var image: NSImage? { didSet { needsDisplay = true } }
+    public var imagePosition: ImagePosition = .noImage { didSet { needsDisplay = true } }
+    public var contentTintColor: NSColor? { didSet { needsDisplay = true } }
+    public var isEnabled = true { didSet { needsDisplay = true } }
+    public weak var target: AnyObject?
+    public var action: Selector?
+
+    private let buttonFont = NSFont.systemFont(ofSize: 13)
+    private var tracking = false
+    private var pressed = false { didSet { if oldValue != pressed { needsDisplay = true } } }
+
+    open override var fittingSize: NSSize {
+        if imagePosition == .imageOnly { return NSSize(width: 24, height: 24) }
+        let textSize = measured(title, using: buttonFont)
+        let width = textSize.width + (isBordered ? 20 : 6)
+        let height = textSize.height + (isBordered ? 8 : 2)
+        return NSSize(width: width, height: height)
+    }
+
+    open override func mouseDown(with event: NSEvent) {
+        tracking = isEnabled && contains(event)
+        pressed = tracking
+    }
+
+    open override func mouseDragged(with event: NSEvent) {
+        pressed = tracking && isEnabled && contains(event)
+    }
+
+    open override func mouseUp(with event: NSEvent) {
+        let activates = tracking && isEnabled && contains(event) && !event.phase.contains(.cancelled)
+        tracking = false
+        pressed = false
+        if activates { performClick(self) }
+    }
+
+    private func contains(_ event: NSEvent) -> Bool {
+        bounds.contains(convert(event.locationInWindow, from: nil))
+    }
+
+    public func performClick(_ sender: Any?) {
+        guard isEnabled, let target else { return }
+        action?.perform(on: target)
+    }
+}
+
+extension NSButton: NativeControlDrawing {
+    fileprivate var controlAppearance: ControlAppearance {
+        let color = isEnabled ? contentTintColor ?? .labelColor : .secondaryLabelColor
+        return ControlAppearance(text: title, font: buttonFont, color: color, centered: true, bordered: isBordered,
+                                 pressed: pressed, closeIcon: imagePosition == .imageOnly && image?.systemSymbolName == "xmark")
+    }
+}
+
+public extension NSWindow {
+    /// Renders the controls in device pixels, overlaying their view layers.
+    func renderNativeControls(in dc: UnsafeMutableRawPointer, windowHeight: CGFloat, scale: CGFloat) {
+        func pixels(_ rect: NSRect) -> CraControlRect {
+            CraControlRect(x: Int32((rect.minX * scale).rounded()), y: Int32(((windowHeight - rect.maxY) * scale).rounded()),
+                           width: Int32((rect.width * scale).rounded()), height: Int32((rect.height * scale).rounded()))
+        }
+
+        renderControls { view, frame, clip, opacity in
+            guard opacity > 0, let control = view as? any NativeControlDrawing else { return }
+            let appearance = control.controlAppearance
+            let text = Array(appearance.text.utf16) + [0]
+            text.withUnsafeBufferPointer {
+                craPaintControl(dc, pixels(frame), pixels(clip), $0.baseAddress, Int32((appearance.font.pointSize * scale).rounded()),
+                                appearance.color.nativeRGB, appearance.truncate ? 1 : 0, appearance.centered ? 1 : 0,
+                                appearance.bordered ? 1 : 0, appearance.pressed ? 1 : 0, appearance.closeIcon ? 1 : 0)
+            }
+        }
+    }
+}

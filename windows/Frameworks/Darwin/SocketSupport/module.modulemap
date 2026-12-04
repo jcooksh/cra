@@ -1,0 +1,8 @@
+module WinSocketSupport {
+    header "SocketSupport.h"
+    export *
+}
+module WinFileSupport {
+    header "Files.h"
+    export *
+}

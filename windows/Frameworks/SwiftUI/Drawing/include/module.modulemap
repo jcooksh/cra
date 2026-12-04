@@ -1,0 +1,4 @@
+module CraDrawing {
+    header "CraDrawing.h"
+    export *
+}

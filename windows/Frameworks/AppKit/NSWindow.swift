@@ -1,0 +1,221 @@
+import Foundation
+#if os(macOS)
+import CoreGraphics
+#endif
+
+open class NSWindow: NSObject {
+    public struct StyleMask: OptionSet {
+        public let rawValue: UInt
+        public init(rawValue: UInt) { self.rawValue = rawValue }
+        public static let borderless: Self = []
+        public static let titled = Self(rawValue: 1 << 0)
+        public static let closable = Self(rawValue: 1 << 1)
+        public static let miniaturizable = Self(rawValue: 1 << 2)
+        public static let resizable = Self(rawValue: 1 << 3)
+        public static let fullScreen = Self(rawValue: 1 << 14)
+        public static let fullSizeContentView = Self(rawValue: 1 << 15)
+    }
+
+    public private(set) var frame: NSRect
+    public private(set) var backingScaleFactor: CGFloat = 1
+    public private(set) var isVisible = false
+    public private(set) var isKeyWindow = false
+    public var styleMask: StyleMask
+    public var isMovable = true
+    public var onInvalidate: ((NSRect) -> Void)?
+    private var content: NSView?
+    private weak var pressedView: NSView?
+    private var heldCursor: NSCursor?
+    private var lastPoint: NSPoint?
+    private var entered: [NSTrackingArea] = []
+
+    public override convenience init() { self.init(contentRect: .zero, styleMask: [], backing: .buffered, defer: false) }
+
+    public init(contentRect: NSRect, styleMask: StyleMask, backing: NSBackingStoreType, defer flag: Bool) {
+        frame = contentRect
+        self.styleMask = styleMask
+        super.init()
+    }
+
+    public var contentView: NSView? {
+        get { content }
+        set {
+            guard newValue !== content else { return }
+            resetPointer()
+            content?.attach(to: nil)
+            newValue?.removeFromSuperview()
+            if let newValue, let previous = newValue.window, previous !== self { previous.contentView = nil }
+            content = newValue
+            content?.attach(to: self)
+            if !frame.isEmpty { sizeContentView() }
+            invalidateContents(NSRect(origin: .zero, size: frame.size))
+        }
+    }
+
+    func detachContent(_ view: NSView) {
+        guard view === content else { return }
+        resetPointer()
+        content = nil
+        invalidateContents(NSRect(origin: .zero, size: frame.size))
+    }
+
+    /// The platform passes client geometry in logical points, with a lower-left origin in screen space.
+    public func updatePlatformGeometry(contentFrameInScreen: NSRect, backingScaleFactor: CGFloat) {
+        let oldSize = frame.size
+        let oldScale = self.backingScaleFactor
+        frame = contentFrameInScreen
+        self.backingScaleFactor = backingScaleFactor.isFinite && backingScaleFactor > 0 ? backingScaleFactor : 1
+        if oldSize != frame.size { sizeContentView() }
+        if oldSize != frame.size || oldScale != self.backingScaleFactor {
+            invalidateContents(NSRect(origin: .zero, size: frame.size))
+        }
+    }
+
+    public func updatePlatformState(isVisible: Bool, isKeyWindow: Bool) {
+        let lostInput = (self.isKeyWindow && !isKeyWindow) || (self.isVisible && !isVisible)
+        self.isVisible = isVisible
+        self.isKeyWindow = isKeyWindow
+        if lostInput { resetPointer() }
+    }
+
+    private func sizeContentView() {
+        content?.frame = NSRect(origin: .zero, size: frame.size)
+    }
+
+    public func convertPoint(toScreen point: NSPoint) -> NSPoint {
+        NSPoint(x: point.x + frame.minX, y: point.y + frame.minY)
+    }
+
+    public func convertPoint(fromScreen point: NSPoint) -> NSPoint {
+        NSPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+    }
+
+    public func convertToScreen(_ rect: NSRect) -> NSRect {
+        NSRect(origin: convertPoint(toScreen: rect.origin), size: rect.size)
+    }
+
+    public func convertFromScreen(_ rect: NSRect) -> NSRect {
+        NSRect(origin: convertPoint(fromScreen: rect.origin), size: rect.size)
+    }
+
+    public func invalidateCursorRects(for view: NSView) {
+        view.invalidateCursorGeometry()
+    }
+
+    func invalidateContents(_ rect: NSRect) {
+        if !rect.isEmpty { onInvalidate?(rect) }
+    }
+
+    public func cursor(at pointInWindow: NSPoint) -> NSCursor {
+        content?.layoutSubtreeIfNeeded()
+        var view = content?.hitTest(pointInWindow)
+        while let candidate = view {
+            if let cursor = candidate.cursorForPoint(pointInWindow) { return cursor }
+            view = candidate.superview
+        }
+        return .arrow
+    }
+
+    @discardableResult
+    public func dispatchPointer(_ type: NSEvent.EventType, at pointInWindow: NSPoint, clickCount: Int = 1,
+                                modifiers: NSEvent.ModifierFlags = []) -> NSCursor {
+        let previous = lastPoint ?? pointInWindow
+        let delta = NSPoint(x: pointInWindow.x - previous.x, y: pointInWindow.y - previous.y)
+        if type == .mouseExited {
+            resetPointer()
+            return .arrow
+        }
+        lastPoint = pointInWindow
+        content?.layoutSubtreeIfNeeded()
+        let hit = content?.hitTest(pointInWindow)
+        let cursor = cursor(at: pointInWindow)
+        let event = NSEvent(type: type, window: self, at: pointInWindow, delta: delta,
+                            clickCount: clickCount, modifiers: modifiers)
+
+        (heldCursor ?? cursor).set()
+        refreshTracking(at: pointInWindow, modifiers: modifiers, dragging: type == .leftMouseDragged)
+        switch type {
+        case .leftMouseDown:
+            if let hit, isKeyWindow || hit.acceptsFirstMouse(for: event) {
+                pressedView = hit
+                heldCursor = cursor
+                hit.mouseDown(with: event)
+            }
+        case .leftMouseDragged:
+            pressedView?.mouseDragged(with: event)
+        case .leftMouseUp:
+            let pressed = pressedView
+            pressedView = nil
+            heldCursor = nil
+            pressed?.mouseUp(with: event)
+            self.cursor(at: pointInWindow).set()
+        case .mouseMoved:
+            hit?.mouseMoved(with: event)
+        case .cursorUpdate:
+            hit?.cursorUpdate(with: event)
+        case .mouseEntered, .mouseExited, .scrollWheel:
+            break
+        }
+        return heldCursor ?? NSCursor.current
+    }
+
+    public func resetPointer() {
+        let point = lastPoint ?? .zero
+        let pressed = pressedView
+        pressedView = nil
+        heldCursor = nil
+        lastPoint = nil
+        let exited = entered
+        entered.removeAll()
+        for area in exited where area.options.contains(.mouseEnteredAndExited) {
+            (area.owner as? NSView)?.mouseExited(with: NSEvent(type: .mouseExited, window: self, at: point))
+        }
+        pressed?.mouseUp(with: NSEvent(type: .leftMouseUp, window: self, at: point, phase: .cancelled))
+        NSCursor.arrow.set()
+    }
+
+    private func refreshTracking(at point: NSPoint, modifiers: NSEvent.ModifierFlags, dragging: Bool) {
+        var now: [NSTrackingArea] = []
+        content?.collectTrackingAreas(at: point, key: isKeyWindow, into: &now)
+        if dragging {
+            now = now.filter { area in
+                area.options.contains(.enabledDuringMouseDrag) || entered.contains { $0 === area }
+            }
+        }
+        let old = entered
+        entered = now
+        for area in old where !now.contains(where: { $0 === area }) {
+            if area.options.contains(.mouseEnteredAndExited) {
+                (area.owner as? NSView)?.mouseExited(with: NSEvent(type: .mouseExited, window: self, at: point, modifiers: modifiers))
+            }
+        }
+        for area in now where !old.contains(where: { $0 === area }) {
+            if area.options.contains(.mouseEnteredAndExited) {
+                (area.owner as? NSView)?.mouseEntered(with: NSEvent(type: .mouseEntered, window: self, at: point, modifiers: modifiers))
+            }
+        }
+        for area in now where area.options.contains(.cursorUpdate) {
+            (area.owner as? NSView)?.cursorUpdate(with: NSEvent(type: .cursorUpdate, window: self, at: point, modifiers: modifiers))
+        }
+    }
+
+    /// The painter receives back-to-front layers in logical window coordinates. An unfinished fade
+    /// asks the host to invalidate again so native paint messages continue the animation.
+    public func renderLayers(_ draw: (NSViewLayerSnapshot) -> Void) {
+        render(draw)
+    }
+
+    public func renderControls(_ draw: @escaping (NSView, NSRect, NSRect, CGFloat) -> Void) {
+        render({ _ in }, controls: draw)
+    }
+
+    private func render(_ draw: (NSViewLayerSnapshot) -> Void,
+                        controls: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil) {
+        guard let content else { return }
+        content.layoutSubtreeIfNeeded()
+        let clip = frame.isEmpty ? content.convert(content.bounds, to: nil) : NSRect(origin: .zero, size: frame.size)
+        if content.render(at: ProcessInfo.processInfo.systemUptime, clip: clip, opacity: 1, drawLayer: draw, drawControl: controls) {
+            invalidateContents(clip)
+        }
+    }
+}

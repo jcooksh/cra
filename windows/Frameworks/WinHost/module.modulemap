@@ -1,0 +1,4 @@
+module WinHost {
+    header "WinHost.h"
+    export *
+}

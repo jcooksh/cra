@@ -1,0 +1,4 @@
+module FrameworkTestSupport {
+    header "TestSupport.h"
+    export *
+}

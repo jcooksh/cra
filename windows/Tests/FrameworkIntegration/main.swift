@@ -1,0 +1,216 @@
+import AppKit
+import Foundation
+import FrameworkTestSupport
+import SwiftUI
+
+// Test fixture using the original macOS classes as compiled from Sources/Cra.
+// Win32 messages enter through the same HWND procedure as physical mouse input.
+private final class FrameworkChecks {
+    let window = NSWindow()
+    lazy var native = PlatformWindow(window: window)
+    let content = NSView(frame: .zero)
+    let divider = SplitDraggerHandleView(frame: .zero)
+    let tools = DevToolsResizeHandle(frame: .zero)
+    let overlay = NSView(frame: .zero)
+    let left = UUID(), right = UUID()
+    var factor: CGFloat = 0.5
+    var beforeDrag: SplitPaneLayout?
+    var dragBegan = 0, dragEnded = 0, doubles = 0
+    var splitDelta: CGFloat?
+    var toolsDelta: CGFloat?
+    var wheelLines: CGFloat?
+    var colorPixel: UInt32?
+    var monoPixel: UInt32?
+    var pillPixel: UInt32?
+    var stage = 0, attempts = 0
+    var caption = "Opening the original Swift views"
+    var checks: [String] = []
+    var failed = false
+    var completed = false
+    let resultFile: String?
+    let markSize = 128
+    let markX = 40, markY = 130
+
+    init(resultFile: String?) { self.resultFile = resultFile }
+
+    func run() -> Bool {
+        window.contentView = content
+        content.addSubview(tools)
+        content.addSubview(divider)
+        content.addSubview(overlay)
+        overlay.isHidden = true
+        divider.onDragBegan = { [unowned self] in dragBegan += 1; beforeDrag = layout() }
+        divider.onDrag = { [unowned self] delta in
+            splitDelta = delta
+            if let new = beforeDrag?.dragging(dividerAfter: 0, by: delta).factors[left] {
+                factor = new
+                placeControls()
+            }
+        }
+        divider.onDragEnded = { [unowned self] in dragEnded += 1; beforeDrag = nil }
+        divider.onDoubleClick = { [unowned self] in doubles += 1; factor = 0.5; placeControls() }
+        tools.onDrag = { [unowned self] in toolsDelta = $0 }
+        native.didResize = { [unowned self] _ in placeControls() }
+        native.didScroll = { [unowned self] in wheelLines = $0.sidebarWheelLines }
+        native.didPaint = { [unowned self] in paint($0) }
+        native.didTick = { [unowned self] in tick() }
+        guard native.open(title: "Cra compatibility tests — original macOS Swift views", maximized: true) else { return false }
+        native.setTimer(milliseconds: 950)
+        return PlatformWindow.run() == 0 && completed && !failed
+    }
+
+    func layout() -> SplitPaneLayout {
+        var split = SplitPaneLayout(panes: [.init(id: left, factor: factor), .init(id: right, factor: 1-factor)],
+                                    orientation: divider.orientation, containerSize: native.size)
+        split.backingScaleFactor = native.scale
+        return split
+    }
+
+    func placeControls() {
+        content.frame = NSRect(origin: .zero, size: native.size)
+        if let gap = layout().compute().gaps.first { divider.frame = gap }
+        tools.frame = NSRect(x: content.bounds.width * 0.78, y: 0, width: 18, height: content.bounds.height)
+        overlay.frame = tools.frame
+        native.invalidate()
+    }
+
+    func px(_ n: CGFloat) -> Int32 { Int32((n * native.scale).rounded()) }
+    func paint(_ dc: UnsafeMutableRawPointer) {
+        func text(_ title: String, _ x: Int, _ y: Int, _ font: Int) {
+            (Array(title.utf16) + [0]).withUnsafeBufferPointer {
+                testDrawText(dc, $0.baseAddress, px(CGFloat(x)), px(CGFloat(y)), px(CGFloat(font)))
+            }
+        }
+        text("Cra macOS source compatibility tests", 40, 36, 26)
+        text(caption, 40, 84, 18)
+        let scale = native.scale
+        let markPixels = Int((CGFloat(markSize) * scale).rounded())
+        func mark(_ mono: Bool, x: Int) -> UInt32? {
+            // This renderer accepts device coordinates. Ask the source view for its
+            // frame in pixels to match this HDC's device-space transform.
+            let origin = px(CGFloat(x)), top = px(CGFloat(markY))
+            guard WindowsSwiftUI.draw(BrandMark(size: CGFloat(markPixels), mono: mono), in: dc, x: origin, y: top) else { return nil }
+            return testReadPixel(dc, origin + Int32(Double(markPixels) * 0.30), top + Int32(Double(markPixels) * 0.35))
+        }
+        colorPixel = mark(false, x: markX)
+        monoPixel = mark(true, x: markX + markSize + 16)
+        let r = divider.frame
+        pillPixel = testReadPixel(dc, px(r.midX), px(content.bounds.height - r.midY))
+    }
+
+    func check(_ yes: Bool, _ detail: String) {
+        if !yes { failed = true }
+        let line = (yes ? "PASS " : "FAIL ") + detail
+        checks.append(line)
+        print(line)
+        if let file = resultFile {
+            try? (checks.joined(separator: "\n") + "\n").write(toFile: file, atomically: true, encoding: .utf8)
+        }
+    }
+
+    func send(_ type: TestInput, at point: CGPoint) {
+        guard let hwnd = native.handle else { return }
+        let x = px(point.x), y = px(content.bounds.height - point.y)
+        testSendInput(hwnd, type, x, y)
+    }
+
+    func near(_ actual: UInt32?, _ expected: UInt32) -> Bool {
+        guard let actual, actual != UInt32.max else { return false }
+        return [0, 8, 16].allSatisfy { abs(Int((actual >> $0) & 255) - Int((expected >> $0) & 255)) <= 3 }
+    }
+
+    func tick() {
+        guard let hwnd = native.handle else { return }
+        if stage == 0 && testIsForeground(hwnd) == 0 && attempts < 15 {
+            attempts += 1
+            return
+        }
+        guard testIsForeground(hwnd) != 0, testWindowIsVisibleOnPrimary(hwnd) != 0 else {
+            check(false, "test window must stay maximized and foreground on the primary monitor")
+            native.close()
+            return
+        }
+        let gap = CGPoint(x: divider.frame.midX, y: divider.frame.midY)
+        let strip = CGPoint(x: tools.frame.midX, y: tools.frame.midY)
+        switch stage {
+        case 0:
+            check(true, "foreground, maximized, primary monitor; scale \(native.scale)")
+            check(near(colorPixel, 0xf1645d), "original BrandMark color pixels \(String(describing: colorPixel))")
+            check(near(monoPixel, 0), "original BrandMark monochrome pixels \(String(describing: monoPixel))")
+            let notes = "📅 First https://zoom.us.example.org/, then (https://meet.google.com/abc-defg-hij)."
+            check(CalendarPreview.meetingAddress(in: notes) == "https://meet.google.com/abc-defg-hij", "original calendar selects trusted meeting host from Unicode notes")
+            check(CFGetTypeID(NSNumber(value: true)) == CFBooleanGetTypeID() &&
+                  CFGetTypeID(NSNumber(value: 1)) != CFBooleanGetTypeID(), "Foundation distinguishes boxed boolean from numeric one")
+            for (passed, message) in compressionFixtureChecks() { check(passed, message) }
+            caption = "Moving onto the split divider"
+            _ = testShowPointer(hwnd, px(gap.x), px(content.bounds.height-gap.y))
+            send(TestMove, at: gap)
+        case 1:
+            check(divider.hovered && window.cursor(at: gap).kind == .resizeLeftRight, "split divider hover and horizontal cursor")
+            caption = "Holding the split divider"
+            send(TestDown, at: gap)
+            check(dragBegan == 1, "original split mouseDown invoked its drag callback")
+        case 2:
+            check(pillPixel != nil && pillPixel != 0xffffff && pillPixel != UInt32.max, "dragging paints the original divider pill")
+            caption = "Dragging the divider 40 points"
+            send(TestDrag, at: CGPoint(x: gap.x + 40, y: gap.y))
+            check(abs((splitDelta ?? .infinity) - 40) <= 1 && factor > 0.5, "drag changed original SplitPaneLayout factors")
+        case 3:
+            send(TestUp, at: gap)
+            check(dragEnded == 1, "mouse release ended the split drag")
+            caption = "Double-clicking to restore equal widths"
+            send(TestDoubleClick, at: gap)
+            send(TestUp, at: gap)
+            check(doubles == 1 && factor == 0.5, "original double-click reset")
+        case 4:
+            caption = "Dragging the DevTools resize handle"
+            send(TestMove, at: strip)
+            send(TestDown, at: strip)
+            send(TestDrag, at: CGPoint(x: strip.x + 17, y: strip.y))
+            send(TestUp, at: CGPoint(x: strip.x + 17, y: strip.y))
+            check(abs((toolsDelta ?? .infinity) - 17) <= 1, "DevTools resize received 17-point event delta")
+            tools.isHidden = true
+            check(window.cursor(at: strip).kind == .arrow && content.hitTest(strip) !== tools, "hidden DevTools handle released cursor and hit area")
+            tools.isHidden = false
+        case 5:
+            caption = "Checking tooltips under an overlapping view"
+            let screen = window.convertPoint(toScreen: strip)
+            check(tools.isUncovered(atScreenPoint: screen), "original tooltip check found uncovered handle")
+            overlay.isHidden = false
+            check(!tools.isUncovered(atScreenPoint: screen), "cover suppresses original tooltip")
+            overlay.isHidden = true
+            send(TestHorizontalWheel, at: strip)
+            check(wheelLines == 1, "Win32 wheel notch entered original sidebar paging code")
+        case 6:
+            caption = "Dragging a horizontally stacked split"
+            divider.orientation = .vertical
+            factor = 0.5
+            placeControls()
+            let center = CGPoint(x: divider.frame.midX, y: divider.frame.midY)
+            send(TestMove, at: center)
+            check(window.cursor(at: center).kind == .resizeUpDown, "stacked split uses vertical cursor")
+            send(TestDown, at: center)
+            send(TestDrag, at: CGPoint(x: center.x, y: center.y - 24))
+            send(TestUp, at: CGPoint(x: center.x, y: center.y - 24))
+            check(abs((splitDelta ?? .infinity) - 24) <= 1, "downward drag maps to original AppKit coordinates")
+        case 7:
+            completed = true
+            caption = failed ? "One or more checks failed. See the test log." : "Original Swift view and input checks passed."
+            check(!failed, "framework integration finished")
+        case 10:
+            native.close()
+        default: break
+        }
+        stage += 1
+        native.invalidate()
+    }
+}
+
+let args = CommandLine.arguments
+guard args.contains("--self-test") else {
+    print("Run CraFrameworkTests.exe --self-test [--result FILE] on the active Windows desktop.")
+    exit(2)
+}
+let resultPath = args.firstIndex(of: "--result").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+let success = FrameworkChecks(resultFile: resultPath).run()
+exit(success ? 0 : 1)

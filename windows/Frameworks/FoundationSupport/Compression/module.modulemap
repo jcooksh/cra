@@ -1,0 +1,4 @@
+module CraCompression {
+    header "RawDeflate.h"
+    export *
+}

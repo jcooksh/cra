@@ -1,0 +1,4 @@
+module CraControls {
+    header "CraControls.h"
+    export *
+}

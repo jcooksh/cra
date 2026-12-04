@@ -1,0 +1,219 @@
+#define WIN32_LEAN_AND_MEAN
+#define UNICODE
+#define _UNICODE
+#include <windows.h>
+#include <windowsx.h>
+#include <stdlib.h>
+#include "WinHost.h"
+
+struct CraWindow {
+    HWND hwnd;
+    CraWindowCallback callback;
+    void *context;
+    BOOL tracking;
+    BOOL creating;
+};
+
+static unsigned windowCount;
+static const wchar_t className[] = L"CraFrameworkWindow";
+static const UINT_PTR timerID = 1;
+
+static CraHostEvent eventFor(HWND hwnd, enum CraEvent kind) {
+    CraHostEvent e = {0};
+    RECT client;
+    POINT bottomLeft;
+    e.kind = kind;
+    e.scale = GetDpiForWindow(hwnd) / 96.0;
+    if (e.scale <= 0) e.scale = 1;
+    GetClientRect(hwnd, &client);
+    bottomLeft.x = 0;
+    bottomLeft.y = client.bottom;
+    ClientToScreen(hwnd, &bottomLeft);
+    e.width = client.right / e.scale;
+    e.height = client.bottom / e.scale;
+    e.screenX = bottomLeft.x / e.scale;
+    e.screenY = (GetSystemMetrics(SM_CYSCREEN) - bottomLeft.y) / e.scale;
+    e.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    e.active = GetForegroundWindow() == hwnd;
+    e.visible = IsWindowVisible(hwnd) && !IsIconic(hwnd);
+    return e;
+}
+
+static int emitAt(CraWindow *w, enum CraEvent kind, POINT p, double dx, double dy) {
+    CraHostEvent e = eventFor(w->hwnd, kind);
+    e.x = p.x / e.scale;
+    e.y = e.height - p.y / e.scale;
+    e.wheelX = dx;
+    e.wheelY = dy;
+    return w->callback(w, &e, w->context);
+}
+
+static void setCursorKind(int kind) {
+    LPCWSTR shape = kind == CraHorizontalResize ? IDC_SIZEWE :
+                    kind == CraVerticalResize ? IDC_SIZENS : IDC_ARROW;
+    SetCursor(LoadCursorW(NULL, shape));
+}
+
+static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    CraWindow *w = (CraWindow *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (msg == WM_NCCREATE) {
+        w = ((CREATESTRUCTW *)lp)->lpCreateParams;
+        w->hwnd = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)w);
+    }
+    if (!w) return DefWindowProcW(hwnd, msg, wp, lp);
+    switch (msg) {
+    case WM_SIZE:
+    case WM_MOVE:
+    case WM_SHOWWINDOW:
+    case WM_ACTIVATE: {
+        CraHostEvent e = eventFor(hwnd, msg == WM_ACTIVATE ? CraActive : CraGeometry);
+        w->callback(w, &e, w->context);
+        break;
+    }
+    case WM_DPICHANGED: {
+        RECT *r = (RECT *)lp;
+        SetWindowPos(hwnd, NULL, r->left, r->top, r->right-r->left, r->bottom-r->top,
+                     SWP_NOACTIVATE | SWP_NOZORDER);
+        return 0;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC screen = BeginPaint(hwnd, &ps);
+        if (!IsRectEmpty(&ps.rcPaint)) {
+            RECT bounds;
+            GetClientRect(hwnd, &bounds);
+            HDC mem = CreateCompatibleDC(screen);
+            HBITMAP bitmap = mem ? CreateCompatibleBitmap(screen, bounds.right, bounds.bottom) : NULL;
+            HDC target = bitmap ? mem : screen;
+            HGDIOBJ old = bitmap ? SelectObject(mem, bitmap) : NULL;
+            CraHostEvent e = eventFor(hwnd, CraPaint);
+            FillRect(target, &bounds, GetSysColorBrush(COLOR_WINDOW));
+            e.dc = target;
+            w->callback(w, &e, w->context);
+            if (bitmap) {
+                RECT r = ps.rcPaint;
+                BitBlt(screen, r.left, r.top, r.right-r.left, r.bottom-r.top,
+                       mem, r.left, r.top, SRCCOPY);
+                SelectObject(mem, old);
+                DeleteObject(bitmap);
+            }
+            if (mem) DeleteDC(mem);
+        }
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_ERASEBKGND: return 1;
+    case WM_MOUSEMOVE:
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+    case WM_LBUTTONUP: {
+        POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        if (!w->tracking) {
+            TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, hwnd, 0};
+            w->tracking = TrackMouseEvent(&track);
+        }
+        enum CraEvent k = CraPointerMove;
+        if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) {
+            SetCapture(hwnd);
+            k = msg == WM_LBUTTONDBLCLK ? CraPointerDouble : CraPointerDown;
+        } else if (msg == WM_LBUTTONUP) {
+            k = CraPointerUp;
+        }
+        setCursorKind(emitAt(w, k, p, 0, 0));
+        if (msg == WM_LBUTTONUP && GetCapture() == hwnd) ReleaseCapture();
+        return 0;
+    }
+    case WM_MOUSEWHEEL:
+    case WM_MOUSEHWHEEL: {
+        POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ScreenToClient(hwnd, &p);
+        double steps = GET_WHEEL_DELTA_WPARAM(wp) / (double)WHEEL_DELTA;
+        emitAt(w, CraWheel, p, msg == WM_MOUSEHWHEEL ? steps : 0,
+               msg == WM_MOUSEWHEEL ? steps : 0);
+        return 0;
+    }
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT) {
+            POINT p;
+            GetCursorPos(&p);
+            ScreenToClient(hwnd, &p);
+            setCursorKind(emitAt(w, CraQueryCursor, p, 0, 0));
+            return TRUE;
+        }
+        break;
+    case WM_MOUSELEAVE:
+    case WM_CAPTURECHANGED:
+    case WM_CANCELMODE: {
+        CraHostEvent e = eventFor(hwnd, msg == WM_MOUSELEAVE ? CraPointerLeave : CraPointerCancel);
+        if (msg == WM_MOUSELEAVE) w->tracking = FALSE;
+        w->callback(w, &e, w->context);
+        break;
+    }
+    case WM_TIMER:
+        if (wp == timerID) {
+            CraHostEvent e = eventFor(hwnd, CraTimer);
+            w->callback(w, &e, w->context);
+            return 0;
+        }
+        break;
+    case WM_DESTROY: {
+        CraHostEvent e = eventFor(hwnd, CraClosed);
+        if (!w->creating) {
+            w->callback(w, &e, w->context);
+            if (--windowCount == 0) PostQuitMessage(0);
+        }
+        return 0;
+    }
+    case WM_NCDESTROY:
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        if (!w->creating) free(w);
+        break;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, void *context) {
+    if (!callback) return NULL;
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    WNDCLASSW wc = {0};
+    wc.style = CS_DBLCLKS;
+    wc.lpfnWndProc = windowProc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = className;
+    if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return NULL;
+    CraWindow *w = calloc(1, sizeof(*w));
+    if (!w) return NULL;
+    w->creating = TRUE;
+    w->callback = callback;
+    w->context = context;
+    HWND hwnd = CreateWindowExW(0, className, (LPCWSTR)title, WS_OVERLAPPEDWINDOW,
+        GetSystemMetrics(SM_CXSCREEN)/8, GetSystemMetrics(SM_CYSCREEN)/8,
+        GetSystemMetrics(SM_CXSCREEN)*3/4, GetSystemMetrics(SM_CYSCREEN)*3/4,
+        NULL, NULL, wc.hInstance, w);
+    if (!hwnd) { free(w); return NULL; }
+    w->creating = FALSE;
+    ++windowCount;
+    return w;
+}
+
+void craWindowShow(CraWindow *w, int maximized) {
+    ShowWindow(w->hwnd, maximized ? SW_MAXIMIZE : SW_SHOWNORMAL);
+    SetForegroundWindow(w->hwnd);
+    UpdateWindow(w->hwnd);
+}
+void *craWindowHandle(CraWindow *w) { return w->hwnd; }
+void craWindowClose(CraWindow *w) { PostMessageW(w->hwnd, WM_CLOSE, 0, 0); }
+void craWindowInvalidate(CraWindow *w) { InvalidateRect(w->hwnd, NULL, FALSE); }
+void craWindowSetTimer(CraWindow *w, unsigned ms) { SetTimer(w->hwnd, timerID, ms, NULL); }
+void craWindowStopTimer(CraWindow *w) { KillTimer(w->hwnd, timerID); }
+
+int craRunEventLoop(void) {
+    MSG message;
+    BOOL result;
+    while ((result = GetMessageW(&message, NULL, 0, 0)) > 0) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    return result < 0 ? -1 : (int)message.wParam;
+}
