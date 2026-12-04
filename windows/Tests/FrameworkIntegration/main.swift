@@ -30,6 +30,7 @@ private final class FrameworkChecks {
     var schedulerRuns = 0
     var cancelledTimerRan = false
     var queueReturnedToWindowThread = false
+    let mainLoopChecks = MainLoopChecks()
     #endif
     var stage = 0, attempts = 0
     private var runningStage = false
@@ -74,6 +75,7 @@ private final class FrameworkChecks {
         DispatchQueue.global().async { [weak self] in
             DispatchQueue.main.async { [weak self] in self?.queueReturnedToWindowThread = Thread.isMainThread }
         }
+        mainLoopChecks.start()
         #endif
         native.setTimer(milliseconds: 950)
         return PlatformWindow.run() == 0 && completed && !failed
@@ -199,6 +201,9 @@ private final class FrameworkChecks {
             send(TestDrag, at: CGPoint(x: gap.x + 40, y: gap.y))
             check(abs((splitDelta ?? .infinity) - 40) <= 1 && factor > 0.5, "drag changed original SplitPaneLayout factors")
         case 3:
+            #if CRA_COMPLETE_CORE
+            mainLoopChecks.check(check)
+            #endif
             send(TestUp, at: gap)
             check(dragEnded == 1, "mouse release ended the split drag")
             caption = "Double-clicking to restore equal widths"
@@ -216,6 +221,9 @@ private final class FrameworkChecks {
             check(window.cursor(at: strip).kind == .arrow && content.hitTest(strip) !== tools, "hidden DevTools handle released cursor and hit area")
             tools.isHidden = false
         case 5:
+            #if CRA_COMPLETE_CORE
+            mainLoopChecks.watchdogShouldBeStopped()
+            #endif
             caption = "Checking tooltips under an overlapping view"
             let screen = window.convertPoint(toScreen: strip)
             check(tools.isUncovered(atScreenPoint: screen), "original tooltip check found uncovered handle")
@@ -237,6 +245,9 @@ private final class FrameworkChecks {
             send(TestUp, at: CGPoint(x: center.x, y: center.y - 24))
             check(abs((splitDelta ?? .infinity) - 24) <= 1, "downward drag maps to original AppKit coordinates")
         case 7:
+            #if CRA_COMPLETE_CORE
+            mainLoopChecks.checkStopped(check)
+            #endif
             completed = true
             caption = failed ? "One or more checks failed. See the test log." : "Original Swift view and input checks passed."
             check(!failed, "framework integration finished")

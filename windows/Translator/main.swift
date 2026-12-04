@@ -298,9 +298,10 @@ do {
     let adaptPower = args.first == "--adapt-power-source-import"
     let adaptSigning = args.first == "--adapt-newest-copy-signing"
     let extractSigning = args.first == "--extract-newest-copy-signing"
-    if extractSiteKey || adaptCarbon || adaptPower || adaptSigning || extractSigning { args.removeFirst() }
+    let adaptLoopObserver = args.first == "--adapt-main-loop-observer"
+    if extractSiteKey || adaptCarbon || adaptPower || adaptSigning || extractSigning || adaptLoopObserver { args.removeFirst() }
     guard args.count == 2 else {
-        throw TranslationError(message: "Usage: translate-button-actions [--extract-site-key|--adapt-carbon-import|--adapt-power-source-import|--adapt-newest-copy-signing|--extract-newest-copy-signing] source.swift generated.swift")
+        throw TranslationError(message: "Usage: translate-button-actions [mode] source.swift generated.swift")
     }
     let input = URL(fileURLWithPath: args[0]).standardizedFileURL
     let output = URL(fileURLWithPath: args[1]).standardizedFileURL
@@ -321,6 +322,12 @@ do {
                                              oldPath: "IOKit.ps", newPath: "IOKitPowerSources")
     } else if adaptSigning || extractSigning {
         generated = try newestCopySigningSource(source, tree: tree, input: input, extract: extractSigning)
+    } else if adaptLoopObserver {
+        guard input.lastPathComponent == "MainLoopObserver.swift" else {
+            throw TranslationError(message: "Expected the upstream MainLoopObserver.swift.")
+        }
+        generated = "import CoreFoundation\n#sourceLocation(file: \(String(reflecting: input.path)), line: 1)\n"
+            + source + "\n#sourceLocation()\n"
     } else {
         let compatibility = CompatibilityEdits(tree: tree, file: input.path)
         compatibility.walk(tree)

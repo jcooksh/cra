@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 import WinHost
 
@@ -43,12 +44,16 @@ public final class PlatformWindow {
     }
 
     public static func run() -> Int32 {
-        craRunEventLoop {
-            // limitDate services ready Foundation work and returns the next timer.
-            // The bounded wait also catches a Foundation source scheduled by another thread.
-            guard let date = RunLoop.main.limitDate(forMode: .default) else { return 1000 }
-            let milliseconds = ceil(date.timeIntervalSinceNow * 1000)
-            return UInt32(min(1000, max(0, milliseconds)))
+        CFRunLoopGetMain().runWindowsPump {
+            craRunEventLoop({
+                // limitDate services ready Foundation work and returns the next timer.
+                // The bounded wait also catches a Foundation source scheduled by another thread.
+                guard let date = RunLoop.main.limitDate(forMode: .default) else { return 1000 }
+                let milliseconds = ceil(date.timeIntervalSinceNow * 1000)
+                return UInt32(min(1000, max(0, milliseconds)))
+            }, { waking in
+                CFRunLoopGetMain().notify(waking == 0 ? .beforeWaiting : .afterWaiting)
+            })
         }
     }
 

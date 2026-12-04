@@ -79,6 +79,10 @@ if ($FullCore) {
         $TranslatorExecutable = Build-CraTranslator $swift (Join-Path $PSScriptRoot 'Translator') $TranslatorBuildDirectory
     }
     $coreLibrary = Build-CraCompleteCore -Compiler $swift -CompilerFlags $common -PackageDirectory (Join-Path $repo 'Packages/CraCore') -PlatformSources $foundationSupport -IntermediateDirectory $work -Translator $TranslatorExecutable
+    Build-Framework 'os'
+    $loopSource = (Get-Item -LiteralPath (Join-Path $repo 'Sources/Cra/Perf/MainLoopObserver.swift')).FullName
+    $loopObserver = Join-Path $work 'MainLoopObserver.windows.swift'
+    & $TranslatorExecutable --adapt-main-loop-observer $loopSource $loopObserver
 }
 
 if ($CheckApplication) {
@@ -126,7 +130,7 @@ if ($CheckApplication) {
                 $null = New-Item -ItemType Directory -Force -Path (Split-Path $translated)
                 & $TranslatorExecutable $adaptation $file $translated | Out-Host
                 $translated
-            } else { $file }
+            } elseif ($file -eq $loopSource) { $loopObserver } else { $file }
         })
         $appInputs += Get-SwiftSources (Join-Path $frameworks 'AppSupport')
         $PSNativeCommandUseErrorActionPreference = $false
@@ -212,6 +216,8 @@ $coreArguments = @()
 if ($FullCore) { $coreArguments = @('-D', 'CRA_COMPLETE_CORE', $coreLibrary)
     $sources += Get-SwiftSources (Join-Path $frameworks 'AppSupport')
     $sources += Join-Path $test 'PersistenceChecks.swift'
+    $sources += $loopObserver, (Join-Path $test 'MainLoopChecks.swift')
+    $coreArguments += Join-Path $work 'os.obj'
 }
 else { $sources += $foundationSupport }
 $sources += Join-Path $test 'CompressionChecks.swift'
