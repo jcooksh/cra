@@ -95,6 +95,49 @@ class ApplyPatches(unittest.TestCase):
         self.assertIn("patched chrome/service.cc", r.stdout)
         self.assertEqual((self.src / "chrome/service.cc").read_text(), want)
 
+    def windows_script(self):
+        root = pathlib.Path(self.dir.name)
+        script = root / "engine" / "chromium" / SCRIPT.name
+        script.parent.mkdir(parents=True)
+        script.write_bytes(SCRIPT.read_bytes())
+        (root / "windows").mkdir()
+        return script, root / "windows" / "chromium-revision.txt"
+
+    def test_windows_checks_revision_and_applies_only_its_series(self):
+        script, pin = self.windows_script()
+        want = SERVICE.replace("line 10\n", "line 10 hosted page\n")
+        self.series({"windows.patch": diff("chrome/service.cc", SERVICE, want)})
+        (self.patches / "series").write_text("not-a-Windows-patch.patch\n")
+        (self.patches / "series-windows").write_text("windows.patch\n")
+        command = [sys.executable, "-I", str(script), str(self.src), "--windows", "--patches", str(self.patches)]
+        pin.write_text("0" * 40)
+        wrong = subprocess.run(command, capture_output=True, text=True)
+        self.assertNotEqual(wrong.returncode, 0)
+        self.assertIn("Windows series requires Chromium", wrong.stderr)
+        self.assertEqual((self.src / "chrome/service.cc").read_text(), SERVICE)
+
+        pin.write_bytes(subprocess.check_output(["git", "-C", str(self.src), "rev-parse", "HEAD"]))
+        applied = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertEqual((self.src / "chrome/service.cc").read_text(), want)
+        again = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(again.stdout, "")
+
+    def test_windows_preserves_local_changes_before_writing_any_patch(self):
+        script, pin = self.windows_script()
+        pin.write_bytes(subprocess.check_output(["git", "-C", str(self.src), "rev-parse", "HEAD"]))
+        self.series({"windows.patch": diff("chrome/a.cc", "", "new header\n")
+                     + diff("chrome/service.cc", SERVICE, SERVICE + "hosted page\n")})
+        (self.patches / "series-windows").write_text("windows.patch\n")
+        self.write("chrome/service.cc", SERVICE + "local edit\n")
+        command = [sys.executable, "-I", str(script), str(self.src), "--windows", "--patches", str(self.patches)]
+        conflict = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(conflict.returncode, 1)
+        self.assertIn("would replace local changes", conflict.stderr)
+        self.assertEqual((self.src / "chrome/service.cc").read_text(), SERVICE + "local edit\n")
+        self.assertFalse((self.src / "chrome/a.cc").exists())
+
     def test_a_patch_that_does_not_apply_stops_it_and_writes_nothing(self):
         self.series({"good.patch": diff("chrome/service.cc", SERVICE, SERVICE.replace("line 2\n", "line 2 ok\n")),
                      "stale.patch": diff("chrome/service.cc", SERVICE.replace("line 15\n", "line 15 old\n"),

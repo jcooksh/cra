@@ -9,7 +9,8 @@ stop it. apply.sh used to ask each patch whether it was already in (`git apply -
 context a later one edits answers no, and apply.sh then stopped on an engine tree it had made itself (30 Nov 2026:
 extension-profiles.patch, whose lines cra-demand-content-filter.patch edits next to).
 
-A file the checkout has changed some other way (an edit by hand) is set back to what the series makes, and said."""
+The macOS entry point restores any hand edits in files it owns. The explicit --windows entry point
+selects the Windows series without startup hooks and refuses to replace hand edits."""
 import argparse
 import pathlib
 import re
@@ -20,8 +21,8 @@ import tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 
 
-def series(patches: pathlib.Path) -> list[pathlib.Path]:
-    names = [line.strip() for line in (patches / "series").read_text().splitlines()]
+def series(patches: pathlib.Path, filename: str) -> list[pathlib.Path]:
+    names = [line.strip() for line in (patches / filename).read_text().splitlines()]
     return [patches / n for n in names if n and not n.startswith("#")]
 
 
@@ -108,19 +109,30 @@ def main() -> int:
     ap.add_argument("src")
     ap.add_argument("--patches", default=str(HERE / "patches"))
     ap.add_argument("--no-hooks", action="store_true", help="the series only (Tests/test_apply_patches.py)")
+    ap.add_argument("--windows", action="store_true", help="apply the Windows series to the pinned checkout, without macOS hooks")
     ap.add_argument("--dry-run", action="store_true", help="say which files would change, write nothing")
     args = ap.parse_args()
     src = pathlib.Path(args.src).resolve()
-    patches = series(pathlib.Path(args.patches).resolve())
+    if args.windows:
+        revision = (HERE.parents[1] / "windows" / "chromium-revision.txt").read_text().strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", revision):
+            ap.error("invalid Windows Chromium revision pin")
+        head = subprocess.run(["git", "-C", str(src), "rev-parse", "--verify", "HEAD"],
+                              capture_output=True, text=True)
+        if head.returncode or head.stdout.strip() != revision:
+            ap.error(f"the Windows series requires Chromium {revision}; found {head.stdout.strip() or 'no checkout'}")
+    patch_root = pathlib.Path(args.patches).resolve()
+    patches = series(patch_root, "series-windows" if args.windows else "series")
+    apply_hooks = not (args.no_hooks or args.windows)
 
     paths = set().union(*(touched(p) for p in patches)) if patches else set()
-    if not args.no_hooks:
+    if apply_hooks:
         paths |= {h[0] for h in HOOKS} | {BUILD_GN}
 
     with tempfile.TemporaryDirectory() as tmp:
         work = pathlib.Path(tmp)
-        for path in paths:
-            data = pristine(src, path)
+        unpatched = {path: pristine(src, path) for path in paths}
+        for path, data in unpatched.items():
             if data is not None:
                 (work / path).parent.mkdir(parents=True, exist_ok=True)
                 (work / path).write_bytes(data)
@@ -129,19 +141,31 @@ def main() -> int:
             r = subprocess.run(["git", "apply", str(patch)], cwd=work, capture_output=True, text=True)
             if r.returncode != 0:
                 sys.stderr.write(r.stderr)
-                name = patch.relative_to(pathlib.Path(args.patches).resolve())
+                name = patch.relative_to(patch_root)
                 print(f"apply.sh: {name} doesn't apply to Chrome's files (after the patches before it in the series)",
                       file=sys.stderr)
                 return 1
-        if not args.no_hooks:
+        if apply_hooks:
             hook(work)
 
+        changes = []
         for path in sorted(paths):
             made, target = work / path, src / path
             want = made.read_bytes() if made.exists() else None
             have = target.read_bytes() if target.exists() else None
             if want == have:
                 continue
+            if args.windows:
+                # A Windows checkout may have CRLF even though the Git blobs use LF.
+                original = unpatched[path]
+                if have is not None:
+                    have = have.replace(b"\r\n", b"\n")
+                if have not in (original, want):
+                    print(f"Windows Chromium patching would replace local changes in {path}", file=sys.stderr)
+                    return 1
+            changes.append((path, target, want))
+
+        for path, target, want in changes:
             if args.dry_run:
                 print(f"would {'remove' if want is None else 'patch'} {path}")
             elif want is None:

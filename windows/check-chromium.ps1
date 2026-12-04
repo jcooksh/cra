@@ -19,7 +19,8 @@ $releaseScript = Get-Content -Raw -LiteralPath (Join-Path $repo 'scripts/fetch-e
 $pin = [regex]::Match($releaseScript, '(?m)^ENGINE_VERSION="\$\{ENGINE_VERSION:-([\d.]+)\}"')
 if (!$pin.Success) { throw 'Could not read the Chromium version from scripts/fetch-engine.sh.' }
 $tag = $pin.Groups[1].Value
-$revision = '56b8dfb1212020fb234dd3e7f006197e4f520d06'
+$revision = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'chromium-revision.txt')).Trim()
+if ($revision -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid Windows Chromium revision pin.' }
 
 # Use the target volume even if the destination is under a mounted directory.
 $workspace = Get-Item -LiteralPath $CheckoutRoot
