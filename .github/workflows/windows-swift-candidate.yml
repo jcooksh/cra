@@ -82,6 +82,11 @@ jobs:
             executable_sha256 = (Get-FileHash -LiteralPath $exe).Hash
           } | ConvertTo-Json | Set-Content "$env:RUNNER_TEMP/cra-swift/source.json" -Encoding utf8
 
+      - uses: actions/setup-python@v6
+        if: inputs.gui_smoke
+        with:
+          python-version: '3.13'
+
       - name: Run native Windows browser smoke
         if: inputs.gui_smoke
         run: |
@@ -89,21 +94,51 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP 'cra-swift'
           $appDir = Join-Path $root 'app'
           $exe = Join-Path $appDir 'Cra.exe'
+          $fixture = Join-Path $root 'fixture'
           $profile = Join-Path $root 'test-profile'
           $result = Join-Path $root 'smoke.json'
-          $argsForCra = @('--data-root', ('"{0}"' -f $profile), '--smoke', ('"{0}"' -f $result))
-          $app = Start-Process -FilePath $exe -WorkingDirectory $appDir -ArgumentList $argsForCra -PassThru
-          if (!$app.WaitForExit(180000)) {
-            $app.Kill()
-            throw 'Native Swift Windows browser smoke timed out.'
-          }
-          if (!(Test-Path -LiteralPath $result)) {
-            throw "Cra exited $($app.ExitCode) without browser smoke results."
-          }
-          $evidence = Get-Content -LiteralPath $result -Raw
-          Write-Host $evidence
-          if ($app.ExitCode -ne 0 -or (ConvertFrom-Json $evidence).passed -ne $true) {
-            throw 'Native Swift browser smoke failed.'
+          $null = New-Item -ItemType Directory -Path $fixture
+          '<!doctype html><title>Cra Swift Fixture</title><p>Native Swift navigation</p>' |
+            Set-Content (Join-Path $fixture 'index.html') -Encoding utf8
+          $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+          $listener.Start()
+          $port = $listener.LocalEndpoint.Port
+          $listener.Stop()
+          $url = "http://127.0.0.1:$port/"
+          $server = Start-Process python -WorkingDirectory $fixture -PassThru -WindowStyle Hidden -ArgumentList @(
+            '-u', '-m', 'http.server', $port, '--bind', '127.0.0.1'
+          )
+          try {
+            $deadline = [DateTime]::UtcNow.AddSeconds(20)
+            do {
+              try { $ready = (Invoke-WebRequest -Uri $url -TimeoutSec 2).StatusCode -eq 200 }
+              catch { $ready = $false; Start-Sleep -Milliseconds 250 }
+            } until ($ready -or [DateTime]::UtcNow -ge $deadline)
+            if (!$ready) { throw 'The local browser fixture did not start.' }
+
+            $argsForCra = @('--data-root', ('"{0}"' -f $profile), '--smoke', ('"{0}"' -f $result), '--smoke-url', $url)
+            $oldPath = $env:PATH
+            try {
+              $env:PATH = [Environment]::SystemDirectory
+              $app = Start-Process -FilePath $exe -WorkingDirectory $appDir -ArgumentList $argsForCra -PassThru
+            } finally {
+              $env:PATH = $oldPath
+            }
+            if (!$app.WaitForExit(180000)) {
+              $app.Kill()
+              throw 'Native Swift Windows browser smoke timed out.'
+            }
+            if (!(Test-Path -LiteralPath $result)) {
+              throw "Cra exited $($app.ExitCode) without browser smoke results."
+            }
+            $evidence = Get-Content -LiteralPath $result -Raw
+            Write-Host $evidence
+            $checks = ConvertFrom-Json $evidence
+            if ($app.ExitCode -ne 0 -or $checks.passed -ne $true -or $checks.swift -ne $true -or $checks.title -ne 'Cra Swift Fixture') {
+              throw 'Native Swift browser smoke failed.'
+            }
+          } finally {
+            if (!$server.HasExited) { $server.Kill(); $null = $server.WaitForExit(10000) }
           }
 
       - uses: actions/upload-artifact@v7
