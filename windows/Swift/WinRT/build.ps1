@@ -75,6 +75,7 @@ try {
     $updateHost = Join-Path $windowsSwift 'UpdateHost'
     $updateTarget = ''
     $updateDependency = ''
+    $updateLinker = ''
     if (Test-Path -LiteralPath $updateHost -PathType Container) {
         $archive = Join-Path $work 'velopack.zip'
         $digest = '31de8f2cf05a47bd5328a9f98b0c41aec1582156f6075f1058b26941f7f17c20'
@@ -93,31 +94,35 @@ try {
             Expand-Archive -LiteralPath $archive -DestinationPath $velopack -Force
         }
         $hostSources = Join-Path $work 'Sources/CraUpdateHost'
-        $hostFiles = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        $null = $hostFiles.Add('Velopack.h')
-        foreach ($file in Get-ChildItem -LiteralPath $updateHost -File -Recurse) {
-            $relative = [IO.Path]::GetRelativePath($updateHost, $file.FullName)
-            $null = $hostFiles.Add($relative)
-            Copy-ChangedFile $file.FullName (Join-Path $hostSources $relative)
+        foreach ($header in 'module.modulemap', 'CraUpdateHost.h') {
+            Copy-ChangedFile (Join-Path $updateHost "include/$header") (Join-Path $hostSources $header)
         }
-        Copy-ChangedFile (Join-Path $velopack 'include/Velopack.h') (Join-Path $hostSources 'Velopack.h')
-        Get-ChildItem -LiteralPath $hostSources -File -Recurse |
-            Where-Object { !$hostFiles.Contains([IO.Path]::GetRelativePath($hostSources, $_.FullName)) } |
-            Remove-Item -Force
+        Get-ChildItem -LiteralPath $hostSources |
+            Where-Object Name -NotIn @('module.modulemap', 'CraUpdateHost.h') | Remove-Item -Recurse -Force
+
+        # Compile the Windows C++ adapter with the selected MSVC toolchain. Swift imports only its C header.
+        $objectDirectory = Join-Path $work 'UpdaterObjects'
+        $null = New-Item -ItemType Directory -Path $objectDirectory -Force
+        $compiler = (Get-Command cl.exe).Source
+        $librarian = (Get-Command lib.exe).Source
+        $objects = foreach ($source in Get-ChildItem -LiteralPath $updateHost -Filter '*.cpp' -File) {
+            $object = Join-Path $objectDirectory ($source.BaseName + '.obj')
+            & $compiler /nologo /c /std:c++17 /EHsc /MD /O2 /utf-8 "/I$updateHost/include" "/I$velopack/include" "/Fo$object" $source.FullName |
+                Out-Host
+            $object
+        }
+        $nativeLibrary = Join-Path $objectDirectory 'CraUpdateNative.lib'
+        & $librarian /nologo "/out:$nativeLibrary" @objects
         $import = (Join-Path $velopack 'lib/velopack_libc_win_x64_msvc.dll.lib').Replace('\', '/')
+        $nativeLibrary = $nativeLibrary.Replace('\', '/')
         Copy-Item -LiteralPath (Join-Path $velopack 'lib/velopack_libc_win_x64_msvc.dll') -Destination (Join-Path $stage 'velopack_libc.dll')
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'VELOPACK-LICENSE.txt') -Destination $stage
         $updateDependency = '"CraUpdateHost",'
-        $updateTarget = @"
-        .target(
-            name: "CraUpdateHost",
-            publicHeadersPath: "include",
-            linkerSettings: [
+        $updateTarget = '.systemLibrary(name: "CraUpdateHost"),'
+        $updateLinker = @"
                 .linkedLibrary("bcrypt"),
                 .linkedLibrary("winhttp"),
-                .unsafeFlags(["-Xlinker", "$import"])
-            ]
-        ),
+                .unsafeFlags(["-Xlinker", "$nativeLibrary", "-Xlinker", "$import"]),
 "@
     } elseif ($UpdateBaseUrl -or $UpdatePublicKey -or $UpdatePackageId) {
         throw 'An update-enabled build requires the native Velopack bridge.'
@@ -165,6 +170,7 @@ let package = Package(
                 .product(name: "WebView2Core", package: "CraWinRTBindings")
             ],
             linkerSettings: [
+                /*UpdateLinker*/
                 .linkedLibrary("ole32"),
                 .linkedLibrary("comdlg32"),
                 .linkedLibrary("runtimeobject"),
@@ -176,7 +182,7 @@ let package = Package(
     cxxLanguageStandard: .cxx17
 )
 '@
-    $manifest = $manifest.Replace('/*UpdateTarget*/', $updateTarget).Replace('/*UpdateDependency*/', $updateDependency)
+    $manifest = $manifest.Replace('/*UpdateTarget*/', $updateTarget).Replace('/*UpdateDependency*/', $updateDependency).Replace('/*UpdateLinker*/', $updateLinker)
     Write-ChangedText $manifest (Join-Path $work 'Package.swift')
 
     & $swift build --package-path $work --configuration release --product Cra --jobs 4
