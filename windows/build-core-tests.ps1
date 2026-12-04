@@ -75,15 +75,16 @@ if (!$selected.Count) { throw 'No original CraCore test source files were select
 Write-Host "Building $($selected.Count) original CraCore test source files with $($info.compilerVersion)."
 
 $runner = Join-Path $PSScriptRoot 'Tests/CraCoreTesting/Runner.swift'
+$rectangleIntersection = Join-Path $PSScriptRoot 'Frameworks/FoundationSupport/RectangleIntersection.swift'
 $list = Join-Path $work 'test-sources.rsp'
-(@($selected.FullName) + $runner) | ForEach-Object { '"{0}"' -f $_.Replace('\', '/') } |
+(@($selected.FullName) + $runner + $rectangleIntersection) | ForEach-Object { '"{0}"' -f $_.Replace('\', '/') } |
     Set-Content -LiteralPath $list -Encoding utf8
 
 $frameworks = Join-Path $PSScriptRoot 'Frameworks'
 $flags = @(
     '-target', $target, '-swift-version', '5', '-parse-as-library', '-whole-module-optimization',
     '-module-cache-path', (Join-Path $work 'module-cache'),
-    '-I', $core, '-I', $testingModule, '-L', (Join-Path $testingModule 'x86_64'),
+    '-I', $core, '-I', $testingModule,
     '-I', (Join-Path $frameworks 'CoreGraphics/WindowsDrawing/include'),
     '-I', (Join-Path $frameworks 'Darwin/SocketSupport'),
     '-I', (Join-Path $frameworks 'FoundationSupport/Compression'),
@@ -95,15 +96,18 @@ $objects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'CraGraphics', 'Files',
 $system = @('user32', 'gdi32', 'gdiplus', 'ntdll', 'ws2_32' | ForEach-Object { '-Xlinker'; "$_.lib" })
 $executable = Join-Path $app 'CraCoreTests.exe'
 $builtExecutable = Join-Path $work 'CraCoreTests.exe'
-& $swift @flags -emit-executable -module-name CraCoreTests -o $builtExecutable "@$list" $coreLibrary @objects @system
-Copy-Item -LiteralPath $builtExecutable -Destination $executable -Force
+$testObject = Join-Path $work 'CraCoreTests.obj'
+& $swift @flags -emit-object -module-name CraCoreTests -o $testObject "@$list"
+& $swift -target $target -L (Join-Path $testingModule 'x86_64') -emit-executable -o $builtExecutable `
+    $testObject $coreLibrary @objects @system
 
 Get-ChildItem -LiteralPath $testingRuntime -File -Filter '*.dll' | Copy-Item -Destination $app -Force
 Get-ChildItem -LiteralPath (Join-Path (Split-Path $core -Parent) 'app') -File -Filter '*.dll' |
     Copy-Item -Destination $app -Force
-Copy-CraSwiftRuntime $swift $executable $app
-$resources = (New-Item -ItemType Directory -Path (Join-Path $app 'CraCore_CraCoreTests.resources') -Force).FullName
-Copy-Item -LiteralPath (Join-Path $testSource 'Fixtures') -Destination $resources -Recurse -Force
+Copy-CraSwiftRuntime $swift $builtExecutable $app
+$fixtures = (New-Item -ItemType Directory -Path (Join-Path $app 'CraCore_CraCoreTests.resources/Fixtures') -Force).FullName
+Get-ChildItem -LiteralPath (Join-Path $testSource 'Fixtures') -Force | Copy-Item -Destination $fixtures -Recurse -Force
+Copy-Item -LiteralPath $builtExecutable -Destination $executable -Force
 Write-Host "Built $executable against the complete original CraCore library."
 
 if (!$BuildOnly) {

@@ -1,0 +1,2 @@
+*.swift text eol=lf
+Packages/CraCore/Tests/CraCoreTests/Fixtures/**/*.json text eol=lf
