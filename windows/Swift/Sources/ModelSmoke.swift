@@ -74,6 +74,25 @@ enum DesktopModelSmoke {
         let second = try Data(contentsOf: copy.appendingPathComponent("sidebar.json"))
         checks["workspaceAndSelectionPersist"] = first == second
             && relaunched.activeSpace.id == space.id && relaunched.selectedTab?.id == pin.id
+
+        let commands = DesktopSidebar()
+        let existing = commands.openTab(url: "https://www.example.org/pinned/", title: "Existing page")
+        _ = commands.openTab(url: "https://example.net", title: "Current page")
+        var history: [String: HistoryEntry] = [:]
+        HistoryEntry.recordVisit(url: "https://example.org/pinned", title: "Older page", profile: nil, in: &history)
+        HistoryEntry.recordVisit(url: "https://other.example/history", title: "A browser visit", profile: nil, in: &history)
+        let bar = DesktopCommandBar(workspace: commands, engine: .bing, history: Array(history.values))
+        let completion = bar.suggestions(for: "example.org/p")
+        let host = bar.suggestions(for: "exampl")
+        checks["commandBarCompletesAndSwitchesTabs"] = host.inlineCompletion == "example.org/pinned"
+            && host.rows.first?.action == .selectTab(existing.id) && completion.inlineCompletion == nil
+            && !host.rows.contains { $0.action == .navigate("https://example.org/pinned") }
+        checks["commandBarUsesSharedTypedRouting"] = bar.suggestions(for: "localhost:3000").rows.first?.action == .navigate("http://localhost:3000")
+            && bar.suggestions(for: "a new query").rows.first?.action == .search("https://www.bing.com/search?q=a%20new%20query")
+        let privateBar = DesktopCommandBar(workspace: commands, privateBrowsing: true, history: Array(history.values))
+        checks["commandBarHistoryRespectsPrivateWindows"] = bar.suggestions(for: "browser visit").rows.contains { $0.action == .navigate("https://other.example/history") }
+            && !privateBar.suggestions(for: "browser visit").rows.contains { $0.action == .navigate("https://other.example/history") }
+
         if let windowsPreviewFixture {
             let previewCopy = root.appendingPathComponent("preview", isDirectory: true)
             try FileManager.default.createDirectory(at: previewCopy, withIntermediateDirectories: true)

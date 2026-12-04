@@ -2,6 +2,7 @@
 [CmdletBinding(DefaultParameterSetName = 'Build')]
 param(
     [switch] $RequireSharedCore,
+    [switch] $SwiftWinUI,
     [Parameter(ParameterSetName = 'Build')]
     [string] $CoreDirectory,
     [Parameter(ParameterSetName = 'Build')]
@@ -22,6 +23,7 @@ $next = Join-Path $temp 'next'
 $profile = Join-Path $temp 'profile'
 $install = Join-Path $env:LOCALAPPDATA $id
 $exe = Join-Path $install 'current/Cra.exe'
+$versionManifest = Join-Path $install 'current/sq.version'
 $updateExe = Join-Path $install 'Update.exe'
 $packageScript = Join-Path $PSScriptRoot 'package-windows.ps1'
 
@@ -30,6 +32,9 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or (Test-Path $
 }
 if (!$prebuilt -and $PSVersionTable.PSVersion -lt [version] '7.4') {
     throw 'Building the test releases requires PowerShell 7.4 or later.'
+}
+if ($SwiftWinUI -and ($CoreDirectory -or $SkipSharedCore)) {
+    throw 'Swift WinUI packages compile CraCore directly.'
 }
 
 function Wait-For([string] $What, [scriptblock] $Condition, [int] $Seconds = 60) {
@@ -57,9 +62,29 @@ function Close-Browser($Process) {
     }
 }
 
+function Test-InstalledVersion([string] $Version) {
+    if (!$SwiftWinUI) {
+        return (Get-Item -LiteralPath $exe -ErrorAction SilentlyContinue).VersionInfo.FileVersion -eq "$Version.0"
+    }
+    if (!(Test-Path -LiteralPath $versionManifest -PathType Leaf)) { return $false }
+    try {
+        return ([xml] (Get-Content -LiteralPath $versionManifest -Raw)).package.metadata.version -eq $Version
+    } catch {
+        return $false
+    }
+}
+
 function Confirm-SavedSidebar([string] $Path, [string] $SpaceId, [string] $TabId) {
     $state = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
     $space = $state.spaces | Where-Object id -eq $SpaceId
+    if ($SwiftWinUI) {
+        $tab = $state.items | Where-Object id -eq $TabId
+        if ($space.title -ne 'Work' -or $tab.parentID -ne '40000000-0000-0000-0000-000000000002' -or
+            $tab.data.tab._0.savedURL -ne 'https://example.org/pinned-home') {
+            throw 'Cra did not preserve the migrated Space, nested pinned tab and home URL.'
+        }
+        return
+    }
     $tab = $space.tabs | Where-Object id -eq $TabId
     if ($state.currentSpace -ne $SpaceId -or $state.searchEngine -ne 'duckduckgo' -or
         $space.name -ne 'Upgrade workspace' -or $space.selected -ne $TabId -or
@@ -88,7 +113,7 @@ try {
         $key = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
         $env:CRA_WINDOWS_UPDATE_KEY = [Convert]::ToBase64String($key.ExportPkcs8PrivateKey())
         $key.Dispose()
-        if (!$CoreDirectory -and !$SkipSharedCore) {
+        if (!$CoreDirectory -and !$SkipSharedCore -and !$SwiftWinUI) {
             & (Join-Path $PSScriptRoot 'build-windows-core.ps1') -OutputDirectory $temp
             $CoreDirectory = Join-Path $temp 'Core'
         }
@@ -98,6 +123,7 @@ try {
             PackageTitle = "Cra Update Test $PID"
             CoreDirectory = $CoreDirectory
             SkipSharedCore = $SkipSharedCore
+            SwiftWinUI = $SwiftWinUI
         }
         & $packageScript @options -Version 0.0.1 -OutputDirectory $old
         & $packageScript @options -Version 0.0.2 -OutputDirectory $next
@@ -163,31 +189,46 @@ try {
     if (!$installer.WaitForExit(120000) -or $installer.ExitCode -ne 0) {
         throw 'The old Cra installer failed.'
     }
-    if ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -ne '0.0.1.0') {
+    if (!(Test-InstalledVersion '0.0.1')) {
         throw 'The old Cra installer did not install version 0.0.1.'
     }
 
-    $sidebarPath = Join-Path $profile 'windows-sidebar.json'
-    $spaceId = [guid]::NewGuid().ToString()
-    $tabId = [guid]::NewGuid().ToString()
-    $sidebar = @{
-        currentSpace = $spaceId
-        searchEngine = 'duckduckgo'
-        spaces = @(@{
-            id = $spaceId
-            name = 'Upgrade workspace'
-            selected = $tabId
-            tabs = @(@{
-                id = $tabId
-                name = 'Saved pin'
-                group = 1
-                url = 'about:blank'
-                home = 'about:blank'
+    if ($SwiftWinUI) {
+        $repo = Split-Path $PSScriptRoot -Parent
+        $sourceFixture = Join-Path $repo 'Tests/Fixtures/Windows/PreviewSidebar.json'
+        $fixture = Get-Content -LiteralPath $sourceFixture -Raw | ConvertFrom-Json
+        foreach ($tab in $fixture.spaces.tabs) {
+            $tab.url = 'about:blank'
+            $tab.lastActive = [DateTimeOffset]::UtcNow.ToString('o')
+        }
+        [IO.File]::WriteAllText((Join-Path $profile 'windows-sidebar.json'), ($fixture | ConvertTo-Json -Depth 16))
+        $sidebarPath = Join-Path $profile 'sidebar.json'
+        $spaceId = '10000000-0000-0000-0000-000000000002'
+        $tabId = '30000000-0000-0000-0000-000000000004'
+        $initialSave = [DateTime]::MinValue
+    } else {
+        $sidebarPath = Join-Path $profile 'windows-sidebar.json'
+        $spaceId = [guid]::NewGuid().ToString()
+        $tabId = [guid]::NewGuid().ToString()
+        $sidebar = @{
+            currentSpace = $spaceId
+            searchEngine = 'duckduckgo'
+            spaces = @(@{
+                id = $spaceId
+                name = 'Upgrade workspace'
+                selected = $tabId
+                tabs = @(@{
+                    id = $tabId
+                    name = 'Saved pin'
+                    group = 1
+                    url = 'about:blank'
+                    home = 'about:blank'
+                })
             })
-        })
+        }
+        [IO.File]::WriteAllText($sidebarPath, ($sidebar | ConvertTo-Json -Depth 8))
+        $initialSave = (Get-Item -LiteralPath $sidebarPath).LastWriteTimeUtc
     }
-    [IO.File]::WriteAllText($sidebarPath, ($sidebar | ConvertTo-Json -Depth 8))
-    $initialSave = (Get-Item -LiteralPath $sidebarPath).LastWriteTimeUtc
     $targetPackage = Get-ChildItem -LiteralPath $next -Filter '*.nupkg' | Select-Object -First 1
     $packagePath = Join-Path $install "packages/$($targetPackage.Name)"
     $app = Start-WithArguments $exe @('--data-root', $profile)
@@ -213,20 +254,25 @@ try {
     $oldSave = (Get-Item -LiteralPath $sidebarPath).LastWriteTimeUtc
     if ($oldSave -le $initialSave) { throw 'The old browser did not load and save the sidebar fixture.' }
     Confirm-SavedSidebar $sidebarPath $spaceId $tabId
-    Wait-For 'Cra 0.0.2 to replace the old installation' {
-        (Get-Item -LiteralPath $exe -ErrorAction SilentlyContinue).VersionInfo.FileVersion -eq '0.0.2.0'
-    }
+    Wait-For 'Cra 0.0.2 to replace the old installation' { Test-InstalledVersion '0.0.2' }
     Wait-For 'the installer to finish applying the update' {
         !(Get-Process -Name Update -ErrorAction SilentlyContinue | Where-Object Path -eq $updateExe)
     }
     $app = Start-WithArguments $exe @('--data-root', $profile)
-    Wait-For 'Cra 0.0.2 to reopen and save the working profile' {
-        (Get-Item -LiteralPath $sidebarPath -ErrorAction SilentlyContinue).LastWriteTimeUtc -gt $oldSave
+    if (!$SwiftWinUI) {
+        Wait-For 'Cra 0.0.2 to reopen and save the working profile' {
+            (Get-Item -LiteralPath $sidebarPath -ErrorAction SilentlyContinue).LastWriteTimeUtc -gt $oldSave
+        }
     }
     Close-Browser $app
+    if ($SwiftWinUI -and (Get-Item -LiteralPath $sidebarPath).LastWriteTimeUtc -le $oldSave) {
+        throw 'The updated WinUI app did not reopen and save the migrated profile.'
+    }
     Confirm-SavedSidebar $sidebarPath $spaceId $tabId
     Write-Host 'Cra 0.0.1 rejected a tampered feed, downloaded the valid update, and upgraded to 0.0.2 in place.'
-    & (Join-Path $PSScriptRoot 'test-windows-browser.ps1') -AppPath $exe -RequireSharedCore:$RequireSharedCore
+    if (!$SwiftWinUI) {
+        & (Join-Path $PSScriptRoot 'test-windows-browser.ps1') -AppPath $exe -RequireSharedCore:$RequireSharedCore
+    }
 } catch {
     $diagnostics = @($log, (Join-Path $env:LOCALAPPDATA "velopack/velopack_$id.log"))
     foreach ($file in $diagnostics | Where-Object { Test-Path -LiteralPath $_ }) {

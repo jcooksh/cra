@@ -112,7 +112,15 @@ public enum CommandBarScore {
     static func contains(_ s: [UInt8], _ p: [UInt8]) -> Bool {
         if p.isEmpty { return true }
         guard s.count >= p.count else { return false }
+        #if os(Windows)
+        // The Windows C runtime does not provide memmem.
+        for index in 0...(s.count - p.count) where s[index] == p[0] {
+            if hasPrefix(s, p, at: index) { return true }
+        }
+        return false
+        #else
         return s.withUnsafeBytes { sb in p.withUnsafeBytes { pb in memmem(sb.baseAddress, sb.count, pb.baseAddress, pb.count) != nil } }
+        #endif
     }
 
     static func fuzzy(_ q: [UInt8], in text: [UInt8]) -> Double? {

@@ -122,9 +122,9 @@ open class SwiftApplication: WinUI.Application, WinUI.IXamlMetadataProvider {
     }
 
     public override func queryInterface(_ iid: WindowsFoundation.IID) -> IUnknownRef? {
-        let provider = WinUI.__ABI_Microsoft_UI_Xaml_Markup.IXamlMetadataProviderWrapper.self
-        guard iid == provider.IID else { return super.queryInterface(iid) }
-        return provider.init(self)?.queryInterface(iid)
+        typealias MetadataProviderWrapper = WinUI.__ABI_Microsoft_UI_Xaml_Markup.IXamlMetadataProviderWrapper
+        guard iid == MetadataProviderWrapper.IID else { return super.queryInterface(iid) }
+        return MetadataProviderWrapper(self)?.queryInterface(iid)
     }
 
     public func getXamlType(_ type: WinUI.TypeName) throws -> WinUI.AnyIXamlType! {

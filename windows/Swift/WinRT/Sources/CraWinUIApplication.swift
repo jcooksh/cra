@@ -81,10 +81,12 @@ private final class CraWinUIWindow {
     private let host: Grid
     private let address: TextBox
     private let commandBar: Border
+    private let commandRows: StackPanel
     private let addressLabel: Button
     private let status: TextBlock
     private let sidebar: ColumnDefinition
     private let spaceTitle: TextBlock
+    private let chrome: Border
     private let dispatcher: WinAppSDK.DispatcherQueue
     private var views: [UUID: WebView2] = [:]
     private var readyViews: Set<UUID> = []
@@ -94,9 +96,16 @@ private final class CraWinUIWindow {
     private var environmentInitialization: AnyIAsyncOperation<CoreWebView2Environment?>?
     private var waitingForEnvironment: [(CoreWebView2Environment) -> Void] = []
     private var editingTab: UUID?
+    private var commandSuggestions: DesktopCommandBar?
+    private var suggestions: [DesktopCommandBar.Row] = []
+    private var highlightedSuggestion = 0
     private var sidebarVisible = true
     private var collapsedFolders: Set<UUID> = []
     private var boosts: [Boost] = []
+    private var history: [String: HistoryEntry] = [:]
+    private var historyDirty = false
+    private var visibleTheme: SpaceTheme?
+    private var rowInk = RGB.white
     private var privateWindows: [CraWinUIWindow] = []
     private var closedAction: (() -> Void)?
     private var smokeResult: URL?
@@ -120,9 +129,11 @@ private final class CraWinUIWindow {
               let host = try root.findName("PageHost") as? Grid,
               let address = try root.findName("Address") as? TextBox,
               let commandBar = try root.findName("CommandBar") as? Border,
+              let commandRows = try root.findName("CommandRows") as? StackPanel,
               let addressLabel = try root.findName("AddressLabel") as? Button,
               let status = try root.findName("BrowserStatus") as? TextBlock,
               let spaceTitle = try root.findName("SpaceTitle") as? TextBlock,
+              let chrome = try root.findName("Chrome") as? Border,
               let sidebar = root.columnDefinitions.getAt(0),
               let dispatcher = window.dispatcherQueue else {
             throw CocoaError(.coderInvalidValue)
@@ -134,16 +145,25 @@ private final class CraWinUIWindow {
         self.host = host
         self.address = address
         self.commandBar = commandBar
+        self.commandRows = commandRows
         self.addressLabel = addressLabel
         self.status = status
         self.sidebar = sidebar
         self.spaceTitle = spaceTitle
+        self.chrome = chrome
         self.dispatcher = dispatcher
         workspace.hasPage = { [weak self] id in self?.views[id] != nil }
         if !privateBrowsing {
             let source = directory.appendingPathComponent("boosts.json")
             if let data = try? Data(contentsOf: source) {
                 boosts = (try? JSONDecoder().decode([Boost].self, from: data)) ?? []
+            }
+            if let data = try? Data(contentsOf: directory.appendingPathComponent("history.json")) {
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .iso8601
+                if let entries = try? decoder.decode([HistoryEntry].self, from: data) {
+                    history = HistoryEntry.index(entries)
+                }
             }
         }
     }
@@ -161,16 +181,20 @@ private final class CraWinUIWindow {
         hook("Boost") { [weak self] in self?.editBoost() }
         hook("Downloads") { [weak self] in try? self?.activeView?.coreWebView2?.openDefaultDownloadDialog() }
         hook("RestoreTab") { [weak self] in self?.restoreTab() }
+        hook("History") { [weak self] in self?.showHistory() }
         hook("NewFolder") { [weak self] in self?.promptForFolder() }
         hook("NewSpace") { [weak self] in self?.promptForSpace() }
         hook("AddressLabel") { [weak self] in self?.showAddress(edit: true) }
         hook("Go") { [weak self] in self?.submitAddress() }
         hook("CloseCommandBar") { [weak self] in self?.hideAddress() }
+        address.textChanged.addHandler { [weak self] _, _ in self?.updateSuggestions() }
         address.keyDown.addHandler { [weak self] _, args in
             guard let args else { return }
             switch args.key {
             case .enter: self?.submitAddress(); args.handled = true
             case .escape: self?.hideAddress(); args.handled = true
+            case .up: self?.stepSuggestion(-1); args.handled = true
+            case .down: self?.stepSuggestion(1); args.handled = true
             default: break
             }
         }
@@ -178,6 +202,7 @@ private final class CraWinUIWindow {
             self?.save()
             self?.closedAction?()
         }
+        if !privateBrowsing { installMenu() }
         installAccelerators()
         window.content = root
         showSelected()
@@ -187,32 +212,79 @@ private final class CraWinUIWindow {
     func startSmoke(url: String, output: URL) {
         smokeAddress = url
         smokeResult = output
-        open(url)
+        showAddress(edit: false)
+        address.text = url
+        updateSuggestions()
+        guard suggestions.first?.action == .navigate(url) else {
+            showError("The command bar did not recognize the test address.")
+            return
+        }
+        submitAddress()
     }
 
     func startUpdates() {
         #if canImport(CraUpdateHost)
-        guard let button = try? root.findName("CraMenu") as? Button,
-              let label = try? root.findName("UpdateStatus") as? TextBlock else { return }
-        let menu = MenuFlyout()
-        let checkForUpdates = MenuFlyoutItem()
-        checkForUpdates.text = "Check for Updates…"
-        checkForUpdates.click.addHandler { _, _ in CraWindowsUpdates.check() }
-        menu.items.append(checkForUpdates)
-        button.flyout = menu
-        button.visibility = .visible
-        CraWindowsUpdates.start { [weak self, weak label] message in
-            self?.onUI { [weak label] in
-                label?.text = message
-                label?.visibility = .visible
-            }
+        CraWindowsUpdates.start { [weak self] message in
+            self?.onUI { [weak self] in self?.notice(message) }
         }
         #endif
     }
 
+    private func installMenu() {
+        guard let button = try? root.findName("CraMenu") as? Button else { return }
+        let menu = MenuFlyout()
+        func add(_ title: String, _ action: @escaping () -> Void) {
+            let item = MenuFlyoutItem()
+            item.text = title
+            item.click.addHandler { _, _ in action() }
+            menu.items.append(item)
+        }
+        add("Import Bookmarks…") { [weak self] in self?.importFile(arc: false) }
+        add("Import Arc Sidebar…") { [weak self] in self?.importFile(arc: true) }
+        #if canImport(CraUpdateHost)
+        add("Check for Updates…") { CraWindowsUpdates.check() }
+        #endif
+        button.flyout = menu
+        button.visibility = .visible
+    }
+
+    private func importFile(arc: Bool) {
+        let title = arc ? "Open the Arc sidebar file" : "Open exported bookmarks"
+        let label = arc ? "Arc sidebar JSON" : "Bookmarks HTML"
+        guard let url = CraFilePicker.open(title: title, label: label, pattern: arc ? "*.json" : "*.html;*.htm") else { return }
+        do {
+            let details = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            guard details.isRegularFile == true, let size = details.fileSize, size <= 64 * 1024 * 1024 else {
+                notice("Choose an export file under 64 MB.")
+                return
+            }
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            let count = try arc ? workspace.importArc(sidebar: data) : workspace.importBookmarksHTML(data)
+            showSelected()
+            notice(count == 1 ? "Imported 1 tab." : "Imported \(count) tabs.")
+        } catch { notice(error.localizedDescription) }
+    }
+
+    private func notice(_ message: String) {
+        guard let label = try? root.findName("UpdateStatus") as? TextBlock else { return }
+        label.text = message
+        label.foreground = brush(rowInk)
+        label.visibility = .visible
+    }
+
     func save() {
         guard !privateBrowsing else { return }
-        do { try workspace.save(to: directory) }
+        do {
+            try workspace.save(to: directory)
+            if historyDirty {
+                let encoder = JSONEncoder()
+                encoder.dateEncodingStrategy = .iso8601
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                let data = try encoder.encode(history.values.sorted { $0.lastVisit > $1.lastVisit })
+                try data.write(to: directory.appendingPathComponent("history.json"), options: .atomic)
+                historyDirty = false
+            }
+        }
         catch { status.text = "Could not save sidebar data. " + error.localizedDescription }
     }
 
@@ -240,6 +312,7 @@ private final class CraWinUIWindow {
             }
         }
         accelerate(.s) { [weak self] in self?.toggleSidebar() }
+        accelerate(.y) { [weak self] in self?.showHistory() }
         accelerate(.r) { [weak self] in try? self?.activeView?.reload() }
         accelerate(.j) { [weak self] in try? self?.activeView?.coreWebView2?.openDefaultDownloadDialog() }
         accelerate(.f12, .none) { [weak self] in try? self?.activeView?.coreWebView2?.openDevToolsWindow() }
@@ -280,6 +353,49 @@ private final class CraWinUIWindow {
 
     private func restoreTab() {
         if workspace.restoreLast() != nil { showSelected() }
+    }
+
+    private func showHistory() {
+        guard !privateBrowsing else { return }
+        let items = StackPanel()
+        items.spacing = 4
+        let scroll = ScrollViewer()
+        scroll.content = items
+        scroll.maxHeight = 430
+        let dialog = ContentDialog()
+        dialog.title = "History and Archive"
+        dialog.content = scroll
+        dialog.xamlRoot = root.xamlRoot
+        dialog.closeButtonText = "Done"
+        let profile = workspace.activeSpace.profileID
+        let spaces = Dictionary(workspace.orderedSpaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let archive = workspace.archive.filter {
+            CommandBarProfileScope.suggests($0, spaceProfile: { spaces[$0]?.profileID }, on: profile)
+        }
+        let visits = history.values.filter { CommandBarProfileScope.suggests($0, on: profile) }
+            .sorted { $0.lastVisit > $1.lastVisit }
+        func row(_ title: String, action: DesktopCommandBar.Action) {
+            let button = Button()
+            let text = TextBlock()
+            text.text = title
+            text.textTrimming = .characterEllipsis
+            button.content = text
+            button.horizontalContentAlignment = .left
+            button.horizontalAlignment = .stretch
+            button.click.addHandler { [weak self, weak dialog] _, _ in
+                try? dialog?.hide()
+                self?.execute(action)
+            }
+            items.children.append(button)
+        }
+        for entry in archive.prefix(32) { row("Archived · " + entry.item.displayTitle, action: .restoreArchive(entry.id)) }
+        for visit in visits.prefix(64) { row(visit.title.isEmpty ? visit.url : visit.title, action: .navigate(visit.url)) }
+        if archive.isEmpty && visits.isEmpty {
+            let text = TextBlock()
+            text.text = "No history in this profile yet."
+            items.children.append(text)
+        }
+        _ = try? dialog.showAsync()
     }
 
     private func closeTab(_ id: UUID) {
@@ -334,7 +450,10 @@ private final class CraWinUIWindow {
 
     private func showAddress(edit: Bool) {
         editingTab = edit ? workspace.selectedTab?.id : nil
+        commandSuggestions = DesktopCommandBar(workspace: workspace, privateBrowsing: privateBrowsing,
+                                                history: Array(history.values))
         address.text = edit ? workspace.selectedTab?.tab?.url ?? "" : ""
+        updateSuggestions()
         commandBar.visibility = .visible
         _ = try? address.focus(.programmatic)
         try? address.selectAll()
@@ -343,19 +462,68 @@ private final class CraWinUIWindow {
     private func hideAddress() {
         commandBar.visibility = .collapsed
         editingTab = nil
+        commandSuggestions = nil
+        suggestions.removeAll()
+        commandRows.children.clear()
     }
 
     private func submitAddress() {
-        let text = address.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { hideAddress(); return }
-        let url = TypedURL.pinnedDestination(text) ?? SearchEngine.google.searchURL(text)
+        guard suggestions.indices.contains(highlightedSuggestion) else { hideAddress(); return }
+        execute(suggestions[highlightedSuggestion].action)
+    }
+
+    private func updateSuggestions() {
+        suggestions = Array((commandSuggestions?.suggestions(for: address.text).rows ?? [])
+            .prefix(CommandBarRowWindow.visibleRows))
+        highlightedSuggestion = 0
+        renderSuggestions()
+    }
+
+    private func stepSuggestion(_ offset: Int) {
+        guard !suggestions.isEmpty else { return }
+        highlightedSuggestion = (highlightedSuggestion + offset + suggestions.count) % suggestions.count
+        renderSuggestions()
+    }
+
+    private func renderSuggestions() {
+        commandRows.children.clear()
+        for (index, row) in suggestions.enumerated() {
+            let button = Button()
+            let label = StackPanel()
+            let title = TextBlock()
+            let detail = TextBlock()
+            title.text = row.title
+            title.textTrimming = .characterEllipsis
+            detail.text = row.subtitle
+            detail.textTrimming = .characterEllipsis
+            detail.fontSize = 12
+            detail.opacity = 0.65
+            label.children.append(title)
+            label.children.append(detail)
+            button.content = label
+            button.horizontalAlignment = .stretch
+            button.horizontalContentAlignment = .stretch
+            button.background = SolidColorBrush(index == highlightedSuggestion ?
+                UWP.Color(a: 255, r: 232, g: 228, b: 247) : UWP.Color())
+            button.click.addHandler { [weak self] _, _ in self?.execute(row.action) }
+            commandRows.children.append(button)
+        }
+    }
+
+    private func execute(_ action: DesktopCommandBar.Action) {
         let target = editingTab
         hideAddress()
-        if let target, let item = workspace.item(target), let view = views[target],
-           !workspace.isPinned(target) || !PinnedNavigation.typedURLOpensNewTab(url, from: item.tab?.savedURL ?? "") {
-            navigate(view, id: target, to: url)
-        } else {
-            open(url)
+        switch action {
+        case .navigate(let url), .search(let url):
+            if let target, let item = workspace.item(target), let view = views[target],
+               !workspace.isPinned(target) || !PinnedNavigation.typedURLOpensNewTab(url, from: item.tab?.savedURL ?? "") {
+                navigate(view, id: target, to: url)
+            } else {
+                open(url)
+            }
+        case .selectTab(let id): workspace.selectTab(id); showSelected()
+        case .selectSpace(let id): workspace.selectSpace(id); showSelected()
+        case .restoreArchive(let id): _ = workspace.restoreArchived(id); showSelected()
         }
     }
 
@@ -367,7 +535,8 @@ private final class CraWinUIWindow {
     }
 
     private func navigate(_ view: WebView2, id: UUID, to address: String) {
-        guard URL(string: address) != nil else { return }
+        guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
+              ["http", "https", "file", "about"].contains(scheme) else { return }
         guard readyViews.contains(id) else { requestedAddresses[id] = address; return }
         view.source = WindowsFoundation.Uri(address)
     }
@@ -492,12 +661,18 @@ private final class CraWinUIWindow {
         guard let tab = item.tab else { return nil }
         let view = WebView2()
         let id = item.id
+        let profileID = workspace.activeSpace.profileID
         view.navigationCompleted.addHandler { [weak self, weak view] _, args in
             guard let self, let view, args?.isSuccess == true else { return }
             let url = view.source?.absoluteUri
             let title = view.coreWebView2?.documentTitle
             self.workspace.recordNavigation(id, url: url, title: title)
-            if let url { self.applyBoost(to: view, address: url) }
+            if let url {
+                self.applyBoost(to: view, address: url)
+                if !self.privateBrowsing, HistoryEntry.recordVisit(url: url, title: title ?? "", profile: profileID, in: &self.history) {
+                    self.historyDirty = true
+                }
+            }
             if self.workspace.selectedTab?.id == id, let url {
                 self.addressLabel.content = URL(string: url)?.host ?? url
             }
@@ -508,7 +683,7 @@ private final class CraWinUIWindow {
         views[id] = view
         host.children.append(view)
         requestedAddresses[id] = tab.url
-        let profile = workspace.activeSpace.profileID.map { "Cra-" + $0.uuidString.replacingOccurrences(of: "-", with: "").lowercased() } ?? "Default"
+        let profile = profileID.map { "Cra-" + $0.uuidString.replacingOccurrences(of: "-", with: "").lowercased() } ?? "Default"
         withEnvironment { [weak self, weak view] environment in
             guard let self, let view, self.views[id] != nil else { return }
             do {
@@ -633,6 +808,7 @@ private final class CraWinUIWindow {
         spaces.children.clear()
         favorites.children.clear()
         let space = workspace.activeSpace
+        applyPalette(space.theme)
         spaceTitle.text = (space.emoji.isEmpty ? "" : space.emoji + "  ") + space.title
         let favoriteItems = workspace.children(of: space.favoritesContainerID)
         for start in stride(from: 0, to: favoriteItems.count, by: 4) {
@@ -645,6 +821,8 @@ private final class CraWinUIWindow {
                 tile.width = 49
                 tile.height = 43
                 tile.cornerRadius = CornerRadius(topLeft: 9, topRight: 9, bottomRight: 9, bottomLeft: 9)
+                tile.foreground = brush(rowInk)
+                tile.background = brush(visibleTheme?.isDark == true ? .white : .black, alpha: 0.08)
                 tile.click.addHandler { [weak self] _, _ in
                     self?.workspace.selectTab(item.id)
                     self?.showSelected()
@@ -659,12 +837,43 @@ private final class CraWinUIWindow {
         for item in workspace.orderedSpaces {
             let button = Button()
             button.content = item.emoji.isEmpty ? String(item.title.prefix(1)) : item.emoji
+            button.foreground = brush(rowInk)
+            button.background = brush(.white, alpha: item.id == space.id ? 0.26 : 0)
+            button.borderThickness = Thickness(left: 0, top: 0, right: 0, bottom: 0)
             button.click.addHandler { [weak self] _, _ in
                 self?.workspace.selectSpace(item.id)
                 self?.showSelected()
             }
             spaces.children.append(button)
         }
+    }
+
+    private func applyPalette(_ theme: SpaceTheme) {
+        let resolved = theme.resolved(systemDark: WinUI.Application.current?.requestedTheme == .dark)
+        guard visibleTheme != resolved else { return }
+        visibleTheme = resolved
+        let accent = resolved.accent ?? resolved.colors.first ?? "#DDDDDD"
+        rowInk = resolved.isDark ? .white : SpaceTheme.inkRGB(accent)
+        spaceTitle.foreground = brush(rowInk, alpha: 0.7)
+        let colors = resolved.colors.prefix(6).compactMap { hex -> String? in
+            guard let (r, g, b) = HexColor.components(hex) else { return nil }
+            return String(format: "#%02X%02X%02X", Int((r * 255).rounded()),
+                          Int((g * 255).rounded()), Int((b * 255).rounded()))
+        }
+        if let first = colors.first {
+            let stops = colors.count > 1 ? colors : [first, first]
+            let markup = stops.enumerated().map { index, color in
+                "<GradientStop Color=\"\(color)\" Offset=\"\(Double(index) / Double(stops.count - 1))\"/>"
+            }.joined()
+            let gradient = "<LinearGradientBrush xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" StartPoint=\"0,0\" EndPoint=\"1,1\">\(markup)</LinearGradientBrush>"
+            if let background = try? XamlReader.load(gradient) as? Brush { root.background = background }
+        }
+        chrome.background = brush(SpaceTheme.toolbarRGB(accent, dark: resolved.isDark))
+    }
+
+    private func brush(_ value: RGB, alpha: Double = 1) -> SolidColorBrush {
+        func channel(_ number: Double) -> UInt8 { UInt8((max(0, min(1, number)) * 255).rounded()) }
+        return SolidColorBrush(UWP.Color(a: channel(alpha), r: channel(value.r), g: channel(value.g), b: channel(value.b)))
     }
 
     private func addRow(_ item: SidebarItem, depth: Int, visited: inout Set<UUID>) {
@@ -676,6 +885,10 @@ private final class CraWinUIWindow {
         button.horizontalContentAlignment = .left
         button.margin = Thickness(left: indent, top: 1, right: 0, bottom: 1)
         button.minHeight = 32
+        button.foreground = brush(rowInk)
+        let selected = workspace.selectedTab?.id == item.id
+        button.background = brush(.white, alpha: selected ? (visibleTheme?.isDark == true ? 0.13 : 0.74) : 0)
+        button.borderThickness = Thickness(left: 0, top: 0, right: 0, bottom: 0)
         tabRail.children.append(button)
         if item.isTab {
             let menu = MenuFlyout()
@@ -757,6 +970,7 @@ private final class CraWinUIWindow {
           <StackPanel x:Name="Spaces" Orientation="Horizontal" Spacing="3"/>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
             <Button x:Name="Downloads" Content="↓" AutomationProperties.Name="Downloads"/>
+            <Button x:Name="History" Content="◷" AutomationProperties.Name="History and archive"/>
             <Button x:Name="RestoreTab" Content="↶" AutomationProperties.Name="Restore closed tab"/>
             <Button x:Name="NewSpace" Content="+" AutomationProperties.Name="New space"/>
             <Button x:Name="NewFolder" Content="▱" AutomationProperties.Name="New folder"/>
@@ -764,7 +978,7 @@ private final class CraWinUIWindow {
           </StackPanel>
         </Grid>
       </Grid>
-      <Border Grid.Column="1" Margin="0,7,7,7" CornerRadius="9" Background="#334064">
+      <Border x:Name="Chrome" Grid.Column="1" Margin="0,7,7,7" CornerRadius="9" Background="#334064" RequestedTheme="Dark">
         <Grid>
           <Grid.RowDefinitions><RowDefinition Height="34"/><RowDefinition Height="*"/></Grid.RowDefinitions>
           <Grid Grid.Row="0" Padding="6,0,6,0">
@@ -791,13 +1005,16 @@ private final class CraWinUIWindow {
         </Grid>
       </Border>
       <Border x:Name="CommandBar" Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="10,82,10,0"
-              Width="530" CornerRadius="13" Background="#F8F6FC" Padding="12" Canvas.ZIndex="2">
-        <Grid>
-          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <TextBox x:Name="Address" PlaceholderText="Search or Enter URL" FontSize="19"/>
-          <Button Grid.Column="1" x:Name="Go" Content="Go" Margin="6,0,4,0"/>
-          <Button Grid.Column="2" x:Name="CloseCommandBar" Content="×" AutomationProperties.Name="Close command bar"/>
-        </Grid>
+              Width="530" CornerRadius="13" Background="#F8F6FC" Padding="12" Canvas.ZIndex="2" RequestedTheme="Light">
+        <StackPanel Spacing="6">
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBox x:Name="Address" PlaceholderText="Search or Enter URL" FontSize="19"/>
+            <Button Grid.Column="1" x:Name="Go" Content="Go" Margin="6,0,4,0"/>
+            <Button Grid.Column="2" x:Name="CloseCommandBar" Content="×" AutomationProperties.Name="Close command bar"/>
+          </Grid>
+          <StackPanel x:Name="CommandRows" Spacing="3"/>
+        </StackPanel>
       </Border>
     </Grid>
     """

@@ -142,7 +142,7 @@ final class SidebarStore {
         var loaded = settingsStore.load(or: { AppSettings() })
         loaded.migrateToolbarDefault(arcShowsToolbar: ArcImporter.showsToolbar)
         settings = loaded
-        for h in historyFile.load(or: { [] }) { history[h.url] = h }
+        history = HistoryEntry.index(historyFile.load(or: { [] }))
         ranking = rankingFile.load(or: { RankingData() })
         // A Blank Window's space without its window goes; repair drops what was in it.
         for sid in BlankWindow.orphans(spaces: Array(spaces.values), windows: prefs.windows) {
@@ -3410,29 +3410,15 @@ final class SidebarStore {
 
     /// A page loaded in `profile` (nil = Default): the command bar suggests it in that profile's spaces (#609).
     func recordVisit(url: String, title: String, profile: UUID?) {
-        guard url.hasPrefix("http") else { return }
-        var e = history[url] ?? HistoryEntry(url: url, title: title, lastVisit: clock.now, visitCount: 0)
-        e.visited(in: profile)
-        e.visitCount += 1
-        e.lastVisit = clock.now
-        if !title.isEmpty { e.title = title }
-        history[url] = e
-        trimHistory()
+        guard HistoryEntry.recordVisit(url: url, title: title, profile: profile, in: &history, now: clock.now) else { return }
         historyFile.save(Array(history.values), delay: 5)
-    }
-
-    /// History keeps the 5000 pages visited last.
-    private func trimHistory() {
-        guard history.count > 5000 else { return }
-        let drop = history.values.sorted { $0.lastVisit < $1.lastVisit }.prefix(history.count - 5000)
-        for d in drop { history[d.url] = nil }
     }
 
     /// Entries an import brought from another browser (ImportedTypedHistory, #809), saved at once.
     func adoptHistory(_ entries: [HistoryEntry]) {
         guard !entries.isEmpty else { return }
         for e in entries { history[e.url] = e }
-        trimHistory()
+        HistoryEntry.trim(&history)
         historyFile.saveNow(Array(history.values))
     }
 

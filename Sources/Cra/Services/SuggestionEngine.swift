@@ -87,7 +87,7 @@ final class SuggestionEngine {
     func suggestions(for rawQuery: String, mode: CommandBarMode, currentTabID: UUID?, spaceShown: UUID? = nil, folderSpace: UUID? = nil) -> SuggestionResult {
         let query = rawQuery.trimmingCharacters(in: .whitespaces)
         // A typed chrome:// finds Chromium's pages, which show as cra:// (#944).
-        let q = ChromePageAddress.query(query.lowercased())
+        let q = CommandBarInput.query(query)
         var result = SuggestionResult(query: query)
         barProfile = profile(spaceShown: spaceShown)
         if q.isEmpty {
@@ -197,7 +197,7 @@ final class SuggestionEngine {
     func suggestions(for rawQuery: String, inTabsOf spaceID: UUID, currentTabID: UUID?) -> SuggestionResult {
         let query = rawQuery.trimmingCharacters(in: .whitespaces)
         // A typed chrome:// finds Chromium's pages, which show as cra:// (#944).
-        let q = ChromePageAddress.query(query.lowercased())
+        let q = CommandBarInput.query(query)
         var result = SuggestionResult(query: query)
         let tabs = store.visibleTabs(in: spaceID).filter { $0.id != currentTabID && $0.tab != nil }
         let byID = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -217,7 +217,7 @@ final class SuggestionEngine {
     func suggestions(forActionsMatching rawQuery: String, currentTabID: UUID?, spaceShown: UUID? = nil) -> SuggestionResult {
         let query = rawQuery.trimmingCharacters(in: .whitespaces)
         // A typed chrome:// finds Chromium's pages, which show as cra:// (#944).
-        let q = ChromePageAddress.query(query.lowercased())
+        let q = CommandBarInput.query(query)
         var result = SuggestionResult(query: query)
         let rows = actionRows(q, currentTabID: currentTabID, spaceShown: spaceShown).filter { row in
             if case .command(let id) = row.suggestion.kind { return ActionSearchScope.lists(actionID: id) }
@@ -483,14 +483,14 @@ final class SuggestionEngine {
     static func urlFromInput(_ s: String) -> String { TypedURL.fromInput(s) }
 
     private func typedRow(query: String) -> Suggestion {
-        if Self.looksLikeURL(query) {
-            let url = Self.urlFromInput(query)
+        switch CommandBarInput.target(query, search: searchURL) {
+        case .navigate(let url):
             return Suggestion(id: "typed", kind: .navigate, title: query, subtitle: "Open URL", url: url,
                               faviconKey: FaviconKey.sectionKey(for: url), symbol: "globe", trailing: nil, score: 1000)
+        case .search(let url):
+            return Suggestion(id: "typed", kind: .search, title: query, subtitle: "Search \(searchEngine.name)",
+                              url: url, faviconKey: nil, symbol: "magnifyingglass", trailing: nil, score: 1000)
         }
-        let engine = searchEngine
-        return Suggestion(id: "typed", kind: .search, title: query, subtitle: "Search \(engine.name)",
-                          url: engine.searchURL(query), faviconKey: nil, symbol: "magnifyingglass", trailing: nil, score: 1000)
     }
 
     // MARK: Sources
@@ -507,35 +507,24 @@ final class SuggestionEngine {
         var out: [Suggestion] = []
         let index = searchIndex, query = CommandBarScore.Query(q)
         for (n, (tab, key)) in index.tabs.enumerated() where tab.id != current {
-            guard let t = tab.tab else { continue }
-            var score = Self.score(query, key)
-            let loose = score < Self.looseBelow && !(tab.title?.lowercased().hasPrefix(q) ?? false)
-            if let custom = tab.title?.lowercased(), custom.hasPrefix(q) { score += 40 }
-            if score < 30 { continue }
-            score += recencyBoost(t.timeLastActiveAt)
-            score += Double(CommandBarRanking.recentSwitches(store.ranking.recentlySwitchedToTabs[tab.id], now: now)) * 3
+            guard let t = tab.tab,
+                  let match = CommandBarRanking.tabMatch(query, key: key, customTitle: tab.title, lastActive: t.timeLastActiveAt,
+                    recentSwitches: store.ranking.recentlySwitchedToTabs[tab.id], now: now) else { continue }
             // Its space, pin and subtitle come in `finished`, for the rows shown (#617).
             out.append(Suggestion(id: index.tabIDs[n], kind: .switchToTab(tab.id), title: tab.displayTitle, subtitle: "",
-                                  url: t.url, faviconKey: t.faviconKey, symbol: nil, trailing: "Switch to Tab", score: score, loose: loose))
+                                  url: t.url, faviconKey: t.faviconKey, symbol: nil, trailing: "Switch to Tab", score: match.score, loose: match.loose))
         }
         return out
     }
-
-    /// Below this a text score means only scattered letters matched (`fuzzy`).
-    private static let looseBelow = 50.0
 
     private func archiveSuggestions(_ q: String) -> [Suggestion] {
         var out: [Suggestion] = []
         let index = searchIndex, query = CommandBarScore.Query(q)
         for (n, (entry, key)) in index.archive.enumerated() {
-            guard let t = entry.item.tab else { continue }
-            let text = Self.score(query, key)
-            var score = text * 0.85
-            if score < 30 { continue }
-            score += recencyBoost(entry.archivedAt) * 0.5
+            guard let t = entry.item.tab,
+                  let match = CommandBarRanking.archiveMatch(query, key: key, archivedAt: entry.archivedAt, now: now) else { continue }
             out.append(Suggestion(id: index.archiveIDs[n], kind: .archived(entry.id), title: entry.item.displayTitle, subtitle: "",
-                                  url: t.url, faviconKey: t.faviconKey, symbol: nil, trailing: "Restore", score: score,
-                                  loose: text < Self.looseBelow))
+                                  url: t.url, faviconKey: t.faviconKey, symbol: nil, trailing: "Restore", score: match.score, loose: match.loose))
         }
         return out
     }
@@ -544,24 +533,18 @@ final class SuggestionEngine {
         var out: [Suggestion] = []
         let index = searchIndex, query = CommandBarScore.Query(q)
         for (n, (h, key)) in index.history.enumerated() where !openURLs.contains(h.url) {
-            let text = Self.score(query, key)
-            var score = text * 0.8
-            if score < 30 { continue }
-            score += min(Double(h.visitCount), 20) * 1.5 + recencyBoost(h.lastVisit) * 0.6
+            guard let match = CommandBarRanking.historyMatch(query, key: key, visits: h.visitCount, lastVisit: h.lastVisit, now: now) else { continue }
             // Its favicon key (an address parse) comes in `finished`, for the rows shown (#617).
             out.append(Suggestion(id: index.historyIDs[n], kind: .history, title: h.title.isEmpty ? Self.humanURL(h.url) : h.title,
                                   subtitle: "", url: h.url, faviconKey: nil,
-                                  symbol: "clock", trailing: nil, score: score, loose: text < Self.looseBelow))
+                                  symbol: "clock", trailing: nil, score: match.score, loose: match.loose))
         }
         // The pages only the profile's Chromium history has (#730), ranked the same way.
         for (h, key) in chromium.rows(for: q, profile: barProfile) where !openURLs.contains(h.url) {
-            let text = Self.score(query, key)
-            var score = text * 0.8
-            if score < 30 { continue }
-            score += min(Double(h.visitCount), 20) * 1.5 + recencyBoost(h.lastVisit) * 0.6
+            guard let match = CommandBarRanking.historyMatch(query, key: key, visits: h.visitCount, lastVisit: h.lastVisit, now: now) else { continue }
             out.append(Suggestion(id: "hist:\(h.url)", kind: .history, title: h.title.isEmpty ? Self.humanURL(h.url) : h.title,
                                   subtitle: "", url: h.url, faviconKey: nil,
-                                  symbol: "clock", trailing: nil, score: score, loose: text < Self.looseBelow))
+                                  symbol: "clock", trailing: nil, score: match.score, loose: match.loose))
         }
         return out
     }
@@ -594,12 +577,7 @@ final class SuggestionEngine {
     private func actionRows(_ q: String, currentTabID: UUID?, spaceShown: UUID?) -> [(suggestion: Suggestion, uses: Int)] {
         var out: [(suggestion: Suggestion, uses: Int)] = []
         func nameScore(_ name: String, triggers: [String]) -> Double {
-            let n = name.lowercased()
-            if n.hasPrefix(q) { return 80 }
-            if n.split(separator: " ").contains(where: { $0.hasPrefix(q) }) { return 68 }
-            if triggers.contains(where: { $0.hasPrefix(q) }) { return 70 }
-            if n.contains(q) { return 50 }
-            return 0
+            CommandBarRanking.actionName(name, query: q, triggers: triggers)
         }
         for a in bindings.actions where a.inCommandBar {
             let s = nameScore(a.name, triggers: a.triggers)
@@ -705,7 +683,7 @@ final class SuggestionEngine {
 
     /// What the old Searchable kept: the title and human address lowercased, the host from the address.
     nonisolated static func searchable(title: String, url: String) -> Searchable {
-        Searchable(title: title.lowercased(), url: SuggestionEngine.humanURL(url).lowercased(), host: (URL(string: url)?.host ?? "").lowercased())
+        CommandBarInput.key(title: title, address: url)
     }
 
     /// The match score (CraCore CommandBarScore: on bytes for ASCII text, #617, and before Characters for any other).
@@ -714,10 +692,6 @@ final class SuggestionEngine {
 
     /// The keystroke's clock reading (`suggestions(for:)` sets it once per query).
     private var now = Date()
-
-    private func recencyBoost(_ date: Date?) -> Double {
-        CommandBarRanking.recencyBoost(age: date.map { now.timeIntervalSince($0) })
-    }
 
     /// A scored row as the bar shows it: a tab's space, pin and address, an archived tab's age, space and
     /// address, a visited page's address. Only the rows shown are finished: dedupe, ranking and the inline
@@ -780,34 +754,15 @@ final class SuggestionEngine {
     }
 
     private func inlineCompletion(_ q: String, candidates: [Suggestion]) -> (text: String, candidateID: String)? {
-        guard !q.contains(" "), q.count >= 2, !Self.looksLikeURL(q) || !q.contains("/") else { return nil }
-        func completion(_ c: Suggestion) -> String? {
-            guard let url = c.url, c.score >= 90 || c.kind == .topDomain, let host = URL(string: url)?.host?.lowercased() else { return nil }
-            let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-            if bare.hasPrefix(q) && bare != q { return bare }
-            if host.hasPrefix(q) && host != q { return host }
-            return nil
-        }
-        guard let best = candidates.lazy.compactMap({ c in completion(c).map { (text: $0, candidateID: c.id) } }).first else { return nil }
-        // An open tab on the completed host leads, so Return switches to it rather than opening the
-        // site again from history, and completes to its whole address (Arc 1.171: "semrush" →
-        // semrush.com/projects for a tab on www.semrush.com/projects/).
-        if let tab = candidates.first(where: { $0.tabID != nil && completion($0) == best.text }), let url = tab.url {
-            let address = CommandBarDedupe.completionAddress(url)
-            return (address.lowercased().hasPrefix(q) && address.count > q.count ? address : best.text, tab.id)
-        }
-        return best
+        guard let match = CommandBarRanking.inlineCompletion(q, candidates: candidates, address: \.url, score: \.score,
+                                              isOpenTab: { $0.tabID != nil }, isTopDomain: { $0.kind == .topDomain }) else { return nil }
+        return (match.text, candidates[match.index].id)
     }
 
     // MARK: Formatting
 
     nonisolated static func humanURL(_ url: String) -> String {
-        // Chromium's pages read cra://, as Arc's read arc:// (#944).
-        var s = ChromePageAddress.display(url)
-        for p in ["https://www.", "http://www.", "https://", "http://"] where s.hasPrefix(p) { s = String(s.dropFirst(p.count)); break }
-        if s.hasSuffix("/") { s.removeLast() }
-        if s.count > 70 { s = String(s.prefix(67)) + "…" }
-        return s
+        CommandBarInput.displayAddress(url)
     }
 
     private static let relativeFormatter: RelativeDateTimeFormatter = {

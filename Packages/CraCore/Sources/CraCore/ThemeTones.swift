@@ -15,6 +15,22 @@ public struct RGB: Equatable, Sendable {
 }
 
 extension SpaceTheme {
+    /// Foreground ink calibrated for the accent of a light space.
+    public static func inkRGB(_ hex: String) -> RGB {
+        let c = HexColor.components(hex) ?? (0.5, 0.5, 0.5)
+        let (h, s, v) = hsb(c.r, c.g, c.b)
+        let (r, g, b) = rgb(h: h, s: min(1, s + 0.10), v: v * 0.135)
+        return RGB(r, g, b)
+    }
+
+    /// A theme's toolbar band. Both desktop renderers use the same hue and saturation treatment.
+    public static func toolbarRGB(_ hex: String, dark: Bool) -> RGB {
+        let c = HexColor.components(hex) ?? (0.5, 0.5, 0.5)
+        let (h, s, v) = hsb(c.r, c.g, c.b)
+        let (r, g, b) = rgb(h: h, s: dark ? s * 0.6 : min(1, s + 0.10), v: v * (dark ? 0.8 : 0.46))
+        return RGB(r, g, b)
+    }
+
     public static func hsb(_ r: Double, _ g: Double, _ b: Double) -> (h: Double, s: Double, v: Double) {
         let mx = max(r, g, b), mn = min(r, g, b), d = mx - mn
         var h = 0.0

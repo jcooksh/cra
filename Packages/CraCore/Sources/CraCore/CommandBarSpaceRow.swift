@@ -1,4 +1,6 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
 /// Arc's command bar row for a space: "Focus on" and the space in a pill, its icon then its name, after the arrow tile
 /// where other rows have their icon (Arc's "Focus on <space>"; measured on Arc 1.176.0's 2x capture in PR #911, 28 Nov
@@ -10,6 +12,7 @@ public enum CommandBarSpaceRow {
     /// The row's title, what the bar's logs and VoiceOver read.
     public static func title(space: String) -> String { "\(lead) \(space)" }
 
+    #if canImport(CoreGraphics)
     public static let pillGap: CGFloat = 10
     public static let pillHeight: CGFloat = 24
     public static let pillCorner: CGFloat = 4
@@ -37,4 +40,5 @@ public enum CommandBarSpaceRow {
                       icon: CGRect(x: x + iconInset, y: (height - iconSize.height) / 2, width: iconSize.width, height: iconSize.height),
                       name: CGRect(x: nameX, y: (height - nameSize.height) / 2, width: nameWidth, height: nameSize.height))
     }
+    #endif
 }

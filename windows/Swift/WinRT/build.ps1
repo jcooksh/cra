@@ -144,9 +144,6 @@ enum CraWindowsUpdateBuildConfiguration {
 "@
     Write-ChangedText $configuration (Join-Path $sources 'UpdateBuildConfiguration.swift')
 
-    # Compile existing CraCore sources directly into the Swift executable.
-    $coreFiles = @(Get-CraSwiftCoreSources $root)
-    Copy-Item -LiteralPath $coreFiles -Destination $sources
     $manifest = @'
 // swift-tools-version: 5.10
 import PackageDescription
@@ -169,6 +166,7 @@ let package = Package(
             ],
             linkerSettings: [
                 .linkedLibrary("ole32"),
+                .linkedLibrary("comdlg32"),
                 .linkedLibrary("runtimeobject"),
                 .linkedLibrary("user32"),
                 .unsafeFlags(["-Xlinker", "/SUBSYSTEM:WINDOWS", "-Xlinker", "/ENTRY:mainCRTStartup"])
@@ -188,8 +186,13 @@ let package = Package(
 
     $native = Join-Path $bindings 'Native/x64'
     Get-ChildItem -LiteralPath $native -Filter '*.dll' -File | Copy-Item -Destination $stage
-    Get-ChildItem -LiteralPath (Join-Path $bindings 'Native') -File |
-        Where-Object Name -Match '(LICENSE|NOTICE)\.txt$' | Copy-Item -Destination $stage
+    $pins = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'projections.json') | ConvertFrom-Json
+    $packages = Join-Path $work 'NuGet/packages'
+    $foundation = Join-Path $packages "Microsoft.WindowsAppSDK.Foundation.$($pins.windowsAppSdk)"
+    $webView = Join-Path $packages "Microsoft.Web.WebView2.$($pins.webView2)"
+    Copy-Item -LiteralPath (Join-Path $foundation 'license.txt') -Destination (Join-Path $stage 'WINDOWS-APP-SDK-LICENSE.txt')
+    Copy-Item -LiteralPath (Join-Path $webView 'LICENSE.txt') -Destination (Join-Path $stage 'WEBVIEW2-LICENSE.txt')
+    Copy-Item -LiteralPath (Join-Path $webView 'NOTICE.txt') -Destination (Join-Path $stage 'WEBVIEW2-NOTICE.txt')
     $exe = Join-Path $stage 'Cra.exe'
     $manifest = Join-Path $bindings 'Native/WebView2.WinRT.manifest'
     $appManifest = Join-Path $work 'Cra.manifest'
@@ -197,6 +200,11 @@ let package = Package(
 <?xml version="1.0" encoding="utf-8"?>
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <assemblyIdentity name="Cra.Windows" version="1.0.0.0" type="win32" processorArchitecture="amd64" />
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}" />
+    </application>
+  </compatibility>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>

@@ -7,6 +7,7 @@ param(
     [string] $OutputDirectory,
     [string] $CoreDirectory,
     [switch] $SkipSharedCore,
+    [switch] $SwiftWinUI,
     [string] $UpdateBaseUrl = 'https://github.com/VictorKildahl/cra/releases/latest/download/',
     [ValidatePattern('^[A-Za-z0-9.]+$')]
     [string] $PackageId = 'Cra.Browser',
@@ -32,6 +33,9 @@ if (!$url.IsAbsoluteUri -or ($url.Scheme -ne 'https' -and !($url.IsLoopback -and
 }
 if ($SkipSharedCore -and ($env:GITHUB_ACTIONS -eq 'true' -or !$url.IsLoopback -or $PackageId -eq 'Cra.Browser' -or $CoreDirectory)) {
     throw 'Skipping CraCore requires a local preview, loopback update feed and separate package ID.'
+}
+if ($SwiftWinUI -and (!$IsWindows -or $SkipSharedCore -or $CoreDirectory)) {
+    throw 'Native Swift WinUI packaging requires Windows and builds CraCore directly into the app.'
 }
 $UpdateBaseUrl = $UpdateBaseUrl.TrimEnd('/') + '/'
 
@@ -60,22 +64,32 @@ try {
     $savedKey = $env:CRA_WINDOWS_UPDATE_KEY
     Remove-Item Env:CRA_WINDOWS_UPDATE_KEY
     try {
-        $publishOptions = @(
-            'publish', $project, '--configuration', 'Release', '--runtime', 'win-x64',
-            '--self-contained', '--output', $publish, '-p:EnableWindowsTargeting=true',
-            "-p:Version=$Version", "-p:CraWindowsUpdatePublicKey=$publicKey",
-            "-p:CraWindowsUpdateBaseUrl=$UpdateBaseUrl"
-        )
-        dotnet @publishOptions
-
-        if (!$SkipSharedCore) {
-            if ($CoreDirectory) {
-                Copy-Item -LiteralPath (Resolve-Path -LiteralPath $CoreDirectory) -Destination (Join-Path $publish 'Core') -Recurse
-            } else {
-                & (Join-Path $PSScriptRoot 'build-windows-core.ps1') -OutputDirectory $publish
+        if ($SwiftWinUI) {
+            $nativeOptions = @{
+                OutputDirectory = $publish
+                UpdateBaseUrl = $UpdateBaseUrl
+                UpdatePublicKey = $publicKey
+                UpdatePackageId = $PackageId
             }
-            if (!(Test-Path -LiteralPath (Join-Path $publish 'Core/CraCore.exe') -PathType Leaf)) {
-                throw 'The package must contain the shared CraCore Windows helper.'
+            & (Join-Path $windows 'Swift/WinRT/build.ps1') @nativeOptions
+        } else {
+            $publishOptions = @(
+                'publish', $project, '--configuration', 'Release', '--runtime', 'win-x64',
+                '--self-contained', '--output', $publish, '-p:EnableWindowsTargeting=true',
+                "-p:Version=$Version", "-p:CraWindowsUpdatePublicKey=$publicKey",
+                "-p:CraWindowsUpdateBaseUrl=$UpdateBaseUrl"
+            )
+            dotnet @publishOptions
+
+            if (!$SkipSharedCore) {
+                if ($CoreDirectory) {
+                    Copy-Item -LiteralPath (Resolve-Path -LiteralPath $CoreDirectory) -Destination (Join-Path $publish 'Core') -Recurse
+                } else {
+                    & (Join-Path $PSScriptRoot 'build-windows-core.ps1') -OutputDirectory $publish
+                }
+                if (!(Test-Path -LiteralPath (Join-Path $publish 'Core/CraCore.exe') -PathType Leaf)) {
+                    throw 'The package must contain the shared CraCore Windows helper.'
+                }
             }
         }
 
