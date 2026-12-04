@@ -68,6 +68,16 @@ jobs:
           swift-build: 6.2.4-RELEASE
           build_arch: amd64
 
+      - name: Restore compiled WinRT projections
+        id: projections
+        if: inputs.shell == 'winui'
+        uses: actions/cache/restore@v6
+        with:
+          path: windows/Swift/WinRT/.build/winui
+          key: winrt-swift624-${{ runner.arch }}-${{ hashFiles('windows/Swift/WinRT/generate.ps1', 'windows/Swift/WinRT/projections.json', 'windows/Swift/WinRT/WebView2.WinRT.manifest') }}-${{ inputs.candidate }}
+          restore-keys: |
+            winrt-swift624-${{ runner.arch }}-${{ hashFiles('windows/Swift/WinRT/generate.ps1', 'windows/Swift/WinRT/projections.json', 'windows/Swift/WinRT/WebView2.WinRT.manifest') }}-
+
       - name: Build native Swift app
         run: |
           $ErrorActionPreference = 'Stop'
@@ -96,6 +106,13 @@ jobs:
             shell = $env:CRA_SWIFT_SHELL
             executable_sha256 = (Get-FileHash -LiteralPath $exe).Hash
           } | ConvertTo-Json | Set-Content "$env:RUNNER_TEMP/cra-swift/source.json" -Encoding utf8
+
+      - name: Keep completed WinRT compilation work
+        if: ${{ !cancelled() && inputs.shell == 'winui' && steps.projections.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: windows/Swift/WinRT/.build/winui
+          key: ${{ steps.projections.outputs.cache-primary-key }}
 
       - name: Install Windows App Runtime for WinUI
         if: inputs.shell == 'winui'
