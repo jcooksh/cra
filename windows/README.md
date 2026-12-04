@@ -75,6 +75,33 @@ The build requires CMake 3.21 or newer and verifies the download against the pin
 
 The sandboxed CEF test uses Chromium 156 to exercise original page scheduling, navigation, script execution, title and HTTP status delivery, rendered pixels and browser closure in an isolated profile. Cra’s default Chromium 159 needs its patched Windows engine, including its profile and WebContents bridge. The matching upstream assets contain macOS frameworks. Protected-media playback also depends on Apple’s platform FairPlay service. [Page lifecycle build](build-cef-page-probe.ps1), [engine assets](https://github.com/VictorKildahl/cra/releases/tag/engine-159.0.8154.74-11), [protected media](../docs/protected-media.md)
 
+### Prepare the pinned Windows Chromium checkout
+
+Install Visual Studio 2026 x64/x86 C++ Build Tools with ATL/MFC. For the exact SDK, use Microsoft's **Windows SDK for Windows 11 (10.0.28000.2270)** standalone installer or ISO and select **Debugging Tools for Windows**. Chromium requires x64 Debugging Tools version 10.0.26100.3323 or newer. The SDK headers and libraries use the directory version `10.0.28000.0`, which the preflight checks separately from the debugger DLL version. Put Chromium's depot_tools on PATH. [SDK installer](https://go.microsoft.com/fwlink/?linkid=2370315), [SDK ISO](https://go.microsoft.com/fwlink/?linkid=2370316), [Chromium's pinned Windows requirements](https://chromium.googlesource.com/chromium/src/+/56b8dfb1212020fb234dd3e7f006197e4f520d06/docs/windows_build_instructions.md)
+
+From the Cra checkout, run the read-only host check against a dedicated NTFS directory with at least 100 GB free. Sync in that directory. The second check validates the exact upstream HEAD, unchanged DEPS, required tool files, and Windows launcher and DLL declarations. It reports remaining disk space. Set `-MinimumFreeGB` if you have a measured space requirement for your build.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$cra = (Get-Location).Path
+$root = 'C:\cra-chromium'
+$null = New-Item -ItemType Directory -Path $root -Force
+$pin = & "$cra/windows/check-chromium.ps1" -CheckoutRoot $root
+$env:DEPOT_TOOLS_WIN_TOOLCHAIN = '0'
+$env:vs2026_install = $pin.VisualStudio
+Push-Location $root
+try {
+    gclient config --unmanaged 'https://chromium.googlesource.com/chromium/src.git'
+    gclient sync --no-history -r "src@refs/tags/$($pin.ChromiumTag)"
+    & "$cra/windows/check-chromium.ps1" -CheckoutRoot $root -VerifyCheckout
+} finally {
+    Pop-Location
+}
+```
+
+The native runnable target is `//chrome:chrome` and its engine is `//chrome:chrome_dll`. This checkout is upstream Chromium. Cra's existing `engine/chromium/apply.sh` applies the macOS bridge and hook set. The Windows bridge and Windows-specific patch selection are required before building a Cra engine from this checkout.
+
 The Windows Sparkle adapter validates a signed feed, checks package bytes and preserves the user’s download and quit choices. Its tests exercise a fixture at the installation handoff. [Updater implementation and release integration](Frameworks/Sparkle/README.md)
 
 The Windows Security adapter verifies the embedded Authenticode signature on a candidate executable or on `Cra.exe` in a candidate install directory. The original newest-copy check compares the verified signer certificate's SHA-256 fingerprint. An updated copy must carry the same certificate to match. The verifier rejects multiple signatures.
