@@ -18,7 +18,7 @@ public enum BoostWheel {
     public static let maxRadius: Double = 56
     public static let restRadius: Double = 40
     /// Where the small handle starts, in turns clockwise from the big one.
-    public static let accentOffset: Double = 0.125
+    public static let accentOffset: Double = Boost.defaultDarkHue
     /// The handles as drawn, 32 and 22 pt across; a press on one takes it.
     public static let bigHandleRadius: CGFloat = 16
     public static let smallHandleRadius: CGFloat = 11

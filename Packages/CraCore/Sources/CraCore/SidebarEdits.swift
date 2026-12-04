@@ -3,8 +3,7 @@ import Foundation
 /// Mutations shared by the AppKit store and the Windows desktop shell.
 public enum SidebarEdits {
     public static func newSpace(title: String, emoji: String, theme: SpaceTheme, now: Date,
-                                symbol: String? = nil, iconImage: Data? = nil) -> (space: Space, containers: [SidebarItem]) {
-        let id = UUID()
+                                symbol: String? = nil, iconImage: Data? = nil, id: UUID = UUID()) -> (space: Space, containers: [SidebarItem]) {
         let favorites = SidebarItem.container(.favorites(spaceID: id))
         let pinned = SidebarItem.container(.pinned(spaceID: id))
         let today = SidebarItem.container(.today(spaceID: id))

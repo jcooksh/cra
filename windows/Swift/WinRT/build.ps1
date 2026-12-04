@@ -24,15 +24,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $windowsSwift 'Sources/ModelSmoke.swift') -Destination $sources
 
     # Compile existing CraCore sources directly into the Swift executable.
-    $core = Join-Path $root 'Packages/CraCore/Sources/CraCore'
-    $coreFiles = @(
-        'ArchiveLimit', 'CloseSuccessor', 'DesktopSidebar', 'SidebarDocument', 'SidebarEdits',
-        'SpaceTheme', 'SpaceIcon', 'FaviconKey', 'FolderSymbol', 'LiveFolderModel',
-        'LiveFolderPluginConfiguration', 'LiveFolderPluginOutput', 'TabCustomIcon', 'GitLabLiveClient',
-        'LiveFolderPlugin', 'TypedURL', 'ChromePageAddress', 'IDNDisplay', 'SearchEngine', 'PinnedNavigation',
-        'DesktopSidebarImport', 'AppLinks', 'ArcSidebarReader', 'ArcSpaceIcon', 'ArcThemeImport',
-        'BookmarksHTML', 'ChromiumImportData', 'ExtensionProfiles', 'ImportedAddress', 'ImportReport'
-    ) | ForEach-Object { Join-Path $core "$_.swift" }
+    $coreFiles = @(Get-CraSwiftCoreSources $root)
     Copy-Item -LiteralPath $coreFiles -Destination $sources
     @'
 // swift-tools-version: 5.10
@@ -54,6 +46,7 @@ let package = Package(
             ],
             linkerSettings: [
                 .linkedLibrary("ole32"),
+                .linkedLibrary("runtimeobject"),
                 .linkedLibrary("user32"),
                 .unsafeFlags(["-Xlinker", "/SUBSYSTEM:WINDOWS", "-Xlinker", "/ENTRY:mainCRTStartup"])
             ]

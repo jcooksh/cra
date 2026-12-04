@@ -22,7 +22,8 @@ public final class CraWinUIApplication: SwiftApplication {
             .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? base.appendingPathComponent("Cra/Data")
         if let result = Self.argument("--model-smoke", from: arguments) {
             let fixture = Self.argument("--model-fixture", from: arguments).map { URL(fileURLWithPath: $0) }
-            _ = try? DesktopModelSmoke.run(result: URL(fileURLWithPath: result), fixture: fixture)
+            let preview = Self.argument("--windows-preview-fixture", from: arguments).map { URL(fileURLWithPath: $0) }
+            _ = try? DesktopModelSmoke.run(result: URL(fileURLWithPath: result), fixture: fixture, windowsPreviewFixture: preview)
             clearAndExit()
             return
         }
@@ -36,6 +37,12 @@ public final class CraWinUIApplication: SwiftApplication {
                 shell.startSmoke(url: address, output: URL(fileURLWithPath: result))
             }
         } catch {
+            if let result = Self.argument("--smoke", from: arguments),
+               let data = try? JSONSerialization.data(withJSONObject: ["passed": false, "error": error.localizedDescription]) {
+                try? data.write(to: URL(fileURLWithPath: result), options: .atomic)
+                clearAndExit()
+                return
+            }
             let window = Window()
             window.title = "Cra"
             let failure = TextBlock()
@@ -71,14 +78,18 @@ private final class CraWinUIWindow {
     private let status: TextBlock
     private let sidebar: ColumnDefinition
     private let spaceTitle: TextBlock
+    private let dispatcher: WinAppSDK.DispatcherQueue
     private var views: [UUID: WebView2] = [:]
     private var readyViews: Set<UUID> = []
     private var requestedAddresses: [UUID: String] = [:]
+    private var initializingViews: [UUID: AnyIAsyncAction] = [:]
     private var environment: CoreWebView2Environment?
+    private var environmentInitialization: AnyIAsyncOperation<CoreWebView2Environment?>?
     private var waitingForEnvironment: [(CoreWebView2Environment) -> Void] = []
     private var editingTab: UUID?
     private var sidebarVisible = true
     private var collapsedFolders: Set<UUID> = []
+    private var boosts: [Boost] = []
     private var privateWindows: [CraWinUIWindow] = []
     private var closedAction: (() -> Void)?
     private var smokeResult: URL?
@@ -105,7 +116,8 @@ private final class CraWinUIWindow {
               let addressLabel = try root.findName("AddressLabel") as? Button,
               let status = try root.findName("BrowserStatus") as? TextBlock,
               let spaceTitle = try root.findName("SpaceTitle") as? TextBlock,
-              let sidebar = root.columnDefinitions.first else {
+              let sidebar = root.columnDefinitions.getAt(0),
+              let dispatcher = window.dispatcherQueue else {
             throw CocoaError(.coderInvalidValue)
         }
         self.root = root
@@ -119,7 +131,14 @@ private final class CraWinUIWindow {
         self.status = status
         self.sidebar = sidebar
         self.spaceTitle = spaceTitle
+        self.dispatcher = dispatcher
         workspace.hasPage = { [weak self] id in self?.views[id] != nil }
+        if !privateBrowsing {
+            let source = directory.appendingPathComponent("boosts.json")
+            if let data = try? Data(contentsOf: source) {
+                boosts = (try? JSONDecoder().decode([Boost].self, from: data)) ?? []
+            }
+        }
     }
 
     func show() throws {
@@ -132,6 +151,7 @@ private final class CraWinUIWindow {
         hook("NewTab") { [weak self] in self?.showAddress(edit: false) }
         hook("Split") { [weak self] in self?.toggleSplit() }
         hook("PrivateWindow") { [weak self] in self?.openPrivateWindow() }
+        hook("Boost") { [weak self] in self?.editBoost() }
         hook("RestoreTab") { [weak self] in
             if self?.workspace.restoreLast() != nil { self?.showSelected() }
         }
@@ -224,6 +244,92 @@ private final class CraWinUIWindow {
         view.source = WindowsFoundation.Uri(address)
     }
 
+    private func editBoost() {
+        guard !privateBrowsing, let view = activeView, let address = workspace.selectedTab?.tab?.url,
+              let site = URL(string: address), let host = site.host,
+              ["https", "http"].contains(site.scheme?.lowercased() ?? "") else { return }
+        let key = Boost.siteHost(host)
+        let existing = boosts.first { $0.host == key }
+        let panel = StackPanel()
+        panel.spacing = 9
+        let website = TextBlock()
+        website.text = host
+        let name = TextBox()
+        name.header = "Name"
+        name.text = existing?.name ?? host
+        let css = TextBox()
+        css.header = "Custom CSS"
+        css.acceptsReturn = true
+        css.text = existing?.css ?? ""
+        css.minHeight = 120
+        panel.children.append(website)
+        panel.children.append(name)
+        panel.children.append(css)
+        let dialog = ContentDialog()
+        dialog.title = "Site Boost"
+        dialog.content = panel
+        dialog.xamlRoot = root.xamlRoot
+        dialog.primaryButtonText = "Apply"
+        dialog.secondaryButtonText = "Turn off"
+        dialog.closeButtonText = "Cancel"
+        dialog.primaryButtonClick.addHandler { [weak self, weak view] _, _ in
+            guard let self, let view, css.text.utf8.count <= 20_000 else { return }
+            var boost = existing ?? Boost(host: key, name: host)
+            boost.name = String(name.text.prefix(60))
+            boost.css = css.text
+            boost.enabled = true
+            self.storeBoost(boost)
+            self.applyBoost(to: view, address: address)
+        }
+        dialog.secondaryButtonClick.addHandler { [weak self, weak view] _, _ in
+            guard let self, let view, var boost = existing else { return }
+            boost.enabled = false
+            self.storeBoost(boost)
+            self.applyBoost(to: view, address: address)
+        }
+        _ = try? dialog.showAsync()
+    }
+
+    private func storeBoost(_ boost: Boost) {
+        if let index = boosts.firstIndex(where: { $0.id == boost.id }) { boosts[index] = boost }
+        else { boosts.append(boost) }
+        do {
+            let data = try JSONEncoder().encode(boosts)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try data.write(to: directory.appendingPathComponent("boosts.json"), options: .atomic)
+        } catch { showError(error) }
+    }
+
+    private func applyBoost(to view: WebView2, address: String) {
+        guard !privateBrowsing, let core = view.coreWebView2,
+              let url = URL(string: address), let scheme = url.scheme?.lowercased(), let host = url.host,
+              ["http", "https"].contains(scheme) else { return }
+        let key = Boost.siteHost(host)
+        guard !boosts.isEmpty else { return }
+        let style = boosts.filter { $0.enabled && $0.host == key }.map(\.stylesheet).joined(separator: "\n")
+        var origin = URLComponents()
+        origin.scheme = scheme
+        origin.host = host
+        if let port = url.port, (scheme == "https" && port != 443 || scheme == "http" && port != 80) { origin.port = port }
+        guard let target = origin.string,
+              let json = try? JSONEncoder().encode([target, style]) else { return }
+        let values = String(decoding: json, as: UTF8.self)
+        let script = """
+        (([origin, css]) => {
+            if (location.origin !== origin) return;
+            let style = document.getElementById('cra-site-boost');
+            if (!css) { style?.remove(); return; }
+            if (!style) {
+                style = document.createElement('style');
+                style.id = 'cra-site-boost';
+                (document.head || document.documentElement).appendChild(style);
+            }
+            style.textContent = css;
+        })(\(values));
+        """
+        _ = try? core.executeScriptAsync(script)
+    }
+
     private func showSelected() {
         let selected = workspace.selectedTab
         let split = workspace.selectedSplit
@@ -242,8 +348,8 @@ private final class CraWinUIWindow {
                 host.columnDefinitions.append(lane)
             }
             if let item = workspace.item(displayed[index]), let browser = prepareView(item) {
-                Grid.setColumn(browser, vertical ? 0 : Int32(index))
-                Grid.setRow(browser, vertical ? Int32(index) : 0)
+                try? Grid.setColumn(browser, vertical ? 0 : Int32(index))
+                try? Grid.setRow(browser, vertical ? Int32(index) : 0)
             }
         }
         for (id, view) in views { view.visibility = displayed.contains(id) ? .visible : .collapsed }
@@ -263,6 +369,7 @@ private final class CraWinUIWindow {
             let url = view.source?.absoluteUri
             let title = view.coreWebView2?.documentTitle
             self.workspace.recordNavigation(id, url: url, title: title)
+            if let url { self.applyBoost(to: view, address: url) }
             if self.workspace.selectedTab?.id == id, let url {
                 self.addressLabel.content = URL(string: url)?.host ?? url
             }
@@ -273,7 +380,7 @@ private final class CraWinUIWindow {
         views[id] = view
         host.children.append(view)
         requestedAddresses[id] = tab.url
-        let profile = workspace.activeSpace.profileID?.uuidString ?? "Default"
+        let profile = workspace.activeSpace.profileID.map { "Cra-" + $0.uuidString.replacingOccurrences(of: "-", with: "").lowercased() } ?? "Default"
         withEnvironment { [weak self, weak view] environment in
             guard let self, let view, self.views[id] != nil else { return }
             do {
@@ -300,9 +407,14 @@ private final class CraWinUIWindow {
                 guard let action = try view.ensureCoreWebView2Async(environment, options) else {
                     throw CocoaError(.featureUnsupported)
                 }
-                Task {
-                    do { try await action.get() }
-                    catch { self.onUI { [weak self] in self?.showError(error) } }
+                self.initializingViews[id] = action
+                action.completed = { [weak self, weak view] operation, _ in
+                    self?.onUI { [weak self, weak view] in
+                        guard let self, let view, self.views[id] === view else { return }
+                        self.initializingViews.removeValue(forKey: id)
+                        do { try operation?.getResults() }
+                        catch { self.showError(error) }
+                    }
                 }
             } catch { self.showError(error) }
         }
@@ -322,20 +434,19 @@ private final class CraWinUIWindow {
             guard let activation = try CoreWebView2Environment.createWithOptionsAsync("", folder.path, options) else {
                 throw CocoaError(.featureUnsupported)
             }
-            Task {
-                do {
-                    guard let result = try await activation.get() else { throw CocoaError(.fileReadUnknown) }
-                    onUI { [weak self] in
-                        guard let self else { return }
+            environmentInitialization = activation
+            activation.completed = { [weak self] operation, _ in
+                self?.onUI { [weak self] in
+                    guard let self else { return }
+                    self.environmentInitialization = nil
+                    let pending = self.waitingForEnvironment
+                    self.waitingForEnvironment.removeAll()
+                    do {
+                        guard let result = try operation?.getResults() else { throw CocoaError(.fileReadUnknown) }
                         self.environment = result
-                        let pending = self.waitingForEnvironment
-                        self.waitingForEnvironment.removeAll()
                         for callback in pending { callback(result) }
-                    }
-                } catch {
-                    onUI { [weak self] in
-                        self?.waitingForEnvironment.removeAll()
-                        self?.showError(error)
+                    } catch {
+                        self.showError(error)
                     }
                 }
             }
@@ -346,12 +457,18 @@ private final class CraWinUIWindow {
     }
 
     private func onUI(_ operation: @escaping () -> Void) {
-        _ = try? window.dispatcherQueue?.tryEnqueue(operation)
+        _ = try? dispatcher.tryEnqueue(operation)
     }
 
     private func showError(_ error: Error) {
         status.text = error.localizedDescription
         status.visibility = .visible
+        if let result = smokeResult,
+           let data = try? JSONSerialization.data(withJSONObject: ["passed": false, "error": error.localizedDescription]) {
+            smokeResult = nil
+            try? data.write(to: result, options: .atomic)
+            try? window.close()
+        }
     }
 
     private func openPrivateWindow() {
@@ -448,6 +565,7 @@ private final class CraWinUIWindow {
                 }
                 self.readyViews.remove(item.id)
                 self.requestedAddresses.removeValue(forKey: item.id)
+                self.initializingViews.removeValue(forKey: item.id)
                 self.workspace.closeTab(item.id)
                 self.showSelected()
             }
@@ -523,6 +641,7 @@ private final class CraWinUIWindow {
               <Button x:Name="Forward" Content="→" AutomationProperties.Name="Go forward"/>
               <Button x:Name="Reload" Content="↻" AutomationProperties.Name="Reload"/>
               <Button x:Name="PrivateWindow" Content="◉" AutomationProperties.Name="New private window"/>
+              <Button x:Name="Boost" Content="✧" AutomationProperties.Name="Site Boost"/>
             </StackPanel>
             <Button x:Name="AddressLabel" Grid.Column="1" HorizontalAlignment="Stretch"
                     HorizontalContentAlignment="Center" Background="Transparent" BorderThickness="0"

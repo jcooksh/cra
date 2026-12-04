@@ -47,13 +47,7 @@ try {
     $includeFlag = '/I' + $includes
     & $compiler /nologo /c /std:c++17 /EHsc /MD $includeFlag "/Fo$object" (Join-Path $bridge 'CraWebViewHost.cpp')
 
-    $core = Join-Path $root 'Packages/CraCore/Sources/CraCore'
-    $coreFiles = @(
-        'ArchiveLimit', 'CloseSuccessor', 'DesktopSidebar', 'SidebarDocument', 'SidebarEdits',
-        'SpaceTheme', 'SpaceIcon', 'FaviconKey', 'FolderSymbol', 'LiveFolderModel',
-        'LiveFolderPluginConfiguration', 'LiveFolderPluginOutput', 'TabCustomIcon', 'GitLabLiveClient',
-        'LiveFolderPlugin', 'TypedURL', 'ChromePageAddress', 'IDNDisplay', 'SearchEngine', 'PinnedNavigation'
-    ) | ForEach-Object { Join-Path $core "$_.swift" }
+    $coreFiles = @(Get-CraSwiftCoreSources $root)
     $appFiles = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Sources') -Filter '*.swift' | ForEach-Object FullName)
     $exe = Join-Path $stage 'Cra.exe'
     $swiftOptions = @(

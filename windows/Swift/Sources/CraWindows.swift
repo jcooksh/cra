@@ -19,7 +19,9 @@ enum CraWindows {
         if args.contains(where: { $0.hasPrefix("--veloapp-") }) { return }
         if let output = argument("--model-smoke", args) {
             let fixture = argument("--model-fixture", args).map { URL(fileURLWithPath: $0) }
-            let passed = (try? DesktopModelSmoke.run(result: URL(fileURLWithPath: output), fixture: fixture)) ?? false
+            let preview = argument("--windows-preview-fixture", args).map { URL(fileURLWithPath: $0) }
+            let passed = (try? DesktopModelSmoke.run(result: URL(fileURLWithPath: output), fixture: fixture,
+                                                    windowsPreviewFixture: preview)) ?? false
             ExitProcess(passed ? 0 : 1)
         }
         let explicitRoot = argument("--data-root", args)

@@ -1,0 +1,57 @@
+{
+  "spaces": [
+    {
+      "id": "10000000-0000-0000-0000-000000000001",
+      "name": "Personal",
+      "color": "#292036",
+      "profile": "Default",
+      "selected": "30000000-0000-0000-0000-000000000001",
+      "tabs": [
+        {"id":"30000000-0000-0000-0000-000000000001","url":"https://example.org/personal","home":"https://example.org/personal","title":"Personal tab","name":null,"group":0,"folder":null,"splitWith":null,"lastActive":"2026-12-04T09:18:39.5539012+00:00"}
+      ],
+      "folders": []
+    },
+    {
+      "id": "10000000-0000-0000-0000-000000000002",
+      "name": "Work",
+      "color": "#365261",
+      "profile": "Cra-20000000000000000000000000000001",
+      "selected": "30000000-0000-0000-0000-000000000006",
+      "tabs": [
+        {"id":"30000000-0000-0000-0000-000000000002","url":"https://example.org/favourite-first","home":"https://example.org/favourite-first","title":"First favourite","name":null,"group":2,"folder":null,"splitWith":null,"lastActive":"2026-12-04T10:15:39+00:00"},
+        {"id":"30000000-0000-0000-0000-000000000003","url":"https://example.org/today-first","home":"https://example.org/today-first","title":"First Today","name":null,"group":0,"folder":null,"splitWith":null,"lastActive":"2026-12-04T10:16:39.5539012+00:00"},
+        {"id":"30000000-0000-0000-0000-000000000004","url":"https://example.org/elsewhere","home":"https://example.org/pinned-home","title":"Elsewhere","name":"My pinned tab","group":1,"folder":"40000000-0000-0000-0000-000000000002","splitWith":null,"lastActive":"2026-12-04T10:17:39.5539012+00:00"},
+        {"id":"30000000-0000-0000-0000-000000000005","url":"https://example.org/left","home":"https://example.org/left","title":"Left pane","name":null,"group":1,"folder":null,"splitWith":"30000000-0000-0000-0000-000000000006","lastActive":"2026-12-04T10:18:39.5539012+00:00"},
+        {"id":"30000000-0000-0000-0000-000000000006","url":"https://example.org/right","home":"https://example.org/right","title":"Right pane","name":null,"group":1,"folder":null,"splitWith":"30000000-0000-0000-0000-000000000005","lastActive":"2026-12-04T10:19:39.5539012+00:00"},
+        {"id":"30000000-0000-0000-0000-000000000007","url":"https://example.org/favourite-second","home":"https://example.org/favourite-second","title":"Second favourite","name":null,"group":2,"folder":null,"splitWith":null,"lastActive":"2026-12-04T10:20:39.5539012+00:00"},
+        {"id":"30000000-0000-0000-0000-000000000008","url":"https://example.org/today-second","home":"https://example.org/today-second","title":"Second Today","name":null,"group":0,"folder":null,"splitWith":null,"lastActive":"2026-12-04T10:21:39.5539012+00:00"}
+      ],
+      "folders": [
+        {"id":"40000000-0000-0000-0000-000000000001","name":"Projects","expanded":true},
+        {"id":"40000000-0000-0000-0000-000000000002","name":"Upcoming","expanded":false,"parentId":"40000000-0000-0000-0000-000000000001","group":1}
+      ]
+    }
+  ],
+  "profiles": [
+    {"key":"Default","name":"Default"},
+    {"key":"Cra-20000000000000000000000000000001","name":"Work profile"}
+  ],
+  "archive": [
+    {
+      "tab": {"id":"30000000-0000-0000-0000-000000000009","url":"https://example.org/archived","home":"https://example.org/archived","title":"Archived pin","name":null,"group":1,"folder":"40000000-0000-0000-0000-000000000002","splitWith":null,"lastActive":"2026-12-03T18:19:39.5539012+00:00"},
+      "space":"10000000-0000-0000-0000-000000000002",
+      "closed":"2026-12-04T08:07:33.1128179+00:00"
+    }
+  ],
+  "history": [],
+  "boosts": [],
+  "linkRules": [],
+  "easels": [],
+  "currentSpace":"10000000-0000-0000-0000-000000000002",
+  "autoArchiveHours":12,
+  "searchEngine":"google",
+  "sidebarVisible":true,
+  "developerMode":false,
+  "blockTrackers":true,
+  "shortcuts":{}
+}

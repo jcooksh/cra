@@ -63,11 +63,18 @@ public final class DesktopSidebar {
     }
 
     public convenience init(directory: URL) throws {
+        let manager = FileManager.default
+        let sidebar = directory.appendingPathComponent("sidebar.json")
+        if !manager.fileExists(atPath: sidebar.path), let legacy = try LegacyWindowsSidebarMigration.read(from: directory) {
+            let workspace = DesktopSidebar(document: legacy.document, archive: legacy.archive,
+                                           focusedSpace: legacy.focusedSpace, selectedTabs: legacy.selectedTabs)
+            try workspace.installMigration(in: directory)
+        }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         func load<T: Decodable>(_ file: String, fallback: @autoclosure () -> T) throws -> T {
             let url = directory.appendingPathComponent(file)
-            guard FileManager.default.fileExists(atPath: url.path) else { return fallback() }
+            guard manager.fileExists(atPath: url.path) else { return fallback() }
             return try decoder.decode(T.self, from: Data(contentsOf: url))
         }
         let document: SidebarDocument = try load("sidebar.json", fallback: .fresh())
@@ -78,6 +85,32 @@ public final class DesktopSidebar {
 
     public func save(to directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try writeFiles(to: directory)
+    }
+
+    private func installMigration(in directory: URL) throws {
+        let manager = FileManager.default
+        let sidebar = directory.appendingPathComponent("sidebar.json")
+        let stage = directory.appendingPathComponent(".cra-migration-\(UUID().uuidString)", isDirectory: true)
+        try manager.createDirectory(at: stage, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: stage) }
+        try writeFiles(to: stage)
+
+        // Commit the sidebar last. A relaunch can retry an interrupted conversion, and a workspace
+        // copied into place while the migration ran always keeps its canonical files.
+        for name in ["archive.json", "desktop-selection.json", "sidebar.json"] {
+            if manager.fileExists(atPath: sidebar.path) { return }
+            let destination = directory.appendingPathComponent(name)
+            guard !manager.fileExists(atPath: destination.path) else { continue }
+            do {
+                try manager.moveItem(at: stage.appendingPathComponent(name), to: destination)
+            } catch {
+                guard manager.fileExists(atPath: destination.path) else { throw error }
+            }
+        }
+    }
+
+    private func writeFiles(to directory: URL) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601

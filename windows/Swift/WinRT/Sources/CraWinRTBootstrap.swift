@@ -60,6 +60,21 @@ private final class CraWinRTBootstrap {
         }
     }
 
+    static func writeSmokeFailure(_ error: Error) -> Bool {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(where: { $0 == "--smoke" || $0 == "--model-smoke" }) else {
+            return false
+        }
+        if arguments.indices.contains(index + 1) {
+            let destination = URL(fileURLWithPath: arguments[index + 1])
+            let payload: [String: Any] = ["passed": false, "error": error.localizedDescription]
+            if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) {
+                try? data.write(to: destination, options: .atomic)
+            }
+        }
+        return true
+    }
+
     private static func withWide<T>(_ value: String, _ body: (UnsafePointer<UInt16>) -> T) -> T {
         let units = Array(value.utf16) + [0]
         return units.withUnsafeBufferPointer { body($0.baseAddress!) }
@@ -91,13 +106,14 @@ open class SwiftApplication: WinUI.Application, WinUI.IXamlMetadataProvider {
         do {
             let runtime = try CraWinRTBootstrap()
             try withExtendedLifetime(runtime) {
+                let _: WindowsFoundation.IActivationFactory = try WindowsFoundation.RoGetActivationFactory("Microsoft.UI.Xaml.Application")
                 var application: SwiftApplication?
                 try WinUI.Application.start { _ in application = Self.init() }
                 application?.onShutdown()
                 application = nil
             }
         } catch {
-            CraWinRTBootstrap.display(error)
+            if !CraWinRTBootstrap.writeSmokeFailure(error) { CraWinRTBootstrap.display(error) }
             ExitProcess(1)
         }
     }

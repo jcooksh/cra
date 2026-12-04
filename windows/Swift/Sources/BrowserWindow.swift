@@ -178,7 +178,7 @@ final class BrowserWindow {
         lastFailure = nil
         if let tab = state.selectedTab, let window, case .tab(let data) = tab.data, views[tab.id] == nil {
             let cache = root.appendingPathComponent("WebView2", isDirectory: true).path
-            let profile = state.activeSpace.profileID?.uuidString ?? "Default"
+            let profile = state.activeSpace.profileID.map { "Cra-" + $0.uuidString.replacingOccurrences(of: "-", with: "").lowercased() } ?? "Default"
             let view = cache.withWideCString { directory in
                 profile.withWideCString { name in
                     CraWebViewCreate(UnsafeMutableRawPointer(window), directory, name, 0, nativeBrowserEvent,

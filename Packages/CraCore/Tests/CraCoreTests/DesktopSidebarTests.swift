@@ -90,4 +90,77 @@ struct DesktopSidebarTests {
         let session = try Data(contentsOf: profile.appendingPathComponent("Sessions/Session_13300000000000000"))
         #expect(state.importChromiumContents(bookmarks: bookmarks, session: session) > 1)
     }
+
+    @Test func windowsPreviewMigrationKeepsTheSharedWorkspaceAndOriginalFile() throws {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Tests/Fixtures/Windows/PreviewSidebar.json")
+        let preview = try Data(contentsOf: fixture)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("windows-sidebar.json")
+        try preview.write(to: source)
+
+        let state = try DesktopSidebar(directory: directory)
+        func id(_ group: String, _ suffix: String) throws -> UUID {
+            try #require(UUID(uuidString: "\(group)000000-0000-0000-0000-00000000000\(suffix)"))
+        }
+        let firstSpace = try id("10", "1")
+        let workSpace = try id("10", "2")
+        let personal = try id("30", "1")
+        let pin = try id("30", "4")
+        let left = try id("30", "5")
+        let right = try id("30", "6")
+        let folder = try id("40", "1")
+        let nested = try id("40", "2")
+        let archive = try id("30", "9")
+        let favoriteIDs = try [id("30", "2"), id("30", "7")]
+        let todayIDs = try [id("30", "3"), id("30", "8")]
+        #expect(state.orderedSpaces.map(\.id) == [firstSpace, workSpace])
+        #expect(state.activeSpace.id == workSpace)
+        #expect(state.activeSpace.profileID == (try id("20", "1")))
+        #expect(state.document.profiles?.first?.name == "Work profile")
+        #expect(state.activeSpace.theme.colors == ["#365261"])
+        #expect(state.selectedTab?.id == right)
+        #expect(state.selectedSplit?.split?.focusTabID == right)
+        #expect(state.selectedSplit?.children == [left, right])
+        #expect(state.children(of: state.activeSpace.favoritesContainerID).map(\.id) == favoriteIDs)
+        #expect(state.children(of: state.activeSpace.todayContainerID).map(\.id) == todayIDs)
+        #expect(state.children(of: state.activeSpace.pinnedContainerID).first?.id == folder)
+        #expect(state.children(of: folder).map(\.id) == [nested])
+        #expect(state.children(of: nested).map(\.id) == [pin])
+        #expect(state.item(pin)?.tab?.savedURL == "https://example.org/pinned-home")
+        #expect(state.item(pin)?.displayTitle == "My pinned tab")
+        let format = ISO8601DateFormatter()
+        #expect(state.item(pin)?.tab?.timeLastActiveAt == format.date(from: "2026-12-04T10:17:39Z"))
+        #expect(state.archive.first?.id == archive)
+        #expect(state.archive.first?.archivedAt == format.date(from: "2026-12-04T08:07:33Z"))
+        #expect(state.archive.first?.sourceSpaceID == workSpace)
+        #expect(state.archive.first?.sourceFolderID == nested)
+        state.selectSpace(firstSpace)
+        #expect(state.selectedTab?.id == personal)
+        #expect(try Data(contentsOf: source) == preview)
+
+        try Data("malformed preview".utf8).write(to: source)
+        let canonical = directory.appendingPathComponent("sidebar.json")
+        let before = try Data(contentsOf: canonical)
+        let reopened = try DesktopSidebar(directory: directory)
+        #expect(reopened.activeSpace.id == workSpace)
+        #expect(reopened.selectedTab?.id == right)
+        #expect(reopened.restoreArchived(archive)?.parentID == nested)
+        #expect(try Data(contentsOf: canonical) == before)
+    }
+
+    @Test func invalidWindowsPreviewRemainsAvailableForRecovery() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("windows-sidebar.json")
+        let original = Data("{\"spaces\":[".utf8)
+        try original.write(to: source)
+        #expect(throws: (any Error).self) { try DesktopSidebar(directory: directory) }
+        #expect(try Data(contentsOf: source) == original)
+        #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("sidebar.json").path))
+    }
 }

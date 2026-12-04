@@ -6,6 +6,8 @@ import Foundation
 /// colour controls (Contrast, Brightness, Original Saturation, 0–100, 50 = as the site is), Reset
 /// colours, a grid of 20 fonts, Size, Case, Zap (hide what you click) and Code (your own CSS and JS).
 public struct Boost: Codable, Equatable, Identifiable, Sendable {
+    /// An eighth of a turn from the main hue, shared by the model and each platform’s editor.
+    public static let defaultDarkHue: Double = 0.125
     public var id: UUID
     /// The site it applies to: a host, without "www.".
     public var host: String
@@ -48,7 +50,7 @@ public struct Boost: Codable, Equatable, Identifiable, Sendable {
         self.host = Self.siteHost(host)
         self.name = name
         enabled = true
-        hue = 0; strength = 0; darkHue = BoostWheel.accentOffset; invert = false
+        hue = 0; strength = 0; darkHue = Self.defaultDarkHue; invert = false
         contrast = 50; brightness = 50; saturation = 50
         font = nil; textScale = 1; textCase = .none
         zapped = []; css = ""; js = ""
@@ -68,7 +70,7 @@ public struct Boost: Codable, Equatable, Identifiable, Sendable {
         enabled = try c.decode(Bool.self, forKey: .enabled)
         hue = try c.decode(Double.self, forKey: .hue)
         strength = try c.decode(Double.self, forKey: .strength)
-        darkHue = try c.decodeIfPresent(Double.self, forKey: .darkHue) ?? BoostWheel.accentOffset
+        darkHue = try c.decodeIfPresent(Double.self, forKey: .darkHue) ?? Self.defaultDarkHue
         invert = try c.decode(Bool.self, forKey: .invert)
         contrast = try c.decode(Double.self, forKey: .contrast)
         brightness = try c.decode(Double.self, forKey: .brightness)
@@ -108,7 +110,7 @@ public struct Boost: Codable, Equatable, Identifiable, Sendable {
 
     /// Whether the editor's colour controls are at the site's own colours.
     public var colorsUntouched: Bool {
-        strength == 0 && darkHue == BoostWheel.accentOffset && !invert && contrast == 50 && brightness == 50 && saturation == 50
+        strength == 0 && darkHue == Self.defaultDarkHue && !invert && contrast == 50 && brightness == 50 && saturation == 50
     }
 
     /// The stylesheet the page gets.

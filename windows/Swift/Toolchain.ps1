@@ -51,3 +51,15 @@ function Copy-CraSwiftRuntime([string] $Swift, [string] $Executable, [string] $D
         }
     }
 }
+
+function Get-CraSwiftCoreSources([string] $Root) {
+    $core = Join-Path $root 'Packages/CraCore/Sources/CraCore'
+    @(
+        'ArchiveLimit', 'CloseSuccessor', 'DesktopSidebar', 'SidebarDocument', 'SidebarEdits',
+        'SpaceTheme', 'SpaceIcon', 'FaviconKey', 'FolderSymbol', 'LiveFolderModel',
+        'LiveFolderPluginConfiguration', 'LiveFolderPluginOutput', 'TabCustomIcon', 'GitLabLiveClient',
+        'LiveFolderPlugin', 'Boost', 'TypedURL', 'ChromePageAddress', 'IDNDisplay', 'SearchEngine', 'PinnedNavigation',
+        'DesktopSidebarImport', 'LegacyWindowsSidebarMigration', 'AppLinks', 'ArcSidebarReader', 'ArcSpaceIcon', 'ArcThemeImport',
+        'BookmarksHTML', 'ChromiumImportData', 'ExtensionProfiles', 'ImportedAddress', 'ImportReport'
+    ) | ForEach-Object { Join-Path $core "$_.swift" }
+}
