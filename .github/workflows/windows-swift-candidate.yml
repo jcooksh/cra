@@ -20,6 +20,11 @@ on:
         required: true
         default: true
         type: boolean
+      installer_upgrade:
+        description: Verify native installer and signed in-place update
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -222,6 +227,17 @@ jobs:
             if (Test-Path -LiteralPath $httpLog) { Get-Content -LiteralPath $httpLog -Tail 20 }
           }
 
+      - uses: actions/setup-dotnet@v5
+        if: inputs.shell == 'winui' && inputs.installer_upgrade
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Verify signed WinUI installer and upgrade
+        if: inputs.shell == 'winui' && inputs.installer_upgrade
+        run: |
+          ./scripts/test-windows-update.ps1 -SwiftWinUI *>&1 |
+            Tee-Object -FilePath "$env:RUNNER_TEMP/cra-swift/installer-smoke.log"
+
       - uses: actions/upload-artifact@v7
         with:
           name: Cra-Swift-${{ inputs.shell }}-Windows-x64
@@ -237,4 +253,5 @@ jobs:
             ${{ runner.temp }}/cra-swift/model-smoke.json
             ${{ runner.temp }}/cra-swift/smoke.json
             ${{ runner.temp }}/cra-swift/http-smoke.log
+            ${{ runner.temp }}/cra-swift/installer-smoke.log
           if-no-files-found: ignore
