@@ -35,6 +35,8 @@ public final class CraWinUIApplication: SwiftApplication {
             if let result = Self.argument("--smoke", from: arguments),
                let address = Self.argument("--smoke-url", from: arguments) {
                 shell.startSmoke(url: address, output: URL(fileURLWithPath: result))
+            } else {
+                shell.startUpdates()
             }
         } catch {
             if let result = Self.argument("--smoke", from: arguments),
@@ -52,7 +54,12 @@ public final class CraWinUIApplication: SwiftApplication {
         }
     }
 
-    public override func onShutdown() { browser?.save() }
+    public override func onShutdown() {
+        browser?.save()
+        #if canImport(CraUpdateHost)
+        CraWindowsUpdates.applyPendingOnExit()
+        #endif
+    }
 
     private func clearAndExit() { try? exit() }
 
@@ -152,14 +159,10 @@ private final class CraWinUIWindow {
         hook("Split") { [weak self] in self?.toggleSplit() }
         hook("PrivateWindow") { [weak self] in self?.openPrivateWindow() }
         hook("Boost") { [weak self] in self?.editBoost() }
-        hook("RestoreTab") { [weak self] in
-            if self?.workspace.restoreLast() != nil { self?.showSelected() }
-        }
-        hook("NewSpace") { [weak self] in
-            guard let self else { return }
-            self.workspace.makeSpace(title: "Space \(self.workspace.orderedSpaces.count + 1)")
-            self.showSelected()
-        }
+        hook("Downloads") { [weak self] in try? self?.activeView?.coreWebView2?.openDefaultDownloadDialog() }
+        hook("RestoreTab") { [weak self] in self?.restoreTab() }
+        hook("NewFolder") { [weak self] in self?.promptForFolder() }
+        hook("NewSpace") { [weak self] in self?.promptForSpace() }
         hook("AddressLabel") { [weak self] in self?.showAddress(edit: true) }
         hook("Go") { [weak self] in self?.submitAddress() }
         hook("CloseCommandBar") { [weak self] in self?.hideAddress() }
@@ -175,6 +178,7 @@ private final class CraWinUIWindow {
             self?.save()
             self?.closedAction?()
         }
+        installAccelerators()
         window.content = root
         showSelected()
         try window.activate()
@@ -184,6 +188,26 @@ private final class CraWinUIWindow {
         smokeAddress = url
         smokeResult = output
         open(url)
+    }
+
+    func startUpdates() {
+        #if canImport(CraUpdateHost)
+        guard let button = try? root.findName("CraMenu") as? Button,
+              let label = try? root.findName("UpdateStatus") as? TextBlock else { return }
+        let menu = MenuFlyout()
+        let checkForUpdates = MenuFlyoutItem()
+        checkForUpdates.text = "Check for Updates…"
+        checkForUpdates.click.addHandler { _, _ in CraWindowsUpdates.check() }
+        menu.items.append(checkForUpdates)
+        button.flyout = menu
+        button.visibility = .visible
+        CraWindowsUpdates.start { [weak self, weak label] message in
+            self?.onUI { [weak label] in
+                label?.text = message
+                label?.visibility = .visible
+            }
+        }
+        #endif
     }
 
     func save() {
@@ -197,6 +221,110 @@ private final class CraWinUIWindow {
     private func hook(_ name: String, _ action: @escaping () -> Void) {
         guard let button = try? root.findName(name) as? Button else { return }
         button.click.addHandler { _, _ in action() }
+    }
+
+    private func installAccelerators() {
+        let controlShift = UWP.VirtualKeyModifiers(rawValue: UWP.VirtualKeyModifiers.control.rawValue |
+                                                   UWP.VirtualKeyModifiers.shift.rawValue)
+        accelerate(.t) { [weak self] in self?.showAddress(edit: false) }
+        accelerate(.l) { [weak self] in self?.showAddress(edit: true) }
+        accelerate(.w) { [weak self] in
+            if let self, let tab = self.workspace.selectedTab { self.closeTab(tab.id) }
+        }
+        accelerate(.t, controlShift) { [weak self] in self?.restoreTab() }
+        accelerate(.n, controlShift) { [weak self] in self?.openPrivateWindow() }
+        accelerate(.d) { [weak self] in
+            if let self, let tab = self.workspace.selectedTab {
+                self.workspace.setPinned(tab.id, !self.workspace.isPinned(tab.id))
+                self.showSelected()
+            }
+        }
+        accelerate(.s) { [weak self] in self?.toggleSidebar() }
+        accelerate(.r) { [weak self] in try? self?.activeView?.reload() }
+        accelerate(.j) { [weak self] in try? self?.activeView?.coreWebView2?.openDefaultDownloadDialog() }
+        accelerate(.f12, .none) { [weak self] in try? self?.activeView?.coreWebView2?.openDevToolsWindow() }
+        let digits: [UWP.VirtualKey] = [.number1, .number2, .number3, .number4, .number5, .number6, .number7, .number8, .number9]
+        for (index, key) in digits.enumerated() {
+            accelerate(key) { [weak self] in
+                if let self {
+                    let tabs = self.workspace.tabs(in: self.workspace.activeSpace.id)
+                    if tabs.indices.contains(index) {
+                        self.workspace.selectTab(tabs[index].id)
+                        self.showSelected()
+                    }
+                }
+            }
+            accelerate(key, controlShift) { [weak self] in
+                if let self {
+                    let spaces = self.workspace.orderedSpaces
+                    if spaces.indices.contains(index) {
+                        self.workspace.selectSpace(spaces[index].id)
+                        self.showSelected()
+                    }
+                }
+            }
+        }
+    }
+
+    private func accelerate(_ key: UWP.VirtualKey, _ modifiers: UWP.VirtualKeyModifiers = .control,
+                            action: @escaping () -> Void) {
+        let command = KeyboardAccelerator()
+        command.key = key
+        command.modifiers = modifiers
+        command.invoked.addHandler { _, args in
+            args?.handled = true
+            action()
+        }
+        root.keyboardAccelerators.append(command)
+    }
+
+    private func restoreTab() {
+        if workspace.restoreLast() != nil { showSelected() }
+    }
+
+    private func closeTab(_ id: UUID) {
+        if let view = views.removeValue(forKey: id) {
+            var index: UInt32 = 0
+            if host.children.indexOf(view, &index) { host.children.removeAt(index) }
+            try? view.close()
+        }
+        readyViews.remove(id)
+        requestedAddresses.removeValue(forKey: id)
+        initializingViews.removeValue(forKey: id)
+        workspace.closeTab(id)
+        showSelected()
+    }
+
+    private func promptForFolder() {
+        nameDialog("New Folder", placeholder: "Folder name") { [weak self] name in
+            _ = self?.workspace.makeFolder(title: name)
+            self?.showSelected()
+        }
+    }
+
+    private func promptForSpace() {
+        nameDialog("New Space", placeholder: "Space name") { [weak self] name in
+            _ = self?.workspace.makeSpace(title: name)
+            self?.showSelected()
+        }
+    }
+
+    private func nameDialog(_ title: String, placeholder: String, apply: @escaping (String) -> Void) {
+        let input = TextBox()
+        input.placeholderText = placeholder
+        input.maxLength = 80
+        let dialog = ContentDialog()
+        dialog.title = title
+        dialog.content = input
+        dialog.xamlRoot = root.xamlRoot
+        dialog.primaryButtonText = "Create"
+        dialog.closeButtonText = "Cancel"
+        dialog.primaryButtonClick.addHandler { _, args in
+            let name = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.isEmpty { args?.cancel = true }
+            else { apply(name) }
+        }
+        _ = try? dialog.showAsync()
     }
 
     private func toggleSidebar() {
@@ -399,6 +527,11 @@ private final class CraWinUIWindow {
                     guard let core = view.coreWebView2 else { return }
                     core.settings?.areHostObjectsAllowed = false
                     core.settings?.isWebMessageEnabled = false
+                    core.newWindowRequested.addHandler { [weak self] _, request in
+                        guard let request else { return }
+                        request.handled = true
+                        if request.isUserInitiated { self?.open(request.uri) }
+                    }
                     self.readyViews.insert(id)
                     if let address = self.requestedAddresses.removeValue(forKey: id) {
                         self.navigate(view, id: id, to: address)
@@ -564,18 +697,7 @@ private final class CraWinUIWindow {
             menu.items.append(favorite)
             let close = MenuFlyoutItem()
             close.text = "Close"
-            close.click.addHandler { [weak self] _, _ in
-                guard let self else { return }
-                if let view = self.views.removeValue(forKey: item.id) {
-                    view.visibility = .collapsed
-                    try? view.close()
-                }
-                self.readyViews.remove(item.id)
-                self.requestedAddresses.removeValue(forKey: item.id)
-                self.initializingViews.removeValue(forKey: item.id)
-                self.workspace.closeTab(item.id)
-                self.showSelected()
-            }
+            close.click.addHandler { [weak self] _, _ in self?.closeTab(item.id) }
             menu.items.append(close)
             button.contextFlyout = menu
             button.click.addHandler { [weak self] _, _ in
@@ -619,21 +741,26 @@ private final class CraWinUIWindow {
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <TextBlock x:Name="SpaceTitle" Margin="8,11,0,7" FontWeight="SemiBold" Foreground="#EDF0FA"/>
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel>
             <StackPanel x:Name="FavoriteTiles" Spacing="5" Margin="1,2,0,7"/>
+            <TextBlock x:Name="SpaceTitle" Margin="8,11,0,7" FontWeight="SemiBold" Foreground="#EDF0FA"/>
             <StackPanel x:Name="TabRail" Spacing="3"/>
+            <Button x:Name="NewTab" Content="+  New Tab" HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0"/>
           </StackPanel>
         </ScrollViewer>
-        <Button Grid.Row="2" x:Name="NewTab" Content="+  New Tab" HorizontalAlignment="Stretch"
-                HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0"/>
+        <TextBlock Grid.Row="2" x:Name="UpdateStatus" Foreground="#EDF0FA" TextWrapping="Wrap"
+                   Visibility="Collapsed" Margin="4,5,4,4"/>
         <Grid Grid.Row="3" Margin="0,5,0,0">
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <StackPanel x:Name="Spaces" Orientation="Horizontal" Spacing="3"/>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+            <Button x:Name="Downloads" Content="↓" AutomationProperties.Name="Downloads"/>
             <Button x:Name="RestoreTab" Content="↶" AutomationProperties.Name="Restore closed tab"/>
             <Button x:Name="NewSpace" Content="+" AutomationProperties.Name="New space"/>
+            <Button x:Name="NewFolder" Content="▱" AutomationProperties.Name="New folder"/>
+            <Button x:Name="CraMenu" Content="…" Visibility="Collapsed" AutomationProperties.Name="Cra menu"/>
           </StackPanel>
         </Grid>
       </Grid>
@@ -647,13 +774,15 @@ private final class CraWinUIWindow {
               <Button x:Name="Back" Content="←" AutomationProperties.Name="Go back"/>
               <Button x:Name="Forward" Content="→" AutomationProperties.Name="Go forward"/>
               <Button x:Name="Reload" Content="↻" AutomationProperties.Name="Reload"/>
-              <Button x:Name="PrivateWindow" Content="◉" AutomationProperties.Name="New private window"/>
-              <Button x:Name="Boost" Content="✧" AutomationProperties.Name="Site Boost"/>
             </StackPanel>
             <Button x:Name="AddressLabel" Grid.Column="1" HorizontalAlignment="Stretch"
                     HorizontalContentAlignment="Center" Background="Transparent" BorderThickness="0"
                     AutomationProperties.Name="Open command bar"/>
-            <Button Grid.Column="2" x:Name="Split" Content="◫" AutomationProperties.Name="Split view"/>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
+              <Button x:Name="PrivateWindow" Content="◉" AutomationProperties.Name="New private window"/>
+              <Button x:Name="Boost" Content="✧" AutomationProperties.Name="Site Boost"/>
+              <Button x:Name="Split" Content="◫" AutomationProperties.Name="Split view"/>
+            </StackPanel>
           </Grid>
           <Grid Grid.Row="1" x:Name="PageHost" Background="#F6F4F9">
             <TextBlock x:Name="BrowserStatus" Text="New Tab" Foreground="#766F80" FontSize="22"

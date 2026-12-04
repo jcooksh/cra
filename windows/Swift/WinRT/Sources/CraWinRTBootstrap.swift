@@ -103,6 +103,9 @@ open class SwiftApplication: WinUI.Application, WinUI.IXamlMetadataProvider {
     open func onShutdown() {}
 
     public static func main() {
+        #if canImport(CraUpdateHost)
+        CraWindowsUpdates.initialize()
+        #endif
         do {
             let runtime = try CraWinRTBootstrap()
             try withExtendedLifetime(runtime) {
