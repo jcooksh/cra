@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
+    inputs:
+      candidate:
+        description: Exact SHA at codex/windows-candidate to build without publishing
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -28,6 +33,8 @@ jobs:
       upstream_tag: ${{ steps.plan.outputs.upstream_tag }}
       upstream_commit: ${{ steps.plan.outputs.upstream_commit }}
       fork_commit: ${{ steps.plan.outputs.fork_commit }}
+      source_commit: ${{ steps.plan.outputs.source_commit }}
+      publish: ${{ steps.plan.outputs.publish }}
       published_tag: ${{ steps.plan.outputs.published_tag }}
       version: ${{ steps.plan.outputs.version }}
     steps:
@@ -40,6 +47,7 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
+          CRA_MANUAL_CANDIDATE: ${{ inputs.candidate }}
         run: |
           set -euo pipefail
           upstream_tag=$(gh release view --repo "$CRA_UPSTREAM_REPOSITORY" --json tagName --jq .tagName)
@@ -48,7 +56,19 @@ jobs:
           upstream_commit=$(git rev-parse 'FETCH_HEAD^{commit}')
           published_tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
           [[ "$published_tag" =~ ^windows-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if git merge-base --is-ancestor "$upstream_commit" "refs/tags/$published_tag^{commit}"; then
+          published_commit=$(git rev-parse "refs/tags/$published_tag^{commit}")
+          fork_commit=$(git rev-parse HEAD)
+          source_commit="$fork_commit"
+          publish=true
+          if [[ -n "$CRA_MANUAL_CANDIDATE" ]]; then
+            [[ "$CRA_MANUAL_CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
+            git fetch --no-tags origin refs/heads/codex/windows-candidate
+            source_commit=$(git rev-parse 'FETCH_HEAD^{commit}')
+            [[ "$source_commit" == "$CRA_MANUAL_CANDIDATE" ]]
+            git merge-base --is-ancestor "$fork_commit" "$source_commit"
+            git merge-base --is-ancestor "$upstream_commit" "$source_commit"
+            publish=false
+          elif git merge-base --is-ancestor "$upstream_commit" "$published_commit"; then
             echo "Windows already includes Cra $upstream_tag."
             exit 0
           fi
@@ -61,7 +81,9 @@ jobs:
             echo 'needed=true'
             echo "upstream_tag=$upstream_tag"
             echo "upstream_commit=$upstream_commit"
-            echo "fork_commit=$(git rev-parse HEAD)"
+            echo "fork_commit=$fork_commit"
+            echo "source_commit=$source_commit"
+            echo "publish=$publish"
             echo "published_tag=$published_tag"
             echo "version=$next_version"
           } >> "$GITHUB_OUTPUT"
@@ -78,11 +100,13 @@ jobs:
       CRA_UPSTREAM_TAG: ${{ needs.plan.outputs.upstream_tag }}
       CRA_UPSTREAM_COMMIT: ${{ needs.plan.outputs.upstream_commit }}
       CRA_FORK_COMMIT: ${{ needs.plan.outputs.fork_commit }}
+      CRA_SOURCE_COMMIT: ${{ needs.plan.outputs.source_commit }}
+      CRA_PUBLISH: ${{ needs.plan.outputs.publish }}
       CRA_WINDOWS_VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.plan.outputs.fork_commit }}
+          ref: ${{ needs.plan.outputs.source_commit }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -96,7 +120,11 @@ jobs:
           }
           git merge --no-ff --no-edit -m "Merge Cra $env:CRA_UPSTREAM_TAG" $env:CRA_UPSTREAM_COMMIT
           git diff --check $env:CRA_UPSTREAM_COMMIT HEAD
-          "candidate=$(git rev-parse HEAD)" >> $env:GITHUB_OUTPUT
+          $candidate = git rev-parse HEAD
+          if ($env:CRA_PUBLISH -eq 'false' -and $candidate -ne $env:CRA_SOURCE_COMMIT) {
+            throw 'The manual candidate changed during the build.'
+          }
+          "candidate=$candidate" >> $env:GITHUB_OUTPUT
 
       - uses: actions/setup-dotnet@v5
         with:
@@ -128,7 +156,12 @@ jobs:
             UpdateBaseUrl="$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/latest/download/"
           }
           ./scripts/package-windows.ps1 @options
-          if ((git rev-parse HEAD) -ne $env:CRA_FORK_COMMIT) {
+          @{
+            commit = (git rev-parse HEAD)
+            upstream = $env:CRA_UPSTREAM_TAG
+            version = $env:CRA_WINDOWS_VERSION
+          } | ConvertTo-Json | Set-Content build/windows-candidate/source.json -Encoding utf8
+          if ($env:CRA_PUBLISH -eq 'true' -and (git rev-parse HEAD) -ne $env:CRA_FORK_COMMIT) {
             git bundle create build/windows-candidate/candidate.bundle HEAD "^$env:CRA_FORK_COMMIT"
           }
 
@@ -141,6 +174,7 @@ jobs:
   publish:
     name: Publish the verified Windows release
     needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
