@@ -1,3 +1,3 @@
-# Chromium Views and WebContents ownership hooks needed for pages hosted outside Chrome's BrowserView.
-# Windows startup, profile ownership and the embedder that marks the hosted pages are separate work.
+# Chromium hooks for pages hosted outside Chrome BrowserView and native startup.
 cra-hosted-pages.patch
+cra-engine-startup-win.patch

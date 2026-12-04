@@ -1,0 +1,52 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -427,6 +427,10 @@
+     defines = []
+
+     sources = [
++      "//cra/engine_lifecycle.cc",
++      "//cra/engine_lifecycle.h",
++      "//cra/windows/engine_startup_win.cc",
++      "//cra/windows/engine_startup_win.h",
+       "//base/win/dllmain.cc",
+       "app/chrome_main.cc",
+       "app/chrome_main.h",
+@@ -446,6 +450,7 @@
+       "//chrome/app/theme:chrome_unscaled_resources",
+       "//chrome/browser:chrome_content_browser_client",
+       "//chrome/browser:chrome_process_singleton",
++      "//chrome/browser:main_extra_parts",
+       "//chrome/browser:process_singleton",
+       "//chrome/browser:startup_data",
+       "//chrome/browser/lifetime",
+diff --git a/chrome/app/chrome_main.cc b/chrome/app/chrome_main.cc
+--- a/chrome/app/chrome_main.cc
++++ b/chrome/app/chrome_main.cc
+@@ -56,6 +56,7 @@
+ #include "chrome/common/chrome_constants.h"
+ #include "chrome/install_static/initialize_from_primary_module.h"
+ #include "chrome/install_static/install_details.h"
++#include "cra/windows/engine_startup_win.h"
+
+ #define DLLEXPORT __declspec(dllexport)
+ #endif  // BUILDFLAG(IS_WIN)
+@@ -115,6 +116,7 @@
+ #endif
+
+ #if BUILDFLAG(IS_WIN)
++  cra::SealWindowsEngineLifecycle();
+   install_static::InitializeFromPrimaryModule();
+ #if !defined(COMPONENT_BUILD) && DCHECK_IS_ON()
+   // Patch the main EXE on non-component builds when DCHECKs are enabled.
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1006,6 +1006,7 @@
+     "chrome_browser_interface_binders_webui.h",
+     "chrome_browser_interface_binders_webui_parts_features.cc",
+     "chrome_browser_main.cc",
++    "cra_engine_hooks.h",
+     "chrome_content_browser_client.cc",
+     "chrome_content_browser_client_binder_policies.cc",
+     "chrome_content_browser_client_binder_policies.h",

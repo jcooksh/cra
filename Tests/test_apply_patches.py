@@ -105,6 +105,20 @@ class ApplyPatches(unittest.TestCase):
 
     def test_windows_checks_revision_and_applies_only_its_series(self):
         script, pin = self.windows_script()
+        browser_main = "chrome/browser/chrome_browser_main.cc"
+        self.write(browser_main, '''#include "chrome/browser/chrome_browser_main.h"
+  main_parts->AddParts(
+      std::make_unique<ChromeBrowserMainExtraPartsThreadNotifier>(
+          std::move(threads_ready_closure)));
+''')
+        git = ["git", "-C", str(self.src)]
+        subprocess.run(git + ["add", browser_main], check=True)
+        subprocess.run(git + ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "browser"], check=True)
+        for source in ("hooks/cra_engine_hooks.h", "cra/engine_lifecycle.cc", "cra/engine_lifecycle.h",
+                       "cra/windows/engine_startup_win.cc", "cra/windows/engine_startup_win.h"):
+            target = script.parent / source
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((SCRIPT.parent / source).read_bytes())
         want = SERVICE.replace("line 10\n", "line 10 hosted page\n")
         self.series({"windows.patch": diff("chrome/service.cc", SERVICE, want)})
         (self.patches / "series").write_text("not-a-Windows-patch.patch\n")
@@ -120,6 +134,10 @@ class ApplyPatches(unittest.TestCase):
         applied = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(applied.returncode, 0, applied.stderr)
         self.assertEqual((self.src / "chrome/service.cc").read_text(), want)
+        browser_source = (self.src / browser_main).read_text()
+        self.assertIn("cra::g_extra_parts_factory()", browser_source)
+        self.assertEqual((self.src / "cra/windows/engine_startup_win.cc").read_bytes(),
+                         (SCRIPT.parent / "cra/windows/engine_startup_win.cc").read_bytes())
         again = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual(again.stdout, "")
@@ -131,7 +149,7 @@ class ApplyPatches(unittest.TestCase):
                      + diff("chrome/service.cc", SERVICE, SERVICE + "hosted page\n")})
         (self.patches / "series-windows").write_text("windows.patch\n")
         self.write("chrome/service.cc", SERVICE + "local edit\n")
-        command = [sys.executable, "-I", str(script), str(self.src), "--windows", "--patches", str(self.patches)]
+        command = [sys.executable, "-I", str(script), str(self.src), "--windows", "--no-hooks", "--patches", str(self.patches)]
         conflict = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(conflict.returncode, 1)
         self.assertIn("would replace local changes", conflict.stderr)

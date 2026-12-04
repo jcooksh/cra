@@ -6,9 +6,10 @@
 #include <vector>
 
 #include "base/command_line.h"
-#include "chrome/browser/chrome_browser_main_extra_parts.h"
+#include "base/functional/bind.h"
 #include "chrome/browser/cra_engine_hooks.h"
 #include "cra/bridge.h"
+#include "cra/engine_lifecycle.h"
 #include "cra/spike_checks.h"
 
 extern "C" int ChromeMain(int argc, const char** argv);
@@ -17,17 +18,27 @@ namespace {
 
 // Cra's part of the browser process's start-up: the app's ready blocks once Chrome is up, and the engine
 // test's checks when it runs (--cra-spike).
-class CraParts : public ChromeBrowserMainExtraParts {
+class CraParts : public cra::EngineLifecycleParts {
  public:
-  void PostBrowserStart() override {
-    cra::RunReadyBlocks();
-    spike_->PostBrowserStart();
-  }
-  void PostMainMessageLoopRun() override { cra::StopBridge(); }
+  CraParts();
+  ~CraParts() override;
+
+  void PostBrowserStart() override;
 
  private:
   std::unique_ptr<ChromeBrowserMainExtraParts> spike_ = cra::MakeSpikeParts();
 };
+
+CraParts::CraParts()
+    : EngineLifecycleParts(base::BindOnce(&cra::RunReadyBlocks),
+                           base::BindOnce(&cra::StopBridge)) {}
+
+CraParts::~CraParts() = default;
+
+void CraParts::PostBrowserStart() {
+  EngineLifecycleParts::PostBrowserStart();
+  spike_->PostBrowserStart();
+}
 
 std::unique_ptr<ChromeBrowserMainExtraParts> MakeCraParts() {
   return std::make_unique<CraParts>();

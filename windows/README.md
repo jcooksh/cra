@@ -80,7 +80,7 @@ python engine/chromium/apply-patches.py <chromium-src> --windows --dry-run
 python engine/chromium/apply-patches.py <chromium-src> --windows
 ```
 
-The Windows series adds markers for externally hosted WebContents and hidden page-host windows. Chromium Views uses those markers to keep Chrome's hidden windows from attaching a hosted page or resetting its canvas color. The Windows engine startup, profile lifecycle, and the bridge that marks and hosts the pages still need implementation.
+The Windows series adds markers for externally hosted WebContents and hidden page-host windows. Chromium Views uses those markers to keep Chrome's hidden windows from attaching a hosted page or resetting its canvas color. The Windows DLL also registers Cra’s ready and shutdown callbacks with Chromium’s browser lifecycle. The Windows launcher still needs to register those callbacks, and the page bridge still needs to own profiles and host the pages.
 
 The sandboxed CEF test uses Chromium 156 to exercise original page scheduling, navigation, script execution, title and HTTP status delivery, rendered pixels and browser closure in an isolated profile. Cra’s default Chromium 159 needs its patched Windows engine, including its profile and WebContents bridge. The matching upstream assets contain macOS frameworks. Protected-media playback also depends on Apple’s platform FairPlay service. [Page lifecycle build](build-cef-page-probe.ps1), [engine assets](https://github.com/VictorKildahl/cra/releases/tag/engine-159.0.8154.74-11), [protected media](../docs/protected-media.md)
 

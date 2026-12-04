@@ -10,7 +10,7 @@ context a later one edits answers no, and apply.sh then stopped on an engine tre
 extension-profiles.patch, whose lines cra-demand-content-filter.patch edits next to).
 
 The macOS entry point restores any hand edits in files it owns. The explicit --windows entry point
-selects the Windows series without startup hooks and refuses to replace hand edits."""
+selects its native startup hooks and Windows series, and refuses to replace hand edits."""
 import argparse
 import pathlib
 import re
@@ -44,7 +44,7 @@ MAC = "chrome/browser/chrome_browser_main_mac.mm"
 # The bridge's Objective-C classes (CraCEF.h), which Cra's app links against: data, after every function.
 CLASSES = ["CraApplication", "CraBrowser", "CraCEFRuntime", "CraDownloadInfo", "CraSSLStatus"]
 OBJC = "".join(f"_OBJC_CLASS_$_{c}\n_OBJC_METACLASS_$_{c}\n" for c in CLASSES)
-HOOKS = [
+BROWSER_HOOKS = [
     ("chrome/browser/chrome_browser_main.cc", NOTIFIER, NOTIFIER + '''
   if (cra::g_extra_parts_factory) {
     main_parts->AddParts(cra::g_extra_parts_factory());
@@ -52,6 +52,8 @@ HOOKS = [
     ("chrome/browser/chrome_browser_main.cc", '#include "chrome/browser/chrome_browser_main.h"\n',
      '#include "chrome/browser/chrome_browser_main.h"\n\n#include "chrome/browser/cra_engine_hooks.h"\n',
      '#include "chrome/browser/cra_engine_hooks.h"'),
+]
+MAC_HOOKS = [
     (MAC, '#include "chrome/browser/chrome_browser_main_mac.h"\n',
      '#include "chrome/browser/chrome_browser_main_mac.h"\n\n#include "chrome/browser/cra_engine_hooks.h"\n',
      '#include "chrome/browser/cra_engine_hooks.h"'),
@@ -79,8 +81,17 @@ HOOKS = [
 BUILD_GN = "chrome/BUILD.gn"
 
 
-def hook(work: pathlib.Path) -> None:
-    for path, old, new, done in HOOKS:
+WINDOWS_SOURCES = {
+    "chrome/browser/cra_engine_hooks.h": "hooks/cra_engine_hooks.h",
+    "cra/engine_lifecycle.cc": "cra/engine_lifecycle.cc",
+    "cra/engine_lifecycle.h": "cra/engine_lifecycle.h",
+    "cra/windows/engine_startup_win.cc": "cra/windows/engine_startup_win.cc",
+    "cra/windows/engine_startup_win.h": "cra/windows/engine_startup_win.h",
+}
+
+
+def hook(work: pathlib.Path, hooks: list) -> None:
+    for path, old, new, done in hooks:
         p = work / path
         s = p.read_text()
         if done in s:
@@ -88,6 +99,9 @@ def hook(work: pathlib.Path) -> None:
         if s.count(old) != 1:
             sys.exit(f"apply.sh: {path} doesn't have the expected text once; update the hook")
         p.write_text(s.replace(old, new))
+
+
+def add_mac_dependency(work: pathlib.Path) -> None:
     # chrome_dll depends on //cra:core.
     p = work / BUILD_GN
     s = p.read_text()
@@ -123,11 +137,15 @@ def main() -> int:
             ap.error(f"the Windows series requires Chromium {revision}; found {head.stdout.strip() or 'no checkout'}")
     patch_root = pathlib.Path(args.patches).resolve()
     patches = series(patch_root, "series-windows" if args.windows else "series")
-    apply_hooks = not (args.no_hooks or args.windows)
+    hooks = [] if args.no_hooks else BROWSER_HOOKS + ([] if args.windows else MAC_HOOKS)
+    windows_sources = WINDOWS_SOURCES if args.windows and not args.no_hooks else {}
+    add_mac = not (args.no_hooks or args.windows)
 
-    paths = set().union(*(touched(p) for p in patches)) if patches else set()
-    if apply_hooks:
-        paths |= {h[0] for h in HOOKS} | {BUILD_GN}
+    paths = {path for patch in patches for path in touched(patch)}
+    paths.update(h[0] for h in hooks)
+    paths.update(windows_sources)
+    if add_mac:
+        paths.add(BUILD_GN)
 
     with tempfile.TemporaryDirectory() as tmp:
         work = pathlib.Path(tmp)
@@ -145,8 +163,13 @@ def main() -> int:
                 print(f"apply.sh: {name} doesn't apply to Chrome's files (after the patches before it in the series)",
                       file=sys.stderr)
                 return 1
-        if apply_hooks:
-            hook(work)
+        hook(work, hooks)
+        if add_mac:
+            add_mac_dependency(work)
+        for path, source in windows_sources.items():
+            target = work / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((HERE / source).read_bytes())
 
         changes = []
         for path in sorted(paths):
