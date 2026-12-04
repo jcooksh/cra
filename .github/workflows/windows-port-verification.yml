@@ -1,0 +1,50 @@
+name: Verify Windows port
+on:
+  push:
+    branches: [codex/windows-port-verify]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build Windows browser
+        run: dotnet publish windows/Cra.Windows/Cra.Windows.csproj -c Release -r win-x64 --self-contained -o build/win
+      - name: Test browser features
+        run: ./scripts/test-windows-browser.ps1 -AppPath build/win/Cra.exe -ResultPath build/browser-results.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: browser-results
+          path: build/browser-results.json
+  installed:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f
+        with:
+          swift-version: swift-6.2.4-release
+          swift-build: 6.2.4-RELEASE
+          build_arch: amd64
+      - name: Build shared Swift core
+        run: ./scripts/build-windows-core.ps1 -OutputDirectory build/windows
+      - name: Test installed browser and signed upgrade
+        run: ./scripts/test-windows-update.ps1 -CoreDirectory build/windows/Core
+      - name: Retain shared Swift runtime for local packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-shared-core
+          path: build/windows/Core
+          if-no-files-found: error

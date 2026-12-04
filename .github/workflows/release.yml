@@ -20,6 +20,9 @@ name: Release
 #                                for dk.kildahl.cra: turns on passkeys (docs/release.md)
 #   CRA_GOOGLE_API_KEY           optional, Google API key limited to the Safe Browsing API:
 #                                turns on Safe Browsing (docs/release.md)
+#   CRA_WINDOWS_UPDATE_KEY      required, base64 PKCS#8 P-256 key used to sign Windows update feeds
+#   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_CLIENT_SECRET
+#                                optional, Azure Artifact Signing credentials (docs/release.md)
 
 on:
   push:
@@ -154,9 +157,64 @@ jobs:
           name: Cra-${{ env.CRA_VERSION }}-${{ matrix.arch }}
           path: build/dist/*
 
+  build-windows:
+    name: Build and verify Windows x64 installer
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      CRA_VERSION: ${{ github.event.inputs.version || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        with:
+          arch: x64
+      - uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f
+        with:
+          swift-version: swift-6.2.4-release
+          swift-build: 6.2.4-RELEASE
+          build_arch: amd64
+
+      - name: Build shared CraCore
+        run: ./scripts/build-windows-core.ps1 -OutputDirectory "$env:RUNNER_TEMP/cra-windows"
+
+      - name: Verify installer, in-place update and browser on Windows
+        run: ./scripts/test-windows-update.ps1 -CoreDirectory "$env:RUNNER_TEMP/cra-windows/Core" -RequireSharedCore
+
+      - name: Package Windows release
+        env:
+          CRA_WINDOWS_UPDATE_KEY: ${{ secrets.CRA_WINDOWS_UPDATE_KEY }}
+          CRA_WINDOWS_ARTIFACT_SIGNING_CONFIG: ${{ vars.CRA_WINDOWS_ARTIFACT_SIGNING_CONFIG }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: |
+          $options = @{
+            Version = $env:CRA_VERSION -replace '^v', ''
+            CoreDirectory = "$env:RUNNER_TEMP/cra-windows/Core"
+            OutputDirectory = 'build/windows/dist'
+            UpdateBaseUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/latest/download/"
+          }
+          if ($env:CRA_WINDOWS_ARTIFACT_SIGNING_CONFIG) {
+            $options.SigningConfiguration = "$env:RUNNER_TEMP/artifact-signing.json"
+            Set-Content -LiteralPath $options.SigningConfiguration -Value $env:CRA_WINDOWS_ARTIFACT_SIGNING_CONFIG -Encoding utf8
+          }
+          ./scripts/package-windows.ps1 @options
+
+      - name: Upload Windows assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: Cra-Windows-x64
+          path: build/windows/dist/*
+          if-no-files-found: error
+
   publish:
     name: Publish
-    needs: build
+    needs: [build, build-windows]
     runs-on: ubuntu-latest
     env:
       CRA_VERSION: ${{ github.event.inputs.version || github.ref_name }}
@@ -166,7 +224,7 @@ jobs:
       - name: Normalise version
         run: echo "CRA_VERSION=${CRA_VERSION#v}" >> "$GITHUB_ENV"
 
-      # Both jobs' files in one folder; each wrote a SHA256SUMS.txt for its own CPU.
+      # Collect each platform's installers and feed files in one folder.
       - name: Collect artifacts
         uses: actions/download-artifact@v8
         with:
@@ -174,13 +232,14 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Checksums for both CPUs
+      - name: Check assets and write checksums
         run: |
           cd dist
-          for f in Cra.dmg Cra.zip appcast.xml appcast-stable.xml Cra-Intel.dmg Cra-Intel.zip appcast-intel.xml appcast-stable-intel.xml; do
+          for f in Cra.dmg Cra.zip appcast.xml appcast-stable.xml Cra-Intel.dmg Cra-Intel.zip appcast-intel.xml appcast-stable-intel.xml \
+            Cra-Windows-x64-Setup.exe "Cra.Browser-${CRA_VERSION}-win-x64-full.nupkg" Cra-updates-win-x64.json; do
             [ -f "$f" ] || { echo "Missing $f" >&2; exit 1; }
           done
-          sha256sum Cra*.zip Cra*.dmg > SHA256SUMS.txt
+          sha256sum Cra*.zip Cra*.dmg Cra-Windows-x64-Setup.exe Cra*.nupkg Cra-updates-win-x64.json > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Upload artifacts
@@ -205,5 +264,7 @@ jobs:
           else
             cat .github/release-notes-unsigned.md >> "$NOTES"
           fi
+          echo >> "$NOTES"
+          echo 'For the Windows x64 preview, run `Cra-Windows-x64-Setup.exe`. Cra downloads subsequent Windows releases and applies them when it closes.' >> "$NOTES"
           gh release create "${{ github.ref_name }}" dist/* \
             --title "Cra ${CRA_VERSION}" --notes-file "$NOTES" --verify-tag

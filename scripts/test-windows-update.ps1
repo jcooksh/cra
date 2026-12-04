@@ -1,0 +1,230 @@
+#requires -Version 5.1
+[CmdletBinding(DefaultParameterSetName = 'Build')]
+param(
+    [switch] $RequireSharedCore,
+    [Parameter(ParameterSetName = 'Build')]
+    [string] $CoreDirectory,
+    [Parameter(ParameterSetName = 'Build')]
+    [switch] $SkipSharedCore,
+    [Parameter(ParameterSetName = 'Prebuilt', Mandatory)]
+    [string] $OldReleaseDirectory,
+    [Parameter(ParameterSetName = 'Prebuilt', Mandatory)]
+    [string] $NewReleaseDirectory
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$prebuilt = $PSCmdlet.ParameterSetName -eq 'Prebuilt'
+$id = if ($prebuilt) { 'Cra.UpdateTest.Prebuilt' } else { "Cra.UpdateTest.$PID" }
+$temp = Join-Path ([IO.Path]::GetTempPath()) $id
+$old = Join-Path $temp 'old'
+$next = Join-Path $temp 'next'
+$profile = Join-Path $temp 'profile'
+$install = Join-Path $env:LOCALAPPDATA $id
+$exe = Join-Path $install 'current/Cra.exe'
+$packageScript = Join-Path $PSScriptRoot 'package-windows.ps1'
+
+if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or (Test-Path $temp) -or (Test-Path $install)) {
+    throw 'The update test requires Windows and a fresh test installation directory.'
+}
+if (!$prebuilt -and $PSVersionTable.PSVersion -lt [version] '7.4') {
+    throw 'Building the test releases requires PowerShell 7.4 or later.'
+}
+
+function Wait-For([string] $What, [scriptblock] $Condition, [int] $Seconds = 60) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if (& $Condition) { return }
+        Start-Sleep -Milliseconds 250
+    }
+    throw "Timed out waiting for $What."
+}
+
+function Start-WithArguments([string] $Program, [string[]] $Arguments) {
+    $commandLine = @($Arguments | ForEach-Object { '"{0}"' -f $_ })
+    Start-Process -FilePath $Program -ArgumentList $commandLine -PassThru
+}
+
+function Close-Browser($Process) {
+    Wait-For 'Cra to receive the window close request' {
+        $Process.Refresh()
+        $Process.CloseMainWindow()
+    }
+    if (!$Process.WaitForExit(30000) -or $Process.ExitCode -ne 0) {
+        throw 'Cra did not exit cleanly.'
+    }
+}
+
+function Confirm-SavedSidebar([string] $Path, [string] $SpaceId, [string] $TabId) {
+    $state = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    $space = $state.spaces | Where-Object id -eq $SpaceId
+    $tab = $space.tabs | Where-Object id -eq $TabId
+    if ($state.currentSpace -ne $SpaceId -or $state.searchEngine -ne 'duckduckgo' -or
+        $space.name -ne 'Upgrade workspace' -or $space.selected -ne $TabId -or
+        $tab.name -ne 'Saved pin' -or $tab.group -ne 1 -or $tab.home -ne 'about:blank') {
+        throw 'Cra did not preserve the saved Space, pinned tab, and search setting.'
+    }
+}
+
+$port = 8766
+if (!$prebuilt) {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $port = $listener.LocalEndpoint.Port
+    $listener.Stop()
+}
+$baseUrl = "http://127.0.0.1:$port/"
+$log = Join-Path $temp 'feed.log'
+$savedKey = $env:CRA_WINDOWS_UPDATE_KEY
+New-Item -ItemType Directory -Path $temp, $profile | Out-Null
+try {
+    if ($prebuilt) {
+        Copy-Item -LiteralPath (Resolve-Path -LiteralPath $OldReleaseDirectory) -Destination $old -Recurse
+        Copy-Item -LiteralPath (Resolve-Path -LiteralPath $NewReleaseDirectory) -Destination $next -Recurse
+    } else {
+        $key = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve]::NamedCurves.nistP256)
+        $env:CRA_WINDOWS_UPDATE_KEY = [Convert]::ToBase64String($key.ExportPkcs8PrivateKey())
+        $key.Dispose()
+        if (!$CoreDirectory -and !$SkipSharedCore) {
+            & (Join-Path $PSScriptRoot 'build-windows-core.ps1') -OutputDirectory $temp
+            $CoreDirectory = Join-Path $temp 'Core'
+        }
+        $options = @{
+            UpdateBaseUrl = $baseUrl
+            PackageId = $id
+            PackageTitle = "Cra Update Test $PID"
+            CoreDirectory = $CoreDirectory
+            SkipSharedCore = $SkipSharedCore
+        }
+        & $packageScript @options -Version 0.0.1 -OutputDirectory $old
+        & $packageScript @options -Version 0.0.2 -OutputDirectory $next
+    }
+
+    $feedName = 'Cra-updates-win-x64.json'
+    $feedPath = Join-Path $next $feedName
+    $signedFeed = Get-Content -LiteralPath $feedPath -Raw
+    $envelope = $signedFeed | ConvertFrom-Json
+    $signature = [Convert]::FromBase64String($envelope.signature)
+    $signature[-1] = $signature[-1] -bxor 1
+    $envelope.signature = [Convert]::ToBase64String($signature)
+    [IO.File]::WriteAllText($feedPath, ($envelope | ConvertTo-Json -Compress))
+
+    # Serve only the two fixture file types, on loopback. This needs no extra runtime on the test PC.
+    $server = Start-Job -ArgumentList $port, $next, $log -ScriptBlock {
+        param($port, $root, $log)
+        $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $port)
+        $listener.Start()
+        try {
+            Set-Content -LiteralPath $log -Value 'Feed ready'
+            while ($true) {
+                $connection = $listener.AcceptTcpClient()
+                try {
+                    $connection.ReceiveTimeout = 5000
+                    $connection.SendTimeout = 30000
+                    $stream = $connection.GetStream()
+                    $reader = [IO.StreamReader]::new($stream)
+                    $request = $reader.ReadLine()
+                    while ($reader.ReadLine()) { }
+                    if ($request -match '^GET /(Cra[A-Za-z0-9._-]+\.(json|nupkg)) HTTP/1\.[01]$') {
+                        $file = Join-Path $root $Matches[1]
+                        if (Test-Path -LiteralPath $file -PathType Leaf) {
+                            $body = [IO.File]::OpenRead($file)
+                            try {
+                                Add-Content -LiteralPath $log -Value $request
+                                $headers = "HTTP/1.1 200 OK`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n"
+                                $bytes = [Text.Encoding]::ASCII.GetBytes($headers)
+                                $stream.Write($bytes, 0, $bytes.Length)
+                                $body.CopyTo($stream)
+                            } finally {
+                                $body.Dispose()
+                            }
+                        }
+                    }
+                } catch [IO.IOException] {
+                    # A closing browser can cancel a request.
+                } finally {
+                    $connection.Dispose()
+                }
+            }
+        } finally {
+            $listener.Stop()
+        }
+    }
+    Wait-For 'the local update feed to start' { Test-Path -LiteralPath $log }
+
+    $installer = Start-WithArguments (Join-Path $old 'Cra-Windows-x64-Setup.exe') @('--silent')
+    if (!$installer.WaitForExit(120000) -or $installer.ExitCode -ne 0) {
+        throw 'The old Cra installer failed.'
+    }
+    if ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -ne '0.0.1.0') {
+        throw 'The old Cra installer did not install version 0.0.1.'
+    }
+
+    $sidebarPath = Join-Path $profile 'windows-sidebar.json'
+    $spaceId = [guid]::NewGuid().ToString()
+    $tabId = [guid]::NewGuid().ToString()
+    $sidebar = @{
+        currentSpace = $spaceId
+        searchEngine = 'duckduckgo'
+        spaces = @(@{
+            id = $spaceId
+            name = 'Upgrade workspace'
+            selected = $tabId
+            tabs = @(@{
+                id = $tabId
+                name = 'Saved pin'
+                group = 1
+                url = 'about:blank'
+                home = 'about:blank'
+            })
+        })
+    }
+    [IO.File]::WriteAllText($sidebarPath, ($sidebar | ConvertTo-Json -Depth 8))
+    $initialSave = (Get-Item -LiteralPath $sidebarPath).LastWriteTimeUtc
+    $targetPackage = Get-ChildItem -LiteralPath $next -Filter '*.nupkg' | Select-Object -First 1
+    $packagePath = Join-Path $install "packages/$($targetPackage.Name)"
+    $app = Start-WithArguments $exe @('--data-root', $profile)
+    Wait-For 'Cra to request the tampered manifest' {
+        (Get-Content -LiteralPath $log -Raw).Contains("GET /$feedName")
+    }
+    Start-Sleep -Seconds 3
+    Close-Browser $app
+    if (Test-Path -LiteralPath $packagePath) {
+        throw 'Cra accepted a tampered update manifest.'
+    }
+    if ((Get-Content -LiteralPath $log -Raw).Contains("GET /$($targetPackage.Name)")) {
+        throw 'Cra requested an update package before authenticating its manifest.'
+    }
+
+    [IO.File]::WriteAllText($feedPath, $signedFeed)
+    $app = Start-WithArguments $exe @('--data-root', $profile)
+    Wait-For 'Cra to download and validate the signed update' { Test-Path -LiteralPath $packagePath }
+    if ((Get-FileHash -LiteralPath $packagePath).Hash -ne (Get-FileHash -LiteralPath $targetPackage.FullName).Hash) {
+        throw 'The downloaded package differs from the signed update.'
+    }
+    Close-Browser $app
+    $oldSave = (Get-Item -LiteralPath $sidebarPath).LastWriteTimeUtc
+    if ($oldSave -le $initialSave) { throw 'The old browser did not load and save the sidebar fixture.' }
+    Confirm-SavedSidebar $sidebarPath $spaceId $tabId
+    Wait-For 'Cra 0.0.2 to replace the old installation' {
+        (Get-Item -LiteralPath $exe -ErrorAction SilentlyContinue).VersionInfo.FileVersion -eq '0.0.2.0'
+    }
+    $app = Start-WithArguments $exe @('--data-root', $profile)
+    Wait-For 'Cra 0.0.2 to reopen and save the working profile' {
+        (Get-Item -LiteralPath $sidebarPath -ErrorAction SilentlyContinue).LastWriteTimeUtc -gt $oldSave
+    }
+    Close-Browser $app
+    Confirm-SavedSidebar $sidebarPath $spaceId $tabId
+    Write-Host 'Cra 0.0.1 rejected a tampered feed, downloaded the valid update, and upgraded to 0.0.2 in place.'
+    & (Join-Path $PSScriptRoot 'test-windows-browser.ps1') -AppPath $exe -RequireSharedCore:$RequireSharedCore
+} finally {
+    if ($app -and !$app.HasExited) { $app.Kill() }
+    if ($server) { Remove-Job -Job $server -Force }
+    $uninstaller = Join-Path $install 'Update.exe'
+    if (Test-Path -LiteralPath $uninstaller) {
+        $process = Start-WithArguments $uninstaller @('uninstall', '--silent')
+        $null = $process.WaitForExit(60000)
+    }
+    $env:CRA_WINDOWS_UPDATE_KEY = $savedKey
+    Remove-Item -LiteralPath $temp -Recurse -Force
+}

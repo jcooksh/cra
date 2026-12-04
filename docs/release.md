@@ -161,9 +161,47 @@ jobs on the same Apple silicon runner (Intel is cross-compiled) and a third job 
 | `Cra.zip` | `Cra-Intel.zip` |
 | `appcast.xml` | `appcast-intel.xml` |
 
-plus one `SHA256SUMS.txt` for all four archives. The names carry no version so
+plus one `SHA256SUMS.txt` for the Mac and Windows assets. The Mac names carry no version so
 `releases/latest/download/Cra.dmg` always resolves; the website's download buttons and
 `scripts/install.sh` (which picks the zip by CPU) rely on that.
+
+## Windows releases
+
+The same tag builds the Windows x64 preview alongside macOS. The Windows job runs a real
+installer upgrade on a Windows runner before packaging the tagged version. Both jobs
+must pass for the release to publish. Windows assets include `Cra-Windows-x64-Setup.exe`,
+a versioned Velopack update package, and `Cra-updates-win-x64.json`.
+
+Before cutting the first Windows release, generate and back up an ECDSA P-256 key. Set
+the `CRA_WINDOWS_UPDATE_KEY` Actions secret to its PKCS#8 DER bytes encoded as base64.
+The workflow needs the same key on later tags so existing installations keep accepting
+updates. The installer embeds the public key. Cra verifies the signed feed before
+downloading a package and Velopack verifies the package's SHA-256 before staging it.
+
+```sh
+umask 077
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out cra-windows-update.pem
+openssl pkcs8 -in cra-windows-update.pem -topk8 -nocrypt -outform DER |
+  openssl base64 -A |
+  gh secret set CRA_WINDOWS_UPDATE_KEY --repo VictorKildahl/cra
+```
+
+To Authenticode-sign the installer and binaries with Azure Artifact Signing, set
+`CRA_WINDOWS_ARTIFACT_SIGNING_CONFIG` as an Actions variable containing the
+[signing metadata JSON](https://docs.velopack.io/packaging/signing#signing-via-azure-artifact-signing).
+Add `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_CLIENT_SECRET` as Actions secrets for
+an identity with access to the certificate profile. This signature is separate from the
+required update-feed signature.
+
+Cra checks on launch and periodically while open. It applies a downloaded update on
+normal exit. The app's data is stored outside the installation directory. WebView2
+Evergreen receives engine fixes through Microsoft's runtime updates.
+
+On Windows, run `./scripts/test-windows-update.ps1` with PowerShell 7.4 or later, .NET 10,
+and Swift installed. The test creates an isolated installation and a loopback feed,
+rejects a modified signature, upgrades to a valid release and verifies that the profile
+survives. To package a release locally, set the signing key and run
+`./scripts/package-windows.ps1 -Version 0.1.0`.
 
 ## Locally
 

@@ -189,18 +189,6 @@ private func refDate(_ v: Any?) -> Date {
     return Date()
 }
 
-/// Arc stores `[id, object, id, object…]` for ordered dictionaries.
-private func pairs(_ list: Any?) -> [(String, [String: Any])] {
-    guard let arr = list as? [Any] else { return [] }
-    var out: [(String, [String: Any])] = []
-    var i = 0
-    while i + 1 < arr.count {
-        if let id = arr[i] as? String, let obj = arr[i + 1] as? [String: Any] { out.append((id, obj)); i += 2 }
-        else { i += 1 }
-    }
-    return out
-}
-
 /// Arc wraps an enum case's value as `{case: {_0: value}}`.
 private func tagged<T>(_ value: Any?, _ key: String) -> T? {
     ((value as? [String: Any])?[key] as? [String: Any])?["_0"] as? T
@@ -253,135 +241,56 @@ enum ArcImporter {
     /// and profiles still come from `supportDir`).
     static func plan(sidebar data: Data,
                      archive: Data? = try? Data(contentsOf: supportDir.appendingPathComponent("StorableArchiveItems.json"))) throws -> ImportPlan {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let sidebar = root["sidebar"] as? [String: Any],
-              let containers = sidebar["containers"] as? [[String: Any]] else { throw ImportError.unreadable("Arc's sidebar") }
         var plan = ImportPlan(source: "Arc")
-        // A file can hold an older spaces container ahead of the real one, one untitled space with an
-        // empty Today (#749): take the one holding the most items, the first of equals.
-        guard let main = containers.filter({ $0["spaces"] != nil })
-            .max(by: { pairs($0["items"]).count < pairs($1["items"]).count }) else { return plan }
-        // A damaged file can list an id twice: the later entry wins, as when Arc decodes it.
-        let items = Dictionary(pairs(main["items"]), uniquingKeysWith: { _, later in later })
-        var spaceTitleByID: [String: String] = [:]
-        // What `convert` leaves out, taken by the list being converted.
-        var refused: [ImportSkip] = []
-
-        func convert(_ id: String) -> ImportedItem? {
-            guard let it = items[id], let dataDict = it["data"] as? [String: Any] else { return nil }
-            let custom = it["title"] as? String
-            let created = refDate(it["createdAt"])
-            let childIDs = it["childrenIds"] as? [String] ?? []
-            if let tab = dataDict["tab"] as? [String: Any] {
-                guard let u = tab["savedURL"] as? String, ImportedAddress.keeps(u) else {
-                    ImportSkip.leftOut(tab["savedURL"] as? String, title: custom ?? tab["savedTitle"] as? String ?? "").map { refused.append($0) }
-                    return nil
-                }
-                return ImportedItem(customTitle: custom, pageTitle: tab["savedTitle"] as? String ?? "", url: u, createdAt: created,
-                                    faviconPath: faviconFile(forItemID: id), liveItemURL: tagged(tab["liveItemID"], "url"))
-            }
-            if let list = dataDict["list"] as? [String: Any] {
-                return ImportedItem(customTitle: custom, pageTitle: custom ?? "Folder", url: nil, isFolder: true,
-                                    children: childIDs.compactMap(convert), createdAt: created,
-                                    liveFolder: liveFolder(list["automaticLiveFolderData"]))
-            }
-            if dataDict["splitView"] != nil || dataDict["tabGroup"] != nil {
-                // A split view comes over as a split of its panes (#979); with one pane left it is that
-                // tab, and a zombie split with none (Arc logs and keeps them) is left out.
-                let panes = childIDs.compactMap { cid in convert(cid).map { (id: cid, item: $0) } }
-                guard panes.count > 1 else { return panes.first?.item }
-                var split = ImportedSplit(widthFactors: Array(repeating: nil, count: panes.count))
-                if let sv = dataDict["splitView"] as? [String: Any] {
-                    if sv["layoutOrientation"] as? String == "vertical" { split.orientation = .vertical }
-                    let factors = sv["itemWidthFactors"] as? [Any] ?? []
-                    var i = 0
-                    while i + 1 < factors.count {
-                        if let pid = factors[i] as? String, let f = (factors[i + 1] as? NSNumber)?.doubleValue,
-                           let at = panes.firstIndex(where: { $0.id == pid }) { split.widthFactors[at] = f }
-                        i += 2
-                    }
-                    split.focusIndex = (sv["focusItemID"] as? String).flatMap { f in panes.firstIndex { $0.id == f } }
-                }
-                return ImportedItem(customTitle: custom, pageTitle: "Split View", url: nil, isFolder: true,
-                                    children: panes.map(\.item), createdAt: created, split: split)
-            }
-            return nil
-        }
-
-        // Each space is on a Chromium profile in User Data, named as Arc's space menu shows it.
+        let spaces: [ArcSidebarReader.Space]?
+        do { spaces = try ArcSidebarReader.spaces(from: data) }
+        catch { throw ImportError.unreadable("Arc's sidebar") }
+        guard let spaces else { return plan }
         let profileNames = ChromiumImporter.profileNames(userData: userData)
+        var spaceTitleByID: [String: String] = [:]
 
-        // Favorites (topApps): one container per profile, shared by that profile's spaces.
-        var favoritesByProfile: [(profile: NSDictionary, id: String, items: [ImportedItem])] = []
-        var allFavorites: [ImportedItem] = [], favoritesSkipped: [String: [ImportSkip]] = [:]
-        for (id, it) in items {
-            guard let d = it["data"] as? [String: Any], let c = d["itemContainer"] as? [String: Any],
-                  let type = c["containerType"] as? [String: Any], let top = type["topApps"] as? [String: Any] else { continue }
-            let favs = (it["childrenIds"] as? [String] ?? []).compactMap(convert).map { var f = $0; f.favoritesList = id; return f }
-            // A favorite left out goes with every space that shows its list, and is listed once.
-            favoritesSkipped[id] = refused.map { var s = $0; s.kind = .favorites; s.favoritesList = id; return s }
-            refused = []
-            allFavorites += favs
-            if let profile = top["_0"] as? NSDictionary { favoritesByProfile.append((profile, id, favs)) }
+        func convert(_ item: ArcSidebarReader.Item) -> ImportedItem {
+            if let url = item.url {
+                return ImportedItem(customTitle: item.customTitle, pageTitle: item.pageTitle, url: url, createdAt: item.createdAt,
+                                    faviconPath: faviconFile(forItemID: item.id), liveItemURL: item.liveItemURL)
+            }
+            let split = item.split.map {
+                ImportedSplit(orientation: $0.vertical ? .vertical : .horizontal, widthFactors: $0.widthFactors, focusIndex: $0.focusIndex)
+            }
+            return ImportedItem(customTitle: item.customTitle, pageTitle: item.pageTitle, isFolder: true,
+                                children: item.children.map(convert), createdAt: item.createdAt,
+                                liveFolder: liveFolder(item.liveFolder), split: split)
         }
 
-        for (sid, space) in pairs(main["spaces"]) {
-            let title = space["title"] as? String ?? "Space"
-            spaceTitleByID[sid] = title
-            // An emoji, an Icon-tab glyph as Cra's symbol in that slot, or no icon (a dot, #252).
-            let icon = ArcSpaceIcon.icon((space["customInfo"] as? [String: Any])?["iconType"] as? [String: Any],
-                                         symbolExists: { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil })
-            var pinnedID: String?, todayID: String?
-            if let ids = space["containerIDs"] as? [Any] {
-                var i = 0
-                while i + 1 < ids.count {
-                    if let k = ids[i] as? String, let v = ids[i + 1] as? String {
-                        if k == "pinned" { pinnedID = v } else if k == "unpinned" { todayID = v }
-                    }
-                    i += 2
+        for space in spaces {
+            let info = space.metadata
+            spaceTitleByID[space.id] = space.title
+            let icon = ArcSpaceIcon.icon((info["customInfo"] as? [String: Any])?["iconType"] as? [String: Any],
+                                        symbolExists: { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil })
+            var imported = ImportedSpace(title: space.title, emoji: icon.emoji, symbol: icon.symbol,
+                                         theme: ArcThemeImport.theme(from: info) ?? SpaceTheme.presets[0])
+            imported.profile = ImportProfileMap.arcProfileFolder(info["profile"]).map {
+                ImportedProfile(folder: $0, name: profileNames[$0] ?? $0)
+            }
+            imported.favorites = space.favorites.flatMap { list in
+                list.items.map { item in
+                    var favorite = convert(item)
+                    favorite.favoritesList = list.id
+                    return favorite
                 }
             }
-            // A space without a theme is Arc's default dark purple, close to Ink. Not the next
-            // preset: that shifted every later space onto another colour (issue #30).
-            var sp = ImportedSpace(title: title, emoji: icon.emoji, symbol: icon.symbol, theme: ArcThemeImport.theme(from: space) ?? SpaceTheme.presets[0])
-            let profile = space["profile"] as? NSDictionary
-            let own = favoritesByProfile.first { $0.profile.isEqual(profile) }
-            sp.favorites = own?.items ?? allFavorites
-            sp.skipped = own.map { favoritesSkipped[$0.id] ?? [] } ?? favoritesSkipped.keys.sorted().flatMap { favoritesSkipped[$0] ?? [] }
-            sp.profile = ImportProfileMap.arcProfileFolder(space["profile"]).map { ImportedProfile(folder: $0, name: profileNames[$0] ?? $0) }
-            if let p = pinnedID, let c = items[p] { sp.pinned = (c["childrenIds"] as? [String] ?? []).compactMap(convert) }
-            if let t = todayID, let c = items[t] { sp.today = (c["childrenIds"] as? [String] ?? []).compactMap(convert) }
-            sp.skipped += refused
-            refused = []
-            plan.spaces.append(sp)
+            imported.pinned = space.pinned.map(convert)
+            imported.today = space.today.map(convert)
+            imported.skipped = space.skipped
+            plan.spaces.append(imported)
         }
 
-        // Archive
-        if let adata = archive,
-           let aroot = try? JSONSerialization.jsonObject(with: adata) as? [String: Any],
-           let aitems = aroot["items"] as? [Any] {
-            for case let e as [String: Any] in aitems {
-                guard let si = e["sidebarItem"] as? [String: Any], let d = si["data"] as? [String: Any],
-                      let tab = d["tab"] as? [String: Any] else { continue }
-                guard let u = tab["savedURL"] as? String, ImportedAddress.keeps(u) else {
-                    let title = si["title"] as? String ?? tab["savedTitle"] as? String ?? ""
-                    ImportSkip.leftOut(tab["savedURL"] as? String, title: title, kind: .archive).map { plan.archiveSkipped.append($0) }
-                    continue
-                }
-                let reason = (e["reason"] as? String) == "auto" ? ArchiveReason.auto : .manual
-                var spaceTitle: String?
-                if let src = e["source"] as? [String: Any], let sp = src["space"] as? [String: Any], let id = sp["_0"] as? String { spaceTitle = spaceTitleByID[id] }
-                plan.archive.append(ImportedArchiveEntry(customTitle: si["title"] as? String, pageTitle: tab["savedTitle"] as? String ?? "",
-                                                         url: u, archivedAt: refDate(e["archivedAt"]), reason: reason, spaceTitle: spaceTitle,
-                                                         faviconPath: (si["id"] as? String).flatMap { faviconFile(forItemID: $0, in: "ArchiveItemsFaviconCache") }))
-            }
-            plan.archive.sort { $0.archivedAt > $1.archivedAt }
-            if plan.archive.count > 1500 {
-                plan.archiveSkipped += plan.archive[1500...].map {
-                    ImportSkip(title: $0.customTitle ?? $0.pageTitle, url: $0.url, reason: .olderArchive(limit: 1500), kind: .archive)
-                }
-                plan.archive.removeLast(plan.archive.count - 1500)
-            }
+        let archive = ArcSidebarReader.archive(from: archive)
+        plan.archiveSkipped = archive.skipped
+        plan.archive = archive.items.map { item in
+            ImportedArchiveEntry(customTitle: item.customTitle, pageTitle: item.pageTitle, url: item.url, archivedAt: item.archivedAt,
+                                 reason: item.auto ? .auto : .manual, spaceTitle: item.spaceID.flatMap { spaceTitleByID[$0] },
+                                 faviconPath: item.id.flatMap { faviconFile(forItemID: $0, in: "ArchiveItemsFaviconCache") })
         }
 
         // Settings

@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup Condition="'$(CraWindowsUpdatePublicKey)' != ''">
+    <AssemblyMetadata Include="CraWindowsUpdatePublicKey" Value="$(CraWindowsUpdatePublicKey)" />
+    <AssemblyMetadata Include="CraWindowsUpdateBaseUrl" Value="$(CraWindowsUpdateBaseUrl)" />
+  </ItemGroup>
+</Project>
