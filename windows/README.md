@@ -39,6 +39,8 @@ foreach ($test in 'CraFrameworkTests', 'CraInfoBarTests', 'CraLibraryAnimationTe
 
 The full-core run also checks original application services. The persistence code saves and reopens JSON, retains the preceding version and quarantines damaged bytes. The scheduler delivers timers on the Windows UI thread and honors cancellation. The performance observer measures passes between native event-pump waits and reports stalls and hangs from the original Swift observer and watchdog. [Persistence](../Sources/Cra/Services/Persistence.swift), [log](../Sources/Cra/Services/CraLog.swift), [scheduler](../Sources/Cra/Services/Scheduler.swift), [main-loop observer](../Sources/Cra/Perf/MainLoopObserver.swift)
 
+The original sidebar transparency preference reads Windows' Transparency effects setting through a Swift/WinRT projection of `Windows.UI.ViewManagement.UISettings`. The build pins The Browser Company's generator and the Windows SDK metadata by version and SHA-256. The foreground check reads the machine's current preference, verifies the native event subscription, and exercises Cra's override and reset. [Original transparency setting](../Sources/Cra/UI/ReduceTransparency.swift), [projection build](DisplayProjection.ps1)
+
 The action and display-link selectors in these tests are translated to typed Swift callbacks during the build. The original source files are the translator inputs. The translator reports unsupported selector forms.
 
 ## CraCore unit tests

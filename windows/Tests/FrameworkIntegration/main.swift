@@ -177,6 +177,9 @@ private final class FrameworkChecks {
             }
             check(schedulerRuns == 1 && !cancelledTimerRan && queueReturnedToWindowThread,
                   "original LiveScheduler timer and main-queue callback ran on the Windows UI thread, cancelled timer stayed silent")
+            MainActor.assumeIsolated {
+                for (passed, message) in checkDisplayAccessibility() { check(passed, message) }
+            }
             let base = AppSettings()
             var local = base
             local.setAutoArchive(.never, profileID: nil, otherProfiles: [])
