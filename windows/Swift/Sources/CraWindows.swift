@@ -46,7 +46,7 @@ enum CraWindows {
             windowClass.lpszClassName = className
             windowClass.hCursor = LoadCursorW(nil, UnsafePointer<WCHAR>(bitPattern: 32512))
             guard RegisterClassW(&windowClass) != 0 else { return nil }
-            let style = UInt32(WS_POPUP) | UInt32(WS_THICKFRAME) | UInt32(WS_SYSMENU) |
+            let style = UInt32(truncatingIfNeeded: WS_POPUP) | UInt32(WS_THICKFRAME) | UInt32(WS_SYSMENU) |
                 UInt32(WS_MINIMIZEBOX) | UInt32(WS_MAXIMIZEBOX)
             return "Cra".withWideCString { title in
                 CreateWindowExW(0, className, title, style, 100, 86, 1232, 806, nil, nil, instance, nil)
@@ -62,7 +62,7 @@ enum CraWindows {
         }
 
         var message = MSG()
-        while GetMessageW(&message, nil, 0, 0) > 0 {
+        while GetMessageW(&message, nil, 0, 0) {
             if browser?.handleKey(message) == true { continue }
             _ = TranslateMessage(&message)
             _ = DispatchMessageW(&message)
