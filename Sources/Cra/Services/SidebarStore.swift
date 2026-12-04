@@ -51,7 +51,6 @@ final class SidebarStore {
             if settings.tidyTabs != oldValue.tidyTabs { tidyTabsChanged(settings.tidyTabs) }
             if settings.fiveSecondPreviews != oldValue.fiveSecondPreviews { fiveSecondPreviewsChanged(settings.fiveSecondPreviews) }
             if settings.tidyTabTitles != oldValue.tidyTabTitles { tidyTabTitlesChanged(settings.tidyTabTitles) }
-            if settings.tidyGroupNames != oldValue.tidyGroupNames { tidyGroupNamesChanged(settings.tidyGroupNames) }
         }
     }
     @ObservationIgnored var fiveSecondPreviewsChanged: (Bool) -> Void = { _ in }
@@ -88,9 +87,6 @@ final class SidebarStore {
     /// A tab came into a space's pinned tabs from elsewhere (⌘D, a drag, a menu): Tidy Tab Titles
     /// may give it a shorter name (TidyTitlesService).
     @ObservationIgnored var tabPinned: (UUID) -> Void = { _ in }
-    /// A link group got a tab, or a tab in one its title: Max ▸ Tidy Group Names may name it (LinkGroupNames).
-    @ObservationIgnored var linkGroupChanged: (UUID) -> Void = { _ in }
-    @ObservationIgnored var tidyGroupNamesChanged: (Bool) -> Void = { _ in }
     /// A page Chrome keeps out of incognito was opened from an incognito window and went to this
     /// normal window instead (#412): AppDelegate brings that window to the front.
     @ObservationIgnored var pageLeftIncognito: (UUID) -> Void = { _ in }
@@ -764,16 +760,8 @@ final class SidebarStore {
         let space = spaces[sid] ?? focusedSpace(window: window)
         let requestedParent = parent ?? (pinned ? space.pinnedContainerID : space.todayContainerID)
         let parentID = liveFolder(containing: requestedParent) == nil ? requestedParent : space.todayContainerID
-        var tab = SidebarItem.tab(url, title: title, parent: parentID)
-        tab.data = .tab({
-            var t = TabData(url: url, title: title)
-            t.activeTabBeforeCreationID = selectedTabID(in: sid, window: window)
-            t.referrerID = referrer
-            // A background tab joins ⌃Tab's recent tabs when opened, as in Arc.
-            if !select { t.timeLastActiveAt = clock.now }
-            return t
-        }())
-        tab.isUnread = !select
+        let tab = SidebarEdits.newTab(url: url, title: title, parent: parentID, previous: selectedTabID(in: sid, window: window),
+                                     referrer: referrer, selected: select, now: clock.now)
         items[tab.id] = tab
         var p = items[parentID]!
         let at = index ?? (settings.newTabsAtTop && !pinned ? 0 : p.children.count)
@@ -891,12 +879,7 @@ final class SidebarStore {
 
     func updateTab(_ id: UUID, url: String? = nil, title: String? = nil) {
         guard var it = items[id], var t = it.tab else { return }
-        if let url, !url.isEmpty, url != "about:blank" {
-            t.url = url
-            // A pinned tab that never had a page (a new pane of a pinned split) takes its first one as home.
-            if !isPinned(id) || t.savedURL.isEmpty || t.savedURL == "about:blank" { t.savedURL = url }
-            t.faviconKey = FaviconKey.key(after: t.faviconKey, goingTo: url)
-        }
+        t.noteNavigation(to: url, pinned: isPinned(id))
         if let liveURL = t.liveItemURL, LiveItemPage.shows(t.url, item: liveURL) {
             if let parentID = it.parentID,
                let item = items[parentID]?.liveFolder?.plugin?.snapshot?.items.first(where: { $0.url == liveURL }) {
@@ -909,10 +892,8 @@ final class SidebarStore {
         // `items` re-renders the sidebar's lists: only real changes are written.
         guard t != it.tab else { return }
         let wasEmpty = it.isEmptyTab
-        let retitled = title != nil && t.savedTitle != it.tab?.savedTitle
         it.data = .tab(t)
         items[id] = it
-        if retitled, let p = it.parentID, items[p]?.isLinkGroup == true { linkGroupChanged(p) }
         // The window's layout (refresh) only depends on a tab becoming or ceasing to be an
         // empty pane; the rows and the toolbar observe the tab themselves.
         if it.isEmptyTab != wasEmpty { revision &+= 1 }
@@ -961,15 +942,6 @@ final class SidebarStore {
         it.title = (trimmed?.isEmpty ?? true) ? nil : trimmed
         // A link group someone names is theirs to keep: it stays when its tabs go (LinkGroupFolder).
         if it.isLinkGroup, it.title != nil { it.linkGroup = nil; it.linkGroupSource = nil }
-        items[id] = it
-        touch()
-    }
-
-    /// Max ▸ Tidy Group Names: the name Apple Intelligence gave a link group. Unlike `rename`, it stays a link group: the
-    /// name is Cra's, so ⌘-clicked links still gather in it and it still goes when its tabs do (LinkGroupFolder).
-    func nameLinkGroup(_ id: UUID, to name: String) {
-        guard var it = items[id], it.isLinkGroup else { return }
-        it.title = name
         items[id] = it
         touch()
     }
@@ -1308,11 +1280,8 @@ final class SidebarStore {
         case .none:
             return nil
         case .append(let folder, let index):
-            linkGroupChanged(folder)
             return LinkTabPlacement.Slot(parent: folder, index: index)
         case .group(let parentID, let index, let name):
-            // Named after the site the links come from (#999), "Group N" for a page that isn't one.
-            let name = LinkGroupNames.newGroupName(sourceURL: items[source]?.tab?.url, otherwise: name)
             var group = SidebarItem.folder(name, parent: parentID)
             group.linkGroup = true
             group.children = [source]
@@ -1325,13 +1294,11 @@ final class SidebarStore {
             prefs.expandedFolders.insert(group.id)
             // Should the link's tab never come, the next change takes the group away again.
             linkGroupsToCheck.insert(group.id)
-            linkGroupChanged(group.id)
             return LinkTabPlacement.Slot(parent: group.id, index: 1)
         case .gather(let parentID, let index, let name, let first):
             // A pinned tab's or a favorite's second link (#999, Dia 1.58.2): its first link's tab and this one in a
             // group in the first's place, the pinned tab or favorite staying where it is.
             guard var parent = items[parentID] else { return nil }
-            let name = LinkGroupNames.newGroupName(sourceURL: items[source]?.tab?.url, otherwise: name)
             var group = SidebarItem.folder(name, parent: parentID)
             group.linkGroup = true
             group.linkGroupSource = source
@@ -1344,7 +1311,6 @@ final class SidebarStore {
             prefs.expandedFolders.insert(group.id)
             linkTabsWaitingForASecond[source] = nil
             linkGroupsToCheck.insert(group.id)
-            linkGroupChanged(group.id)
             return LinkTabPlacement.Slot(parent: group.id, index: 1)
         }
     }
@@ -2683,9 +2649,7 @@ final class SidebarStore {
         var p = items[parent]!
         // At its place in its folder, or for ⇧⌘T right in Today or Pinned when it was closed from this space's. The Library
         // and the command bar put it at the top of Today or the end of Pinned: Arc 1.176.0's View Archive puts it at the top.
-        let place: Int? = folder != nil ? entry.sourceIndex ?? 0
-            : inPlace && entry.sourceFolderID == nil && entry.sourceSpaceID == sid ? entry.sourceIndex : nil
-        let index = place.map { min(max(0, $0), p.children.count) } ?? (entry.wasPinned ? p.children.count : 0)
+        let index = SidebarEdits.restoreIndex(entry, insideFolder: folder != nil, inPlace: inPlace, spaceID: sid, childCount: p.children.count)
         p.children.insert(it.id, at: index)
         items[parent] = p
         if select { selectTab(it.id) } else { touch() }
@@ -3165,16 +3129,10 @@ final class SidebarStore {
     @discardableResult
     func createSpace(title: String, emoji: String, symbol: String? = nil, iconImage: Data? = nil, theme: SpaceTheme? = nil,
                      focus: Bool = true) -> Space {
-        let id = UUID()
-        let favorites = SidebarItem.container(.favorites(spaceID: id))
-        let pinned = SidebarItem.container(.pinned(spaceID: id))
-        let today = SidebarItem.container(.today(spaceID: id))
-        items[favorites.id] = favorites
-        items[pinned.id] = pinned
-        items[today.id] = today
         let t = theme ?? SpaceTheme.presets[spaceOrder.count % SpaceTheme.presets.count]
-        let space = Space(id: id, title: title, emoji: emoji, theme: t, favoritesContainerID: favorites.id,
-                          pinnedContainerID: pinned.id, todayContainerID: today.id, createdAt: clock.now, symbol: symbol, iconImage: iconImage)
+        let (space, containers) = SidebarEdits.newSpace(title: title, emoji: emoji, theme: t, now: clock.now, symbol: symbol, iconImage: iconImage)
+        let id = space.id
+        for container in containers { items[container.id] = container }
         spaces[id] = space
         spaceOrder.append(id)
         if settings.sharedFavorites { shareFavorites() }

@@ -26,6 +26,15 @@ struct ImportedItem {
     var split: ImportedSplit?
 }
 
+extension ImportedItem {
+    init(outline: ImportOutlineItem, nameAsCustom: Bool = true) {
+        let custom = nameAsCustom && (!outline.title.isEmpty || outline.url == nil) ? outline.title : nil
+        self.init(customTitle: custom,
+                  pageTitle: outline.title, url: outline.url, isFolder: outline.url == nil,
+                  children: outline.children.map { Self(outline: $0, nameAsCustom: nameAsCustom) }, createdAt: outline.createdAt ?? Date())
+    }
+}
+
 /// Arc's SidebarSplitViewData, by pane index (the panes' Arc ids don't come over).
 struct ImportedSplit: Equatable {
     var orientation: SplitOrientation = .horizontal
