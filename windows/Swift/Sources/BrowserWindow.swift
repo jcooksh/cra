@@ -8,7 +8,7 @@ private struct SidebarHit {
 }
 
 private enum SidebarAction {
-    case tab(UUID), space(UUID), newTab, newSpace, sidebar, minimize, maximize, close, back, forward, reload, address
+    case tab(Foundation.UUID), space(Foundation.UUID), newTab, newSpace, sidebar, minimize, maximize, close, back, forward, reload, address
 }
 
 @MainActor
@@ -17,13 +17,13 @@ final class BrowserWindow {
     let state: DesktopSidebar
     private(set) var window: HWND?
     private var addressInput: HWND?
-    private var views: [UUID: OpaquePointer] = [:]
-    private var owners: [OpaquePointer: UUID] = [:]
+    private var views: [Foundation.UUID: OpaquePointer] = [:]
+    private var owners: [OpaquePointer: Foundation.UUID] = [:]
     private var sidebarOpen = true
     private var changingAddress = false
     private var addressEditsExistingTab = false
     private var clicks: [SidebarHit] = []
-    private var navigation: [UUID: Int32] = [:]
+    private var navigation: [Foundation.UUID: Int32] = [:]
     private var lastFailure: String?
     private var font: HFONT?
     private var mediumFont: HFONT?
@@ -196,7 +196,7 @@ final class BrowserWindow {
         redraw()
     }
 
-    private func register(_ view: OpaquePointer, tabID: UUID) {
+    private func register(_ view: OpaquePointer, tabID: Foundation.UUID) {
         views[tabID] = view
         owners[view] = tabID
         CraWebViewSetPopupCallback(view, nativePopup)
@@ -234,7 +234,7 @@ final class BrowserWindow {
         switchToCurrentTab()
     }
 
-    private func close(_ id: UUID) {
+    private func close(_ id: Foundation.UUID) {
         if let view = views.removeValue(forKey: id) { owners.removeValue(forKey: view); CraWebViewDestroy(view) }
         state.closeTab(id)
         switchToCurrentTab()
@@ -267,7 +267,7 @@ final class BrowserWindow {
         text.withWideCString { _ = SetWindowTextW(addressInput, $0) }
         arrangeAddressInput()
         _ = ShowWindow(addressInput, SW_SHOW)
-        _ = SetWindowPos(addressInput, HWND_TOP, 0, 0, 0, 0, UINT(SWP_NOMOVE | SWP_NOSIZE))
+        _ = SetWindowPos(addressInput, nil, 0, 0, 0, 0, UINT(SWP_NOMOVE | SWP_NOSIZE))
         _ = SetFocus(addressInput)
         _ = SendMessageW(addressInput, UINT(EM_SETSEL), 0, -1)
     }
@@ -304,7 +304,7 @@ final class BrowserWindow {
         }
     }
 
-    private func completeSmoke(for id: UUID) {
+    private func completeSmoke(for id: Foundation.UUID) {
         guard let result = smokeLocation, let address = smokeAddress,
               let tab = state.selectedTab, tab.id == id, case .tab(let data) = tab.data,
               data.url == address, !data.savedTitle.isEmpty else { return }
@@ -328,7 +328,7 @@ final class BrowserWindow {
         let ink = WinColor(space.theme.appearance == "light" ? 0x282539 : 0xF4F0FA)
         let subtle = ink.blended(with: first, opacity: 0.30)
         let elevated = first.blended(with: ink, opacity: space.theme.appearance == "light" ? 0.08 : 0.13)
-        for y in stride(from: Int32(0), to: frame.height, by: Int32(7)) {
+        for y in stride(from: Int32(0), to: frame.height, by: 7) {
             let weight = Double(y) / Double(max(frame.height, 1))
             paint.fill(Bounds(x: 0, y: y, width: frame.width, height: 7), first.blended(with: second, opacity: weight))
         }
