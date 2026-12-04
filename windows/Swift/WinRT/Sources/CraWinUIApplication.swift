@@ -392,8 +392,8 @@ private final class CraWinUIWindow {
                 view.coreWebView2Initialized.addHandler { [weak self, weak view] _, args in
                     guard let self, let view, self.views[id] != nil else { return }
                     if let args, args.exception < 0 {
-                        self.showError(NSError(domain: "Cra.WebView2", code: Int(args.exception),
-                            userInfo: [NSLocalizedDescriptionKey: "WebView2 could not create this browser profile."]))
+                        let code = String(format: "0x%08X", UInt32(bitPattern: args.exception))
+                        self.showError("WebView2 could not create this browser profile (\(code)).")
                         return
                     }
                     guard let core = view.coreWebView2 else { return }
@@ -460,11 +460,15 @@ private final class CraWinUIWindow {
         _ = try? dispatcher.tryEnqueue(operation)
     }
 
-    private func showError(_ error: Error) {
-        status.text = error.localizedDescription
+    private func showError(_ error: any Swift.Error) {
+        showError(error.localizedDescription)
+    }
+
+    private func showError(_ message: String) {
+        status.text = message
         status.visibility = .visible
         if let result = smokeResult,
-           let data = try? JSONSerialization.data(withJSONObject: ["passed": false, "error": error.localizedDescription]) {
+           let data = try? JSONSerialization.data(withJSONObject: ["passed": false, "error": message]) {
             smokeResult = nil
             try? data.write(to: result, options: .atomic)
             try? window.close()
@@ -516,8 +520,9 @@ private final class CraWinUIWindow {
             }
             favorites.children.append(row)
         }
-        for item in workspace.children(of: space.pinnedContainerID) { addRow(item, indent: 0) }
-        for item in workspace.children(of: space.todayContainerID) { addRow(item, indent: 0) }
+        var visited = Set<UUID>()
+        for item in workspace.children(of: space.pinnedContainerID) { addRow(item, depth: 0, visited: &visited) }
+        for item in workspace.children(of: space.todayContainerID) { addRow(item, depth: 0, visited: &visited) }
         for item in workspace.orderedSpaces {
             let button = Button()
             button.content = item.emoji.isEmpty ? String(item.title.prefix(1)) : item.emoji
@@ -529,7 +534,9 @@ private final class CraWinUIWindow {
         }
     }
 
-    private func addRow(_ item: SidebarItem, indent: Double) {
+    private func addRow(_ item: SidebarItem, depth: Int, visited: inout Set<UUID>) {
+        guard depth < 64, visited.insert(item.id).inserted else { return }
+        let indent = Double(min(depth * 12, 96))
         let button = Button()
         button.content = (item.isFolder ? collapsedFolders.contains(item.id) ? "▸  " : "▾  " : item.isSplit ? "◫  " : "   ") + item.displayTitle
         button.horizontalAlignment = .stretch
@@ -584,7 +591,7 @@ private final class CraWinUIWindow {
                 }
                 if collapsedFolders.contains(item.id) { return }
             }
-            for child in workspace.children(of: item.id) { addRow(child, indent: min(indent + 12, 96)) }
+            for child in workspace.children(of: item.id) { addRow(child, depth: depth + 1, visited: &visited) }
         }
     }
 

@@ -1,7 +1,7 @@
 import Foundation
 import WinSDK
 @_spi(WinRTImplements) import WindowsFoundation
-@_spi(WinRTImplements) import WinUI
+@_spi(WinRTInternal) @_spi(WinRTImplements) import WinUI
 
 /// Initializes the supported framework-dependent Windows App Runtime before WinUI activation.
 private final class CraWinRTBootstrap {
@@ -52,7 +52,7 @@ private final class CraWinRTBootstrap {
         CoUninitialize()
     }
 
-    static func display(_ error: Error) {
+    static func display(_ error: any Swift.Error) {
         withWide(error.localizedDescription) { description in
             withWide("Cra") { title in
                 _ = MessageBoxW(nil, description, title, UINT(MB_OK | MB_ICONERROR))
@@ -60,7 +60,7 @@ private final class CraWinRTBootstrap {
         }
     }
 
-    static func writeSmokeFailure(_ error: Error) -> Bool {
+    static func writeSmokeFailure(_ error: any Swift.Error) -> Bool {
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(where: { $0 == "--smoke" || $0 == "--model-smoke" }) else {
             return false

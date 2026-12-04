@@ -172,9 +172,9 @@ status in [docs/ios-parity.md](docs/ios-parity.md).
 
 ## Windows preview
 
-The [Windows preview](windows/README.md) builds from this repository with a Windows-native
-shell, WebView2, and shared CraCore rules. The preview guide lists its current feature coverage
-and how to build and test its installer.
+The [Swift Windows target](windows/Swift/README.md) builds from this repository with WinUI,
+WebView2, and the shared CraCore sidebar model. Earlier preview builds are described in the
+[Windows preview guide](windows/README.md).
 
 ## Build from source
 
