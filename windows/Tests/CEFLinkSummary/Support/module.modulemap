@@ -1,0 +1,4 @@
+module CraCefFixture {
+    header "LoopbackFixture.h"
+    export *
+}

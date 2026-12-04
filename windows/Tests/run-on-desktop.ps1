@@ -14,7 +14,6 @@ if ($OnDesktop) {
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-using System.Text;
 public static class CraTestForeground {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
@@ -24,10 +23,10 @@ public static class CraTestForeground {
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
-    public static bool Activate(uint child) {
+    public static bool Activate(uint child, string windowClass) {
         IntPtr w = IntPtr.Zero;
         uint pid;
-        while ((w = FindWindowEx(IntPtr.Zero, w, "CraFrameworkWindow", null)) != IntPtr.Zero) {
+        while ((w = FindWindowEx(IntPtr.Zero, w, windowClass, null)) != IntPtr.Zero) {
             GetWindowThreadProcessId(w, out pid);
             if (pid != child || !IsWindowVisible(w)) continue;
             var front = GetForegroundWindow();
@@ -51,11 +50,12 @@ public static class CraTestForeground {
     $start.UseShellExecute = $false
     # The test creates its own window. Suppress the competing console HWND.
     $start.CreateNoWindow = $true
+    $class = if ([IO.Path]::GetFileName($exe) -eq "CraCefLinkSummaryTests.exe") { "CraCefLinkSummaryTests" } else { "CraFrameworkWindow" }
     $child = [Diagnostics.Process]::Start($start)
     try {
         $timeout = (Get-Date).AddSeconds(12)
         while (!$child.HasExited -and (Get-Date) -lt $timeout) {
-            if ([CraTestForeground]::Activate([uint32]$child.Id)) { break }
+            if ([CraTestForeground]::Activate([uint32]$child.Id, $class)) { break }
             Start-Sleep -Milliseconds 150
         }
         if (!$child.WaitForExit(90000)) {

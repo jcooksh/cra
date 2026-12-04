@@ -247,14 +247,14 @@ open class NSView: NSObject {
     }
 
     private func notifyWindowDidChange() {
-        viewDidMoveToWindow()
+        MainActor.assumeIsolated { viewDidMoveToWindow() }
         for view in subviews { view.notifyWindowDidChange() }
     }
 
     open func viewWillMove(toSuperview newSuperview: NSView?) {}
     open func viewDidMoveToSuperview() {}
     open func viewWillMove(toWindow newWindow: NSWindow?) {}
-    open func viewDidMoveToWindow() {}
+    @MainActor open func viewDidMoveToWindow() {}
 
     public func isDescendant(of view: NSView) -> Bool {
         var candidate: NSView? = self
@@ -381,7 +381,7 @@ open class NSView: NSObject {
         for child in subviews { child.layoutSubtreeIfNeeded() }
     }
 
-    open func draw(_ dirtyRect: NSRect) {}
+    @MainActor open func draw(_ dirtyRect: NSRect) {}
 
     public func setNeedsDisplay(_ rect: NSRect) {
         dirty = true
@@ -412,7 +412,8 @@ open class NSView: NSObject {
 
     func render(at now: TimeInterval, clip: NSRect, opacity: CGFloat,
                 drawLayer: (NSViewLayerSnapshot) -> Void,
-                drawControl: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil) -> Bool {
+                drawControl: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
+                drawView: ((NSView, NSRect, CGFloat) -> Void)? = nil) -> Bool {
         guard !isHidden, !clip.isEmpty else { return false }
         let opacity = opacity * presentationAlpha(at: now)
         let rect = convert(bounds, to: nil)
@@ -420,19 +421,21 @@ open class NSView: NSObject {
         let layer = self.layer
         if !intersection.isEmpty, opacity > 0 {
             if let layer, layer.backgroundColor != nil || layer.borderColor != nil {
-                drawLayer(NSViewLayerSnapshot(rect: rect, clip: clip, fill: layer.backgroundColor,
-                                             border: layer.borderColor, borderWidth: layer.borderWidth,
+                drawLayer(NSViewLayerSnapshot(rect: rect, clip: clip, fill: layer.backgroundColor.map(NSColor.init(cgColor:)),
+                                             border: layer.borderColor.map(NSColor.init(cgColor:)), borderWidth: layer.borderWidth,
                                              cornerRadius: layer.cornerRadius, opacity: opacity))
             }
             dirty = false
             if let drawControl { drawControl(self, rect, clip, opacity) }
-            else { draw(convert(intersection, from: nil)) }
+            else if let drawView { drawView(self, intersection, opacity) }
+            else { MainActor.assumeIsolated { draw(convert(intersection, from: nil)) } }
         }
         let childClip = clipsToBounds || layer?.masksToBounds == true ? intersection : clip
         var animating = fade != nil
         if opacity > 0 {
             for child in subviews {
-                if child.render(at: now, clip: childClip, opacity: opacity, drawLayer: drawLayer, drawControl: drawControl) { animating = true }
+                if child.render(at: now, clip: childClip, opacity: opacity, drawLayer: drawLayer,
+                                drawControl: drawControl, drawView: drawView) { animating = true }
             }
         }
         return animating

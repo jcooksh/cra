@@ -1,3 +1,6 @@
+#if CRA_COMPLETE_CORE
+@testable import CraCore
+#endif
 import Foundation
 
 func compressionFixtureChecks() -> [(Bool, String)] {

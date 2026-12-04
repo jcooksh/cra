@@ -1,3 +1,4 @@
+Packages/CraCore/Sources/CraCore/ArcThemeData.swift
 Packages/CraCore/Sources/CraCore/BlocklistRules.swift
 Packages/CraCore/Sources/CraCore/CalendarPreview.swift
 Packages/CraCore/Sources/CraCore/CommandBarProfileScope.swift
@@ -14,6 +15,8 @@ Packages/CraCore/Sources/CraCore/FloatingSidebarGeometry.swift
 Packages/CraCore/Sources/CraCore/FolderSymbol.swift
 Packages/CraCore/Sources/CraCore/GitLabLiveClient.swift
 Packages/CraCore/Sources/CraCore/KeepActiveSites.swift
+Packages/CraCore/Sources/CraCore/LibraryRailIcons.swift
+Packages/CraCore/Sources/CraCore/LibraryWidth.swift
 Packages/CraCore/Sources/CraCore/LinkRouting.swift
 Packages/CraCore/Sources/CraCore/LittleWindowArchive.swift
 Packages/CraCore/Sources/CraCore/LiveFolderModel.swift
@@ -47,5 +50,6 @@ Packages/CraCore/Sources/CraCore/SpaceTheme.swift
 Packages/CraCore/Sources/CraCore/SplitPaneLayout.swift
 Packages/CraCore/Sources/CraCore/TabCustomIcon.swift
 Packages/CraCore/Sources/CraCore/TabSleepPolicy.swift
+Packages/CraCore/Sources/CraCore/ThemeTones.swift
 Packages/CraCore/Sources/CraCore/WebApps.swift
 Packages/CraCore/Sources/CraCore/WheelSpaceSwitch.swift

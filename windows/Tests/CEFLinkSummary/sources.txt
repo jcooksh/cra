@@ -1,0 +1,4 @@
+Sources/Cra/Services/LinkSummaryFetch.swift
+Sources/Cra/Services/Scheduler.swift
+Packages/CraCore/Sources/CraCore/LinkSummary.swift
+Packages/CraCore/Sources/CraCore/LinkSummaryCard.swift

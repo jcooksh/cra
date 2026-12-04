@@ -156,8 +156,10 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             w->callback(w, &e, w->context);
             return 0;
         }
+        if (craDisplayLinkDispatch(hwnd, wp)) return 0;
         break;
     case WM_DESTROY: {
+        craDisplayLinkStopWindow(hwnd);
         CraHostEvent e = eventFor(hwnd, CraClosed);
         if (!w->creating) {
             w->callback(w, &e, w->context);

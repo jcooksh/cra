@@ -1,79 +1,137 @@
-name: Windows framework integration
+name: Windows compatibility
 
 on:
   push:
+    branches: [main, codex/windows-frameworks]
     paths:
       - 'windows/**'
-      - 'Sources/Cra/UI/**'
-      - 'Packages/CraCore/Sources/**'
+      - 'Sources/Cra/**'
+      - 'Packages/CraCore/**'
       - 'resources/brand/**'
+      - 'Package.swift'
       - '.github/workflows/windows-frameworks.yml'
   pull_request:
-    paths:
-      - 'windows/**'
-      - 'Sources/Cra/UI/**'
-      - 'Packages/CraCore/Sources/**'
-      - 'resources/brand/**'
-      - '.github/workflows/windows-frameworks.yml'
+  merge_group:
   workflow_dispatch:
     inputs:
-      translated_controls:
-        description: Also build and check the translated control actions
+      cef_link_summary:
+        description: Also build and check the sandboxed CEF link summary
         type: boolean
         default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: windows-compatibility-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+
 jobs:
   integration:
+    name: Full CraCore (Windows)
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # An always-present PR check can be required without blocking unrelated changes.
+      - name: Select changes that affect Windows
+        id: scope
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if ($env:GITHUB_EVENT_NAME -ne 'pull_request') {
+            'build=true' >> $env:GITHUB_OUTPUT
+            return
+          }
+          $PSNativeCommandUseErrorActionPreference = $false
+          git diff --quiet "${env:PR_BASE}...${env:PR_HEAD}" -- windows Sources/Cra Packages/CraCore resources/brand Package.swift .github/workflows/windows-frameworks.yml
+          $status = $LASTEXITCODE
+          if ($status -notin 0, 1) { throw "Cannot identify the pull request changes (git exit $status)." }
+          if ($status -eq 1) {
+            'build=true' >> $env:GITHUB_OUTPUT
+          } else {
+            'build=false' >> $env:GITHUB_OUTPUT
+            'The pull request has no changes to the Windows build or its source inputs.' >> $env:GITHUB_STEP_SUMMARY
+          }
+          exit 0
+
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        if: steps.scope.outputs.build == 'true'
         with:
           arch: x64
       - uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f
+        if: steps.scope.outputs.build == 'true'
         with:
-          swift-version: swift-6.2.4-release
-          swift-build: 6.2.4-RELEASE
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
           build_arch: amd64
-      - name: Compile the original Cra views with the Windows frameworks
-        id: build
-        env:
-          INCLUDE_TRANSLATED_CONTROLS: ${{ inputs.translated_controls }}
+
+      - name: Build the complete CraCore library and original Cra views
+        id: frameworks
+        if: steps.scope.outputs.build == 'true'
         run: |
-          $includeControls = $env:INCLUDE_TRANSLATED_CONTROLS -eq 'true'
-          ./windows/build.ps1 -OutputDirectory "$env:RUNNER_TEMP/cra-frameworks" -IncludeTranslatedControls:$includeControls
-      - name: Retain the integration executable
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: Cra-Windows-Framework-Tests
-          path: ${{ runner.temp }}/cra-frameworks/app/
-          if-no-files-found: error
-      - name: Run integration checks on the Windows desktop
+          . ./windows/SwiftToolchain.ps1
+          $swift = Find-CraSwiftCompiler
+          $version = (& $swift --version | Out-String).Trim()
+          if ($version -notmatch '\bSwift version 6\.4\.3\b') { throw "Expected Swift 6.4.3. Found $version." }
+          $output = Join-Path $env:RUNNER_TEMP 'cra-checks'
+          ./windows/build.ps1 -OutputDirectory "$output/frameworks" -FullCore -IncludeTranslatedControls -TranslatorBuildDirectory "$output/translator"
+          'Built the complete CraCore library and original-view test executables with Swift 6.4.3.' >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Build the sandboxed CEF link-summary test
+        if: steps.scope.outputs.build == 'true' && inputs.cef_link_summary
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'cra-checks'
+          ./windows/build-cef-probe.ps1 -OutputDirectory "$output/cef" -TranslatorBuildDirectory "$output/translator"
+          'Built the sandboxed CEF link-summary test.' >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Verify native Windows desktop behavior
+        if: steps.scope.outputs.build == 'true'
+        env:
+          CHECK_CEF: ${{ inputs.cef_link_summary }}
         run: |
           if (![Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) {
-            Write-Host 'The runner has no interactive desktop. Only the build was checked.'
+            'No interactive desktop was available on this runner. It verified compilation only.' >> $env:GITHUB_STEP_SUMMARY
             return
           }
-          $output = Join-Path $env:RUNNER_TEMP 'cra-frameworks'
-          $tests = @('CraFrameworkTests')
-          if (Test-Path "$output/app/CraInfoBarTests.exe") { $tests += 'CraInfoBarTests' }
-          foreach ($name in $tests) {
-            $result = Join-Path $output "$name-result.txt"
-            & pwsh -NoProfile -File ./windows/Tests/run-on-desktop.ps1 -OnDesktop -Executable "$output/app/$name.exe" -ResultDirectory $output -Receipt $result
+
+          $output = Join-Path $env:RUNNER_TEMP 'cra-checks'
+          $receipts = (New-Item -ItemType Directory -Path "$output/receipts" -Force).FullName
+          $tests = @(
+            "$output/frameworks/app/CraFrameworkTests.exe"
+            "$output/frameworks/app/CraInfoBarTests.exe"
+            "$output/frameworks/app/CraLibraryAnimationTests.exe"
+          )
+          if ($env:CHECK_CEF -eq 'true') { $tests += "$output/cef/app/CraCefLinkSummaryTests.exe" }
+
+          $PSNativeCommandUseErrorActionPreference = $false
+          foreach ($test in $tests) {
+            $name = [IO.Path]::GetFileNameWithoutExtension($test)
+            $receipt = Join-Path $receipts "$name.txt"
+            & pwsh -NoProfile -File ./windows/Tests/run-on-desktop.ps1 -OnDesktop -Executable $test -ResultDirectory $receipts -Receipt $receipt
             $status = $LASTEXITCODE
-            if (Test-Path $result) { Get-Content $result }
-            if ($status -ne 0 -or !(Test-Path $result) -or !(Select-String -LiteralPath $result -Pattern '^PASS framework integration finished$' -Quiet)) {
+            if (Test-Path -LiteralPath $receipt) { Get-Content -LiteralPath $receipt }
+            if ($status -ne 0 -or !(Test-Path -LiteralPath $receipt) -or !(Select-String -LiteralPath $receipt -Pattern '^PASS framework integration finished$' -Quiet)) {
               throw "$name failed to produce a passing desktop receipt (exit $status)."
             }
+            "- $name passed the interactive Windows desktop test." >> $env:GITHUB_STEP_SUMMARY
           }
+
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.frameworks.outcome == 'success' }}
         with:
-          name: Cra-Windows-Framework-Checks
-          path: ${{ runner.temp }}/cra-frameworks/*-result.txt
-          if-no-files-found: ignore
+          name: Cra-Windows-Compatibility-x64
+          path: |
+            ${{ runner.temp }}/cra-checks/frameworks/app/
+            ${{ runner.temp }}/cra-checks/cef/app/
+            ${{ runner.temp }}/cra-checks/receipts/
+          if-no-files-found: error

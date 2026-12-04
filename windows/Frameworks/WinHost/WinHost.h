@@ -34,6 +34,16 @@ void craWindowInvalidate(CraWindow *window);
 void *craWindowHandle(CraWindow *window);
 void craWindowSetTimer(CraWindow *window, unsigned milliseconds);
 void craWindowStopTimer(CraWindow *window);
+typedef struct CraDisplayLink CraDisplayLink;
+typedef void (*CraDisplayCallback)(void *context, double now, double next);
+typedef void (*CraDisplayRelease)(void *context);
+double craDisplayMonotonicTime(void);
+int craDisplayReduceMotion(void);
+CraDisplayLink *craDisplayLinkStart(void *window, CraDisplayCallback callback,
+                                    CraDisplayRelease release, void *context);
+void craDisplayLinkStop(CraDisplayLink *link);
+int craDisplayLinkDispatch(void *window, uintptr_t timer);
+void craDisplayLinkStopWindow(void *window);
 typedef struct { double x, y, width, height; } CraRect;
 void craPaintLayer(void *dc, CraRect rect, CraRect clip, double radius,
                    uint32_t fillARGB, uint32_t borderARGB, double borderWidth);

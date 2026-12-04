@@ -36,6 +36,7 @@ public final class PlatformWindow {
         }
         guard let host else { owner.release(); return false }
         handle = craWindowHandle(host)
+        window.displayHandle = handle
         window.onInvalidate = { [weak self] _ in self?.invalidate() }
         craWindowShow(host, maximized ? 1 : 0)
         return true
@@ -68,7 +69,7 @@ public final class PlatformWindow {
             if resized { didResize?(size) }
         case CraPaint:
             guard let dc = e.dc else { break }
-            window.renderLayers { layer in
+            window.renderLayers(in: dc, windowHeight: size.height, scale: scale) { layer in
                 func pixels(_ r: CGRect) -> CraRect {
                     CraRect(x: Double(r.minX * scale), y: Double((size.height - r.maxY) * scale),
                             width: Double(r.width * scale), height: Double(r.height * scale))
@@ -106,6 +107,7 @@ public final class PlatformWindow {
             window.resetPointer()
             window.onInvalidate = nil
             handle = nil
+            window.displayHandle = nil
             host = nil
             didClose?()
         default: break

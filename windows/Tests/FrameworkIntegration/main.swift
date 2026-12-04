@@ -1,3 +1,6 @@
+#if CRA_COMPLETE_CORE
+@testable import CraCore
+#endif
 import AppKit
 import Foundation
 import FrameworkTestSupport
@@ -22,6 +25,7 @@ private final class FrameworkChecks {
     var colorPixel: UInt32?
     var monoPixel: UInt32?
     var pillPixel: UInt32?
+    var libraryRendered = false
     var stage = 0, attempts = 0
     var caption = "Opening the original Swift views"
     var checks: [String] = []
@@ -92,6 +96,7 @@ private final class FrameworkChecks {
             guard WindowsSwiftUI.draw(BrandMark(size: CGFloat(markPixels), mono: mono), in: dc, x: origin, y: top) else { return nil }
             return testReadPixel(dc, origin + Int32(Double(markPixels) * 0.30), top + Int32(Double(markPixels) * 0.35))
         }
+        libraryRendered = drawAndCheckLibraryRail(in: dc, x: px(40), y: px(300), scale: scale)
         colorPixel = mark(false, x: markX)
         monoPixel = mark(true, x: markX + markSize + 16)
         let r = divider.frame
@@ -136,11 +141,22 @@ private final class FrameworkChecks {
         case 0:
             check(true, "foreground, maximized, primary monitor; scale \(native.scale)")
             check(near(colorPixel, 0xf1645d), "original BrandMark color pixels \(String(describing: colorPixel))")
+            check(libraryRendered, "all six original library icons paint, clip and composite on the native device context")
             check(near(monoPixel, 0), "original BrandMark monochrome pixels \(String(describing: monoPixel))")
             let notes = "📅 First https://zoom.us.example.org/, then (https://meet.google.com/abc-defg-hij)."
             check(CalendarPreview.meetingAddress(in: notes) == "https://meet.google.com/abc-defg-hij", "original calendar selects trusted meeting host from Unicode notes")
             check(CFGetTypeID(NSNumber(value: true)) == CFBooleanGetTypeID() &&
                   CFGetTypeID(NSNumber(value: 1)) != CFBooleanGetTypeID(), "Foundation distinguishes boxed boolean from numeric one")
+            #if CRA_COMPLETE_CORE
+            let base = AppSettings()
+            var local = base
+            local.setAutoArchive(.never, profileID: nil, otherProfiles: [])
+            var remote = base
+            remote.warnBeforeQuitting = true
+            let merged = SettingsMerge.merge(base: base, local: local, remote: remote)
+            check(merged.autoArchive(profileID: nil) == .never && merged.warnBeforeQuitting,
+                  "complete CraCore library merged independent local and remote settings")
+            #endif
             for (passed, message) in compressionFixtureChecks() { check(passed, message) }
             caption = "Moving onto the split divider"
             _ = testShowPointer(hwnd, px(gap.x), px(content.bounds.height-gap.y))

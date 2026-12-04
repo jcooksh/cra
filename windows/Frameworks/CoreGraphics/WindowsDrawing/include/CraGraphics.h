@@ -1,0 +1,46 @@
+#ifndef CRA_GRAPHICS_H
+#define CRA_GRAPHICS_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct CraGraphicsCanvas CraGraphicsCanvas;
+typedef enum { CraGraphicsMove, CraGraphicsLine, CraGraphicsQuad, CraGraphicsCubic, CraGraphicsClose } CraGraphicsVerb;
+typedef struct {
+    CraGraphicsVerb verb;
+    double x1, y1, x2, y2, x3, y3;
+} CraGraphicsElement;
+typedef enum { CraGraphicsFill, CraGraphicsEvenOddFill, CraGraphicsStroke,
+               CraGraphicsFillStroke, CraGraphicsEvenOddFillStroke } CraGraphicsPaintMode;
+typedef enum { CraGraphicsButt, CraGraphicsRoundCap, CraGraphicsSquare } CraGraphicsLineCap;
+typedef enum { CraGraphicsMiter, CraGraphicsRoundJoin, CraGraphicsBevel } CraGraphicsLineJoin;
+typedef struct { double a, b, c, d, tx, ty; } CraGraphicsTransform;
+typedef struct {
+    CraGraphicsTransform transform;
+    uint32_t fill, stroke;
+    double width;
+    CraGraphicsLineCap cap;
+    CraGraphicsLineJoin join;
+    CraGraphicsPaintMode mode;
+    int clear;
+} CraGraphicsStyle;
+
+CraGraphicsCanvas *craGraphicsCreate(void *dc, double x, double y, double width, double height);
+void craGraphicsDestroy(CraGraphicsCanvas *canvas);
+int craGraphicsFinish(CraGraphicsCanvas *canvas);
+int craGraphicsBeginLayer(CraGraphicsCanvas *canvas, double alpha, int clear);
+int craGraphicsEndLayer(CraGraphicsCanvas *canvas);
+int craGraphicsBeginPath(CraGraphicsCanvas *canvas);
+int craGraphicsIntersectClip(CraGraphicsCanvas *canvas, const CraGraphicsElement *elements, int count, int evenOdd);
+int craGraphicsDrawPath(CraGraphicsCanvas *canvas, const CraGraphicsElement *elements, int count,
+                        CraGraphicsStyle style);
+int craGraphicsDrawBGRA(CraGraphicsCanvas *canvas, const void *pixels, int width, int height,
+                        CraGraphicsTransform destination, double alpha);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

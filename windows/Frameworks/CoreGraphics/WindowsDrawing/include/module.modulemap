@@ -1,0 +1,4 @@
+module CraCoreDrawing {
+    header "CraGraphics.h"
+    export *
+}

@@ -3,7 +3,10 @@
 param(
     [string] $OutputDirectory,
     [switch] $CheckApplication,
-    [switch] $IncludeTranslatedControls
+    [switch] $FullCore,
+    [string] $TranslatorExecutable,
+    [switch] $IncludeTranslatedControls,
+    [string] $TranslatorBuildDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,6 +18,7 @@ $frameworks = Join-Path $PSScriptRoot 'Frameworks'
 $test = Join-Path $PSScriptRoot 'Tests/FrameworkIntegration'
 $native = Join-Path $frameworks 'WinHost'
 $drawing = Join-Path $frameworks 'SwiftUI/Drawing'
+$graphicsDrawing = Join-Path $frameworks 'CoreGraphics/WindowsDrawing'
 $controls = Join-Path $frameworks 'AppKit/Drawing'
 $sockets = Join-Path $frameworks 'Darwin/SocketSupport'
 $compression = Join-Path $frameworks 'FoundationSupport/Compression'
@@ -37,24 +41,14 @@ if (!(Get-Command cl.exe -ErrorAction SilentlyContinue) -or !(Get-Command dumpbi
     Enter-VsDevShell -VsInstallPath $installation -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64' | Out-Null
 }
 
-$swiftCommand = Get-Command swiftc.exe -ErrorAction SilentlyContinue
-$swift = if ($swiftCommand) { $swiftCommand.Source }
-if (!$swift) {
-    $locations = @(
-        (Join-Path $env:LOCALAPPDATA 'Programs/Swift/Toolchains/*/usr/bin/swiftc.exe')
-        (Join-Path $env:ProgramFiles 'Swift/Toolchains/*/usr/bin/swiftc.exe')
-    )
-    $found = Get-Item -Path $locations -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
-    if (!$found) { throw 'Install the x64 Swift toolchain from https://www.swift.org/install/windows/.' }
-    $swift = $found.FullName
-}
+. (Join-Path $PSScriptRoot 'SwiftToolchain.ps1')
+$swift = Find-CraSwiftCompiler
 
 $target = 'x86_64-unknown-windows-msvc'
 $common = @('-target', $target, '-swift-version', '5', '-module-cache-path', (Join-Path $work 'module-cache'),
     '-I', $work, '-I', $native, '-I', $sockets, '-I', $compression,
-    '-I', (Join-Path $drawing 'include'), '-I', (Join-Path $controls 'include'))
+    '-I', (Join-Path $drawing 'include'), '-I', (Join-Path $graphicsDrawing 'include'), '-I', (Join-Path $controls 'include'))
 $cl = (Get-Command cl.exe).Source
-$dumpbin = (Get-Command dumpbin.exe).Source
 & $swift --version
 
 function Get-SwiftSources([string] $Directory) {
@@ -69,49 +63,22 @@ function Build-Framework([string] $Name) {
         -emit-module-path (Join-Path $work "$Name.swiftmodule") -o (Join-Path $work "$Name.obj") @sources
 }
 
-function Copy-SwiftRuntime([string] $Executable, [string] $Destination) {
-    $info = ((& $swift -print-target-info -target $target) -join [Environment]::NewLine) | ConvertFrom-Json
-    $version = [regex]::Match($info.compilerVersion, 'Swift version (\d+\.\d+(?:\.\d+)?)').Groups[1].Value
-    $directories = @(
-        (Join-Path $env:LOCALAPPDATA "Programs/Swift/Runtimes/$version/usr/bin")
-        (Join-Path $env:ProgramFiles "Swift/Runtimes/$version/usr/bin")
-        (Join-Path $env:ProgramFiles 'Swift/runtime-development/usr/bin')
-        $info.paths.runtimeLibraryPaths
-        (Split-Path $swift -Parent)
-        $env:PATH -split ';' | Where-Object { $_ -match '[\\/]Swift[\\/]' }
-        if ($env:VCToolsRedistDir) {
-            Get-ChildItem (Join-Path $env:VCToolsRedistDir 'x64') -Directory -ErrorAction SilentlyContinue |
-                Where-Object Name -Like 'Microsoft.VC*.CRT' | ForEach-Object FullName
-        }
-    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | Select-Object -Unique
-    $pending = [Collections.Generic.Queue[string]]::new()
-    $visited = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $pending.Enqueue($Executable)
-    while ($pending.Count -gt 0) {
-        $binary = $pending.Dequeue()
-        foreach ($line in (& $dumpbin /nologo /dependents $binary)) {
-            if ($line -notmatch '^\s+([\w.+-]+\.dll)\s*$') { continue }
-            $name = $Matches[1]
-            if (!$visited.Add($name) -or $name -match '^(api-ms-|ext-ms-)') { continue }
-            $source = $directories | ForEach-Object { Join-Path $_ $name } |
-                Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-            if ($source) {
-                $destinationFile = Join-Path $Destination $name
-                Copy-Item -LiteralPath $source -Destination $destinationFile -Force
-                $pending.Enqueue($destinationFile)
-            } elseif (!(Test-Path -LiteralPath (Join-Path ([Environment]::SystemDirectory) $name))) {
-                throw "Could not find runtime dependency $name."
-            }
-        }
-    }
-}
-
 Build-Framework 'CoreFoundation'
 Build-Framework 'CoreGraphics'
 Build-Framework 'Darwin'
 Build-Framework 'AppKit'
 Build-Framework 'SwiftUI'
 $foundationSupport = @(Get-SwiftSources (Join-Path $frameworks 'FoundationSupport'))
+
+$coreLibrary = $null
+if ($FullCore) {
+    . (Join-Path $PSScriptRoot 'FullCore.ps1')
+    if (!$TranslatorExecutable) {
+        if (!$TranslatorBuildDirectory) { $TranslatorBuildDirectory = Join-Path $work 'translator-build' }
+        $TranslatorExecutable = Build-CraTranslator $swift (Join-Path $PSScriptRoot 'Translator') $TranslatorBuildDirectory
+    }
+    $coreLibrary = Build-CraCompleteCore -Compiler $swift -CompilerFlags $common -PackageDirectory (Join-Path $repo 'Packages/CraCore') -PlatformSources $foundationSupport -IntermediateDirectory $work -Translator $TranslatorExecutable
+}
 
 if ($CheckApplication) {
     # Build the real CraCore module then typecheck the complete browser target,
@@ -121,14 +88,24 @@ if ($CheckApplication) {
     $null = New-Item -ItemType Directory -Path $audit -Force
     $core = Get-SwiftSources (Join-Path $repo 'Packages/CraCore/Sources/CraCore')
     $app = Get-SwiftSources (Join-Path $repo 'Sources/Cra')
+    if ($FullCore) {
+        $common += @('-I', (Join-Path $frameworks 'Sparkle/UpdateHost/include'))
+        $PSNativeCommandUseErrorActionPreference = $true
+        Build-Framework 'CraCEF'
+        Build-Framework 'Sparkle'
+        $PSNativeCommandUseErrorActionPreference = $false
+    }
     $coreList = Join-Path $audit 'core-sources.rsp'
     $appList = Join-Path $audit 'app-sources.rsp'
     ($core + $foundationSupport) | ForEach-Object { '"{0}"' -f $_ } | Set-Content -LiteralPath $coreList -Encoding utf8
     $app | ForEach-Object { '"{0}"' -f $_ } | Set-Content -LiteralPath $appList -Encoding utf8
-    Write-Host "Checking the original CraCore module ($($core.Count) Swift files)."
-    & $swift @common -parse-as-library -emit-module -module-name CraCore `
-        -emit-module-path (Join-Path $audit 'CraCore.swiftmodule') "@$coreList"
-    $coreStatus = $LASTEXITCODE
+    $coreStatus = 0
+    if (!$FullCore) {
+        Write-Host "Checking the original CraCore module ($($core.Count) Swift files)."
+        & $swift @common -parse-as-library -emit-module -module-name CraCore `
+            -emit-module-path (Join-Path $audit 'CraCore.swiftmodule') "@$coreList"
+        $coreStatus = $LASTEXITCODE
+    }
     Write-Host "Checking the original Cra application ($($app.Count) Swift files)."
     & $swift @common -I $audit -typecheck -module-name Cra "@$appList"
     $appStatus = $LASTEXITCODE
@@ -159,8 +136,10 @@ if (!(Test-Path -LiteralPath (Join-Path $zlib 'LICENSE'))) {
 
 $nativeSources = @(
     @{ Directory = $native; File = 'WinHost.c'; Standard = '/std:c17' }
+    @{ Directory = $native; File = 'WinDisplayLink.c'; Standard = '/std:c17' }
     @{ Directory = $native; File = 'WinPaint.cpp'; Standard = '/std:c++17' }
     @{ Directory = $drawing; File = 'CraDrawing.cpp'; Standard = '/std:c++17' }
+    @{ Directory = $graphicsDrawing; File = 'CraGraphics.cpp'; Standard = '/std:c++17' }
     @{ Directory = $controls; File = 'ControlDrawing.cpp'; Standard = '/std:c++17' }
     @{ Directory = $sockets; File = 'SocketSupport.c'; Standard = '/std:c17' }
     @{ Directory = $sockets; File = 'Files.c'; Standard = '/std:c17' }
@@ -172,13 +151,15 @@ $nativeSources += @('adler32.c', 'crc32.c', 'deflate.c', 'inffast.c', 'inflate.c
 $objects = $nativeSources | ForEach-Object {
     $source = Join-Path $_.Directory $_.File
     $object = Join-Path $work ([IO.Path]::GetFileNameWithoutExtension($_.File) + '.obj')
-    $standard = $_.Standard
-    & $cl /nologo /c /MD /O2 /utf-8 $standard "/I$native" "/I$drawing/include" "/I$zlib" "/Fo$object" $source | Out-Host
+    $flags = @('/nologo', '/c', '/MD', '/O2', '/utf-8', $_.Standard)
+    if ($_.Standard -eq '/std:c++17') { $flags += '/EHsc' }
+    & $cl @flags "/I$native" "/I$drawing/include" "/I$zlib" "/Fo$object" $source | Out-Host
     $object
 }
 
 $sourcePaths = @(
-    Get-Content -LiteralPath (Join-Path $test 'core-sources.txt')
+    if ($FullCore) { 'Sources/Cra/App/CraCoreExports.swift' }
+    else { Get-Content -LiteralPath (Join-Path $test 'core-sources.txt') }
     'Sources/Cra/UI/DevToolsResizeHandle.swift'
     'Sources/Cra/UI/TooltipCover.swift'
     'Sources/Cra/UI/BrandMark.swift'
@@ -186,8 +167,11 @@ $sourcePaths = @(
     'Sources/Cra/UI/Windows/SidebarWheel.swift'
 )
 $sources = @($sourcePaths | ForEach-Object { (Get-Item -LiteralPath (Join-Path $repo $_)).FullName })
-$sources += $foundationSupport
+$coreArguments = @()
+if ($FullCore) { $coreArguments = @('-D', 'CRA_COMPLETE_CORE', $coreLibrary) }
+else { $sources += $foundationSupport }
 $sources += Join-Path $test 'CompressionChecks.swift'
+$sources += Join-Path $test 'LibraryDrawingChecks.swift'
 $sources += Join-Path $test 'main.swift'
 $frameworkObjects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'AppKit', 'SwiftUI' | ForEach-Object { Join-Path $work "$_.obj" })
 $system = @('user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32' |
@@ -198,7 +182,7 @@ $null = New-Item -ItemType Directory -Path $appOutput -Force
 $executable = Join-Path $appOutput 'CraFrameworkTests.exe'
 $builtExecutable = Join-Path $work 'CraFrameworkTests.exe'
 & $swift @common -I $support -whole-module-optimization -emit-executable -module-name CraFrameworkTests -o $builtExecutable `
-    @sources @objects @frameworkObjects @system
+    @sources @coreArguments @objects @frameworkObjects @system
 Copy-Item -LiteralPath $builtExecutable -Destination $executable -Force
 
 $brand = Join-Path $appOutput 'brand'
@@ -207,18 +191,16 @@ foreach ($name in 'cra-mark@2x.png', 'cra-mark-mono.png') {
     Copy-Item -LiteralPath (Join-Path $repo "resources/brand/$name") -Destination $brand -Force
 }
 Copy-Item -LiteralPath (Join-Path $zlib 'LICENSE') -Destination (Join-Path $appOutput 'ZLIB-LICENSE.txt') -Force
-Copy-SwiftRuntime $executable $appOutput
+Copy-CraSwiftRuntime $swift $executable $appOutput
 Write-Host "Built $executable from $($sourcePaths.Count) original Cra Swift files."
 
 if ($IncludeTranslatedControls) {
-    $swiftPackage = Join-Path (Split-Path $swift -Parent) 'swift.exe'
-    $translator = Join-Path $PSScriptRoot 'Translator'
-    $translatorBuild = @('--package-path', $translator, '--scratch-path', (Join-Path $work 'translator'))
-    & $swiftPackage build @translatorBuild --jobs 4
-    $translatorBin = (& $swiftPackage build @translatorBuild --show-bin-path | Select-Object -Last 1).Trim()
+    if (!$TranslatorBuildDirectory) { $TranslatorBuildDirectory = Join-Path $work 'translator' }
+    $translator = if ($TranslatorExecutable) { $TranslatorExecutable }
+        else { Build-CraTranslator $swift (Join-Path $PSScriptRoot 'Translator') $TranslatorBuildDirectory }
     $original = Join-Path $repo 'Sources/Cra/UI/SplitView/InfoBarStrip.swift'
     $generated = Join-Path $work 'InfoBarStrip.windows.swift'
-    & (Join-Path $translatorBin 'translate-button-actions.exe') $original $generated
+    & $translator $original $generated
     $infoBarSources = @(
         (Join-Path $repo 'Packages/CraCore/Sources/CraCore/PageInfoBar.swift')
         (Join-Path $test 'InfoBarChecks.swift')
@@ -230,6 +212,24 @@ if ($IncludeTranslatedControls) {
     & $swift @common -I $support -whole-module-optimization -emit-executable -module-name CraInfoBarTests -o $builtInfoBarTest `
         @infoBarSources @objects @frameworkObjects @system
     Copy-Item -LiteralPath $builtInfoBarTest -Destination $infoBarTest -Force
-    Copy-SwiftRuntime $infoBarTest $appOutput
+    Copy-CraSwiftRuntime $swift $infoBarTest $appOutput
     Write-Host "Built $infoBarTest with the generated typed button actions."
+
+    $libraryViews = @('LibraryGlyphView', 'LibraryRailIconView' | ForEach-Object {
+        $view = Join-Path $repo "Sources/Cra/UI/Sidebar/$_.swift"
+        $generatedView = Join-Path $work "$_.windows.swift"
+        & $translator $view $generatedView
+        $generatedView
+    })
+    $librarySources = @('ArcThemeData', 'LibraryGlyphMotion', 'LibraryRailIcons', 'LibraryWidth', 'SpaceTheme', 'ThemeTones' |
+        ForEach-Object { Join-Path $repo "Packages/CraCore/Sources/CraCore/$_.swift" })
+    $librarySources += $libraryViews
+    $librarySources += Join-Path $PSScriptRoot 'Tests/LibraryAnimation/main.swift'
+    $libraryTest = Join-Path $appOutput 'CraLibraryAnimationTests.exe'
+    $builtLibraryTest = Join-Path $work 'CraLibraryAnimationTests.exe'
+    & $swift @common -I $support -whole-module-optimization -emit-executable -module-name CraLibraryAnimationTests -o $builtLibraryTest `
+        @librarySources @objects @frameworkObjects @system
+    Copy-Item -LiteralPath $builtLibraryTest -Destination $libraryTest -Force
+    Copy-CraSwiftRuntime $swift $libraryTest $appOutput
+    Write-Host "Built $libraryTest with typed display links from the original Cra Library views."
 }

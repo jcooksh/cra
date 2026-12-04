@@ -1,25 +1,49 @@
-# Windows framework port
+# Cra on Windows
 
-Cra’s macOS Swift files are the application source for this port. The Windows toolchain builds framework modules with the APIs those files import. Win32 supplies native windows and input, GDI+ draws layers, and Windows Imaging Component decodes the original image assets.
+The Windows compatibility build uses Cra’s original Swift source with Windows implementations of the framework APIs it imports. Win32 handles windows and input, GDI+ draws shapes and transparency layers, and Windows Imaging Component decodes the original brand artwork. The original source stays in the same tree as the macOS build.
 
-## Build and test
+## Build and run the checks
 
-Use x64 Windows, Swift 6.2.4, PowerShell 7.4 or newer, Visual Studio C++ build tools and the Windows SDK. The build fetches the pinned upstream zlib source and verifies its SHA-256. The optional action translator uses SwiftSyntax 602.0.0.
+Use x64 Windows, Swift 6.4.3, PowerShell 7.4 or newer, Visual Studio C++ build tools and the Windows SDK. The build verifies the SHA-256 of its pinned zlib source. The SwiftSyntax translator emits generated source into the build directory and preserves the original source locations. [Swift for Windows](https://www.swift.org/install/windows/)
 
-```powershell
-pwsh ./windows/build.ps1 -OutputDirectory ./build/windows-frameworks -IncludeTranslatedControls
-pwsh ./windows/Tests/run-on-desktop.ps1 -Executable ./build/windows-frameworks/app/CraFrameworkTests.exe -ResultDirectory ./build/receipts
-pwsh ./windows/Tests/run-on-desktop.ps1 -Executable ./build/windows-frameworks/app/CraInfoBarTests.exe -ResultDirectory ./build/receipts
-```
-
-Run desktop tests as the user signed in at the Windows console. Each test checks that its window is foreground, maximized and on the primary monitor. Result files contain the observed assertions.
-
-The direct test compiles the original split-view divider, DevTools resize handle, sidebar wheel handling, tooltip hit-testing and SwiftUI brand mark. It links the original CraCore source files listed in the test manifest. The second test uses the original Chromium information bar. A build-time syntax pass lowers its Objective-C target/action expression to typed Swift dispatch and preserves the source location. The translator diagnoses unsupported selector forms.
-
-## Complete application build
+From the repository root on Windows, build the test executables with the complete CraCore library.
 
 ```powershell
-pwsh ./windows/build.ps1 -OutputDirectory ./build/windows-audit -CheckApplication
+./windows/build.ps1 -OutputDirectory ./build/windows-frameworks -FullCore -IncludeTranslatedControls
 ```
 
-This diagnostic compiles the full original CraCore module and checks the complete browser target, including its real entry point. It reports missing APIs. The experimental test executables use disposable test windows. Building and launching the full browser, producing its Windows installer and verifying its installed update remain open.
+Run them as the user signed in at the Windows desktop. The desktop runner verifies the window and stores a receipt for each passing executable.
+
+```powershell
+$bin = './build/windows-frameworks/app'
+foreach ($test in 'CraFrameworkTests', 'CraInfoBarTests', 'CraLibraryAnimationTests') {
+    ./windows/Tests/run-on-desktop.ps1 -Executable "$bin/$test.exe" -ResultDirectory ./build/windows-receipts
+}
+```
+
+## Windows behavior verified
+
+| Check | What was observed on the Windows desktop | Original Swift source |
+| --- | --- | --- |
+| `CraFrameworkTests.exe` | The split divider and DevTools handle responded to dragging. Sidebar wheel paging, tooltip hit-testing and the SwiftUI brand mark ran. The renderer produced two-color pixels for all six Library icons and verified clipping and transparency. | [Split divider](../Sources/Cra/UI/SplitView/SplitDraggerHandleView.swift), [DevTools handle](../Sources/Cra/UI/DevToolsResizeHandle.swift), [sidebar wheel](../Sources/Cra/UI/Windows/SidebarWheel.swift), [tooltip hit test](../Sources/Cra/UI/TooltipCover.swift), [brand mark](../Sources/Cra/UI/BrandMark.swift), [Library icons](../Packages/CraCore/Sources/CraCore/LibraryRailIcons.swift) |
+| `CraInfoBarTests.exe` | The information bar drew its message and buttons, dispatched actions, and ignored releases outside a control or following capture cancellation. | [Information bar](../Sources/Cra/UI/SplitView/InfoBarStrip.swift) |
+| `CraLibraryAnimationTests.exe` | The glyph and rail views drew native pixels, produced intermediate and settled frames, and stopped an active animation when its view was removed. The test checked increasing display timestamps on the Windows UI thread and follows the machine’s Reduce Motion setting. | [Library glyph](../Sources/Cra/UI/Sidebar/LibraryGlyphView.swift), [Library rail views](../Sources/Cra/UI/Sidebar/LibraryRailIconView.swift) |
+
+The action and display-link selectors in these tests are translated to typed Swift callbacks during the build. The original source files are the translator inputs. The translator reports unsupported selector forms.
+
+## CEF link summaries
+
+The link-summary check runs Chromium Embedded Framework 156 with its sandbox enabled. On the Windows desktop it blocked direct and redirected requests to loopback before they reached the destination. It also verified both hops of an allowed redirect and returned the expected HTML. [Original link-summary fetcher](../Sources/Cra/Services/LinkSummaryFetch.swift), [Windows check](Tests/CEFLinkSummary/main.swift)
+
+The build requires CMake 3.21 or newer and verifies the download against the pinned CEF SDK SHA-256. Build and run this check separately.
+
+```powershell
+./windows/build-cef-probe.ps1 -OutputDirectory ./build/windows-cef-probe
+./windows/Tests/run-on-desktop.ps1 -Executable ./build/windows-cef-probe/app/CraCefLinkSummaryTests.exe -ResultDirectory ./build/windows-receipts
+```
+
+## CI and release status
+
+The Windows compatibility workflow uses Swift 6.4.3 and builds the complete CraCore package on changes to Windows or shared source. It compiles the same CraCore sources used by macOS and translates the settings equality call at build time. The workflow runs the desktop checks when its runner has an interactive session and records when only compilation was verified. Enable **Also build and check the sandboxed CEF link summary** when manually dispatching the workflow. To enforce the Windows check before merging, require **Full CraCore (Windows)** in the repository’s branch rules. [Workflow](../.github/workflows/windows-frameworks.yml), [CraCore package](../Packages/CraCore/Package.swift), [settings equality call](../Packages/CraCore/Sources/CraCore/SettingsMerge.swift)
+
+Use `./windows/build.ps1 -FullCore -CheckApplication -OutputDirectory ./build/windows-audit` to report the remaining gaps when type-checking the entire original browser target. The executables above are compatibility tests. The full browser, Windows installer, end-to-end upgrade of an installed copy, and publication alongside macOS are still pending for this port. The release workflow publishes the macOS build. [Release workflow](../.github/workflows/release.yml)

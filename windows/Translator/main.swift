@@ -17,18 +17,20 @@ private struct TranslationError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// The initial compatibility case is a self-targeted button, with a single
-/// Swift instance method as its action. Unsupported Objective-C entry points
+/// Translate supported self-targeted controls and display links into typed
+/// Swift callbacks. Unsupported Objective-C entry points
 /// are reported before emitting the generated source.
-private final class ButtonActions: SyntaxVisitor {
+private final class CompatibilityEdits: SyntaxVisitor {
     private(set) var errors: [String] = []
     private var attributes: [Int: AttributeSyntax] = [:]
     private var usedAttributes: Set<Int> = []
-    private var selectors: [Edit] = []
+    private var edits: [Edit] = []
+    private let fileName: String
     private let locations: SourceLocationConverter
 
     init(tree: SourceFileSyntax, file: String) {
         locations = SourceLocationConverter(fileName: file, tree: tree)
+        fileName = URL(fileURLWithPath: file).lastPathComponent
         super.init(viewMode: .sourceAccurate)
     }
 
@@ -50,8 +52,17 @@ private final class ButtonActions: SyntaxVisitor {
     override func visit(_ node: MacroExpansionExprSyntax) -> SyntaxVisitorContinueKind {
         guard node.macroName.text == "selector" else { return .visitChildren }
         guard node.arguments.count == 1, let argument = node.arguments.first, argument.label == nil,
-              let method = argument.expression.as(DeclReferenceExprSyntax.self), method.argumentNames == nil,
-              let sequence = node.parent?.parent?.as(SequenceExprSyntax.self),
+              let method = argument.expression.as(DeclReferenceExprSyntax.self), method.argumentNames == nil else {
+            report(node, "Expected an unqualified Swift instance method for the selector")
+            return .skipChildren
+        }
+        if let display = matchDisplayLinkSelector(node, method: method.baseName.text) {
+            usedAttributes.insert(display.attribute.positionAfterSkippingLeadingTrivia.utf8Offset)
+            edits.append(Edit(node, display.replacement))
+            return .skipChildren
+        }
+
+        guard let sequence = node.parent?.parent?.as(SequenceExprSyntax.self),
               let (targetName, _) = assignment(sequence), targetName == "action",
               sequence.elements.last?.id == node.id,
               let initializer = ancestor(InitializerDeclSyntax.self, from: Syntax(sequence)),
@@ -60,15 +71,46 @@ private final class ButtonActions: SyntaxVisitor {
               owner.inheritanceClause?.inheritedTypes.first?.type.as(IdentifierTypeSyntax.self)?.name.text == "NSButton",
               hasSelfTarget(before: sequence, in: initializer),
               let attribute = actionAttribute(named: method.baseName.text, in: owner) else {
-            report(node, "Only self-targeted NSButton actions with a parameterless @objc instance method are supported")
+            report(node, "Unsupported selector. Expected a self-targeted NSButton action or an NSView display link")
             return .skipChildren
         }
 
         usedAttributes.insert(attribute.positionAfterSkippingLeadingTrivia.utf8Offset)
         let methodName = method.baseName.trimmedDescription
         let typeName = owner.name.trimmedDescription
-        selectors.append(Edit(node, "AppKit.Selector(\(typeName).self) { target in target.\(methodName)() }"))
+        edits.append(Edit(node, "AppKit.Selector(\(typeName).self) { target in target.\(methodName)() }"))
         return .skipChildren
+    }
+
+    override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+        guard fileName == "SettingsMerge.swift",
+              let call = node.calledExpression.as(MemberAccessExprSyntax.self),
+              call.declName.baseName.text == "isEqual" else { return .visitChildren }
+        guard let function = ancestor(FunctionDeclSyntax.self, from: Syntax(node)), function.name.text == "same",
+              function.modifiers.contains(where: { $0.name.text == "static" }),
+              let owner = ancestor(EnumDeclSyntax.self, from: Syntax(function)), owner.name.text == "SettingsMerge",
+              let base = call.base?.as(TupleExprSyntax.self), base.elements.count == 1,
+              let lhs = base.elements.first, lhs.label == nil, anyObjectOperand(lhs.expression) == "a",
+              node.arguments.count == 1, let rhs = node.arguments.first, rhs.label == nil,
+              anyObjectOperand(rhs.expression) == "b", node.trailingClosure == nil,
+              node.additionalTrailingClosures.isEmpty else {
+            report(node, "Unsupported dynamic equality in SettingsMerge")
+            return .skipChildren
+        }
+
+        // These operands are JSONSerialization values. On Windows the same
+        // Foundation comparison is available on a typed NSObject receiver.
+        edits.append(Edit(node, "((a as? NSObject)?.isEqual(b as AnyObject) ?? false)"))
+        return .skipChildren
+    }
+
+    private func anyObjectOperand(_ expression: ExprSyntax) -> String? {
+        guard let sequence = expression.as(SequenceExprSyntax.self) else { return nil }
+        let parts = Array(sequence.elements)
+        guard parts.count == 3, let operand = parts[0].as(DeclReferenceExprSyntax.self),
+              let cast = parts[1].as(UnresolvedAsExprSyntax.self), cast.questionOrExclamationMark == nil,
+              parts[2].as(TypeExprSyntax.self)?.type.as(IdentifierTypeSyntax.self)?.name.text == "AnyObject" else { return nil }
+        return operand.baseName.text
     }
 
     private func ancestor<T: SyntaxProtocol>(_ type: T.Type, from node: Syntax) -> T? {
@@ -111,12 +153,12 @@ private final class ButtonActions: SyntaxVisitor {
 
     func translate(_ source: String, file: String) throws -> String {
         for (offset, attribute) in attributes where !usedAttributes.contains(offset) {
-            report(attribute, "Unsupported @objc declaration without a translated button action")
+            report(attribute, "Unsupported @objc declaration without a translated selector")
         }
         guard errors.isEmpty else { throw TranslationError(message: errors.joined(separator: "\n")) }
-        let edits = selectors + usedAttributes.compactMap { attributes[$0].map { Edit($0, "") } }
+        let replacements = edits + usedAttributes.compactMap { attributes[$0].map { Edit($0, "") } }
         var bytes = Array(source.utf8)
-        for edit in edits.sorted(by: { $0.range.lowerBound > $1.range.lowerBound }) {
+        for edit in replacements.sorted(by: { $0.range.lowerBound > $1.range.lowerBound }) {
             bytes.replaceSubrange(edit.range, with: edit.replacement.utf8)
         }
         return "#sourceLocation(file: \(String(reflecting: file)), line: 1)\n"
@@ -124,20 +166,44 @@ private final class ButtonActions: SyntaxVisitor {
     }
 }
 
+/// The isolated CEF proof needs SiteKey, not the unrelated AppSettings
+/// extensions that share LinkRouting.swift. Emit the original declaration verbatim.
+private func siteKeySource(from tree: SourceFileSyntax, input: URL) throws -> String {
+    let declarations = tree.statements.compactMap { $0.item.as(EnumDeclSyntax.self) }.filter { $0.name.text == "SiteKey" }
+    let imports = tree.statements.compactMap { $0.item.as(ImportDeclSyntax.self) }
+    guard input.lastPathComponent == "LinkRouting.swift", declarations.count == 1, let declaration = declarations.first,
+          imports.count == 1, let foundation = imports.first, foundation.path.trimmedDescription == "Foundation" else {
+        throw TranslationError(message: "Expected the upstream LinkRouting.swift with Foundation and exactly one SiteKey declaration")
+    }
+    let locations = SourceLocationConverter(fileName: input.path, tree: tree)
+    let line = locations.location(for: declaration.positionAfterSkippingLeadingTrivia).line
+    return foundation.trimmedDescription + "\n#sourceLocation(file: \(String(reflecting: input.path)), line: \(line))\n"
+        + declaration.trimmedDescription + "\n#sourceLocation()\n"
+}
+
 do {
-    let args = CommandLine.arguments
-    guard args.count == 3 else { throw TranslationError(message: "Usage: translate-button-actions source.swift generated.swift") }
-    let input = URL(fileURLWithPath: args[1]).standardizedFileURL
-    let output = URL(fileURLWithPath: args[2]).standardizedFileURL
+    var args = Array(CommandLine.arguments.dropFirst())
+    let extractSiteKey = args.first == "--extract-site-key"
+    if extractSiteKey { args.removeFirst() }
+    guard args.count == 2 else {
+        throw TranslationError(message: "Usage: translate-button-actions [--extract-site-key] source.swift generated.swift")
+    }
+    let input = URL(fileURLWithPath: args[0]).standardizedFileURL
+    let output = URL(fileURLWithPath: args[1]).standardizedFileURL
     guard input.resolvingSymlinksInPath() != output.resolvingSymlinksInPath() else {
         throw TranslationError(message: "Generated output must differ from the original source path.")
     }
     let source = try String(contentsOf: input, encoding: .utf8)
     let tree = Parser.parse(source: source)
     guard !tree.hasError else { throw TranslationError(message: "The input Swift source contains a parse error.") }
-    let actions = ButtonActions(tree: tree, file: input.path)
-    actions.walk(tree)
-    let generated = try actions.translate(source, file: input.path)
+    let generated: String
+    if extractSiteKey {
+        generated = try siteKeySource(from: tree, input: input)
+    } else {
+        let compatibility = CompatibilityEdits(tree: tree, file: input.path)
+        compatibility.walk(tree)
+        generated = try compatibility.translate(source, file: input.path)
+    }
     try generated.write(to: output, atomically: true, encoding: .utf8)
 } catch {
     FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))

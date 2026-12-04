@@ -1,5 +1,21 @@
 import Foundation
 
+public struct CGColorSpace: Equatable, Sendable {
+    public static let sRGB = "kCGColorSpaceSRGB"
+    public let name: String
+
+    public init?(name: String) {
+        guard name == Self.sRGB else { return nil }
+        self.init(supportedName: name)
+    }
+
+    fileprivate init(supportedName: String) { name = supportedName }
+}
+
+public func CGColorSpaceCreateDeviceRGB() -> CGColorSpace { CGColorSpace(supportedName: CGColorSpace.sRGB) }
+
+public enum CGColorRenderingIntent { case defaultIntent }
+
 public struct CGColor: Equatable, Sendable {
     public let red: CGFloat
     public let green: CGFloat
@@ -23,7 +39,12 @@ public struct CGColor: Equatable, Sendable {
         CGColor(red: red, green: green, blue: blue, alpha: alpha)
     }
 
-    private static func component(_ value: CGFloat) -> CGFloat { min(1, max(0, value)) }
+    public func converted(to space: CGColorSpace, intent _: CGColorRenderingIntent,
+                          options _: [String: Any]?) -> CGColor? {
+        space.name == CGColorSpace.sRGB ? self : nil
+    }
+
+    private static func component(_ value: CGFloat) -> CGFloat { value.isFinite ? min(1, max(0, value)) : 0 }
 }
 
 public enum CGLineCap: Equatable, Sendable { case butt, round, square }
@@ -51,6 +72,7 @@ public struct CGGraphicsState: Sendable {
 public enum CGDrawingCommand: Sendable {
     /// The path and clip paths are in device coordinates. The transform still governs stroke geometry.
     case draw(path: CGPath, mode: CGPathDrawingMode, state: CGGraphicsState)
+    case bitmapBGRA(Data, pixelWidth: Int, pixelHeight: Int, destination: CGRect, state: CGGraphicsState)
     /// A separate compositing surface whose result is blended with the captured state.
     case beginTransparencyLayer(state: CGGraphicsState)
     case endTransparencyLayer
@@ -79,10 +101,12 @@ public final class CGContext {
     }
 
     public func concatenate(_ transform: CGAffineTransform) { state.transform = transform.concatenating(state.transform) }
-    public func setAlpha(_ alpha: CGFloat) { state.alpha = min(1, max(0, alpha)) }
+    public func translateBy(x: CGFloat, y: CGFloat) { concatenate(CGAffineTransform(translationX: x, y: y)) }
+    public func scaleBy(x: CGFloat, y: CGFloat) { concatenate(CGAffineTransform(scaleX: x, y: y)) }
+    public func setAlpha(_ alpha: CGFloat) { state.alpha = alpha.isFinite ? min(1, max(0, alpha)) : 0 }
     public func setFillColor(_ color: CGColor) { state.fillColor = color }
     public func setStrokeColor(_ color: CGColor) { state.strokeColor = color }
-    public func setLineWidth(_ width: CGFloat) { if width >= 0 { state.lineWidth = width } }
+    public func setLineWidth(_ width: CGFloat) { if width.isFinite, width >= 0 { state.lineWidth = width } }
     public func setLineCap(_ cap: CGLineCap) { state.lineCap = cap }
     public func setLineJoin(_ join: CGLineJoin) { state.lineJoin = join }
     public func setBlendMode(_ mode: CGBlendMode) { state.blendMode = mode }
@@ -95,6 +119,21 @@ public final class CGContext {
 
     public func strokePath() { drawPath(using: .stroke) }
 
+    public func fillEllipse(in rect: CGRect) {
+        let previous = path
+        path = CGMutablePath()
+        addPath(CGPath(ellipseIn: rect, transform: nil))
+        fillPath()
+        path = previous
+    }
+
+    /// Paint premultiplied top-down BGRA pixels into a rectangle in user space.
+    public func drawWindowsBGRA(_ pixels: Data, width: Int, height: Int, in rect: CGRect) {
+        guard (1...1600).contains(width), (1...1000).contains(height),
+              pixels.count == width * height * 4, !rect.isEmpty, !rect.isInfinite else { return }
+        output(.bitmapBGRA(pixels, pixelWidth: width, pixelHeight: height, destination: rect, state: state))
+    }
+
     public func drawPath(using mode: CGPathDrawingMode) {
         if let snapshot = path.copy(), !snapshot.isEmpty {
             output(.draw(path: snapshot, mode: mode, state: state))
@@ -105,6 +144,11 @@ public final class CGContext {
     public func clip(using rule: CGPathFillRule = .winding) {
         if let snapshot = path.copy() { state.clips.append(CGClip(path: snapshot, fillRule: rule)) }
         path = CGMutablePath()
+    }
+
+    public func clip(to rect: CGRect) {
+        var transform = state.transform
+        state.clips.append(CGClip(path: CGPath(rect: rect, transform: &transform), fillRule: .winding))
     }
 
     public func beginTransparencyLayer(auxiliaryInfo _: [String: Any]?) {

@@ -20,6 +20,7 @@ open class NSWindow: NSObject {
     public private(set) var backingScaleFactor: CGFloat = 1
     public private(set) var isVisible = false
     public private(set) var isKeyWindow = false
+    var displayHandle: UnsafeMutableRawPointer?
     public var styleMask: StyleMask
     public var isMovable = true
     public var onInvalidate: ((NSRect) -> Void)?
@@ -205,16 +206,27 @@ open class NSWindow: NSObject {
         render(draw)
     }
 
+    #if os(Windows)
+    func renderLayers(in dc: UnsafeMutableRawPointer, windowHeight: CGFloat, scale: CGFloat,
+                      _ draw: (NSViewLayerSnapshot) -> Void) {
+        render(draw, views: { view, clip, opacity in
+            NSGraphicsContext.paint(view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
+        })
+    }
+    #endif
+
     public func renderControls(_ draw: @escaping (NSView, NSRect, NSRect, CGFloat) -> Void) {
         render({ _ in }, controls: draw)
     }
 
     private func render(_ draw: (NSViewLayerSnapshot) -> Void,
-                        controls: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil) {
+                        controls: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
+                        views: ((NSView, NSRect, CGFloat) -> Void)? = nil) {
         guard let content else { return }
         content.layoutSubtreeIfNeeded()
         let clip = frame.isEmpty ? content.convert(content.bounds, to: nil) : NSRect(origin: .zero, size: frame.size)
-        if content.render(at: ProcessInfo.processInfo.systemUptime, clip: clip, opacity: 1, drawLayer: draw, drawControl: controls) {
+        if content.render(at: ProcessInfo.processInfo.systemUptime, clip: clip, opacity: 1, drawLayer: draw,
+                          drawControl: controls, drawView: views) {
             invalidateContents(clip)
         }
     }
