@@ -84,6 +84,7 @@ jobs:
             winrt-swift624-${{ runner.arch }}-${{ hashFiles('windows/Swift/WinRT/generate.ps1', 'windows/Swift/WinRT/projections.json', 'windows/Swift/WinRT/WebView2.WinRT.manifest') }}-
 
       - name: Build native Swift app
+        id: native_build
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -112,6 +113,16 @@ jobs:
             executable_sha256 = (Get-FileHash -LiteralPath $exe).Hash
           } | ConvertTo-Json | Set-Content "$env:RUNNER_TEMP/cra-swift/source.json" -Encoding utf8
 
+      - name: Upload the compiled native app
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: Cra-Swift-${{ inputs.shell }}-Windows-x64
+          path: |
+            ${{ runner.temp }}/cra-swift/app/
+            ${{ runner.temp }}/cra-swift/source.json
+          if-no-files-found: error
+
       - name: Keep completed WinRT compilation work
         if: ${{ !cancelled() && inputs.shell == 'winui' && steps.projections.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
@@ -124,6 +135,7 @@ jobs:
         run: ./windows/Swift/WinRT/install-runtime.ps1
 
       - name: Check shared Swift sidebar behavior
+        id: model_smoke
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'cra-swift'
@@ -167,6 +179,7 @@ jobs:
           python-version: '3.13'
 
       - name: Run native Windows browser smoke
+        id: browser_smoke
         if: inputs.gui_smoke
         run: |
           $ErrorActionPreference = 'Stop'
@@ -233,6 +246,7 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Verify signed WinUI installer and upgrade
+        id: installer_smoke
         if: inputs.shell == 'winui' && inputs.installer_upgrade
         run: |
           $runtimeOptions = @{}
@@ -250,13 +264,33 @@ jobs:
           ./scripts/test-windows-update.ps1 -SwiftWinUI @runtimeOptions *>&1 |
             Tee-Object -FilePath "$env:RUNNER_TEMP/cra-swift/installer-smoke.log"
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Cra-Swift-${{ inputs.shell }}-Windows-x64
-          path: |
-            ${{ runner.temp }}/cra-swift/app/
-            ${{ runner.temp }}/cra-swift/source.json
-          if-no-files-found: error
+      - name: Report recent Cra crash events
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && (steps.model_smoke.outcome == 'failure' || steps.browser_smoke.outcome == 'failure' || steps.installer_smoke.outcome == 'failure') }}
+        continue-on-error: true
+        env:
+          MODEL_FAILED: ${{ steps.model_smoke.outcome == 'failure' }}
+          BROWSER_FAILED: ${{ steps.browser_smoke.outcome == 'failure' }}
+          INSTALLER_FAILED: ${{ steps.installer_smoke.outcome == 'failure' }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'cra-swift'
+          $modelHasNoOutput = $env:MODEL_FAILED -eq 'true' -and !(Test-Path (Join-Path $root 'model-smoke.json'))
+          $browserHasNoOutput = $env:BROWSER_FAILED -eq 'true' -and !(Test-Path (Join-Path $root 'smoke.json'))
+          if (!$modelHasNoOutput -and !$browserHasNoOutput -and $env:INSTALLER_FAILED -ne 'true') { return }
+
+          $start = (Get-Item -LiteralPath (Join-Path $root 'source.json')).LastWriteTime
+          $events = @(Get-WinEvent -FilterHashtable @{
+            LogName = 'Application'
+            Id = 33, 59, 1000, 1001, 1002, 1026
+            StartTime = $start
+          } -ErrorAction SilentlyContinue | Where-Object Message -Match '\bCra\.exe\b|\bCra\.UpdateTest\.' |
+            Select-Object -First 6)
+          if (!$events) { Write-Host 'No matching Cra crash events were found.'; return }
+          foreach ($event in $events) {
+            $message = $event.Message
+            Write-Host "$($event.TimeCreated) $($event.ProviderName) ($($event.Id))"
+            Write-Host $message.Substring(0, [Math]::Min($message.Length, 1600))
+          }
+
       - uses: actions/upload-artifact@v7
         if: always()
         with:
