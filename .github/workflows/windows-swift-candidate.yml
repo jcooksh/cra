@@ -7,6 +7,14 @@ on:
         description: Exact SHA at codex/windows-swift-candidate
         required: true
         type: string
+      shell:
+        description: Native Windows presentation to build
+        required: true
+        default: winui
+        type: choice
+        options:
+          - winui
+          - win32
       gui_smoke:
         description: Run the native browser smoke test
         required: true
@@ -43,7 +51,9 @@ jobs:
     name: Build and test Swift x64
     needs: verify
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 35
+    env:
+      CRA_SWIFT_SHELL: ${{ inputs.shell }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -63,7 +73,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           swiftc --version
-          ./windows/Swift/build.ps1 -OutputDirectory "$env:RUNNER_TEMP/cra-swift/app"
+          if ($env:CRA_SWIFT_SHELL -eq 'winui') {
+            ./windows/Swift/WinRT/build.ps1 -OutputDirectory "$env:RUNNER_TEMP/cra-swift/app"
+          } else {
+            ./windows/Swift/build.ps1 -OutputDirectory "$env:RUNNER_TEMP/cra-swift/app"
+          }
 
           $exe = Join-Path $env:RUNNER_TEMP 'cra-swift/app/Cra.exe'
           $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($exe))
@@ -79,8 +93,13 @@ jobs:
           }
           @{
             commit = (git rev-parse HEAD)
+            shell = $env:CRA_SWIFT_SHELL
             executable_sha256 = (Get-FileHash -LiteralPath $exe).Hash
           } | ConvertTo-Json | Set-Content "$env:RUNNER_TEMP/cra-swift/source.json" -Encoding utf8
+
+      - name: Install Windows App Runtime for WinUI
+        if: inputs.shell == 'winui'
+        run: ./windows/Swift/WinRT/install-runtime.ps1
 
       - name: Check shared Swift sidebar behavior
         run: |
@@ -164,7 +183,9 @@ jobs:
             $evidence = Get-Content -LiteralPath $result -Raw
             Write-Host $evidence
             $checks = ConvertFrom-Json $evidence
-            if ($app.ExitCode -ne 0 -or $checks.passed -ne $true -or $checks.swift -ne $true -or $checks.title -ne 'Cra Swift Fixture') {
+            $engine = if ($env:CRA_SWIFT_SHELL -eq 'winui') { 'WinUI WebView2' } else { 'WebView2' }
+            if ($app.ExitCode -ne 0 -or $checks.passed -ne $true -or $checks.swift -ne $true -or
+                $checks.engine -ne $engine -or $checks.title -ne 'Cra Swift Fixture') {
               throw 'Native Swift browser smoke failed.'
             }
           } finally {
@@ -173,7 +194,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: Cra-Swift-Windows-x64
+          name: Cra-Swift-${{ inputs.shell }}-Windows-x64
           path: |
             ${{ runner.temp }}/cra-swift/app/
             ${{ runner.temp }}/cra-swift/source.json
