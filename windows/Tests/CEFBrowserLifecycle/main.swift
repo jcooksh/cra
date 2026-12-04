@@ -138,7 +138,11 @@ private final class BrowserLifecycleTest: CraBrowserDelegate {
             browser?.close()
             phase = .closing
         case .closing:
-            guard browser?.isClosed == true, observedClosed else { return }
+            guard browser?.isClosed == true, observedClosed, browser?.hasExitedProbeProcess == true else { return }
+            guard browser?.testedNativeClose == true else {
+                finish(error: "The child exited without reporting CEF's OnBeforeClose callback")
+                return
+            }
             transcript.append("PASS close delivered browserDidClose after the real CEF browser lifecycle ended")
             finish(error: nil)
         case .done: break

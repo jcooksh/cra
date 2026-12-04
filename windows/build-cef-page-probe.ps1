@@ -3,7 +3,8 @@
 param(
     [string] $OutputDirectory,
     [string] $SdkArchive,
-    [string] $TranslatorBuildDirectory
+    [string] $TranslatorBuildDirectory,
+    [switch] $ReuseDependencies
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,15 +21,24 @@ $cef = Join-Path $app 'cef'
 $cefOptions = @{ OutputDirectory = $output }
 if ($SdkArchive) { $cefOptions.SdkArchive = $SdkArchive }
 if ($TranslatorBuildDirectory) { $cefOptions.TranslatorBuildDirectory = $TranslatorBuildDirectory }
-& (Join-Path $PSScriptRoot 'build-cef-probe.ps1') @cefOptions
+$frameworkOutput = Join-Path $output 'page-frameworks'
+if (!$ReuseDependencies) {
+    & (Join-Path $PSScriptRoot 'build-cef-probe.ps1') @cefOptions
+    & (Join-Path $PSScriptRoot 'build.ps1') -OutputDirectory $frameworkOutput
+} else {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+    $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath |
+        Select-Object -First 1
+    if (!$vs) { throw 'Install the Visual Studio x64 C++ build tools and Windows SDK.' }
+    Import-Module (Join-Path $vs 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+    Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64' | Out-Null
+}
 
 $nativeBuild = Join-Path $work 'native-build'
 cmake.exe --build $nativeBuild --config Release --target CraCefPage --parallel 4
 Copy-Item -LiteralPath (Join-Path $nativeBuild 'native/CraCefPage.dll') -Destination $cef -Force
 Copy-Item -LiteralPath (Join-Path $cef 'CraCefFetch.exe') -Destination (Join-Path $cef 'CraCefPage.exe') -Force
 
-$frameworkOutput = Join-Path $output 'page-frameworks'
-& (Join-Path $PSScriptRoot 'build.ps1') -OutputDirectory $frameworkOutput
 $frameworkWork = Join-Path $frameworkOutput 'intermediate'
 $frameworks = Join-Path $PSScriptRoot 'Frameworks'
 $fixture = Join-Path $PSScriptRoot 'Tests/CEFLinkSummary/Support'
@@ -43,6 +53,7 @@ $cl = (Get-Command cl.exe).Source
 $flags = @('-target', 'x86_64-unknown-windows-msvc', '-swift-version', '5',
     '-I', $pageWork, '-I', $frameworkWork, '-I', $fixture, '-I', $testSupport,
     '-I', (Join-Path $frameworks 'WinHost'), '-I', (Join-Path $frameworks 'AppKit/Drawing/include'),
+    '-I', (Join-Path $frameworks 'Darwin/SocketSupport'),
     '-I', (Join-Path $frameworks 'CoreGraphics/WindowsDrawing/include'),
     '-module-cache-path', (Join-Path $pageWork 'module-cache'))
 
@@ -55,11 +66,13 @@ $bridge = @('CraCEF.swift', 'CraBrowser.swift' | ForEach-Object { Join-Path $fra
 
 $sources = @(Get-Content -LiteralPath (Join-Path $test 'sources.txt') |
     ForEach-Object { (Get-Item -LiteralPath (Join-Path $repo $_)).FullName })
+$sources += @('Exports.swift', 'Cookies.swift' |
+    ForEach-Object { Join-Path $frameworks "FoundationSupport/$_" })
 $sources += Join-Path $test 'main.swift'
-$objects = @('CoreGraphics', 'AppKit', 'WinHost', 'WinDisplayLink', 'WinPaint',
-    'CraGraphics', 'ControlDrawing', 'TestSupport' |
+$objects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'AppKit', 'WinHost', 'WinDisplayLink', 'WinPaint',
+    'CraGraphics', 'ControlDrawing', 'SocketSupport', 'Files', 'TestSupport' |
     ForEach-Object { Join-Path $frameworkWork "$_.obj" })
-$link = @('user32', 'gdi32', 'gdiplus', 'msimg32', 'ole32', 'uuid', 'ws2_32' |
+$link = @('user32', 'gdi32', 'gdiplus', 'msimg32', 'ole32', 'uuid', 'ws2_32', 'ntdll' |
     ForEach-Object { '-Xlinker'; "$_.lib" })
 $executable = Join-Path $app 'CraCefBrowserLifecycleTests.exe'
 & $swift @flags -parse-as-library -whole-module-optimization -emit-executable -module-name CraCefBrowserLifecycleTests `

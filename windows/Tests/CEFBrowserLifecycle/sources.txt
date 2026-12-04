@@ -2,4 +2,5 @@ Sources/Cra/Services/SparePages.swift
 Sources/Cra/Services/Scheduler.swift
 Packages/CraCore/Sources/CraCore/SparePage.swift
 Packages/CraCore/Sources/CraCore/ProtectedMedia.swift
+Packages/CraCore/Sources/CraCore/ProtectedVideos.swift
 Tests/Support/ManualScheduler.swift

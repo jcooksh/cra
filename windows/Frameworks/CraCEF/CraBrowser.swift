@@ -79,6 +79,8 @@ public final class CraBrowser: NSObject {
     public private(set) var isClosed = false
     public private(set) var isSpare: Bool
     public private(set) var testedEngineVersion: String?
+    public private(set) var testedNativeClose = false
+    public var hasExitedProbeProcess: Bool { process == nil }
     public var userInfo: Any?
 
     private let view: WindowsPageView
@@ -208,6 +210,7 @@ public final class CraBrowser: NSObject {
             isCreated = true
             if !closing { navigate() }
         case "closed":
+            testedNativeClose = true
             reportClose()
         case "navigate":
             navigatingURL = value

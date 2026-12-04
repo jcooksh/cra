@@ -30,9 +30,7 @@ final class WindowsUpdateWorker: WindowsUpdateWorking, @unchecked Sendable {
     init?() {
         let config = WindowsUpdateBuildConfiguration.self
         guard let key = Data(base64Encoded: config.publicKey), !key.isEmpty,
-              let url = URLComponents(string: config.baseURL), let host = url.host?.lowercased(),
-              url.scheme == "https" || (config.allowLoopbackHTTP && url.scheme == "http" &&
-                  ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)),
+              let url = URLComponents(string: config.baseURL), url.host?.isEmpty == false, url.scheme == "https",
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
               config.packageID.range(of: #"\A[A-Za-z0-9.]+\z"#, options: .regularExpression) != nil,
               config.channel.range(of: #"\A[A-Za-z0-9._-]+\z"#, options: .regularExpression) != nil else { return nil }

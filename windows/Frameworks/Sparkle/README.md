@@ -1,0 +1,31 @@
+# Windows Sparkle adapter
+
+This module provides the `SPUUpdater` and user-driver surface used by Cra’s
+`SoftwareUpdater.swift`. Its Windows backend checks the signed Velopack JSON
+feed over HTTPS, verifies the P-256 signature through Windows CNG, and accepts
+full update packages by signed size and SHA-256. Discovery and download are
+separate. A verified package remains open without write or delete sharing
+until process exit. Velopack startup auto-apply is disabled.
+
+Generate `WindowsUpdateBuildConfiguration.swift` with
+`windows/UpdateConfiguration.ps1`. Supply the release directory, package ID,
+channel and public key when compiling the installed application. A build with
+no release configuration has updates disabled. The native adapter reads the
+compiled release directory. Sparkle’s macOS appcast and testing overrides do
+not redirect the Windows update source.
+
+At process entry, call `SPUWindowsLifecycle.initialize(requestApplicationQuit:)`
+before initializing the application or opening user data. Wire its quit request
+to the application’s usual quit flow. After any window or download blocker
+declines the request, call `applicationDeclinedUpdateRelaunch()`. After the app
+accepts termination, call `applyApprovedUpdateBeforeTermination()` and keep the
+process alive until that call returns. This uses the signed package and the
+existing Velopack installation’s updater. The browser host still needs to connect
+these hooks, its version metadata, and the updater’s window/idle/download logic.
+
+`windows/build-sparkle-probe.ps1` builds an isolated console check. It verifies a
+signed fixture and package bytes through native CNG, compiles Cra’s original
+`UpdateNotice.swift`, and runs consent and quit transitions using a fixture
+handoff. It does not install a package, modify a release feed, or verify a browser
+upgrade. A release gate still needs to install the actual Windows browser and
+exercise its quit and update lifecycle against a newer build.

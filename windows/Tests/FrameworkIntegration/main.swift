@@ -148,6 +148,11 @@ private final class FrameworkChecks {
             check(CFGetTypeID(NSNumber(value: true)) == CFBooleanGetTypeID() &&
                   CFGetTypeID(NSNumber(value: 1)) != CFBooleanGetTypeID(), "Foundation distinguishes boxed boolean from numeric one")
             #if CRA_COMPLETE_CORE
+            do {
+                for (passed, message) in try checkOriginalPersistence() { check(passed, message) }
+            } catch {
+                check(false, "original persistence checks: \(error)")
+            }
             let base = AppSettings()
             var local = base
             local.setAutoArchive(.never, profileID: nil, otherProfiles: [])

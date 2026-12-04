@@ -55,8 +55,8 @@ function Get-SwiftSources([string] $Directory) {
     @(Get-ChildItem -LiteralPath $Directory -Filter '*.swift' -File -Recurse | Sort-Object FullName | ForEach-Object FullName)
 }
 
-function Build-Framework([string] $Name) {
-    $sources = @(Get-SwiftSources (Join-Path $frameworks $Name))
+function Build-Framework([string] $Name, [string[]] $GeneratedSources = @()) {
+    $sources = @(Get-SwiftSources (Join-Path $frameworks $Name)) + $GeneratedSources
     if (!$sources) { throw "No sources for $Name." }
     Write-Host "Compiling $Name compatibility module."
     & $swift @common -parse-as-library -static -whole-module-optimization -emit-object -emit-module -module-name $Name `
@@ -92,7 +92,10 @@ if ($CheckApplication) {
         $common += @('-I', (Join-Path $frameworks 'Sparkle/UpdateHost/include'))
         $PSNativeCommandUseErrorActionPreference = $true
         Build-Framework 'CraCEF'
-        Build-Framework 'Sparkle'
+        . (Join-Path $PSScriptRoot 'UpdateConfiguration.ps1')
+        $updateConfig = Join-Path $audit 'WindowsUpdateBuildConfiguration.swift'
+        Write-CraUpdateConfiguration -Path $updateConfig
+        Build-Framework 'Sparkle' @($updateConfig)
         $PSNativeCommandUseErrorActionPreference = $false
     }
     $coreList = Join-Path $audit 'core-sources.rsp'
@@ -158,7 +161,12 @@ $objects = $nativeSources | ForEach-Object {
 }
 
 $sourcePaths = @(
-    if ($FullCore) { 'Sources/Cra/App/CraCoreExports.swift' }
+    if ($FullCore) {
+        'Sources/Cra/App/CraCoreExports.swift'
+        'Sources/Cra/Perf/Perf.swift'
+        'Sources/Cra/Services/CraLog.swift'
+        'Sources/Cra/Services/Persistence.swift'
+    }
     else { Get-Content -LiteralPath (Join-Path $test 'core-sources.txt') }
     'Sources/Cra/UI/DevToolsResizeHandle.swift'
     'Sources/Cra/UI/TooltipCover.swift'
@@ -168,7 +176,10 @@ $sourcePaths = @(
 )
 $sources = @($sourcePaths | ForEach-Object { (Get-Item -LiteralPath (Join-Path $repo $_)).FullName })
 $coreArguments = @()
-if ($FullCore) { $coreArguments = @('-D', 'CRA_COMPLETE_CORE', $coreLibrary) }
+if ($FullCore) { $coreArguments = @('-D', 'CRA_COMPLETE_CORE', $coreLibrary)
+    $sources += Get-SwiftSources (Join-Path $frameworks 'AppSupport')
+    $sources += Join-Path $test 'PersistenceChecks.swift'
+}
 else { $sources += $foundationSupport }
 $sources += Join-Path $test 'CompressionChecks.swift'
 $sources += Join-Path $test 'LibraryDrawingChecks.swift'

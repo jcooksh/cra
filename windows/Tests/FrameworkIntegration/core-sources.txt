@@ -47,6 +47,7 @@ Packages/CraCore/Sources/CraCore/SidebarSide.swift
 Packages/CraCore/Sources/CraCore/SiteProfiles.swift
 Packages/CraCore/Sources/CraCore/SpaceIcon.swift
 Packages/CraCore/Sources/CraCore/SpaceTheme.swift
+Packages/CraCore/Sources/CraCore/SplitGridLayout.swift
 Packages/CraCore/Sources/CraCore/SplitPaneLayout.swift
 Packages/CraCore/Sources/CraCore/TabCustomIcon.swift
 Packages/CraCore/Sources/CraCore/TabSleepPolicy.swift

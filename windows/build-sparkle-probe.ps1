@@ -20,13 +20,10 @@ $work = Join-Path $output 'intermediate'
 $app = Join-Path $output 'app'
 $null = New-Item -ItemType Directory -Path $work, $app -Force
 
-if ($ReleaseBaseURL -or $ReleasePackageID -or $ReleasePublicKey) {
-    $uri = [uri] $ReleaseBaseURL
-    if (!$uri.IsAbsoluteUri -or $uri.Scheme -ne 'https' -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or
-        $ReleasePackageID -notmatch '^[A-Za-z0-9.]+$' -or $ReleasePublicKey -notmatch '^[A-Za-z0-9+/]+={0,2}$') {
-        throw 'An HTTPS release directory, package ID, and base64 public key are required together.'
-    }
-}
+. (Join-Path $PSScriptRoot 'UpdateConfiguration.ps1')
+$config = Join-Path $work 'WindowsUpdateBuildConfiguration.swift'
+Write-CraUpdateConfiguration -Path $config -ReleaseBaseURL $ReleaseBaseURL -ReleasePackageID $ReleasePackageID `
+    -ReleasePublicKey $ReleasePublicKey -ReleaseChannel $ReleaseChannel
 
 if (!(Get-Command cl.exe -ErrorAction SilentlyContinue) -or !(Get-Command dumpbin.exe -ErrorAction SilentlyContinue)) {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
@@ -69,17 +66,6 @@ $library = Join-Path $vendor 'lib/velopack_libc_win_x64_msvc.dll.lib'
 Copy-Item -LiteralPath (Join-Path $vendor 'lib/velopack_libc_win_x64_msvc.dll') -Destination (Join-Path $app 'velopack_libc.dll') -Force
 Copy-Item -LiteralPath (Join-Path $native 'VELOPACK-LICENSE.txt') -Destination $app -Force
 
-$config = Join-Path $work 'WindowsUpdateBuildConfiguration.swift'
-@"
-enum WindowsUpdateBuildConfiguration {
-    static let baseURL = $(ConvertTo-Json -InputObject ([string] $ReleaseBaseURL) -Compress)
-    static let packageID = $(ConvertTo-Json -InputObject ([string] $ReleasePackageID) -Compress)
-    static let publicKey = $(ConvertTo-Json -InputObject ([string] $ReleasePublicKey) -Compress)
-    static let channel = "$ReleaseChannel"
-    static let allowLoopbackHTTP = false
-}
-"@ | Set-Content -LiteralPath $config -Encoding utf8
-
 . (Join-Path $PSScriptRoot 'SwiftToolchain.ps1')
 $swift = Find-CraSwiftCompiler
 $common = @('-target', 'x86_64-unknown-windows-msvc', '-swift-version', '5', '-I', $work, '-I', $include,
@@ -92,7 +78,7 @@ $moduleObject = Join-Path $work 'Sparkle.obj'
 $test = Join-Path $PSScriptRoot 'Tests/SparkleCompatibility'
 $original = Join-Path $repo 'Packages/CraCore/Sources/CraCore/UpdateNotice.swift'
 $compiled = Join-Path $work 'SparkleCompatibilityChecks.exe'
-& $swift @common -emit-executable -module-name SparkleCompatibilityChecks -o $compiled `
+& $swift @common -parse-as-library -emit-executable -module-name SparkleCompatibilityChecks -o $compiled `
     (Join-Path $test 'main.swift') (Join-Path $test 'SignedFixture.swift') $original `
     $moduleObject @objects -Xlinker $library -Xlinker bcrypt.lib -Xlinker winhttp.lib
 $executable = Join-Path $app 'SparkleCompatibilityChecks.exe'
