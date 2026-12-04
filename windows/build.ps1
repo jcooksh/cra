@@ -125,6 +125,7 @@ if ($CheckApplication) {
         $appInputs += Get-SwiftSources (Join-Path $frameworks 'AppSupport')
         $PSNativeCommandUseErrorActionPreference = $false
     }
+    $appInputs += Join-Path $frameworks 'FoundationSupport/RectangleIntersection.swift'
     $appInputs | ForEach-Object { '"{0}"' -f $_ } | Set-Content -LiteralPath $appList -Encoding utf8
     $coreStatus = 0
     if (!$FullCore) {
