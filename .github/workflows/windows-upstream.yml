@@ -1,0 +1,192 @@
+name: Track upstream Cra for Windows
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cra-windows-upstream
+  cancel-in-progress: false
+
+env:
+  CRA_UPSTREAM_REPOSITORY: VictorKildahl/cra
+  GIT_AUTHOR_NAME: jake
+  GIT_AUTHOR_EMAIL: 67232885+jcooksh@users.noreply.github.com
+  GIT_COMMITTER_NAME: jake
+  GIT_COMMITTER_EMAIL: 67232885+jcooksh@users.noreply.github.com
+
+jobs:
+  plan:
+    if: github.repository == 'jcooksh/cra'
+    runs-on: ubuntu-latest
+    outputs:
+      needed: ${{ steps.plan.outputs.needed }}
+      upstream_tag: ${{ steps.plan.outputs.upstream_tag }}
+      upstream_commit: ${{ steps.plan.outputs.upstream_commit }}
+      fork_commit: ${{ steps.plan.outputs.fork_commit }}
+      published_tag: ${{ steps.plan.outputs.published_tag }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: windows
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check for a new upstream release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          upstream_tag=$(gh release view --repo "$CRA_UPSTREAM_REPOSITORY" --json tagName --jq .tagName)
+          [[ "$upstream_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git fetch --no-tags "https://github.com/$CRA_UPSTREAM_REPOSITORY.git" "refs/tags/$upstream_tag"
+          upstream_commit=$(git rev-parse 'FETCH_HEAD^{commit}')
+          published_tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          [[ "$published_tag" =~ ^windows-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if git merge-base --is-ancestor "$upstream_commit" "refs/tags/$published_tag^{commit}"; then
+            echo "Windows already includes Cra $upstream_tag."
+            exit 0
+          fi
+
+          # A previous upload can fail after pushing a tag. Reserve its version.
+          highest_tag=$(git for-each-ref --count=1 --sort=-version:refname --format='%(refname:short)' 'refs/tags/windows-v*')
+          [[ "$highest_tag" =~ ^windows-v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]
+          next_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((10#${BASH_REMATCH[3]} + 1))"
+          {
+            echo 'needed=true'
+            echo "upstream_tag=$upstream_tag"
+            echo "upstream_commit=$upstream_commit"
+            echo "fork_commit=$(git rev-parse HEAD)"
+            echo "published_tag=$published_tag"
+            echo "version=$next_version"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Test and package the upstream merge
+    needs: plan
+    if: needs.plan.outputs.needed == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    outputs:
+      candidate: ${{ steps.merge.outputs.candidate }}
+    env:
+      CRA_UPSTREAM_TAG: ${{ needs.plan.outputs.upstream_tag }}
+      CRA_UPSTREAM_COMMIT: ${{ needs.plan.outputs.upstream_commit }}
+      CRA_FORK_COMMIT: ${{ needs.plan.outputs.fork_commit }}
+      CRA_WINDOWS_VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.fork_commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Merge upstream in the build worktree
+        id: merge
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git fetch --no-tags "https://github.com/$env:CRA_UPSTREAM_REPOSITORY.git" "refs/tags/$env:CRA_UPSTREAM_TAG"
+          if ((git rev-parse 'FETCH_HEAD^{commit}') -ne $env:CRA_UPSTREAM_COMMIT) {
+            throw 'The upstream tag changed after planning.'
+          }
+          git merge --no-ff --no-edit -m "Merge Cra $env:CRA_UPSTREAM_TAG" $env:CRA_UPSTREAM_COMMIT
+          git diff --check $env:CRA_UPSTREAM_COMMIT HEAD
+          "candidate=$(git rev-parse HEAD)" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        with:
+          arch: x64
+      - uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f
+        with:
+          swift-version: swift-6.2.4-release
+          swift-build: 6.2.4-RELEASE
+          build_arch: amd64
+
+      - name: Build and test Windows
+        run: |
+          ./scripts/build-windows-core.ps1 -OutputDirectory "$env:RUNNER_TEMP/cra-windows"
+          ./scripts/test-windows-update.ps1 -CoreDirectory "$env:RUNNER_TEMP/cra-windows/Core" -RequireSharedCore
+
+      - name: Package the signed update
+        env:
+          CRA_WINDOWS_UPDATE_KEY: ${{ secrets.CRA_WINDOWS_UPDATE_KEY }}
+        run: |
+          $options=@{
+            Version=$env:CRA_WINDOWS_VERSION
+            CoreDirectory="$env:RUNNER_TEMP/cra-windows/Core"
+            OutputDirectory='build/windows-candidate/dist'
+            PackageId='Cra.Browser.Preview'
+            PackageTitle='Cra for Windows'
+            UpdateBaseUrl="$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/latest/download/"
+          }
+          ./scripts/package-windows.ps1 @options
+          if ((git rev-parse HEAD) -ne $env:CRA_FORK_COMMIT) {
+            git bundle create build/windows-candidate/candidate.bundle HEAD "^$env:CRA_FORK_COMMIT"
+          }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-candidate
+          path: build/windows-candidate/
+          if-no-files-found: error
+
+  publish:
+    name: Publish the verified Windows release
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CRA_UPSTREAM_TAG: ${{ needs.plan.outputs.upstream_tag }}
+      CRA_FORK_COMMIT: ${{ needs.plan.outputs.fork_commit }}
+      CRA_PUBLISHED_TAG: ${{ needs.plan.outputs.published_tag }}
+      CRA_WINDOWS_VERSION: ${{ needs.plan.outputs.version }}
+      CRA_CANDIDATE: ${{ needs.build.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.fork_commit }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-candidate
+          path: build/windows-candidate
+      - name: Push the verified merge and publish matching assets
+        run: |
+          set -euo pipefail
+          tag="windows-v$CRA_WINDOWS_VERSION"
+          [[ "$(git ls-remote origin refs/heads/windows | cut -f1)" == "$CRA_FORK_COMMIT" ]]
+          [[ "$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)" == "$CRA_PUBLISHED_TAG" ]]
+          if [[ -f build/windows-candidate/candidate.bundle ]]; then
+            git bundle verify build/windows-candidate/candidate.bundle
+            git fetch build/windows-candidate/candidate.bundle HEAD:refs/cra/verified-windows
+            [[ "$(git rev-parse refs/cra/verified-windows)" == "$CRA_CANDIDATE" ]]
+          else
+            [[ "$CRA_CANDIDATE" == "$CRA_FORK_COMMIT" ]]
+          fi
+          git merge-base --is-ancestor "$CRA_FORK_COMMIT" "$CRA_CANDIDATE"
+
+          dist=build/windows-candidate/dist
+          package="Cra.Browser.Preview-$CRA_WINDOWS_VERSION-win-x64-full.nupkg"
+          (cd "$dist" && sha256sum Cra-Windows-x64-Setup.exe "$package" Cra-updates-win-x64.json > SHA256SUMS.txt)
+          git tag -a "$tag" "$CRA_CANDIDATE" -m "Cra for Windows $CRA_WINDOWS_VERSION"
+          git push --atomic origin "$CRA_CANDIDATE:refs/heads/windows" "refs/tags/$tag"
+
+          notes="$RUNNER_TEMP/release-notes.txt"
+          cat > "$notes" <<EOF_NOTES
+          Windows x64 preview from Jake's Cra fork, based on upstream Cra $CRA_UPSTREAM_TAG.
+          Run Cra-Windows-x64-Setup.exe to install. Installed copies receive signed updates from this channel.
+          EOF_NOTES
+          gh release create "$tag" "$dist/Cra-Windows-x64-Setup.exe" "$dist/$package" \
+            "$dist/Cra-updates-win-x64.json" "$dist/SHA256SUMS.txt" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --latest --notes-file "$notes" \
+            --title "Cra for Windows $CRA_WINDOWS_VERSION"
