@@ -2546,8 +2546,8 @@ final class SidebarStore {
         let folder = it.parentID.flatMap { items[$0]?.isFolder == true ? $0 : nil }
         // Its place in its folder, or right in Today or Pinned: ⇧⌘T puts it back there. Arc 1.176.0 does so in Today;
         // Pinned follows the same rule, not measured in Arc.
-        let home = sid.flatMap { spaces[$0] }.map { pinned ? $0.pinnedContainerID : $0.todayContainerID }
-        let index = it.parentID.flatMap { p in p == folder || p == home ? items[p]?.children.firstIndex(of: id) : nil }
+        let index = SidebarEdits.archiveIndex(id, parent: it.parentID.flatMap { items[$0] },
+                                             space: sid.flatMap { spaces[$0] }, pinned: pinned)
         // The Today list a close successor is picked from: walked only for a tab some window has selected (#614).
         let list = pinned || selectedIn.isEmpty ? [] : (sid.flatMap { spaces[$0] }.map { shownTabs(under: $0.todayContainerID) } ?? [])
         // Closed out of a live folder: the item stays out (Arc: hiddenItems). The archive keeps

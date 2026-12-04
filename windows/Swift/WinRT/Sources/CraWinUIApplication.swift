@@ -1,0 +1,543 @@
+import Foundation
+import UWP
+import WinAppSDK
+import WindowsFoundation
+import WinUI
+import WebView2Core
+
+/// Windows presentation over the same sidebar document and mutation rules used by the Mac app.
+@main
+public final class CraWinUIApplication: SwiftApplication {
+    private var browser: CraWinUIWindow?
+
+    public required init() {
+        super.init()
+    }
+
+    public override func onLaunched(_ args: WinUI.LaunchActivatedEventArgs) {
+        let arguments = CommandLine.arguments
+        let base = URL(fileURLWithPath: ProcessInfo.processInfo.environment["LOCALAPPDATA"] ?? NSHomeDirectory(),
+                       isDirectory: true)
+        let directory = Self.argument("--data-root", from: arguments)
+            .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? base.appendingPathComponent("Cra/Data")
+        if let result = Self.argument("--model-smoke", from: arguments) {
+            let fixture = Self.argument("--model-fixture", from: arguments).map { URL(fileURLWithPath: $0) }
+            _ = try? DesktopModelSmoke.run(result: URL(fileURLWithPath: result), fixture: fixture)
+            clearAndExit()
+            return
+        }
+
+        do {
+            let shell = try CraWinUIWindow(directory: directory)
+            browser = shell
+            try shell.show()
+            if let result = Self.argument("--smoke", from: arguments),
+               let address = Self.argument("--smoke-url", from: arguments) {
+                shell.startSmoke(url: address, output: URL(fileURLWithPath: result))
+            }
+        } catch {
+            let window = Window()
+            window.title = "Cra"
+            let failure = TextBlock()
+            failure.text = error.localizedDescription
+            window.content = failure
+            try? window.activate()
+        }
+    }
+
+    public override func onShutdown() { browser?.save() }
+
+    private func clearAndExit() { try? exit() }
+
+    private static func argument(_ flag: String, from args: [String]) -> String? {
+        guard let index = args.firstIndex(of: flag), args.indices.contains(index + 1) else { return nil }
+        return args[index + 1]
+    }
+}
+
+private final class CraWinUIWindow {
+    private let window = Window()
+    private let workspace: DesktopSidebar
+    private let directory: URL
+    private let privateBrowsing: Bool
+    private let root: Grid
+    private let tabRail: StackPanel
+    private let favorites: StackPanel
+    private let spaces: StackPanel
+    private let host: Grid
+    private let address: TextBox
+    private let commandBar: Border
+    private let addressLabel: Button
+    private let status: TextBlock
+    private let sidebar: ColumnDefinition
+    private let spaceTitle: TextBlock
+    private var views: [UUID: WebView2] = [:]
+    private var readyViews: Set<UUID> = []
+    private var requestedAddresses: [UUID: String] = [:]
+    private var environment: CoreWebView2Environment?
+    private var waitingForEnvironment: [(CoreWebView2Environment) -> Void] = []
+    private var editingTab: UUID?
+    private var sidebarVisible = true
+    private var collapsedFolders: Set<UUID> = []
+    private var privateWindows: [CraWinUIWindow] = []
+    private var closedAction: (() -> Void)?
+    private var smokeResult: URL?
+    private var smokeAddress: String?
+
+    init(directory: URL, privateBrowsing: Bool = false) throws {
+        self.directory = directory
+        self.privateBrowsing = privateBrowsing
+        if privateBrowsing {
+            var model = SidebarDocument.fresh()
+            model.spaces[0].title = "Private"
+            model.spaces[0].theme = .incognito
+            workspace = DesktopSidebar(document: model)
+        } else {
+            workspace = try DesktopSidebar(directory: directory)
+        }
+        guard let root = try XamlReader.load(Self.layout) as? Grid,
+              let tabRail = try root.findName("TabRail") as? StackPanel,
+              let favorites = try root.findName("FavoriteTiles") as? StackPanel,
+              let spaces = try root.findName("Spaces") as? StackPanel,
+              let host = try root.findName("PageHost") as? Grid,
+              let address = try root.findName("Address") as? TextBox,
+              let commandBar = try root.findName("CommandBar") as? Border,
+              let addressLabel = try root.findName("AddressLabel") as? Button,
+              let status = try root.findName("BrowserStatus") as? TextBlock,
+              let spaceTitle = try root.findName("SpaceTitle") as? TextBlock,
+              let sidebar = root.columnDefinitions.first else {
+            throw CocoaError(.coderInvalidValue)
+        }
+        self.root = root
+        self.tabRail = tabRail
+        self.favorites = favorites
+        self.spaces = spaces
+        self.host = host
+        self.address = address
+        self.commandBar = commandBar
+        self.addressLabel = addressLabel
+        self.status = status
+        self.sidebar = sidebar
+        self.spaceTitle = spaceTitle
+        workspace.hasPage = { [weak self] id in self?.views[id] != nil }
+    }
+
+    func show() throws {
+        window.title = privateBrowsing ? "Cra — Private" : "Cra"
+        commandBar.visibility = .collapsed
+        hook("SidebarButton") { [weak self] in self?.toggleSidebar() }
+        hook("Back") { [weak self] in if let web = self?.activeView, web.canGoBack { try? web.goBack() } }
+        hook("Forward") { [weak self] in if let web = self?.activeView, web.canGoForward { try? web.goForward() } }
+        hook("Reload") { [weak self] in try? self?.activeView?.reload() }
+        hook("NewTab") { [weak self] in self?.showAddress(edit: false) }
+        hook("Split") { [weak self] in self?.toggleSplit() }
+        hook("PrivateWindow") { [weak self] in self?.openPrivateWindow() }
+        hook("RestoreTab") { [weak self] in
+            if self?.workspace.restoreLast() != nil { self?.showSelected() }
+        }
+        hook("NewSpace") { [weak self] in
+            guard let self else { return }
+            self.workspace.makeSpace(title: "Space \(self.workspace.orderedSpaces.count + 1)")
+            self.showSelected()
+        }
+        hook("AddressLabel") { [weak self] in self?.showAddress(edit: true) }
+        hook("Go") { [weak self] in self?.submitAddress() }
+        hook("CloseCommandBar") { [weak self] in self?.hideAddress() }
+        address.keyDown.addHandler { [weak self] _, args in
+            guard let args else { return }
+            switch args.key {
+            case .enter: self?.submitAddress(); args.handled = true
+            case .escape: self?.hideAddress(); args.handled = true
+            default: break
+            }
+        }
+        window.closed.addHandler { [weak self] _, _ in
+            self?.save()
+            self?.closedAction?()
+        }
+        window.content = root
+        showSelected()
+        try window.activate()
+    }
+
+    func startSmoke(url: String, output: URL) {
+        smokeAddress = url
+        smokeResult = output
+        open(url)
+    }
+
+    func save() {
+        guard !privateBrowsing else { return }
+        do { try workspace.save(to: directory) }
+        catch { status.text = "Could not save sidebar data. " + error.localizedDescription }
+    }
+
+    private var activeView: WebView2? { workspace.selectedTab.flatMap { views[$0.id] } }
+
+    private func hook(_ name: String, _ action: @escaping () -> Void) {
+        guard let button = try? root.findName(name) as? Button else { return }
+        button.click.addHandler { _, _ in action() }
+    }
+
+    private func toggleSidebar() {
+        sidebarVisible.toggle()
+        sidebar.width = .init(value: sidebarVisible ? 238 : 0, gridUnitType: .pixel)
+    }
+
+    private func showAddress(edit: Bool) {
+        editingTab = edit ? workspace.selectedTab?.id : nil
+        address.text = edit ? workspace.selectedTab?.tab?.url ?? "" : ""
+        commandBar.visibility = .visible
+        _ = try? address.focus(.programmatic)
+        try? address.selectAll()
+    }
+
+    private func hideAddress() {
+        commandBar.visibility = .collapsed
+        editingTab = nil
+    }
+
+    private func submitAddress() {
+        let text = address.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { hideAddress(); return }
+        let url = TypedURL.pinnedDestination(text) ?? SearchEngine.google.searchURL(text)
+        let target = editingTab
+        hideAddress()
+        if let target, let item = workspace.item(target), let view = views[target],
+           !workspace.isPinned(target) || !PinnedNavigation.typedURLOpensNewTab(url, from: item.tab?.savedURL ?? "") {
+            navigate(view, id: target, to: url)
+        } else {
+            open(url)
+        }
+    }
+
+    private func open(_ address: String) {
+        guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
+              ["http", "https", "file", "about"].contains(scheme) else { return }
+        workspace.openTab(url: url.absoluteString)
+        showSelected()
+    }
+
+    private func navigate(_ view: WebView2, id: UUID, to address: String) {
+        guard URL(string: address) != nil else { return }
+        guard readyViews.contains(id) else { requestedAddresses[id] = address; return }
+        view.source = WindowsFoundation.Uri(address)
+    }
+
+    private func showSelected() {
+        let selected = workspace.selectedTab
+        let split = workspace.selectedSplit
+        let displayed = split?.children ?? selected.map { [$0.id] } ?? []
+        let vertical = split?.split?.orientation == .vertical
+        host.columnDefinitions.clear()
+        host.rowDefinitions.clear()
+        for index in displayed.indices {
+            if vertical {
+                let lane = RowDefinition()
+                lane.height = .init(value: 1, gridUnitType: .star)
+                host.rowDefinitions.append(lane)
+            } else {
+                let lane = ColumnDefinition()
+                lane.width = .init(value: 1, gridUnitType: .star)
+                host.columnDefinitions.append(lane)
+            }
+            if let item = workspace.item(displayed[index]), let browser = prepareView(item) {
+                Grid.setColumn(browser, vertical ? 0 : Int32(index))
+                Grid.setRow(browser, vertical ? Int32(index) : 0)
+            }
+        }
+        for (id, view) in views { view.visibility = displayed.contains(id) ? .visible : .collapsed }
+        status.visibility = selected == nil ? .visible : .collapsed
+        addressLabel.content = selected?.tab.flatMap { URL(string: $0.url)?.host } ?? "Search or enter URL"
+        refreshSidebar()
+        save()
+    }
+
+    private func prepareView(_ item: SidebarItem) -> WebView2? {
+        if let current = views[item.id] { return current }
+        guard let tab = item.tab else { return nil }
+        let view = WebView2()
+        let id = item.id
+        view.navigationCompleted.addHandler { [weak self, weak view] _, args in
+            guard let self, let view, args?.isSuccess == true else { return }
+            let url = view.source?.absoluteUri
+            let title = view.coreWebView2?.documentTitle
+            self.workspace.recordNavigation(id, url: url, title: title)
+            if self.workspace.selectedTab?.id == id, let url {
+                self.addressLabel.content = URL(string: url)?.host ?? url
+            }
+            self.refreshSidebar()
+            self.save()
+            self.finishSmoke(url: url, title: title)
+        }
+        views[id] = view
+        host.children.append(view)
+        requestedAddresses[id] = tab.url
+        let profile = workspace.activeSpace.profileID?.uuidString ?? "Default"
+        withEnvironment { [weak self, weak view] environment in
+            guard let self, let view, self.views[id] != nil else { return }
+            do {
+                guard let options = try environment.createCoreWebView2ControllerOptions() else {
+                    throw CocoaError(.featureUnsupported)
+                }
+                options.profileName = profile
+                options.isInPrivateModeEnabled = self.privateBrowsing
+                view.coreWebView2Initialized.addHandler { [weak self, weak view] _, _ in
+                    guard let self, let view, let core = view.coreWebView2, self.views[id] != nil else { return }
+                    core.settings?.areHostObjectsAllowed = false
+                    core.settings?.isWebMessageEnabled = false
+                    self.readyViews.insert(id)
+                    if let address = self.requestedAddresses.removeValue(forKey: id) {
+                        self.navigate(view, id: id, to: address)
+                    }
+                }
+                guard let action = try view.ensureCoreWebView2Async(environment, options) else {
+                    throw CocoaError(.featureUnsupported)
+                }
+                Task {
+                    do { try await action.get() }
+                    catch { self.onUI { [weak self] in self?.showError(error) } }
+                }
+            } catch { self.showError(error) }
+        }
+        return view
+    }
+
+    private func withEnvironment(_ operation: @escaping (CoreWebView2Environment) -> Void) {
+        if let environment { operation(environment); return }
+        waitingForEnvironment.append(operation)
+        guard waitingForEnvironment.count == 1 else { return }
+
+        do {
+            let folder = directory.appendingPathComponent("WebView2", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let options = CoreWebView2EnvironmentOptions()
+            options.areBrowserExtensionsEnabled = true
+            guard let activation = try CoreWebView2Environment.createWithOptionsAsync("", folder.path, options) else {
+                throw CocoaError(.featureUnsupported)
+            }
+            Task {
+                do {
+                    guard let result = try await activation.get() else { throw CocoaError(.fileReadUnknown) }
+                    onUI { [weak self] in
+                        guard let self else { return }
+                        self.environment = result
+                        let pending = self.waitingForEnvironment
+                        self.waitingForEnvironment.removeAll()
+                        for callback in pending { callback(result) }
+                    }
+                } catch {
+                    onUI { [weak self] in
+                        self?.waitingForEnvironment.removeAll()
+                        self?.showError(error)
+                    }
+                }
+            }
+        } catch {
+            waitingForEnvironment.removeAll()
+            showError(error)
+        }
+    }
+
+    private func onUI(_ operation: @escaping () -> Void) {
+        _ = try? window.dispatcherQueue?.tryEnqueue(operation)
+    }
+
+    private func showError(_ error: Error) {
+        status.text = error.localizedDescription
+        status.visibility = .visible
+    }
+
+    private func openPrivateWindow() {
+        do {
+            let child = try CraWinUIWindow(directory: directory, privateBrowsing: true)
+            privateWindows.append(child)
+            child.closedAction = { [weak self, weak child] in self?.privateWindows.removeAll { $0 === child } }
+            try child.show()
+        } catch { showError(error) }
+    }
+
+    private func toggleSplit() {
+        if let split = workspace.selectedSplit {
+            workspace.separateSplit(split.id)
+        } else if let first = workspace.selectedTab {
+            let other = workspace.tabs(in: workspace.activeSpace.id).last { $0.id != first.id }
+                ?? workspace.openTab(url: "about:blank")
+            _ = workspace.splitTabs(first.id, other.id)
+        }
+        showSelected()
+    }
+
+    private func refreshSidebar() {
+        tabRail.children.clear()
+        spaces.children.clear()
+        favorites.children.clear()
+        let space = workspace.activeSpace
+        spaceTitle.text = (space.emoji.isEmpty ? "" : space.emoji + "  ") + space.title
+        let favoriteItems = workspace.children(of: space.favoritesContainerID)
+        for start in stride(from: 0, to: favoriteItems.count, by: 4) {
+            let row = StackPanel()
+            row.orientation = .horizontal
+            row.spacing = 5
+            for item in favoriteItems[start..<min(start + 4, favoriteItems.count)] {
+                let tile = Button()
+                tile.content = String(item.displayTitle.prefix(1)).uppercased()
+                tile.width = 49
+                tile.height = 43
+                tile.cornerRadius = CornerRadius(topLeft: 9, topRight: 9, bottomRight: 9, bottomLeft: 9)
+                tile.click.addHandler { [weak self] _, _ in
+                    self?.workspace.selectTab(item.id)
+                    self?.showSelected()
+                }
+                row.children.append(tile)
+            }
+            favorites.children.append(row)
+        }
+        for item in workspace.children(of: space.pinnedContainerID) { addRow(item, indent: 0) }
+        for item in workspace.children(of: space.todayContainerID) { addRow(item, indent: 0) }
+        for item in workspace.orderedSpaces {
+            let button = Button()
+            button.content = item.emoji.isEmpty ? String(item.title.prefix(1)) : item.emoji
+            button.click.addHandler { [weak self] _, _ in
+                self?.workspace.selectSpace(item.id)
+                self?.showSelected()
+            }
+            spaces.children.append(button)
+        }
+    }
+
+    private func addRow(_ item: SidebarItem, indent: Double) {
+        let button = Button()
+        button.content = (item.isFolder ? collapsedFolders.contains(item.id) ? "▸  " : "▾  " : item.isSplit ? "◫  " : "   ") + item.displayTitle
+        button.horizontalAlignment = .stretch
+        button.horizontalContentAlignment = .left
+        button.margin = Thickness(left: indent, top: 1, right: 0, bottom: 1)
+        button.minHeight = 32
+        tabRail.children.append(button)
+        if item.isTab {
+            let menu = MenuFlyout()
+            let pin = MenuFlyoutItem()
+            pin.text = workspace.isPinned(item.id) ? "Unpin" : "Pin"
+            pin.click.addHandler { [weak self] _, _ in
+                guard let self else { return }
+                self.workspace.setPinned(item.id, !self.workspace.isPinned(item.id))
+                self.showSelected()
+            }
+            menu.items.append(pin)
+            let favorite = MenuFlyoutItem()
+            favorite.text = workspace.isFavorite(item.id) ? "Remove favorite" : "Add to favorites"
+            favorite.click.addHandler { [weak self] _, _ in
+                guard let self else { return }
+                self.workspace.setFavorite(item.id, !self.workspace.isFavorite(item.id))
+                self.showSelected()
+            }
+            menu.items.append(favorite)
+            let close = MenuFlyoutItem()
+            close.text = "Close"
+            close.click.addHandler { [weak self] _, _ in
+                guard let self else { return }
+                if let view = self.views.removeValue(forKey: item.id) {
+                    view.visibility = .collapsed
+                    try? view.close()
+                }
+                self.readyViews.remove(item.id)
+                self.requestedAddresses.removeValue(forKey: item.id)
+                self.workspace.closeTab(item.id)
+                self.showSelected()
+            }
+            menu.items.append(close)
+            button.contextFlyout = menu
+            button.click.addHandler { [weak self] _, _ in
+                self?.workspace.selectTab(item.id)
+                self?.showSelected()
+            }
+        } else {
+            if item.isFolder {
+                button.click.addHandler { [weak self] _, _ in
+                    guard let self else { return }
+                    if !self.collapsedFolders.insert(item.id).inserted { self.collapsedFolders.remove(item.id) }
+                    self.refreshSidebar()
+                }
+                if collapsedFolders.contains(item.id) { return }
+            }
+            for child in workspace.children(of: item.id) { addRow(child, indent: min(indent + 12, 96)) }
+        }
+    }
+
+    private func finishSmoke(url: String?, title: String?) {
+        guard let result = smokeResult, let url, url == smokeAddress, let title, !title.isEmpty else { return }
+        smokeResult = nil
+        let details: [String: Any] = ["passed": true, "swift": true, "engine": "WinUI WebView2", "url": url, "title": title]
+        if let json = try? JSONSerialization.data(withJSONObject: details, options: [.prettyPrinted, .sortedKeys]) {
+            try? json.write(to: result, options: .atomic)
+        }
+        try? window.close()
+    }
+
+    private static let layout = """
+    <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Background="#242A3C">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="238"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+      <Grid Grid.Column="0" Padding="10,8,10,7">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="*"/>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock x:Name="SpaceTitle" Margin="8,11,0,7" FontWeight="SemiBold" Foreground="#EDF0FA"/>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel>
+            <StackPanel x:Name="FavoriteTiles" Spacing="5" Margin="1,2,0,7"/>
+            <StackPanel x:Name="TabRail" Spacing="3"/>
+          </StackPanel>
+        </ScrollViewer>
+        <Button Grid.Row="2" x:Name="NewTab" Content="+  New Tab" HorizontalAlignment="Stretch"
+                HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0"/>
+        <Grid Grid.Row="3" Margin="0,5,0,0">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <StackPanel x:Name="Spaces" Orientation="Horizontal" Spacing="3"/>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+            <Button x:Name="RestoreTab" Content="↶" AutomationProperties.Name="Restore closed tab"/>
+            <Button x:Name="NewSpace" Content="+" AutomationProperties.Name="New space"/>
+          </StackPanel>
+        </Grid>
+      </Grid>
+      <Border Grid.Column="1" Margin="0,7,7,7" CornerRadius="9" Background="#334064">
+        <Grid>
+          <Grid.RowDefinitions><RowDefinition Height="34"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <Grid Grid.Row="0" Padding="6,0,6,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="2">
+              <Button x:Name="SidebarButton" Content="◧" AutomationProperties.Name="Toggle sidebar"/>
+              <Button x:Name="Back" Content="←" AutomationProperties.Name="Go back"/>
+              <Button x:Name="Forward" Content="→" AutomationProperties.Name="Go forward"/>
+              <Button x:Name="Reload" Content="↻" AutomationProperties.Name="Reload"/>
+              <Button x:Name="PrivateWindow" Content="◉" AutomationProperties.Name="New private window"/>
+            </StackPanel>
+            <Button x:Name="AddressLabel" Grid.Column="1" HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Center" Background="Transparent" BorderThickness="0"
+                    AutomationProperties.Name="Open command bar"/>
+            <Button Grid.Column="2" x:Name="Split" Content="◫" AutomationProperties.Name="Split view"/>
+          </Grid>
+          <Grid Grid.Row="1" x:Name="PageHost" Background="#F6F4F9">
+            <TextBlock x:Name="BrowserStatus" Text="New Tab" Foreground="#766F80" FontSize="22"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Grid>
+        </Grid>
+      </Border>
+      <Border x:Name="CommandBar" Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="10,82,10,0"
+              Width="530" CornerRadius="13" Background="#F8F6FC" Padding="12" Canvas.ZIndex="2">
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <TextBox x:Name="Address" PlaceholderText="Search or Enter URL" FontSize="19"/>
+          <Button Grid.Column="1" x:Name="Go" Content="Go" Margin="6,0,4,0"/>
+          <Button Grid.Column="2" x:Name="CloseCommandBar" Content="×" AutomationProperties.Name="Close command bar"/>
+        </Grid>
+      </Border>
+    </Grid>
+    """
+}

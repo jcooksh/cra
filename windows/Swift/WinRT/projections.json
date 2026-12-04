@@ -1,0 +1,39 @@
+{
+  "generator": "0.6.0",
+  "windowsAppSdk": "2.7.0",
+  "windowsSdkContracts": "10.0.26100.1",
+  "webView2": "1.0.4370.26",
+  "include": [
+    "Microsoft.UI.Colors",
+    "Microsoft.UI.Dispatching.DispatcherQueue",
+    "Microsoft.UI.Windowing.AppWindow",
+    "Microsoft.UI.Windowing.OverlappedPresenter",
+    "Microsoft.UI.Xaml.Application",
+    "Microsoft.UI.Xaml.Window",
+    "Microsoft.UI.Xaml.Automation.AutomationProperties",
+    "Microsoft.UI.Xaml.Controls.Border",
+    "Microsoft.UI.Xaml.Controls.Button",
+    "Microsoft.UI.Xaml.Controls.ColumnDefinition",
+    "Microsoft.UI.Xaml.Controls.ComboBox",
+    "Microsoft.UI.Xaml.Controls.ContentDialog",
+    "Microsoft.UI.Xaml.Controls.Grid",
+    "Microsoft.UI.Xaml.Controls.ListView",
+    "Microsoft.UI.Xaml.Controls.MenuFlyout",
+    "Microsoft.UI.Xaml.Controls.MenuFlyoutItem",
+    "Microsoft.UI.Xaml.Controls.RowDefinition",
+    "Microsoft.UI.Xaml.Controls.ScrollViewer",
+    "Microsoft.UI.Xaml.Controls.StackPanel",
+    "Microsoft.UI.Xaml.Controls.TextBlock",
+    "Microsoft.UI.Xaml.Controls.TextBox",
+    "Microsoft.UI.Xaml.Controls.WebView2",
+    "Microsoft.UI.Xaml.Controls.XamlControlsResources",
+    "Microsoft.UI.Xaml.Markup.XamlReader",
+    "Microsoft.UI.Xaml.Media.SolidColorBrush",
+    "Microsoft.UI.Xaml.XamlTypeInfo.XamlControlsXamlMetaDataProvider",
+    "Microsoft.Web.WebView2.Core.CoreWebView2Environment",
+    "Microsoft.Web.WebView2.Core.CoreWebView2ControllerOptions"
+  ],
+  "exclude": [
+    "Windows.ApplicationModel.DataTransfer.DragDrop.DragDropModifiers"
+  ]
+}

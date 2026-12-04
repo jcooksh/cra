@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+    <file name="Microsoft.Web.WebView2.Core.dll">
+        <activatableClass xmlns="urn:schemas-microsoft-com:winrt.v1"
+            name="Microsoft.Web.WebView2.Core.CoreWebView2Environment" threadingModel="both" />
+        <activatableClass xmlns="urn:schemas-microsoft-com:winrt.v1"
+            name="Microsoft.Web.WebView2.Core.CoreWebView2EnvironmentOptions" threadingModel="both" />
+        <activatableClass xmlns="urn:schemas-microsoft-com:winrt.v1"
+            name="Microsoft.Web.WebView2.Core.CoreWebView2ControllerWindowReference" threadingModel="both" />
+        <activatableClass xmlns="urn:schemas-microsoft-com:winrt.v1"
+            name="Microsoft.Web.WebView2.Core.CoreWebView2CustomSchemeRegistration" threadingModel="both" />
+    </file>
+</assembly>

@@ -16,6 +16,25 @@ enum DesktopModelSmoke {
                 && Set(recorded.items.map(\.id)) == Set(roundTrip.items.map(\.id))
                 && recorded.items.allSatisfy { imported.item($0.id) == $0 })
             checks["macFixtureRendersTabRows"] = imported.orderedSpaces.contains { !imported.tabs(in: $0.id).isEmpty }
+            var legacy = try JSONSerialization.jsonObject(with: original) as? [String: Any] ?? [:]
+            if var spaces = legacy["spaces"] as? [[String: Any]], !spaces.isEmpty {
+                spaces[0].removeValue(forKey: "favoritesContainerID")
+                legacy["spaces"] = spaces
+            }
+            if var items = legacy["items"] as? [[String: Any]], let index = items.firstIndex(where: {
+                ($0["data"] as? [String: Any])?["tab"] != nil
+            }), var data = items[index]["data"] as? [String: Any], var tab = data["tab"] as? [String: Any],
+               var content = tab["_0"] as? [String: Any] {
+                content.removeValue(forKey: "muted")
+                content.removeValue(forKey: "savedURL")
+                tab["_0"] = content
+                data["tab"] = tab
+                items[index]["data"] = data
+                legacy["items"] = items
+            }
+            let older = try decoder.decode(SidebarDocument.self, from: JSONSerialization.data(withJSONObject: legacy))
+            checks["legacyCodableDefaults"] = older.spaces.count == recorded.spaces.count
+                && older.items.first(where: \.isTab)?.tab?.muted == false
         }
 
         let workspace = DesktopSidebar()
@@ -38,6 +57,14 @@ enum DesktopModelSmoke {
             && workspace.children(of: space.todayContainerID).map(\.id) == [other.id, open.id]
         workspace.closeTab(pin.id)
         checks["closeKeepsPinAndRestoresIt"] = workspace.isPinned(pin.id) && workspace.restoreLast()?.id == pin.id
+
+        let split = workspace.splitTabs(open.id, other.id)
+        checks["sharedSplitTree"] = split?.children == [open.id, other.id] && workspace.selectedSplit?.id == split?.id
+        if let split { workspace.separateSplit(split.id) }
+        let folder = workspace.makeFolder(title: "Reading")
+        if let folder { workspace.moveTab(pin.id, toFolder: folder.id) }
+        checks["pinInsideFolder"] = workspace.isPinned(pin.id) && workspace.item(pin.id)?.parentID == folder?.id
+        workspace.selectTab(pin.id)
 
         try workspace.save(to: root)
         let relaunched = try DesktopSidebar(directory: root)

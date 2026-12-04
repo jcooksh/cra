@@ -299,6 +299,14 @@ public final class DesktopSidebar {
 
     public func removeTab(_ id: UUID) { archiveTab(id, reason: .manual) }
 
+    public func appendImportedArchive(_ entry: ArchivedItem) {
+        guard !archive.contains(where: { $0.archivedAt == entry.archivedAt && $0.item.tab?.url == entry.item.tab?.url }) else { return }
+        archive.append(entry)
+        archive.sort { $0.archivedAt > $1.archivedAt }
+        let overflow = ArchiveLimit.overflow(archive.count)
+        if overflow > 0 { archive.removeLast(overflow) }
+    }
+
     public func autoArchive(after seconds: TimeInterval, now: Date = Date()) {
         guard seconds > 0 else { return }
         let selected = Set(selection.values)
@@ -342,7 +350,7 @@ public final class DesktopSidebar {
         let pinned = isPinned(id)
         let folder = item.parentID.flatMap { items[$0]?.isFolder == true ? $0 : nil }
         let parent = item.parentID.flatMap { items[$0] }
-        let index = parent?.children.firstIndex(of: id)
+        let index = SidebarEdits.archiveIndex(id, parent: parent, space: space, pinned: pinned)
         let sibling = parent.flatMap { split in split.isSplit ? split.children.first { $0 != id && items[$0]?.isTab == true } : nil }
         let replacement = sibling ?? CloseSuccessor.next(closing: id, previous: previous.flatMap { belongs($0, to: space.id) ? $0 : nil },
             hasPage: openPage, list: pinned ? [] : tabItems(below: space.todayContainerID).map(\.id))

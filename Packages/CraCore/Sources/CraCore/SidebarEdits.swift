@@ -32,6 +32,13 @@ public enum SidebarEdits {
             : inPlace && entry.sourceFolderID == nil && entry.sourceSpaceID == spaceID ? entry.sourceIndex : nil
         return place.map { min(max(0, $0), childCount) } ?? (entry.wasPinned ? childCount : 0)
     }
+
+    public static func archiveIndex(_ id: UUID, parent: SidebarItem?, space: Space?, pinned: Bool) -> Int? {
+        guard let parent else { return nil }
+        let home = space.map { pinned ? $0.pinnedContainerID : $0.todayContainerID }
+        guard parent.isFolder || parent.id == home else { return nil }
+        return parent.children.firstIndex(of: id)
+    }
 }
 
 extension TabData {
