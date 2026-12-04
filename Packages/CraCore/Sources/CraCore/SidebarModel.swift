@@ -594,6 +594,10 @@ public struct AppSettings: Codable, Equatable {
     /// Air Traffic Control routes, checked in order (LinkRouting.swift). Starts with Arc's
     /// Google Meet route.
     public var linkRoutes: [LinkRoute] = [.googleMeet]
+    /// Settings ▸ Links ▸ "Links in apps" (Discussion #470): where a link to another site, clicked in a site
+    /// installed as an app, opens. By default it leaves the app through Air Traffic Control, as a link from any other
+    /// app does (`WebAppLinks`).
+    public var appLinks: WebAppLinkPolicy = .default
     /// Arc's "Open a Peek window when clicking on links to other sites" (modalEnabled): only
     /// links clicked in favorites and pinned tabs.
     public var peekLinksToOtherSites: Bool = true
@@ -838,6 +842,9 @@ public struct AppSettings: Codable, Equatable {
     public var narrowSidebar: Bool = false
     /// The three as the sidebar draws them.
     public var tabSize: TabSize { TabSize(height: tabHeight, text: tabTextSize, narrow: narrowSidebar) }
+    /// Settings ▸ Tabs ▸ "Click beside the Library closes it" (not in Arc), off by default: a left click on the page
+    /// beside the open Library leaves it, as its back arrow does, and goes no further (LibraryClickBeside).
+    public var libraryClickBesideCloses: Bool = false
     /// GitHub #464, not in Arc: the sidebar docks on the window's right (SidebarSide). Left is Arc's.
     public var sidebarSide: SidebarSide = .left
     /// GitHub #91, Settings ▸ Performance: Cra records its own performance on this Mac (stalls,
@@ -856,6 +863,10 @@ public struct AppSettings: Codable, Equatable {
     /// Arc Max's Tidy Downloads (renameDownloadsEnabled): a finished download gets a readable name from
     /// the Mac's Apple Intelligence model. Off by default, like Arc Max.
     public var tidyDownloads: Bool = false
+    /// Max ▸ Tidy Group Names (Cra's own, Victor 3 Dec 2026): a folder ⌘-clicked links make ("Group 1",
+    /// LinkGroupFolder) gets a short name from its tabs by the Mac's Apple Intelligence model (LinkGroupNames).
+    /// Off by default, as Max's other renames are.
+    public var tidyGroupNames: Bool = false
     /// Arc Max's 5-Second Previews (fiveSecondPreviewsEnabled / fiveSecondPreviews): hover or Shift-hover
     /// on a link generates a summary of the webpage using the Mac's Apple Intelligence model.
     /// Off by default, like Arc Max.
@@ -1145,6 +1156,7 @@ extension AppSettings {
         // Settings from before Air Traffic Control get Arc's Google Meet route once.
         linkRoutes = c.contains(.linkRoutes) ? (try? c.decode([LinkRoute].self, forKey: .linkRoutes)) ?? [] : [.googleMeet]
         peekLinksToOtherSites = try c.decodeIfPresent(Bool.self, forKey: .peekLinksToOtherSites) ?? true
+        appLinks = (try? c.decodeIfPresent(WebAppLinkPolicy.self, forKey: .appLinks)) ?? .default
         peekInEveryTab = try c.decodeIfPresent(Bool.self, forKey: .peekInEveryTab) ?? false
         peekExpandInSourceTab = try c.decodeIfPresent(Bool.self, forKey: .peekExpandInSourceTab) ?? false
         peekOnShiftClick = try c.decodeIfPresent(Bool.self, forKey: .peekOnShiftClick) ?? true
@@ -1217,12 +1229,14 @@ extension AppSettings {
         tabHeight = (try? c.decodeIfPresent(Double.self, forKey: .tabHeight)) ?? sidebarDensity.tabHeight
         tabTextSize = (try? c.decodeIfPresent(Double.self, forKey: .tabTextSize)) ?? TabSize.arcText
         narrowSidebar = try c.decodeIfPresent(Bool.self, forKey: .narrowSidebar) ?? false
+        libraryClickBesideCloses = try c.decodeIfPresent(Bool.self, forKey: .libraryClickBesideCloses) ?? false
         sidebarSide = (try? c.decodeIfPresent(SidebarSide.self, forKey: .sidebarSide)) ?? .left
         perfRecording = try c.decodeIfPresent(Bool.self, forKey: .perfRecording) ?? Self.perfRecordingDefault
         perfHidesSiteNames = try c.decodeIfPresent(Bool.self, forKey: .perfHidesSiteNames) ?? false
         tidyTabs = try c.decodeIfPresent(Bool.self, forKey: .tidyTabs) ?? true
         tidyTabTitles = try c.decodeIfPresent(Bool.self, forKey: .tidyTabTitles) ?? false
         tidyDownloads = try c.decodeIfPresent(Bool.self, forKey: .tidyDownloads) ?? false
+        tidyGroupNames = try c.decodeIfPresent(Bool.self, forKey: .tidyGroupNames) ?? false
         fiveSecondPreviews = try c.decodeIfPresent(Bool.self, forKey: .fiveSecondPreviews) ?? false
         askOnPage = try c.decodeIfPresent(Bool.self, forKey: .askOnPage) ?? false
         instantLinks = try c.decodeIfPresent(Bool.self, forKey: .instantLinks) ?? false

@@ -46,13 +46,13 @@ struct TabsPane: View {
                 SettingsCardDivider()
                 // Discussions #637 and SherpaScott on Discord, not in Arc: the sidebar's rows and their titles (TabSize).
                 SettingsFeatureRow("Tab height",
-                                   detail: "How tall tabs and folders are in the sidebar, from 28 pt to Arc’s 40 pt. Lower fits more of them before the sidebar scrolls.",
+                                   detail: "How tall tabs and folders are in the sidebar, from 28 pt to 44 pt. Arc’s is 40 pt. Lower fits more of them before the sidebar scrolls.",
                                    picture: { SettingsArt.tabSize(store.settings.tabSize) },
                                    trailing: { SettingsPointsSlider("Tab height", value: $store.settings.tabHeight,
                                                                     range: TabSize.heightRange, clamp: TabSize.clampedHeight) })
                 SettingsCardDivider()
                 SettingsFeatureRow("Text size",
-                                   detail: "How large the names of tabs and folders are in the sidebar, from 11 pt to Arc’s 14 pt.",
+                                   detail: "How large the names of tabs and folders are in the sidebar, from 11 pt to 16 pt. Arc’s is 14 pt.",
                                    picture: { SettingsArt.tabSize(store.settings.tabSize) },
                                    trailing: { SettingsPointsSlider("Text size", value: $store.settings.tabTextSize,
                                                                     range: TabSize.textRange, clamp: TabSize.clampedText) })
@@ -64,7 +64,7 @@ struct TabsPane: View {
                 SettingsCardDivider()
                 // GitHub #971, not in Arc (Dia has it): open folders on cards (SidebarFolderCards).
                 SettingsSwitchRow("Open folders on cards",
-                                  detail: "An open folder and its tabs sit on a rounded card, as in Dia, so you can see where the folder ends. A folder open inside it gets a card of its own. A Tidy Tabs group sits on a card too, and opens and closes as a folder does.",
+                                  detail: "An open folder and its tabs sit on a rounded card, as in Dia, so you can see where the folder ends. A folder open inside it gets a card of its own. A Tidy Tabs group sits on a card too, and opens and closes as a folder does. A folder’s or group’s name has a chevron after it, and a closed one is a plain row.",
                                   isOn: $store.settings.folderCards) { SettingsArt.folderCards }
                 SettingsCardDivider()
                 SettingsSwitchRow("Colorful favorite outline",
@@ -104,6 +104,12 @@ struct TabsPane: View {
                                   detail: "The now-playing player becomes a slim bar with the artwork, title and artist of what’s playing. Hover it for a progress bar and 15-second skips.",
                                   isOn: Binding(get: { store.settings.nowPlayingStyle == .island },
                                                 set: { store.settings.nowPlayingStyle = $0 ? .island : .arc })) { SettingsArt.nowPlayingIsland }
+                SettingsCardDivider()
+                // Not in Arc: Arc 1.176.0 ignores a click on the page beside the open Library (LibraryClickBeside).
+                SettingsToggleRow("Click beside the Library closes it",
+                                  detail: "With the Library open, a click on the page beside it closes the Library, as its back arrow does, and you can type in the page. The click goes no further, so a link under it doesn’t open.",
+                                  isOn: $store.settings.libraryClickBesideCloses)
+                    .settingsTextColumn()
             }
 
             SettingsHeader("Pages").padding(.top, 20)

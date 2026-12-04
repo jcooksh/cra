@@ -125,7 +125,7 @@ final class MCPPage {
     private var attached = false
     private var capturingConsole = false
     private var console = MCPConsoleLog()
-    /// Image pixels per CSS pixel of the last page_screenshot; x/y arguments use the same pixels.
+    /// Image pixels per CSS pixel of the last inline viewport page_screenshot; x/y arguments use the same pixels.
     var screenshotScale = 1.0
     init(_ browser: CraBrowser) { self.browser = browser }
 
@@ -311,18 +311,46 @@ final class MCPPage {
     }
 
     /// `image` (Chromium's capture, at the display's pixels) drawn at `size` pixels, as a JPEG at MCPScreenshot.quality.
-    static func jpeg(_ image: Data, size: CGSize) -> Data? {
-        guard let source = CGImageSourceCreateWithData(image as CFData, nil),
-              let picture = CGImageSourceCreateImageAtIndex(source, 0, nil),
-              let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
-        context.interpolationQuality = .high
-        context.draw(picture, in: CGRect(origin: .zero, size: size))
-        guard let drawn = context.makeImage() else { return nil }
+    static func jpeg(_ image: Data, size: CGSize) -> Data? { encode(image, size: size, format: .jpeg) }
+
+    /// Optionally crops `crop` (in `viewportSize` CSS coordinates) and scales `image` to `size` pixels,
+    /// encoding as JPEG or PNG so viewport and in-viewport element captures avoid CDP `clip` (#1180).
+    static func encode(_ image: Data, size: CGSize, format: MCPScreenshot.Format, crop: CGRect? = nil, viewportSize: CGSize? = nil) -> Data? {
+        let width = Int(size.width), height = Int(size.height)
+        guard width > 0, height > 0,
+              let source = CGImageSourceCreateWithData(image as CFData, nil),
+              var picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        if let crop, let viewportSize, viewportSize.width > 0, viewportSize.height > 0 {
+            let sx = Double(picture.width) / Double(viewportSize.width)
+            let sy = Double(picture.height) / Double(viewportSize.height)
+            let bounds = CGRect(x: 0, y: 0, width: picture.width, height: picture.height)
+            let pixelCrop = CGRect(
+                x: (Double(crop.minX) * sx).rounded(),
+                y: (Double(crop.minY) * sy).rounded(),
+                width: max(1, (Double(crop.width) * sx).rounded()),
+                height: max(1, (Double(crop.height) * sy).rounded())
+            ).intersection(bounds)
+            guard !pixelCrop.isNull, pixelCrop.width >= 1, pixelCrop.height >= 1,
+                  let cropped = picture.cropping(to: pixelCrop) else { return nil }
+            picture = cropped
+        }
+        let finalImage: CGImage
+        if picture.width == width && picture.height == height {
+            finalImage = picture
+        } else {
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+            context.interpolationQuality = .high
+            context.draw(picture, in: CGRect(origin: .zero, size: CGSize(width: width, height: height)))
+            guard let drawn = context.makeImage() else { return nil }
+            finalImage = drawn
+        }
         let out = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, drawn, [kCGImageDestinationLossyCompressionQuality: MCPScreenshot.quality] as CFDictionary)
+        let uti: CFString = (format == .png ? "public.png" : "public.jpeg") as CFString
+        guard let destination = CGImageDestinationCreateWithData(out, uti, 1, nil) else { return nil }
+        let options: CFDictionary? = format == .jpeg ? [kCGImageDestinationLossyCompressionQuality: MCPScreenshot.quality] as CFDictionary : nil
+        CGImageDestinationAddImage(destination, finalImage, options)
         return CGImageDestinationFinalize(destination) ? out as Data : nil
     }
 
@@ -363,30 +391,7 @@ final class MCPPage {
             return try MCPCDP.content(["status": "navigation_requested"])
         case "page_snapshot": return try await snapshot(cdp, interactive: arguments["interactive"] as? Bool == true, query: arguments["query"] as? String)
         case "page_wait": return try await wait(arguments, cdp: cdp)
-        case "page_screenshot":
-            // Works on hidden tabs too (attach()). One image pixel is one CSS pixel unless the
-            // viewport is wider than 1280; coordinate tools divide by the same scale.
-            let metrics = try await cdp.call("Page.getLayoutMetrics")
-            guard let viewport = metrics["cssVisualViewport"] as? [String: Any],
-                  let width = viewport["clientWidth"] as? Double, let height = viewport["clientHeight"] as? Double,
-                  width > 0, height > 0 else { throw MCPCDP.Failure(message: "Viewport unavailable.") }
-            let imageScale = MCPScreenshot.scale(width: width, height: height)
-            // The viewport as it is, scaled here: a clip made Chromium resize the page's view until the capture came
-            // back, and one that never did left the page small in the top-left corner (MCPScreenshot, #1180).
-            let shot = try await cdp.call("Page.captureScreenshot", MCPScreenshot.request, timeout: 10)
-            guard let full = (shot["data"] as? String).flatMap({ Data(base64Encoded: $0) }),
-                  let scaled = Self.jpeg(full, size: MCPScreenshot.size(width: width, height: height)) else {
-                throw MCPCDP.Failure(message: "Screenshot unavailable.")
-            }
-            let data = scaled.base64EncodedString()
-            guard data.utf8.count < 750_000 else { throw MCPCDP.Failure(message: "Screenshot exceeds the response limit.") }
-            screenshotScale = imageScale
-            let info: [String: Any] = ["width": Int((width * imageScale).rounded()), "height": Int((height * imageScale).rounded()),
-                                       "coordinates": imageScale == 1 ? "x/y for page_click, page_hover and page_scroll are these image pixels (CSS pixels)."
-                                           : "x/y for page_click, page_hover and page_scroll are these image pixels; Cra scales them by \(1 / imageScale) to CSS pixels."]
-            return ["content": [["type": "image", "mimeType": "image/jpeg", "data": data],
-                                ["type": "text", "text": String(decoding: try JSONSerialization.data(withJSONObject: info, options: [.sortedKeys]), as: UTF8.self)]],
-                    "isError": false]
+        case "page_screenshot": return try await screenshot(arguments, cdp: cdp)
         case "page_dialog":
             let dialog = Self.dialog(of: browser)
             let accept = arguments["action"] as? String != "dismiss"
@@ -505,6 +510,215 @@ final class MCPPage {
             return try MCPCDP.content(["status": "navigation_requested"])
         default: throw MCPCDP.Failure(message: "Unsupported page operation.")
         }
+    }
+
+    // MARK: Screenshots
+
+    /// Works on hidden tabs too (attach()). Only inline viewport screenshots update `screenshotScale`
+    /// so `page_click`, `page_hover` and `page_scroll` x/y coordinates stay mapped to the viewport.
+    private func screenshot(_ arguments: [String: Any], cdp: MCPCDP) async throws -> [String: Any] {
+        guard let options = MCPScreenshot.parse(arguments) else {
+            throw MCPCDP.Failure(message: MCPScreenshot.problem(arguments: arguments) ?? "Invalid screenshot options.")
+        }
+        var dpr = 1.0
+        if options.needsDevicePixelRatio {
+            let view = try await cdp.inspect("({scale:devicePixelRatio})") as? [String: Any] ?? [:]
+            dpr = (view["scale"] as? NSNumber)?.doubleValue ?? 1.0
+        }
+        let rect: CGRect
+        let document: String?
+        var elementViewportCrop: (crop: CGRect, viewport: MCPScreenshot.ViewportState)?
+        switch options.target {
+        case .viewport:
+            let metrics = try await cdp.call("Page.getLayoutMetrics")
+            guard let viewport = metrics["cssVisualViewport"] as? [String: Any],
+                  let width = (viewport["clientWidth"] as? NSNumber)?.doubleValue,
+                  let height = (viewport["clientHeight"] as? NSNumber)?.doubleValue,
+                  width > 0, height > 0 else {
+                throw MCPCDP.Failure(message: "Viewport unavailable.")
+            }
+            rect = CGRect(x: (viewport["pageX"] as? NSNumber)?.doubleValue ?? 0,
+                          y: (viewport["pageY"] as? NSNumber)?.doubleValue ?? 0,
+                          width: width, height: height)
+            document = nil
+        case .fullPage:
+            let before = try await cdp.frame()
+            document = before["loaderId"] as? String
+            let metrics = try await cdp.call("Page.getLayoutMetrics")
+            guard let content = (metrics["cssContentSize"] ?? metrics["contentSize"]) as? [String: Any],
+                  let width = (content["width"] as? NSNumber)?.doubleValue,
+                  let height = (content["height"] as? NSNumber)?.doubleValue,
+                  width > 0, height > 0 else {
+                throw MCPCDP.Failure(message: "Page size unavailable.")
+            }
+            rect = CGRect(x: 0, y: 0, width: width, height: height)
+        case .ref(let ref):
+            let reference = try await resolve(ref, cdp: cdp)
+            document = reference.document
+            _ = try? await cdp.call("DOM.scrollIntoViewIfNeeded", ["backendNodeId": reference.node])
+            await settleFrames(cdp)
+            let box: [String: Any]
+            do {
+                box = try await cdp.call("DOM.getBoxModel", ["backendNodeId": reference.node])
+            } catch let failure as MCPCDP.Failure where failure.dialog == nil {
+                try cdp.check()
+                if failure.message.contains("No node") || failure.message.contains("Could not find node") {
+                    throw MCPCDP.Failure(message: "Stale or unknown element ref. Run page_snapshot again; refs never retarget another node.")
+                }
+                throw MCPCDP.Failure(message: "That element isn't visible or has no box.")
+            }
+            let bounds = try await elementBounds(from: box, cdp: cdp)
+            rect = bounds.document
+            if let crop = bounds.viewportCrop { elementViewportCrop = (crop, bounds.viewport) }
+        case .selector(let selector):
+            let before = try await cdp.frame()
+            guard let loader = before["loaderId"] as? String else {
+                throw MCPCDP.Failure(message: "No document identity.")
+            }
+            document = loader
+            let box = try await boxModel(forSelector: selector, cdp: cdp)
+            let bounds = try await elementBounds(from: box, cdp: cdp)
+            rect = bounds.document
+            if let crop = bounds.viewportCrop { elementViewportCrop = (crop, bounds.viewport) }
+        }
+        let plan: MCPScreenshot.Plan
+        switch MCPScreenshot.plan(rect: rect, dpr: dpr, options: options) {
+        case .success(let planned): plan = planned
+        case .failure(let error): throw MCPCDP.Failure(message: error.message)
+        }
+        // Viewport captures and in-viewport element captures omit CDP `clip` so Chromium never resizes
+        // the live page view (#1180). Beyond-viewport captures still need CDP `clip`, and clear any
+        // stuck device-metrics emulation if the capture times out or fails.
+        let usesUnclippedViewport = options.target == .viewport || elementViewportCrop != nil
+        let needsSwiftEncode = elementViewportCrop != nil || options.target == .viewport
+        let captureParams = usesUnclippedViewport
+            ? MCPScreenshot.viewportRequest(format: options.format, rescaling: needsSwiftEncode)
+            : MCPScreenshot.cdpParams(plan: plan, format: options.format)
+        let restoreLiveView: (() async -> Void)? = usesUnclippedViewport ? nil : { [weak browser] in
+            guard let browser, !browser.isClosed else { return }
+            browser.sendDevToolsMethod("Emulation.clearDeviceMetricsOverride", params: "{}") { _, _ in }
+        }
+        do {
+            return try await MCPScreenshot.captureGuarded(
+                expectedDocument: document,
+                currentDocument: { try await cdp.frame()["loaderId"] as? String },
+                expectedViewport: elementViewportCrop?.viewport,
+                currentViewport: elementViewportCrop == nil ? nil : { try await self.viewportState(cdp: cdp) },
+                capture: {
+                    let shot = try await cdp.call("Page.captureScreenshot", captureParams, timeout: options.isExtended ? 30 : 10)
+                    guard let rawData = shot["data"] as? String else {
+                        throw MCPCDP.Failure(message: "Screenshot data unavailable.")
+                    }
+                    guard needsSwiftEncode else { return rawData }
+                    guard let decoded = Data(base64Encoded: rawData) else {
+                        throw MCPCDP.Failure(message: "Invalid screenshot image data.")
+                    }
+                    let targetSize = MCPScreenshot.ImageSize(width: plan.expectedWidth, height: plan.expectedHeight)
+                    if elementViewportCrop == nil, options.format == .png, MCPScreenshot.imageSize(of: decoded, format: .png) == targetSize {
+                        return rawData
+                    }
+                    guard let encoded = Self.encode(
+                        decoded,
+                        size: CGSize(width: plan.expectedWidth, height: plan.expectedHeight),
+                        format: options.format,
+                        crop: elementViewportCrop?.crop,
+                        viewportSize: elementViewportCrop.map { CGSize(width: $0.viewport.clientWidth, height: $0.viewport.clientHeight) }
+                    ) else {
+                        throw MCPCDP.Failure(message: "Screenshot unavailable.")
+                    }
+                    return encoded.base64EncodedString()
+                },
+                onCaptureFailure: restoreLiveView,
+                finish: { data in
+                    guard data.utf8.count < MCPScreenshot.inlineBase64Limit else {
+                        throw MCPCDP.Failure(message: options.format == .png
+                            ? "Screenshot exceeds the inline response limit. Use format=\"jpeg\" or a smaller element."
+                            : "Screenshot exceeds the response limit. Capture a smaller element with ref or selector.")
+                    }
+                    if plan.updatesScreenshotScale { screenshotScale = plan.imageScale }
+                    let info = MCPScreenshot.inlineInfo(plan: plan, options: options)
+                    return ["content": [["type": "image", "mimeType": options.format.mimeType, "data": data],
+                                        ["type": "text", "text": String(decoding: try JSONSerialization.data(withJSONObject: info, options: [.sortedKeys]), as: UTF8.self)]],
+                            "isError": false]
+                }
+            )
+        } catch let error as MCPScreenshot.PlanError {
+            throw MCPCDP.Failure(message: error.message)
+        }
+    }
+
+    private func boxModel(forSelector selector: String, cdp: MCPCDP) async throws -> [String: Any] {
+        let context = try await cdp.context()
+        let group = "cra-shot-" + UUID().uuidString
+        do {
+            let literal = String(decoding: try JSONSerialization.data(withJSONObject: [selector]), as: UTF8.self)
+            let response = try await cdp.call("Runtime.evaluate", [
+                "expression": """
+                (() => {
+                  const matches = document.querySelectorAll(\(literal)[0]);
+                  if (matches.length !== 1) throw Error('Selector must match exactly one element; found ' + matches.length);
+                  const node = matches[0];
+                  if (!(node instanceof Element) || !node.isConnected) throw Error("That element isn't visible or has no box.");
+                  return node;
+                })()
+                """,
+                "contextId": context,
+                "objectGroup": group,
+                "timeout": 1000
+            ])
+            guard let objectID = (response["result"] as? [String: Any])?["objectId"] as? String else {
+                throw MCPCDP.Failure(message: "That element isn't visible or has no box.")
+            }
+            _ = try? await cdp.call("DOM.scrollIntoViewIfNeeded", ["objectId": objectID])
+            await settleFrames(cdp, context: context)
+            let box: [String: Any]
+            do {
+                box = try await cdp.call("DOM.getBoxModel", ["objectId": objectID])
+            } catch let failure as MCPCDP.Failure where failure.dialog == nil {
+                try cdp.check()
+                throw MCPCDP.Failure(message: "That element isn't visible or has no box.")
+            }
+            _ = try? await cdp.call("Runtime.releaseObjectGroup", ["objectGroup": group], cleanup: true)
+            return box
+        } catch {
+            _ = try? await cdp.call("Runtime.releaseObjectGroup", ["objectGroup": group], cleanup: true)
+            throw error
+        }
+    }
+
+    private func viewportState(cdp: MCPCDP) async throws -> MCPScreenshot.ViewportState {
+        let metrics = try await cdp.call("Page.getLayoutMetrics")
+        let viewport = (metrics["cssVisualViewport"] ?? metrics["cssLayoutViewport"]) as? [String: Any] ?? [:]
+        return MCPScreenshot.ViewportState(
+            pageX: (viewport["pageX"] as? NSNumber)?.doubleValue ?? 0,
+            pageY: (viewport["pageY"] as? NSNumber)?.doubleValue ?? 0,
+            clientWidth: (viewport["clientWidth"] as? NSNumber)?.doubleValue ?? 0,
+            clientHeight: (viewport["clientHeight"] as? NSNumber)?.doubleValue ?? 0
+        )
+    }
+
+    private func elementBounds(from box: [String: Any], cdp: MCPCDP) async throws -> (document: CGRect, viewportCrop: CGRect?, viewport: MCPScreenshot.ViewportState) {
+        // DOM.getBoxModel converts quads into root visual-viewport CSS pixels (FrameQuadToViewport),
+        // while Page.captureScreenshot clip is document-space CSS pixels, so add visual viewport scroll.
+        let state = try await viewportState(cdp: cdp)
+        let viewportSize = CGSize(width: state.clientWidth, height: state.clientHeight)
+        guard let model = box["model"] as? [String: Any],
+              let quad = (model["border"] as? [NSNumber])?.map(\.doubleValue),
+              let rect = MCPScreenshot.clipRect(quad: quad, offsetX: state.pageX, offsetY: state.pageY) else {
+            throw MCPCDP.Failure(message: "That element isn't visible or has no box.")
+        }
+        return (rect, MCPScreenshot.viewportCrop(quad: quad, viewportSize: viewportSize), state)
+    }
+
+    private func settleFrames(_ cdp: MCPCDP, context: Int? = nil) async {
+        let world: Int
+        if let context { world = context }
+        else if let created = try? await cdp.context() { world = created }
+        else { return }
+        _ = try? await cdp.call("Runtime.evaluate", [
+            "expression": "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))",
+            "awaitPromise": true, "contextId": world, "timeout": 500
+        ])
     }
 
     /// Roles a page_snapshot with interactive=true keeps (with headings, to tell sections apart).

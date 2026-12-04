@@ -47,6 +47,8 @@ final class LittleWindowState {
     /// The extensions menu is up (#1157).
     var extensionsOpen = false
 
+    /// The browser's appearance (View ▸ Appearance included) as the window opened: Little Arc keeps it (#1178).
+    let openedDark = SystemAppearance.shared.isDark
     init(targetSpaceID: UUID) { self.targetSpaceID = targetSpaceID }
 }
 
@@ -137,11 +139,11 @@ private extension NSColor {
 }
 
 extension LittleWindowState {
-    /// The strip's and the "Open in" menu's colours now: the page's colour, the space "Open in" names
-    /// and the Mac's appearance.
+    /// The strip's and the "Open in" menu's colours now: Little Arc's own for the appearance the window opened in, as
+    /// Arc keeps it (#1178), and the space "Open in" names.
     func chromeTones(store: SidebarStore) -> LittleChromeTones {
         let space = store.space(targetSpaceID) ?? store.focusedSpace
-        return LittleChromeTones(page: themeColor, target: space.theme, systemDark: SystemAppearance.shared.isDark)
+        return LittleChromeTones(openedDark: openedDark, target: space.theme)
     }
 }
 
@@ -2267,6 +2269,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         case "share": PageCommands.share(self)
         case "copyURLQuote": PageCommands.copyURLAsQuote(self)
         case "savePageAs": PageCommands.savePageAs(self)
+        case "installApp": PageCommands.installApp(self)
         case "captureFullPage": PageCommands.captureFullPage(self)
         case "capturePortrait": PageCommands.capturePortrait(self)
         case "jumpToSelection": PageCommands.jumpToSelection(browser)

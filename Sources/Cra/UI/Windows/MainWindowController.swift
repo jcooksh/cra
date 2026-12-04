@@ -356,6 +356,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
         installSwipeMonitor()
         installChildClickMonitor()
+        observePressesThatClose()
         installFloatingSidebar()
         observeStore()
         refresh()
@@ -434,6 +435,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             // A click on the address field while it shows a Peek edits the Peek's address, as ⌘L there does (#648).
             if mode == .editURL, let peek = self?.sidebarPeek { peek.openCommandBar() } else { self?.openCommandBar(mode) }
         }
+        sidebarActions.newTabInGroup = { [weak self] group in self?.openCommandBar(.newTab, group: group) }
         sidebarActions.openAddressPanel = { [weak self] mode in
             if mode == .editURL, let peek = self?.sidebarPeek { peek.openCommandBar() } else { self?.openCommandBar(mode, fromSidebarAddress: true) }
         }
@@ -471,6 +473,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
         sidebarActions.reload = { [weak self] in
             let peek = self?.sidebarPeek
+            // ⌘-click duplicates the tab instead (#1149); not a Peek's page, which has no tab of its own.
+            if peek == nil, let self, self.currentBrowser?.showsPageLoading == false,
+               self.duplicateIfCommandClickedReload(self.browsers.visibleTabID) { return }
             guard let b = peek?.browser ?? self?.currentBrowser else { return }
             b.showsPageLoading ? b.stopLoading() : b.reload()
             peek?.focusPage()
@@ -575,7 +580,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             case "goBack": self.commandClicked ? self.openHistoryInNewTab(.back, from: id) : self.goBack(id)
             case "goForward": self.commandClicked ? self.openHistoryInNewTab(.forward, from: id) : b.goForward()
             case "reload":
-                if b.showsPageLoading { b.stopLoading() } else if self.store.settings.refreshesIgnoringCache(url: b.currentURL) { b.reloadIgnoringCache() } else { b.reload() }
+                if b.showsPageLoading { b.stopLoading() } else if self.duplicateIfCommandClickedReload(id) {} else if self.store.settings.refreshesIgnoringCache(url: b.currentURL) { b.reloadIgnoringCache() } else { b.reload() }
             default: break
             }
         }
@@ -809,11 +814,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // Chrome keeps an extension's side panel opened for one tab to that tab: it hides when
         // another tab comes to the front and comes back with its tab.
         sidePanel.followSelectedTab()
-        // An agent's pill over the page: the whole pill only over the agent's tab, from the moment it is in front.
+        // One pill per window (#579): the whole pill only over the agent's tab, from the moment it is in front.
         followAgentPill()
         shell.layoutContentChildren()
+        // A pill per page (#1123), after the layout: each agent tab's pill over its pane as the panes now lie, or away.
+        followAgentPills()
         // The glow on the page an agent controls: only while a tab an agent works in is in front, in or out at once.
-        if agentPillShown != nil { updateAgentGlow(step: false) }
+        if agentPillShown != nil || !agentPills.isEmpty || agentGlow != nil { updateAgentGlow(step: false) }
         // After browsers.show: the bar finds on the page now in front (showFindBar does). Typing stays with the page.
         if findReturns { showFindBar(focus: false) }
         syncPeeks(onScreen: panes)
@@ -2535,6 +2542,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         return "faded rows \(label): \(shown)"
     }
 
+    /// Scenarios (cra://debug?rowAgentMark=<label>&row=<text in its address>): what marks that tab's row besides the agent's
+    /// face (Settings ▸ Agents ▸ Mark in the sidebar): "ring around=1", "tint" or "none".
+    func rowAgentMarkReadout(_ label: String, row part: String) -> String {
+        window?.contentView?.layoutSubtreeIfNeeded()
+        let rows = (window?.contentView.map { Self.views(TabRowView.self, in: $0) } ?? []).filter { !$0.isHiddenOrHasHiddenAncestor }
+        guard let row = rows.first(where: { r in r.model.map { m in
+            (browsers.runtime(for: m.id)?.browser.currentURL ?? store.item(m.id)?.tab?.url ?? "").contains(part) } ?? false }) else {
+            return "row agent mark \(label): no row at \(part)"
+        }
+        return "row agent mark \(label): \(row.agentMarkReadout)"
+    }
+
     func tabSharingReadout(_ label: String, hover: String?, press: Bool, done: @escaping (String) -> Void) {
         func url(_ id: UUID) -> String {
             app.mainWindows.lazy.compactMap { $0.browsers.runtime(for: id)?.browser.currentURL }.first ?? id.uuidString
@@ -3268,6 +3287,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
     }
 
+    /// A ⌘-click on Reload (the sidebar's ↻ or a toolbar's) duplicates tab `id` right after it, in the background, or in
+    /// front with ⇧ too, as Arc, Safari and Chrome do (#1149); false when it was a plain click, which reloads. Logs
+    /// "reload: duplicated <address> in the background|in front".
+    private func duplicateIfCommandClickedReload(_ id: UUID?) -> Bool {
+        guard let id, let e = NSApp.currentEvent else { return false }
+        let action = ReloadClick.action(commandHeld: e.modifierFlags.contains(.command), shiftHeld: e.modifierFlags.contains(.shift),
+                                        byMouse: e.type == .leftMouseUp || e.type == .leftMouseDown)
+        guard case .duplicate(let select) = action, let copy = store.duplicateTab(id, window: windowID, select: select) else { return false }
+        CraLog.note("reload: duplicated \(copy.tab?.url ?? "-") \(select ? "in front" : "in the background")")
+        return true
+    }
+
     /// Whether the Back or Forward being pressed now was ⌘-clicked (#797): a click, not ⌘[.
     private var commandClicked: Bool {
         guard let e = NSApp.currentEvent else { return false }
@@ -3887,6 +3918,92 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         CraLog.note("share cra sheet: \(shown ? "opens on the window" : "not shown, a sheet is already up")")
     }
 
+    // MARK: Click beside the Library
+
+    /// The press that left the Library from beside it, kept from the page with its drags and release (LibraryClickBeside).
+    private var libraryClickKept = LibraryClickBeside.Kept()
+
+    /// What `leaveLibrary` acts on: the Library open or on its way in. One still coming out of a hidden sidebar lands
+    /// first, as for its button (`toggleLibrary`).
+    private var libraryLeavable: Bool {
+        hiddenLibrary == nil && (librarySettleSpring.map { $0.target >= 1 } ?? (sidebarUI.libraryPage != nil))
+    }
+
+    /// CraWindow.sendEvent asks before AppKit hands a mouse event on; true keeps it from the page. With Settings ▸ Tabs ▸
+    /// "Click beside the Library closes it" on, a left press on the page beside the open Library leaves it the way its
+    /// back arrow does, and that press, its drags and its release go no further (LibraryClickBeside): Chromium acts on
+    /// the press itself, so a link under the pointer would open. The page gets the keys as the Library leaves.
+    func keepsClickBesideLibrary(_ event: NSEvent) -> Bool {
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            let button: LibraryClickBeside.Button = event.type == .leftMouseDown ? .left : event.type == .rightMouseDown ? .right : .other
+            // Off (the default) or with no Library open, a press never hit-tests or looks through the app's windows.
+            let leaves = store.settings.libraryClickBesideCloses && libraryLeavable
+                && LibraryClickBeside.leaves(setting: true, libraryOpen: true,
+                                                   button: button, control: event.modifierFlags.contains(.control),
+                                                   place: libraryClickPlace(event), sheetOrMenuOpen: sheetOrMenuTakes(event),
+                                                   broughtCraForward: PageFirstClickPatch.broughtCraForward(event))
+            if leaves {
+                CraLog.note("library click beside: leaves it, the page gets no press")
+                leaveLibrary()
+            }
+            guard button == .left else { return false }
+            return libraryClickKept.keepsPress(leaves: leaves, repeatsClick: event.clickCount > 1)
+        case .leftMouseDragged: return libraryClickKept.keepsFollowUp(release: false)
+        case .leftMouseUp: return libraryClickKept.keepsFollowUp(release: true)
+        default: return false
+        }
+    }
+
+    /// The views of the pages on screen in this window (TabRuntime.pageViews).
+    private var shownPageViews: [NSView] { browsers.visibleTabIDs.compactMap { browsers.runtime(for: $0) }.flatMap(\.pageViews) }
+
+    /// Where a press landed: on a shown page's own views, in the sidebar while the Library holds it, or elsewhere.
+    private func libraryClickPlace(_ event: NSEvent) -> LibraryClickBeside.Place {
+        guard let content = window?.contentView,
+              let hit = content.hitTest(content.convert(event.locationInWindow, from: nil)) else { return .elsewhere }
+        if hit.isDescendant(of: shell.sidebarHost) { return .library }
+        return shownPageViews.contains(where: hit.isDescendant(of:)) ? .page : .elsewhere
+    }
+
+    /// A sheet on the window, an app-modal dialog, a popover (a space's icon picker), or a panel that this press closed:
+    /// the press is theirs. AppKit's menus keep the press that closes them, so it never reaches the window.
+    private func sheetOrMenuTakes(_ event: NSEvent) -> Bool {
+        pressClosedOverlayAt == event.timestamp || window?.attachedSheet != nil || NSApp.modalWindow != nil
+            || NSApp.windows.contains { $0.isVisible && NSStringFromClass(type(of: $0)) == "_NSPopoverWindow" }
+    }
+
+    /// The time of the latest press that closed another window, a popover or the command bar. A panel that closes on a
+    /// press outside it (Edit Theme Color… over the page beside the Library's Spaces page, the command bar) does so in an
+    /// event monitor, and AppKit runs every monitor before the window gets the press, so the panel is gone by the time
+    /// `keepsClickBesideLibrary` asks.
+    private var pressClosedOverlayAt: TimeInterval?
+
+    private func observePressesThatClose() {
+        for name in [NSWindow.willCloseNotification, NSPopover.willCloseNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
+                let closing = (note.object as AnyObject?).map(ObjectIdentifier.init)
+                MainActor.assumeIsolated {
+                    guard let self, closing != self.window.map(ObjectIdentifier.init), let press = NSApp.currentEvent,
+                          [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(press.type) else { return }
+                    self.pressClosedOverlayAt = press.timestamp
+                }
+            }
+        }
+    }
+
+    /// For `cra://debug?libraryClickBeside=<label>`: the switch, the Library's page or `closed`, and where the window's
+    /// keys go (`page` for a shown page's views), e.g. `on library=closed keys=page`.
+    func libraryClickBesideReadout() -> String {
+        let keys: String
+        switch window?.firstResponder {
+        case let view as NSView: keys = shownPageViews.contains(where: view.isDescendant(of:)) ? "page" : NSStringFromClass(type(of: view))
+        case .some: keys = "window"
+        case .none: keys = "nothing"
+        }
+        return "\(store.settings.libraryClickBesideCloses ? "on" : "off") library=\(sidebarUI.libraryPage?.rawValue ?? "closed") keys=\(keys)"
+    }
+
     /// Arc's floating sidebar lives in its own panel above the page windows (see FloatingSidebarController).
     private(set) var floatingSidebar: FloatingSidebarController?
 
@@ -3968,6 +4085,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             if event.type == .leftMouseDown { commandBarClosingClick.panelClosed(byMouseDownAt: event.timestamp) }
             commandBarLostKeysTo = .barsWindow
             commandBar.close()
+            // The bar goes without a window closing, so the Library beside the page stays for this press.
+            pressClosedOverlayAt = event.timestamp
         }
         guard let sidebar = shell.sidebarHost as? SidebarView else { return }
         let onField = sidebar.addressFrameOnScreen?.contains(clicked.convertPoint(toScreen: event.locationInWindow)) ?? false
@@ -5871,6 +5990,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// Arc's Edit ▸ Copy URL as Quote, Save Page As and the page captures, on the open tab (PageCommands).
     func copyURLAsQuote() { PageCommands.copyURLAsQuote(self) }
     func savePageAs() { PageCommands.savePageAs(self) }
+    func installPageAsApp() { PageCommands.installApp(self) }
 
     func captureFullPage() {
         captureOverlay?.close()
@@ -5958,7 +6078,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         commandBar.openScoped(to: ChatGPTCommandBar.site)
     }
 
-    func openCommandBar(_ mode: CommandBarMode, fromSidebarAddress: Bool = false) {
+    /// `group`: the group whose + row opened the bar (Open folders on cards); its new tab goes at the group's end.
+    func openCommandBar(_ mode: CommandBarMode, fromSidebarAddress: Bool = false, group: UUID? = nil) {
         guard let window else { return }
         // The bar takes over from the sidebar's address field edited in place (#344).
         (shell.sidebarHost as? SidebarView)?.endAddressEditing()
@@ -5985,10 +6106,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         } : nil
         commandBar.theme = focusedSpace.theme.shown
         commandBar.focusedSpaceID = focusedSpaceID
-        commandBar.open(mode: effectiveMode, prefill: prefill)
+        commandBar.open(mode: effectiveMode, prefill: prefill, group: group)
         // Arc draws the New Tab row as the active one while the bar makes a new tab; the
-        // sidebar scrolls to it (SpaceListView.revealActiveRow).
-        sidebarUI.newTabPlaceholderActive = effectiveMode == .newTab && !fillingEmptyPane
+        // sidebar scrolls to it (SpaceListView.revealActiveRow). A group's new tab goes elsewhere.
+        sidebarUI.newTabPlaceholderActive = effectiveMode == .newTab && !fillingEmptyPane && group == nil
         // Centred in the window, also when opened from the toolbar; from the sidebar's address, Arc's
         // panel over the top of the sidebar, as wide as the address (#663).
         commandBar.attached = false
@@ -6136,8 +6257,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             let route = isStandalone ? nil : store.settings.space(forTypedURL: url).flatMap { id in
                 store.orderedSpaces.contains(where: { $0.id == id }) ? id : nil
             }
+            // A group's + row asked for a tab at the group's end, while the group is still there.
+            let group = commandBar.group.flatMap { store.item($0)?.isFolder == true ? $0 : nil }
             let destination = TypedDestination.of(loadsInSelectedTab: (mode == .editURL || fillsEmptyPane) && selectedTabID != nil && !leavesPinned,
-                                                  route: route, focused: focusedSpaceID)
+                                                  route: route, focused: focusedSpaceID, group: group)
             // Counted in the profile it opens in, not the one it was typed in (#864).
             if entered { store.recordTyped(url: url, profile: store.profileID(space: destination.space(focused: focusedSpaceID))) }
             switch destination {
@@ -6145,6 +6268,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             case .routed(let space): store.createTab(url: url, in: space, window: windowID)
             case .newTab:
                 let tab = store.createTab(url: url, window: windowID)
+                if !isStandalone { browsers.beginRedirectRouting(for: tab.id, space: focusedSpaceID) }
+            case .group(let id):
+                let tab = store.createTab(url: url, in: store.spaceID(ofItem: id), parent: id, index: store.item(id)?.children.count,
+                                          window: windowID)
                 if !isStandalone { browsers.beginRedirectRouting(for: tab.id, space: focusedSpaceID) }
             }
         }
@@ -6369,18 +6496,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         toast.show(text, keyCap: keyCap, action: action, page: page, in: window, theme: focusedSpace.theme, onTap: onTap)
     }
 
+    /// Settings ▸ Agents ▸ "Show the pill only on pages the agent works in" (MCPServer.pillPerPage, Discussion #1123),
+    /// off by default: one pill per window (#579), its face over the other tabs.
+    private var agentPillPerPage: Bool { MCPServer.shared.pillPerPage }
+
+    // MARK: One pill per window (the setting off, #579)
+
     /// An MCP agent's pill at the bottom of the page (AgentPill): its face, what it does, Take Over (⌘.).
-    private lazy var agentPill: AgentPill = {
+    private lazy var windowAgentPill: AgentPill = {
         let pill = AgentPill()
         pill.onGone = { [weak self] tookOver in
             self?.agentGlow?.hide(why: tookOver ? "at once on Take Over" : "the pill went", tookOver: tookOver)
         }
         return pill
     }()
-
-    /// ⌘. (Stop Loading) while an agent's pill is up here, or while an agent whose pill was closed
-    /// with its × still acts here, stops the agent instead of the page.
-    func takeOverFromAgent() -> Bool { agentPill.takeOverIfUp() || MCPServer.shared.takeOverClosedPill(in: windowID) }
 
     /// A step's words, and the Take Over and × of its agent.
     struct AgentPillWords {
@@ -6398,93 +6527,28 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// The tabs of this window the user can see (agentTabIsWatched).
     private var agentTabsWatched: Set<UUID> { Set(browsers.visibleTabIDs.filter(agentTabIsWatched)) }
 
-    /// A step of `session`'s agent in `tab`: the whole pill while an agent's tab is in front, with that tab's words,
-    /// else only the face (MCPAgentPresence.PillTabs).
-    func showAgentPill(_ text: String, tab: UUID?, session: UUID, lingers: TimeInterval, takeOver: @escaping () -> Void,
-                       close: @escaping () -> Void) {
+    /// One pill per window: a step of `session`'s agent in `tab`, the whole pill while an agent's tab is in front, with
+    /// that tab's words, else only the face (MCPAgentPresence.PillTabs).
+    func showWindowAgentPill(_ text: String, tab: UUID?, session: UUID, lingers: TimeInterval, takeOver: @escaping () -> Void,
+                             close: @escaping () -> Void) {
         guard let window else { return }
         // A pill that went (its linger, its ×, Take Over) keeps no step: the next one shows.
-        if agentPill.shownLook == nil { agentPillTabs = .init() }
+        if windowAgentPill.shownLook == nil { agentPillTabs = .init() }
         agentPillShown = browsers.visibleTabIDs
         let step = MCPAgentPresence.PillTabs<AgentPillWords>.Step(session: session, tab: tab, at: Date(),
                                                                   words: AgentPillWords(text: text, takeOver: takeOver, close: close))
         if let look = agentPillTabs.step(step, watched: agentTabsWatched, linger: lingers) {
-            agentPill.show(text, tabWatched: look == .full, lingers: lingers, page: { [weak self] in
+            windowAgentPill.show(text, tabWatched: look == .full, lingers: lingers, page: { [weak self] in
                 guard let self else { return nil }
                 return self.shell.webContainer.convert(self.shell.webContainer.bounds, to: nil)
             }, in: window, takeOver: takeOver, close: close)
         } else {
-            agentPill.stay(lingers: lingers)
+            windowAgentPill.stay(lingers: lingers)
         }
         // The glow takes every step, also one the pill doesn't show: the step's tab comes first for it, and a step out of
         // sight or naming no tab leaves it on a tab in front that an agent works in (MCPAgentPresence.PageGlow.tab).
         agentGlowTab = tab
         updateAgentGlow(step: true)
-    }
-
-    /// The soft glow at the edges of the page an agent controls (Settings ▸ Agents, off by default), made the first
-    /// time it shows, so with its switch off nothing is added to the window.
-    private var agentGlow: AgentGlow?
-    /// The tab the pill's agent acted in last (showAgentPill's `tab`), first in line for the glow (agentGlowTarget()).
-    private var agentGlowTab: UUID?
-
-    /// The glow over a tab in front that an agent works in, when MCPAgentPresence.PageGlow says so: in with the pill,
-    /// brighter at a step there, out when the pill goes or no agent works in a tab in front, and back when one does.
-    private func updateAgentGlow(step: Bool) {
-        guard let window else { return }
-        guard let tab = agentGlowTarget(), agentGlowShows(on: tab) else {
-            // Out at once, not fading over the page now in front; back with an agent's tab while the pill is up.
-            if MCPServer.shared.pageGlow, agentPill.isUp { agentGlow?.away(why: "the agent's tab is not in front") }
-            else { agentGlow?.hide(why: MCPServer.shared.pageGlow ? "the pill is down" : "its switch is off", tookOver: true) }
-            return
-        }
-        let glow = agentGlow ?? AgentGlow()
-        agentGlow = glow
-        // The glow asks which tab at every look, so it never stays with a tab it knew earlier: another agent's step in
-        // a tab out of sight neither takes it off this page nor brings it back over a page no agent works in.
-        glow.show(spot: { [weak self] in self?.agentGlowSpot() }, step: step && tab == agentGlowTab,
-                  stillShows: { [weak self] in self?.agentGlowTarget().map { self?.agentGlowShows(on: $0) ?? false } ?? false }, in: window)
-        raiseOverlayPanels()
-    }
-
-    /// The tab in front the glow marks (MCPAgentPresence.PageGlow.tab), or nil.
-    private func agentGlowTarget() -> UUID? {
-        MCPAgentPresence.PageGlow.tab(stepped: agentGlowTab, shown: browsers.visibleTabIDs, working: sidebarUI.agentTabIDs)
-    }
-
-    /// Round the marked tab's whole pane, its toolbar too (Victor, 3 Dec 2026: with the toolbar shown the glow stopped
-    /// at it), with the pane's corners; just the page when the pane can't be had or doesn't hold it.
-    private func agentGlowSpot() -> (frame: NSRect, radius: CGFloat)? {
-        guard let window, let tab = agentGlowTarget(), let page = browsers.runtime(for: tab)?.pageScreenFrame else { return nil }
-        if let card = shell.card(for: tab), card.window === window, !card.isHiddenOrHasHiddenAncestor {
-            let frame = window.convertToScreen(card.convert(card.bounds, to: nil))
-            if frame.insetBy(dx: -1, dy: -1).contains(page) { return (frame, card.cornerRadius) }
-        }
-        return (page, shell.paneCornerRadius)
-    }
-
-    private func agentGlowShows(on tab: UUID) -> Bool {
-        MCPAgentPresence.PageGlow.shows(enabled: MCPServer.shared.pageGlow, pillUp: agentPill.isUp, tabWatched: agentTabIsWatched(tab))
-    }
-
-    /// Tests (cra://debug?mcpGlow=<label>): the glow on screen, "shown fits=1" over the agent's pane, "fading" while a
-    /// fade-out is still on screen, or "none". With the toolbar shown in the pane, " toolbar=1" when the glow takes it
-    /// in, past the top of the page.
-    var agentGlowState: String {
-        guard let glow = agentGlow else { return "none" }
-        let state = glow.state
-        guard state.hasPrefix("shown"), let tab = agentGlowTarget(), let card = shell.card(for: tab), card.barInset > 0,
-              let page = browsers.runtime(for: tab)?.pageScreenFrame, let frame = glow.frame else { return state }
-        return state + " toolbar=\(frame.maxY >= page.maxY + card.barInset - 1 ? 1 : 0)"
-    }
-
-    /// Tests (cra://debug?mcpPill=open|close|takeover): a click on the pill's face, on its ×, or ⌘.
-    func pressAgentPill(_ part: String) {
-        switch part {
-        case "close": agentPill.pressClose()
-        case "takeover": CraLog.note("mcp pill: ⌘. \(takeOverFromAgent() ? "took over" : "found no agent")")
-        default: agentPill.open()
-        }
     }
 
     /// The tabs in front changed (refresh): the pill follows the user at once instead of at the
@@ -6493,24 +6557,234 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     private func followAgentPill() {
         let byAgent = agentMovesTheFront
         agentMovesTheFront = false
-        guard let before = agentPillShown, agentPill.shownLook != nil,
+        guard !agentPillPerPage, let before = agentPillShown, windowAgentPill.shownLook != nil,
               let follow = agentPillTabs.follow(shown: browsers.visibleTabIDs, before: before, watched: agentTabsWatched,
                                                 at: Date(), linger: MCPServer.shared.linger.seconds) else { return }
         agentPillShown = browsers.visibleTabIDs
-        agentPill.follow(follow.look, step: follow.newStep.map { ($0.words.text, $0.words.takeOver, $0.words.close) }, byAgent: byAgent)
+        windowAgentPill.follow(follow.look, step: follow.newStep.map { ($0.words.text, $0.words.takeOver, $0.words.close) }, byAgent: byAgent)
     }
 
     /// An agent's call is about to change the tabs in front (MCPServer: tab_close, tab_show, tab_open with select): the
     /// next refresh's change is the agent's own, not the user's, and the pill's new words wait for its hold.
     var agentMovesTheFront = false
 
-    /// Tests (cra://debug?mcpPillLook=<label>): the pill's look on screen, "full", "face" or "none".
-    var agentPillLook: String {
-        switch agentPill.shownLook {
-        case .full: "full"
-        case .face: "face"
-        case nil: "none"
+    // MARK: A pill per page (the setting on, Discussion #1123)
+
+    /// The pills of the tabs an agent works in here (AgentPill, Discussion #1123): its face, what it does there, Take
+    /// Over (⌘.), drawn over that tab's page only while the tab is on screen. Made at the agent's first step in a tab, and
+    /// gone when its time is up, Take Over or its ×.
+    private var agentPills: [UUID: AgentPill] = [:]
+    /// The order the agent tabs got their pills, for readouts.
+    private var agentPillOrder: [UUID] = []
+
+    private func agentPill(for tab: UUID) -> AgentPill {
+        if let pill = agentPills[tab] { return pill }
+        let pill = AgentPill()
+        pill.onGone = { [weak self] tookOver in
+            guard let self else { return }
+            self.agentPills.removeValue(forKey: tab)
+            self.agentPillOrder.removeAll { $0 == tab }
+            // The glow was on this tab's page: it goes with the pill, or moves to another agent page on screen.
+            if self.agentGlowShownTab == tab {
+                self.agentGlowShownTab = nil
+                self.agentGlow?.hide(why: tookOver ? "at once on Take Over" : "the pill went", tookOver: tookOver)
+                if !tookOver { self.updateAgentGlow(step: false) }
+            }
         }
+        agentPills[tab] = pill
+        agentPillOrder.append(tab)
+        return pill
+    }
+
+    /// The agent tabs whose pill is drawn now: those on screen (MCPAgentPresence.drawnPills).
+    private var drawnAgentPills: [UUID] { MCPAgentPresence.drawnPills(agentPillOrder, watched: agentTabIsWatched) }
+
+    /// A step of an agent in `tab`, a pill per page: that tab's pill takes the words (after the hold, MCPAgentPresence.
+    /// PillWords), drawn while the tab is on screen, kept away with them while it isn't. A step that names no tab has no
+    /// page, so no pill (Discussion #1123).
+    func showAgentPill(_ text: String, tab: UUID?, lingers: TimeInterval, takeOver: @escaping () -> Void, close: @escaping () -> Void) {
+        guard let window else { return }
+        agentGlowTab = tab
+        defer { updateAgentGlow(step: true) }
+        guard let tab else { return }
+        agentPill(for: tab).show(text, drawn: agentTabIsWatched(tab), lingers: lingers, page: { [weak self] in
+            guard let self, let window = self.window, let frame = self.browsers.runtime(for: tab)?.pageScreenFrame else { return nil }
+            return window.convertFromScreen(frame)
+        }, in: window, takeOver: takeOver, close: close)
+    }
+
+    /// The tabs on screen changed (refresh): each agent tab's pill comes back over its page or goes away with it at
+    /// once, not at the agent's next step (Discussion #1123).
+    private func followAgentPills() {
+        guard let window, !agentPills.isEmpty else { return }
+        let drawn = Set(drawnAgentPills)
+        for (tab, pill) in agentPills {
+            if !drawn.contains(tab) { pill.away() } else if pill.parked { pill.back(in: window) } else { pill.follow(in: window) }
+        }
+    }
+
+    // MARK: Either way
+
+    /// The setting switched (MCPServer.pillPerPage): every pill and the glow go, and the agent's next step shows the
+    /// chosen one.
+    func dropAgentPills() {
+        for pill in Array(agentPills.values) { pill.dismiss() }
+        agentPills.removeAll()
+        agentPillOrder.removeAll()
+        windowAgentPill.dismiss()
+        agentPillTabs = .init()
+        agentPillShown = nil
+        agentGlowTab = nil
+        agentGlowShownTab = nil
+        agentGlow?.hide(why: "the pill's setting changed", tookOver: true)
+    }
+
+    /// ⌘. (Stop Loading) stops an agent instead of the page:
+    /// - one pill per window: while its pill is up here, or while an agent whose pill was closed with its × still acts here;
+    /// - a pill per page: on a tab an agent works in, while its pill is up there, or the agent whose pill was closed with
+    ///   its × still acts there. On any other page ⌘. stops that page (#1123).
+    func takeOverFromAgent() -> Bool {
+        guard agentPillPerPage else { return windowAgentPill.takeOverIfUp() || MCPServer.shared.takeOverClosedPill(in: windowID) }
+        guard let tab = browsers.visibleTabID else { return false }
+        if let drawn = MCPAgentPresence.takeOverTab(focused: tab, drawn: drawnAgentPills), agentPills[drawn]?.takeOverIfUp() == true { return true }
+        return MCPServer.shared.takeOverClosedPill(tab: tab)
+    }
+
+    /// The soft glow at the edges of the page an agent controls (Settings ▸ Agents, off by default), made the first
+    /// time it shows, so with its switch off nothing is added to the window.
+    private var agentGlow: AgentGlow?
+    /// The tab the agent acted in last (a pill's `tab`): one pill per window, first in line for the glow
+    /// (agentGlowTarget()); a pill per page, a step there brightens the glow.
+    private var agentGlowTab: UUID?
+    /// A pill per page: the agent tab whose page the glow is on now.
+    private var agentGlowShownTab: UUID?
+
+    /// The glow over a tab in front that an agent works in, when MCPAgentPresence.PageGlow says so: in with the pill,
+    /// brighter at a step there, out when the pill goes or no agent works in a tab in front, and back when one does.
+    private func updateAgentGlow(step: Bool) {
+        guard let window else { return }
+        guard agentPillPerPage else {
+            guard let tab = agentGlowTarget(), agentGlowShows(on: tab) else {
+                // Out at once, not fading over the page now in front; back with an agent's tab while the pill is up.
+                if MCPServer.shared.pageGlow, windowAgentPill.isUp { agentGlow?.away(why: "the agent's tab is not in front") }
+                else { agentGlow?.hide(why: MCPServer.shared.pageGlow ? "the pill is down" : "its switch is off", tookOver: true) }
+                return
+            }
+            let glow = agentGlow ?? AgentGlow()
+            agentGlow = glow
+            // The glow asks which tab at every look, so it never stays with a tab it knew earlier: another agent's step in
+            // a tab out of sight neither takes it off this page nor brings it back over a page no agent works in.
+            glow.show(spot: { [weak self] in self?.agentGlowSpot() }, step: step && tab == agentGlowTab,
+                      stillShows: { [weak self] in self?.agentGlowTarget().map { self?.agentGlowShows(on: $0) ?? false } ?? false }, in: window)
+            raiseOverlayPanels()
+            return
+        }
+        // A pill per page: the glow marks the agent's page on screen, as its pill does (Discussion #1123): the tab with
+        // the keys when its pill is drawn, else the first agent tab on screen (a split). A step in a tab out of sight
+        // leaves it where it is, and only a step in the glowing tab brightens it. No agent page on screen: out at once,
+        // back when one is.
+        guard let tab = agentGlowTarget() else {
+            if agentGlowShownTab != nil, MCPServer.shared.pageGlow, !agentPills.isEmpty {
+                agentGlow?.away(why: "no agent tab in front")
+            } else if agentGlow != nil, agentPills.isEmpty || !MCPServer.shared.pageGlow {
+                agentGlow?.hide(why: MCPServer.shared.pageGlow ? "the pill is down" : "its switch is off", tookOver: true)
+            }
+            agentGlowShownTab = nil
+            return
+        }
+        let glow = agentGlow ?? AgentGlow()
+        agentGlow = glow
+        let moved = agentGlowShownTab != tab
+        agentGlowShownTab = tab
+        // On another agent page now: out from the old one at once, in over this one.
+        if moved { glow.away(why: "another agent tab in front") }
+        glow.show(spot: { [weak self] in self?.agentGlowSpot(on: tab) }, step: step && agentGlowTab == tab && !moved,
+                  stillShows: { [weak self] in
+                      guard let self else { return false }
+                      return self.agentGlowShownTab == tab && self.agentGlowShows(on: tab)
+                  }, in: window)
+        raiseOverlayPanels()
+    }
+
+    /// The tab in front the glow marks, or nil. One pill per window: MCPAgentPresence.PageGlow.tab. A pill per page:
+    /// the tab with the keys when its pill is drawn, else the first agent tab on screen.
+    private func agentGlowTarget() -> UUID? {
+        guard agentPillPerPage else {
+            return MCPAgentPresence.PageGlow.tab(stepped: agentGlowTab, shown: browsers.visibleTabIDs, working: sidebarUI.agentTabIDs)
+        }
+        let drawn = drawnAgentPills.filter { agentGlowShows(on: $0) }
+        return browsers.visibleTabID.flatMap { drawn.contains($0) ? $0 : nil } ?? drawn.first
+    }
+
+    /// Round the marked tab's whole pane, its toolbar too (Victor, 3 Dec 2026: with the toolbar shown the glow stopped
+    /// at it), with the pane's corners; just the page when the pane can't be had or doesn't hold it.
+    private func agentGlowSpot() -> (frame: NSRect, radius: CGFloat)? {
+        agentGlowTarget().flatMap { agentGlowSpot(on: $0) }
+    }
+
+    private func agentGlowSpot(on tab: UUID) -> (frame: NSRect, radius: CGFloat)? {
+        guard let window, let page = browsers.runtime(for: tab)?.pageScreenFrame else { return nil }
+        if let card = shell.card(for: tab), card.window === window, !card.isHiddenOrHasHiddenAncestor {
+            let frame = window.convertToScreen(card.convert(card.bounds, to: nil))
+            if frame.insetBy(dx: -1, dy: -1).contains(page) { return (frame, card.cornerRadius) }
+        }
+        return (page, shell.paneCornerRadius)
+    }
+
+    private func agentGlowShows(on tab: UUID) -> Bool {
+        let pillUp = agentPillPerPage ? agentPills[tab]?.isUp ?? false : windowAgentPill.isUp
+        return MCPAgentPresence.PageGlow.shows(enabled: MCPServer.shared.pageGlow, pillUp: pillUp, tabWatched: agentTabIsWatched(tab))
+    }
+
+    /// Tests (cra://debug?mcpGlow=<label>): the glow on screen, "shown fits=1" over the agent's pane, "fading" while a
+    /// fade-out is still on screen, or "none". With the toolbar shown in the pane, " toolbar=1" when the glow takes it
+    /// in, past the top of the page.
+    var agentGlowState: String {
+        guard let glow = agentGlow else { return "none" }
+        let state = glow.state
+        guard state.hasPrefix("shown"), let tab = agentPillPerPage ? agentGlowShownTab : agentGlowTarget(), let card = shell.card(for: tab),
+              card.barInset > 0, let page = browsers.runtime(for: tab)?.pageScreenFrame, let frame = glow.frame else { return state }
+        return state + " toolbar=\(frame.maxY >= page.maxY + card.barInset - 1 ? 1 : 0)"
+    }
+
+    /// Tests (cra://debug?mcpPill=open|close|takeover): a click on the face (one pill per window: opens the whole pill),
+    /// on the × of the pill (over the focused tab, a pill per page), or ⌘.
+    func pressAgentPill(_ part: String) {
+        switch part {
+        case "close": agentPillPerPage ? browsers.visibleTabID.flatMap { agentPills[$0] }?.pressClose() : windowAgentPill.pressClose()
+        case "takeover": CraLog.note("mcp pill: ⌘. \(takeOverFromAgent() ? "took over" : "found no agent")")
+        default: if !agentPillPerPage { windowAgentPill.open() }
+        }
+    }
+
+    /// Tests (cra://debug?mcpPills=<label>, a pill per page): each agent tab's pill, in the order they came, as "<tab>
+    /// shown" over its page (with "fits=1" when it lies inside that tab's pane) or "<tab> away"; "none" without one. Tabs
+    /// by their address's query, as scenarios name them.
+    var agentPillsReadout: String {
+        guard !agentPillOrder.isEmpty else { return "none" }
+        return agentPillOrder.compactMap { tab -> String? in
+            guard let pill = agentPills[tab] else { return nil }
+            let url = browsers.runtime(for: tab)?.browser.currentURL ?? store.item(tab)?.tab?.url ?? ""
+            let name = URLComponents(string: url)?.query ?? tab.uuidString.prefix(8).description
+            guard pill.isDrawn else { return "\(name) away" }
+            let fits = pill.panelFrame.map { panel in
+                browsers.runtime(for: tab)?.pageScreenFrame.map { panel.minX >= $0.minX - 0.5 && panel.maxX <= $0.maxX + 0.5 } ?? false
+            } ?? false
+            return "\(name) shown fits=\(fits ? 1 : 0) '\(pill.text)'"
+        }.joined(separator: ", ")
+    }
+
+    /// Tests (cra://debug?mcpPillLook=<label>): the pill over the tab with the keys. One pill per window (#579): "full",
+    /// "face" or "none". A pill per page (#1123): "full", or "none" when that tab has none drawn.
+    var agentPillLook: String {
+        guard agentPillPerPage else {
+            switch windowAgentPill.shownLook {
+            case .full: return "full"
+            case .face: return "face"
+            case nil: return "none"
+            }
+        }
+        return browsers.visibleTabID.map { drawnAgentPills.contains($0) } == true ? "full" : "none"
     }
 
     // MARK: An agent's cursor
@@ -7332,6 +7606,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         isTornDown = true
         // The glow's looks and resize observer end with the window.
         agentGlow?.hide(why: "the window closes", tookOver: true)
+        for pill in Array(agentPills.values) { pill.dismiss() }
+        windowAgentPill.dismiss()
         endOffScreenWait()
         dismissTransientUI()
         sidePanel.closeAll()
@@ -7561,6 +7837,9 @@ final class CraWindow: NSWindow {
             if event.clickCount == 2 { performTitleDoubleClickAction() } else { performDrag(with: event) }
             return
         }
+        // A press on the page beside the open Library that leaves it, with its drags and release, before AppKit hands
+        // them to the page (Settings ▸ Tabs ▸ "Click beside the Library closes it").
+        if (windowController as? MainWindowController)?.keepsClickBesideLibrary(event) == true { return }
         super.sendEvent(event)
     }
 
