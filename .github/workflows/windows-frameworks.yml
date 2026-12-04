@@ -7,8 +7,12 @@ on:
       - 'windows/**'
       - 'Sources/Cra/**'
       - 'Packages/CraCore/**'
-      - 'resources/brand/**'
+      - 'Tests/**'
+      - 'iOS/**'
+      - 'resources/**'
+      - 'scripts/**'
       - 'Package.swift'
+      - '.gitattributes'
       - '.github/workflows/windows-frameworks.yml'
   pull_request:
   merge_group:
@@ -37,6 +41,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+          GIT_CONFIG_KEY_1: core.eol
+          GIT_CONFIG_VALUE_1: lf
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -53,7 +63,7 @@ jobs:
             return
           }
           $PSNativeCommandUseErrorActionPreference = $false
-          git diff --quiet "${env:PR_BASE}...${env:PR_HEAD}" -- windows Sources/Cra Packages/CraCore resources/brand Package.swift .github/workflows/windows-frameworks.yml
+          git diff --quiet "${env:PR_BASE}...${env:PR_HEAD}" -- windows Sources/Cra Packages/CraCore Tests iOS resources scripts Package.swift .gitattributes .github/workflows/windows-frameworks.yml
           $status = $LASTEXITCODE
           if ($status -notin 0, 1) { throw "Cannot identify the pull request changes (git exit $status)." }
           if ($status -eq 1) {
@@ -87,25 +97,19 @@ jobs:
           ./windows/build.ps1 -OutputDirectory "$output/frameworks" -FullCore -IncludeTranslatedControls -TranslatorBuildDirectory "$output/translator"
           'Built the complete CraCore library and original-view test executables with Swift 6.4.3.' >> $env:GITHUB_STEP_SUMMARY
 
-      - name: Run the original shared Swift tests
+      - name: Build all compatible original CraCore tests
         if: steps.scope.outputs.build == 'true'
         run: |
           $output = Join-Path $env:RUNNER_TEMP 'cra-checks'
-          $suites = @(
-            'SplitPaneLayoutTests', 'SidebarModelTests', 'SettingsMergeTests', 'LinkSummaryTests',
-            'SplitGridLayoutTests', 'PowerSavingTests', 'AutoPictureInPictureMomentTests',
-            'ExtensionPopupFocusTests', 'LocalAgentsSwitchTests', 'SidebarFolderCardsTests',
-            'TabGroupHeaderTests', 'ModelFixtureTests'
-          )
-          ./windows/build-core-tests.ps1 -CoreBuildDirectory "$output/frameworks" -OutputDirectory "$output/core-tests" -Suite $suites -BuildOnly
-          $report = Join-Path $output 'receipts/original-swift-tests.xml'
-          $null = New-Item -ItemType Directory -Force -Path (Split-Path $report)
-          & "$output/core-tests/app/CraCoreTests.exe" --xunit-output $report
-          if ($LASTEXITCODE) { throw "Original Swift tests failed (exit $LASTEXITCODE)." }
-          [xml]$xml = Get-Content $report -Raw
-          $cases = $xml.SelectNodes('//testcase').Count
-          if (!$cases -or $xml.SelectNodes('//testcase[failure or error]').Count) { throw 'Invalid Swift Testing report.' }
-          "$cases original Swift test cases ran on Windows." >> $env:GITHUB_STEP_SUMMARY
+          ./windows/build-core-tests.ps1 -CoreBuildDirectory "$output/frameworks" -OutputDirectory "$output/core-tests" -BuildOnly
+          'The test build step logs each source file excluded because of an unavailable platform API or toolchain behavior.' >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Run all compatible original CraCore tests
+        if: steps.scope.outputs.build == 'true'
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'cra-checks'
+          python ./windows/Tests/run-core-tests-ci.py "$output/core-tests/app/CraCoreTests.exe" "$output/receipts/original-swift-tests.xml"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build the sandboxed CEF link-summary test
         if: steps.scope.outputs.build == 'true' && inputs.cef_link_summary
