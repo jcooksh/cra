@@ -59,6 +59,7 @@ internal sealed class BrowserState
     public string SearchEngine { get; set; } = "google";
     public bool SidebarVisible { get; set; } = true;
     public bool DeveloperMode { get; set; }
+    public bool BlockTrackers { get; set; } = true;
 }
 
 internal sealed class StateStore

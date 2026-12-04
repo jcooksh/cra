@@ -167,7 +167,7 @@ plus one `SHA256SUMS.txt` for the Mac and Windows assets. The Mac names carry no
 
 ## Windows releases
 
-The same tag builds the Windows x64 preview alongside macOS. The Windows job runs a real
+The Windows x64 preview follows the same tags as the macOS New channel. The Windows job runs a real
 installer upgrade on a Windows runner before packaging the tagged version. Both jobs
 must pass for the release to publish. Windows assets include `Cra-Windows-x64-Setup.exe`,
 a versioned Velopack update package, and `Cra-updates-win-x64.json`.

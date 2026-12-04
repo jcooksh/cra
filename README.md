@@ -170,6 +170,12 @@ Cra for iPhone, the open-source take on Arc Search, is free on the
 and Summarize run on the iPhone's own Apple Intelligence. Its code is in [`iOS/`](iOS) and its
 status in [docs/ios-parity.md](docs/ios-parity.md).
 
+## Windows preview
+
+The [Windows preview](windows/README.md) builds from this repository with a Windows-native
+shell, WebView2, and shared CraCore rules. The preview guide lists its current feature coverage
+and how to build and test its installer.
+
 ## Build from source
 
     scripts/build.sh          # fetches the engine on first run, builds build/Cra.app

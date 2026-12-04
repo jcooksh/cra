@@ -40,11 +40,11 @@ jobs:
           build_arch: amd64
       - name: Build shared Swift core
         run: ./scripts/build-windows-core.ps1 -OutputDirectory build/windows
-      - name: Test installed browser and signed upgrade
-        run: ./scripts/test-windows-update.ps1 -CoreDirectory build/windows/Core
       - name: Retain shared Swift runtime for local packages
         uses: actions/upload-artifact@v7
         with:
           name: windows-shared-core
           path: build/windows/Core
           if-no-files-found: error
+      - name: Test installed browser and signed upgrade
+        run: ./scripts/test-windows-update.ps1 -CoreDirectory build/windows/Core

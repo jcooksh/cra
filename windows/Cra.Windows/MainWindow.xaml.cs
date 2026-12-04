@@ -176,7 +176,25 @@ public partial class MainWindow : Window
     {
         if (views.TryGetValue(tab.Id, out var existing)) return existing;
         var profile = fixedProfile ?? space.Profile;
-        var page = new BrowserPage(Path.Combine(dataRoot, "WebView2"), profile, IsPrivate);
+        var page = new BrowserPage(Path.Combine(dataRoot, "WebView2"), profile, IsPrivate)
+        {
+            BlockThirdPartyTrackers = State.BlockTrackers
+        };
+        page.ShouldPeekLink = address => !IsAuxiliary && space.Tabs.Contains(tab)
+            && tab.Group != TabGroup.Today && IsWeb(page.Url) && IsWeb(address)
+            && address != tab.Url && !new Uri(page.Url).IdnHost.Equals(new Uri(address).IdnHost, StringComparison.OrdinalIgnoreCase);
+        page.OpenPeek = async address =>
+        {
+            if (closed || !space.Tabs.Contains(tab)) return;
+            try
+            {
+                if (BrowserRules.IsAvailable && !await BrowserRules.LinkLeavesHostAsync(address, page.Url))
+                    await NavigateTabAsync(tab, address);
+                else
+                    await OpenAuxiliaryAsync(WindowKind.Peek, address);
+            }
+            catch (Exception error) { if (!closed) Report("Could not open Peek. " + error.Message); }
+        };
         views.Add(tab.Id, page);
         Pages.Children.Add(page.View);
         page.Changed += (_, _) =>
@@ -475,7 +493,8 @@ public partial class MainWindow : Window
 
     private async Task NavigateTabAsync(Tab tab, string url)
     {
-        if (!IsWeb(url) && url != "about:blank") return;
+        if (!IsWeb(url) && url != "about:blank" &&
+            !(Uri.TryCreate(url, UriKind.Absolute, out var file) && file.IsFile && !file.IsUnc)) return;
         tab.Url = url;
         if (selected != tab.Id) await SelectTabAsync(tab, navigate: false);
         try { await GetPage(tab).NavigateAsync(url); }

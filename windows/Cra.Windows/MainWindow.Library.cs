@@ -226,6 +226,20 @@ public partial class MainWindow
             if (int.TryParse(Ask("Auto-archive", "Hours (0 disables auto-archive)", State.AutoArchiveHours.ToString()), out var hours)
                 && hours is >= 0 and <= 4320) { State.AutoArchiveHours = hours; Save(); AutoArchive(); dialog.Close(); }
         }));
+        var blockers = new CheckBox
+        {
+            Content = "Block third-party ads and trackers",
+            Foreground = Brushes.White,
+            IsChecked = State.BlockTrackers,
+            Margin = new Thickness(0, 6, 0, 8)
+        };
+        blockers.Click += (_, _) =>
+        {
+            State.BlockTrackers = blockers.IsChecked == true;
+            foreach (var page in views.Values) page.BlockThirdPartyTrackers = State.BlockTrackers;
+            Save();
+        };
+        panel.Children.Add(blockers);
         panel.Children.Add(SectionButton("Air Traffic Control…", () => { dialog.Close(); EditRoute(); }));
         if (BrowserRules.IsAvailable)
             panel.Children.Add(SectionButton("Import Arc sidebar…", async () => { dialog.Close(); await ImportArcAsync(); }));
@@ -315,6 +329,13 @@ public partial class MainWindow
         if (existing is not null) State.Easels.Remove(existing);
         State.Easels.Add(new(existing?.Id ?? Guid.NewGuid(), title, content));
         Save();
+    }
+
+    private async Task OpenLocalFileAsync()
+    {
+        var picker = new OpenFileDialog { Title = "Open a local file", Filter = "All files (*.*)|*.*" };
+        if (picker.ShowDialog(this) == true)
+            await OpenTabAsync(new Uri(picker.FileName).AbsoluteUri);
     }
 
     private async Task CapturePageAsync(BrowserPage? page)

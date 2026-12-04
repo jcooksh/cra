@@ -1,8 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)] [string] $OutputDirectory,
-    [ValidateSet('x64', 'arm64')] [string] $Architecture = 'x64'
+    [Parameter(Mandatory)] [string] $OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,8 +14,19 @@ $files = @('AppLinks', 'ArcSidebarReader', 'ArcThemeImport', 'ChromePageAddress'
     'IDNDisplay', 'ImportedAddress', 'ImportReport', 'LinkRouting', 'PinnedNavigation', 'SearchEngine', 'SpaceTheme', 'TypedURL') |
     ForEach-Object { Join-Path $source "$_.swift" }
 $swift = (Get-Command swiftc.exe -ErrorAction Stop).Source
+
+# A regular shell (including a hosted runner's shell) might not expose MSVC tools yet.
+if (-not (Get-Command dumpbin.exe -ErrorAction SilentlyContinue)) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+    if (-not (Test-Path -LiteralPath $vswhere)) { throw 'Visual Studio C++ Build Tools are required.' }
+    $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath |
+        Select-Object -First 1
+    if (-not $installation) { throw 'Install the Visual Studio MSVC C++ build tools and Windows SDK.' }
+    Import-Module (Join-Path $installation 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+    Enter-VsDevShell -VsInstallPath $installation -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+}
 $dumpbin = (Get-Command dumpbin.exe -ErrorAction Stop).Source
-$target = if ($Architecture -eq 'arm64') { 'aarch64-unknown-windows-msvc' } else { 'x86_64-unknown-windows-msvc' }
+$target = 'x86_64-unknown-windows-msvc'
 $infoJson = & $swift -print-target-info -target $target
 if ($LASTEXITCODE -ne 0) { throw 'Swift target info failed.' }
 $info = $infoJson | ConvertFrom-Json
@@ -38,7 +48,7 @@ $runtimeDirectories = @(
     $swiftBin
     $env:PATH -split ';' | Where-Object { $_ -match '[\\/]Swift[\\/]' }
     if ($env:VCToolsRedistDir) {
-        Get-ChildItem (Join-Path $env:VCToolsRedistDir $Architecture) -Directory -ErrorAction SilentlyContinue |
+        Get-ChildItem (Join-Path $env:VCToolsRedistDir 'x64') -Directory -ErrorAction SilentlyContinue |
             Where-Object Name -Like 'Microsoft.VC*.CRT' | ForEach-Object FullName
     }
 )

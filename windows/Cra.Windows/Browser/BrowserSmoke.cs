@@ -82,6 +82,9 @@ internal static class BrowserSmoke
             await LoadAsync(page, () => page.NavigateAsync(peekAddress));
             Require(!peeked.Task.IsCompleted, "A typed address unexpectedly opened in Peek.");
             await LoadAsync(page, () => Run(page.Back));
+            await LoadAsync(page, () => ClickAsync(page, "peek-redirect"));
+            Require(page.Url == peekAddress && !peeked.Task.IsCompleted, "A redirect unexpectedly opened in Peek.");
+            await LoadAsync(page, () => Run(page.Back));
             await ClickAsync(page, "peek").WaitAsync(Timeout);
             Require(await peeked.Task.WaitAsync(Timeout) == peekAddress && page.Url == fixture.Url("/"),
                 "The clicked Peek link navigated its original page.");
@@ -294,9 +297,17 @@ internal static class BrowserSmoke
                     if (queryIndex >= 0)
                         path = path[..queryIndex];
 
+                    if (path == "/peek-redirect")
+                    {
+                        const string redirect = "HTTP/1.1 302 Found\r\nLocation: /next?peek\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        await stream.WriteAsync(Encoding.ASCII.GetBytes(redirect), request.Token).ConfigureAwait(false);
+                        return;
+                    }
+
                     var document = path switch
                     {
-                        "/" => "<title>Cra fixture one</title><button id=popup onclick=\"window.open('/popup')\">Open</button><a id=peek href='/next?peek'>Peek</a>",
+                        "/" => "<title>Cra fixture one</title><button id=popup onclick=\"window.open('/popup')\">Open</button>"
+                            + "<a id=peek href='/next?peek'>Peek</a><a id=peek-redirect href='/peek-redirect'>Redirect</a>",
                         "/next" => "<title>Cra fixture two</title><h1>Second page</h1>",
                         "/popup" => "<title>Cra fixture popup</title><h1>Popup</h1>",
                         "/download" => "Cra fixture download\n",

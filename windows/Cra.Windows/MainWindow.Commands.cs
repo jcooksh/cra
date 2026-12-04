@@ -154,6 +154,7 @@ public partial class MainWindow
     {
         if (input.Length == 0) return null;
         if (IsWeb(input) || input == "about:blank") return input;
+        if (Uri.TryCreate(input, UriKind.Absolute, out var local) && local.IsFile && !local.IsUnc) return local.AbsoluteUri;
         if (!input.Any(char.IsWhiteSpace) && Uri.TryCreate("https://" + input, UriKind.Absolute, out var uri)
             && (uri.Host.Contains('.') || uri.IsLoopback) && uri.UserInfo.Length == 0)
             return uri.AbsoluteUri;
@@ -340,6 +341,7 @@ public partial class MainWindow
         OpenMenu((Button)sender,
             Item("Find on page  Ctrl+F", async () => { if (page is not null) await page.ShowFind(); }, page is not null),
             Item("Copy URL", CopyAddress, tab is not null),
+            Item("Open local file…", async () => await OpenLocalFileAsync()),
             Item("Pin / unpin", () => { if (tab is not null) SetGroup(tab, tab.Group == TabGroup.Pinned ? TabGroup.Today : TabGroup.Pinned); }, tab is not null),
             Item("Open in Peek", async () => { if (tab is not null) await OpenAuxiliaryAsync(WindowKind.Peek, tab.Url); }, tab is not null),
             Item("Open in Little Window", async () => { if (tab is not null) await OpenAuxiliaryAsync(WindowKind.Little, tab.Url); }, tab is not null),

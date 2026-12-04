@@ -23,7 +23,7 @@ The browser test runs in a signed-in Windows desktop session using a disposable 
 | --- | --- |
 | Browsing | Spaces, pinned and favorite tabs, Today and auto-archive, pinned folders, command bar, split view, keyboard shortcuts, history and archive |
 | Windows and profiles | Little Windows, Peek, separate WebView2 profiles, private windows, default-browser registration, domain routing |
-| Web features | Back/forward, find, print, downloads, capture, developer tools, Picture-in-Picture where the player supports it, unpacked WebView2 extensions |
+| Web features | Back/forward, find, print, downloads, capture, third-party tracker blocking, developer tools, Picture-in-Picture where the player supports it, unpacked WebView2 extensions |
 | Import | HTML bookmarks, Arc sidebar and accompanying archive with the Swift helper |
 | Library | Downloads, Spaces, History, Archive, CSS boosts, text and link easels |
 | Outstanding parity | Apple Intelligence features, Chrome Web Store installation, full Arc/browser credential migration, visual Easel canvas, live folders, rich Boost editor, shortcut customization and synchronization. Protected-media playback needs service-by-service Windows verification. |

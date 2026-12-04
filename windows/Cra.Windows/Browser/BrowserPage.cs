@@ -15,6 +15,7 @@ public sealed class BrowserPage : IDisposable
     private readonly TrackerBlocklist trackerBlocklist;
     private Task? initialization;
     private CoreWebView2? core;
+    private Uri? shellNavigation;
     private Uri? pendingNavigation;
     private Uri? currentDocument;
     private ulong navigationId;
@@ -194,6 +195,7 @@ public sealed class BrowserPage : IDisposable
         if (!disposed && request == navigationRequest)
         {
             hasNavigated = true;
+            shellNavigation = address;
             core!.Navigate(address.AbsoluteUri);
         }
     }
@@ -328,6 +330,11 @@ public sealed class BrowserPage : IDisposable
 
     private void NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
     {
+        var address = WebAddress(args.Uri);
+        var fromShell = !args.IsRedirected && shellNavigation is not null && shellNavigation == address;
+        if (fromShell)
+            shellNavigation = null;
+
         if (ShouldCancelNavigation?.Invoke(args.Uri) == true)
         {
             args.Cancel = true;
@@ -335,23 +342,23 @@ public sealed class BrowserPage : IDisposable
         }
 
         var openPeek = OpenPeek;
-        if (openPeek is not null && args.IsUserInitiated && !args.IsRedirected
+        if (openPeek is not null && !fromShell && currentDocument is not null && args.IsUserInitiated && !args.IsRedirected
             && args.NavigationKind == CoreWebView2NavigationKind.NewDocument
-            && WebAddress(args.Uri) is not null && ShouldPeekLink?.Invoke(args.Uri) == true)
+            && address is not null && ShouldPeekLink?.Invoke(args.Uri) == true)
         {
             args.Cancel = true;
-            var address = args.Uri;
+            var peekAddress = args.Uri;
             _ = View.Dispatcher.InvokeAsync(() =>
             {
                 if (!disposed)
-                    openPeek(address);
+                    openPeek(peekAddress);
             });
             return;
         }
 
         hasNavigated = true;
         navigationId = args.NavigationId;
-        pendingNavigation = WebAddress(args.Uri);
+        pendingNavigation = address;
         IsLoading = true;
         LastError = null;
         NotifyChanged();
