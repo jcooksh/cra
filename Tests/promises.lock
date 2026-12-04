@@ -2194,9 +2194,9 @@
 #954   Tests/StoreTests.swift::blankWindowKeepsItsSpacesProfile  2c02bf68b38b
 #957   Tests/StoreTests.swift::syncWaitsForTheFolderOffTheMainThread  1fc6136bd0db
 #964   Tests/Scenarios/page-zoom-no-chrome-bubble.scenario  888a6cfa5611
-#971   Packages/CraCore/Tests/CraCoreTests/SidebarFolderCardsTests.swift::aFolderInsideAnotherIsACardOnItsCard  eaba498e5ee8
+#971   Packages/CraCore/Tests/CraCoreTests/SidebarFolderCardsTests.swift::aFolderInsideAnotherIsACardOnItsCard  bdab89ec346d
 #971   Packages/CraCore/Tests/CraCoreTests/SidebarFolderCardsTests.swift::anOpenFolderAndItsTabsAreOneCard  ef81f4185e1a
-#971   Tests/Scenarios/folder-cards.scenario  61ad1bd439f4
+#971   Tests/Scenarios/folder-cards.scenario  230c390c885b
 #974   Packages/CraCore/Tests/CraCoreTests/CommandBarScoreTests.swift::unicodeScoresAsStringsDo  9237776a566f
 #976   Packages/CraCore/Tests/CraCoreTests/MCPUploadTargetTests.swift::selectionIsConfirmedAtTheTrustedChange  f3d3a10b025c
 #979   Tests/Scenarios/arc-import-split.scenario  c65ea27b7806
@@ -2324,9 +2324,11 @@
 #1043  Packages/CraCore/Tests/CraCoreTests/WindowCoverageRecheckTests.swift::aWindowThatLostKeyIsLookedAtAgain  b78b83ec16dc
 #1043  Packages/CraCore/Tests/CraCoreTests/WindowCoverageRecheckTests.swift::theWindowsInFrontDecideNotMacOSsOcclusion  adc390b5babc
 #1043  Tests/Scenarios/pip-window-covered-late.scenario  1c33a525e972
+#1044  Packages/CraCore/Tests/CraCoreTests/AutoPictureInPictureMomentTests.swift::aCallWaitsForAVideoComingHomeToCloseItsWindow  adfed536f95f
 #1044  Packages/CraCore/Tests/CraCoreTests/AutoPictureInPictureMomentTests.swift::aSpaceSwitchOpensItWhenAskedTo  fbed28697699
 #1044  Tests/Scenarios/meet-auto-pip-empty-space.scenario  f62c5181c6d4
 #1044  Tests/Scenarios/meet-auto-pip-space-switch.scenario  91f8f02d688a
+#1044  Tests/Scenarios/meet-auto-pip-video-comes-home.scenario  ddd4e0394cf0
 #1044  Tests/Scenarios/pip-space-switch-setting.scenario  f0fc7b5c34fe
 #1045  Packages/CraCore/Tests/CraCoreTests/BoostEditorLookTests.swift::aFontCellShowsADiscPickedOrUnderThePointer  701041e594ae
 #1045  Packages/CraCore/Tests/CraCoreTests/BoostEditorLookTests.swift::buttonsDarkenUnderThePointerAsArcs  a88054496de8
@@ -2379,10 +2381,13 @@
 #1067  Tests/Scenarios/sidebar-option-drag-copy.scenario  235a2d5bda8b
 #1067  Tests/StoreTests.swift::optionDragCopiesTab  cf6bfa718b9c
 #1067  Tests/TidyTitlesServiceTests.swift::optionDropCopiesTab  3ced10e12f2c
+#1068  Packages/CraCore/Tests/CraCoreTests/PowerSavingTests.swift::onBatteryActsOnlyOnBattery  33c887513692
+#1068  Packages/CraCore/Tests/CraCoreTests/PowerSavingTests.swift::theChoiceIsKeptInTwoSwitches  aa6a2b6265c3
 #1068  Packages/CraCore/Tests/CraCoreTests/WindowShadowTests.swift::everyOtherWindowKeepsItsShadow  1018dad8e5f7
 #1068  Packages/CraCore/Tests/CraCoreTests/WindowShadowTests.swift::powerSavingDropsASeeThroughWindowsShadow  c661240a08f9
 #1068  Tests/Scenarios/idle-window-no-animations.scenario  5b105fb3719a
 #1068  Tests/Scenarios/power-saving-mode.scenario  fa7bf43d218c
+#1068  Tests/Scenarios/power-saving-on-battery.scenario  848c3752be15
 #1069  Tests/Scenarios/space-swipe-flick-keeps-moving.scenario  a588cabc6a26
 #1069  Tests/Scenarios/space-swipe-shared-favorites-still.scenario  5f1b93bb592c
 #1070  Packages/CraCore/Tests/CraCoreTests/PageFirstClickTests.swift::theFloatingSidebarGoesAsTheDockedOne  07a5ee3abe84
@@ -2592,6 +2597,8 @@ crash-download-stalled-time-left Tests/TidyDownloadsServiceTests.swift::stalledD
 crash-duplicate-extension-ids Packages/CraCore/Tests/CraCoreTests/PinnedExtensionsTests.swift::aPinSavedTwiceShowsOnce  1b99e50cdb2f
 crash-duplicate-extension-ids Packages/CraCore/Tests/CraCoreTests/PinnedExtensionsTests.swift::twoInstallsOfOneExtensionShowOnce  dd39be24ac7f
 crash-duplicate-extension-ids Tests/Scenarios/extensions-menu-one-each.scenario  46498caea716
+crash-extension-popup-alert Packages/CraCore/Tests/CraCoreTests/ExtensionPopupFocusTests.swift::itsPagesAlertKeepsThePopup  1bf9dda78a1e
+crash-extension-popup-alert Tests/Scenarios/extension-popup-alert.scenario  6c147c812233
 crash-extension-remove-other-profile Packages/CraCore/Tests/CraCoreTests/SharedExtensionsTests.swift::removeUninstallsFromTheMenusProfile  69bdd3a4e3e7
 crash-extension-remove-other-profile Tests/Scenarios/extension-remove-other-profile.scenario  ea8e3444b73b
 crash-extensions-renderer-reused-on-exit Tests/Scenarios/extensions-renderer-reused-on-exit.scenario  d08af40f6a0a

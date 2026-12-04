@@ -55,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Before Chromium opens a window: AeroSpace sorts a window once, when it first sees it.
         PictureInPictureAccessibility.install()
         SystemAppearance.shared.start()
+        PowerSource.shared.start()
         ReduceTransparency.shared.start()
         DocumentPictureInPictureSpring.shared.start()
         // Coming forward for a press on Picture in Picture's window (#741), AppKit raised a browser window over the app
@@ -2036,6 +2037,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 CraLog.note("group headers \(label): \(SpaceListView.debugGroupHeaders(ui: main.sidebarUI) ?? "no list")")
                 return
             }
+            // pressGroupClose=<title>: "group close <title>: pressed|no close|no header|no list", the ✕ on that folder's or
+            // group's header in the shown list pressed, the pointer put on the row first (Discussion #1104).
+            if let title = dict["pressGroupClose"] {
+                CraLog.note("group close \(title): \(SpaceListView.debugPressGroupClose(ui: main.sidebarUI, title: title))")
+                return
+            }
             // sidebarSide=left|right: Settings ▸ Sidebar on the right, as its switch sets it (#464).
             if let v = dict["sidebarSide"].flatMap(SidebarSide.init(rawValue:)) { store.settings.sidebarSide = v; return }
             if let v = dict["instantLinksFail"] {
@@ -2298,19 +2305,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             // mcpAnswer=allow|deny: answers MCP's open "Let … use Cra?" prompt (test copies).
             if let answer = dict["mcpAnswer"] { MCPServer.shared.answerPrompt(allow: answer == "allow"); return }
             // mcpEnabled=on|off: Settings ▸ Agents ▸ Allow local agents to control Cra, through the switch's own call. Only
-            // in a copy started with -mcpEnabled, so the change stays in that run and the installed Cra's setting is kept.
+            // in a copy that keeps it to its own run (-mcpEnabled or CRA_DATA_DIR), so the installed Cra's setting is kept;
+            // cra.log says whether the saved setting changed all the same.
             if let on = dict["mcpEnabled"] {
-                guard UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["mcpEnabled"] != nil else {
-                    CraLog.note("mcp enabled: start the copy with -mcpEnabled"); return
+                guard MCPServer.keepsSettingToThisRun else {
+                    CraLog.note("mcp enabled: start the copy with -mcpEnabled or CRA_DATA_DIR"); return
                 }
-                MCPServer.shared.setEnabled(on == "on"); return
+                let savedSetting = { UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?["mcpEnabled"] as? Bool }
+                let before = savedSetting()
+                MCPServer.shared.setEnabled(on == "on")
+                CraLog.note("mcp enabled \(on): switch=\(MCPServer.shared.enabled ? 1 : 0) "
+                    + "run=\(UserDefaults.standard.bool(forKey: "mcpEnabled") ? 1 : 0) saved setting \(savedSetting() == before ? "kept" : "changed")")
+                return
             }
             // mcpConnectAgent=<id>: a click on that agent's tile in Settings ▸ Agents (MCPAgentInstaller.connect), in a
-            // copy started with -mcpEnabled (the switch it turns on stays in that run) and a throwaway home (`home`), so
+            // copy that keeps the switch to its own run (-mcpEnabled or CRA_DATA_DIR) and a throwaway home (`home`), so
             // the real agents' settings are never touched. cra.log says what the click left.
             if let id = dict["mcpConnectAgent"] {
-                guard UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["mcpEnabled"] != nil else {
-                    CraLog.note("mcp connect agent: start the copy with -mcpEnabled"); return
+                guard MCPServer.keepsSettingToThisRun else {
+                    CraLog.note("mcp connect agent: start the copy with -mcpEnabled or CRA_DATA_DIR"); return
                 }
                 guard let agent = MCPAgentSetup.agents.first(where: { $0.id == id }) else {
                     CraLog.note("mcp connect agent \(id): no such agent"); return
@@ -3825,6 +3838,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
             // powerSaving=0|1: Settings ▸ Advanced ▸ Power saving mode, as its switch sets it (#1068).
             if let v = dict["powerSaving"] { store.settings.powerSavingMode = v == "1"; return }
+            // powerSavingChoice=off|onBattery|always: the picker's choice; onBattery=0|1|mac stands in for the plug.
+            if let v = dict["powerSavingChoice"], let choice = PowerSaving(rawValue: v) { store.settings.powerSaving = choice; return }
+            if let v = dict["onBattery"] { PowerSource.shared.force(v == "mac" ? nil : v == "1"); return }
             if let label = dict["animations"] { CraLog.note("animations \(label): \(RunningAnimations.readout())"); return }
             // docPip=<label>: the Document Picture in Picture windows (Meet's) and whether each is on screen;
             // docPipDrop=left|right|bottom lets the first go half past that edge, as a drag of its top bar does (#702).
@@ -3965,6 +3981,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 let factors: [String] = (split?.children ?? []).map { String(format: "%.2f", stored[$0] ?? -1) }
                 let focused = shell.paneCards.firstIndex { $0.tabID == main.selectedTab?.id }.map(String.init) ?? "-"
                 CraLog.note("pane lengths \(label): \(lengths.joined(separator: " | ")) factors=\(factors.joined(separator: ",")) focused=\(focused) \(horizontal ? "horizontal" : "vertical")")
+                return
+            }
+            // splitGrid=on|off: Links ▸ "Show four panes as a grid" switched (Discussion #1050).
+            if let v = dict["splitGrid"] { store.settings.splitGrid = v == "on"; return }
+            // paneFrames=<label>: each pane card in pane order as x,y,wxh from the panes' top left, whether
+            // they show as a grid, and the split's stored grid sizes: "pane frames <label>: grid 0,0,595x369 |
+            // 605,0,595x369 | … columns=0.50,0.50 rows=-" (Discussion #1050).
+            if let label = dict["paneFrames"] {
+                let shell = main.shell!
+                let top = shell.paneCards.map(\.frame.maxY).max() ?? 0
+                let frames = shell.paneCards.map { f in
+                    String(format: "%.0f,%.0f,%.0fx%.0f", f.frame.minX, top - f.frame.maxY, f.frame.width, f.frame.height)
+                }
+                let grid = main.selectedTab.flatMap { store.splitContaining($0.id) }?.split?.grid
+                func list(_ v: [Double]?) -> String { v.map { $0.isEmpty ? "-" : $0.map { String(format: "%.2f", $0) }.joined(separator: ",") } ?? "-" }
+                CraLog.note("pane frames \(label): \(shell.showsGrid ? "grid" : shell.splitOrientation.rawValue) \(frames.joined(separator: " | ")) columns=\(list(grid?.columns)) rows=\(list(grid?.rows))")
                 return
             }
             // paneCards=<label>: each pane card in pane order, its size and whether it shows: "pane cards <label>:
