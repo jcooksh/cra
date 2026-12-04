@@ -28,6 +28,9 @@ public static class CraTestForeground {
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window, int command);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(long point, uint flags);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
     public static bool Activate(uint child, string windowClass) {
@@ -37,13 +40,13 @@ public static class CraTestForeground {
             GetWindowThreadProcessId(w, out pid);
             if (pid != child || !IsWindowVisible(w)) continue;
             var front = GetForegroundWindow();
-            if (front == w) return true;
+            if (front == w && IsZoomed(w) && MonitorFromWindow(w, 2) == MonitorFromPoint(0, 1)) return true;
             uint foreground = GetWindowThreadProcessId(front, out pid), current = GetCurrentThreadId();
             bool attached = foreground != 0 && foreground != current && AttachThreadInput(current, foreground, true);
             try {
                 ShowWindowAsync(w, 3); // SW_MAXIMIZE
                 SetForegroundWindow(w);
-                return GetForegroundWindow() == w;
+                return GetForegroundWindow() == w && IsZoomed(w) && MonitorFromWindow(w, 2) == MonitorFromPoint(0, 1);
             } finally { if (attached) AttachThreadInput(current, foreground, false); }
         }
         return false;
@@ -67,7 +70,7 @@ public static class CraTestForeground {
         $timeout = (Get-Date).AddSeconds(12)
         while (!$child.HasExited -and (Get-Date) -lt $timeout) {
             if ([CraTestForeground]::Activate([uint32]$child.Id, $class)) { break }
-            Start-Sleep -Milliseconds 150
+            Start-Sleep -Milliseconds 80
         }
         if (!$child.WaitForExit(90000)) {
             $child.Kill()
