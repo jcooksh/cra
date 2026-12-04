@@ -108,8 +108,13 @@ jobs:
           $appDir = Join-Path $root 'app'
           $exe = Join-Path $appDir 'Cra.exe'
           $fixture = Join-Path $env:GITHUB_WORKSPACE 'Tests/Fixtures/LongSidebarProfile/sidebar.json'
+          $previewFixture = Join-Path $env:GITHUB_WORKSPACE 'Tests/Fixtures/Windows/PreviewSidebar.json'
           $result = Join-Path $root 'model-smoke.json'
           $arguments = @('--model-smoke', ('"{0}"' -f $result), '--model-fixture', ('"{0}"' -f $fixture))
+          $testMigration = Test-Path -LiteralPath $previewFixture -PathType Leaf
+          if ($testMigration) {
+            $arguments += @('--windows-preview-fixture', ('"{0}"' -f $previewFixture))
+          }
           $oldPath = $env:PATH
           try {
             $env:PATH = [Environment]::SystemDirectory
@@ -129,6 +134,9 @@ jobs:
           $checks = ConvertFrom-Json $evidence
           if ($model.ExitCode -ne 0 -or $checks.passed -ne $true -or $checks.checks.macSidebarTreeCompatibility -ne $true) {
             throw 'Shared Swift sidebar fixture failed.'
+          }
+          if ($testMigration -and ($checks.checks.previewWorkspaceMigrates -ne $true -or $checks.checks.previewMigrationRunsOnce -ne $true)) {
+            throw 'The Windows preview sidebar migration fixture failed.'
           }
 
       - uses: actions/setup-python@v6
