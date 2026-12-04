@@ -48,6 +48,7 @@ function Start-WithArguments([string] $Program, [string[]] $Arguments) {
 function Close-Browser($Process) {
     Wait-For 'Cra to receive the window close request' {
         $Process.Refresh()
+        if ($Process.HasExited) { throw "Cra exited early with code $($Process.ExitCode)." }
         $Process.CloseMainWindow()
     }
     if (!$Process.WaitForExit(30000) -or $Process.ExitCode -ne 0) {
@@ -82,7 +83,7 @@ try {
         Copy-Item -LiteralPath (Resolve-Path -LiteralPath $OldReleaseDirectory) -Destination $old -Recurse
         Copy-Item -LiteralPath (Resolve-Path -LiteralPath $NewReleaseDirectory) -Destination $next -Recurse
     } else {
-        $key = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve]::NamedCurves.nistP256)
+        $key = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
         $env:CRA_WINDOWS_UPDATE_KEY = [Convert]::ToBase64String($key.ExportPkcs8PrivateKey())
         $key.Dispose()
         if (!$CoreDirectory -and !$SkipSharedCore) {
@@ -217,8 +218,14 @@ try {
     Confirm-SavedSidebar $sidebarPath $spaceId $tabId
     Write-Host 'Cra 0.0.1 rejected a tampered feed, downloaded the valid update, and upgraded to 0.0.2 in place.'
     & (Join-Path $PSScriptRoot 'test-windows-browser.ps1') -AppPath $exe -RequireSharedCore:$RequireSharedCore
+} catch {
+    $diagnostics = @($log, (Join-Path $env:LOCALAPPDATA "velopack/velopack_$id.log"))
+    foreach ($file in $diagnostics | Where-Object { Test-Path -LiteralPath $_ }) {
+        Write-Host (Get-Content -LiteralPath $file -Tail 30 | Out-String)
+    }
+    throw
 } finally {
-    if ($app -and !$app.HasExited) { $app.Kill() }
+    if ($app -and !$app.HasExited) { $app.Kill(); $null = $app.WaitForExit(5000) }
     if ($server) { Remove-Job -Job $server -Force }
     $uninstaller = Join-Path $install 'Update.exe'
     if (Test-Path -LiteralPath $uninstaller) {
