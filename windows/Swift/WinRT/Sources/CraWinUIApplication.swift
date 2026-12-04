@@ -41,10 +41,14 @@ public final class CraWinUIApplication: SwiftApplication {
             browser = shell
             shell.prepareSmoke(output: smokeOutput)
             try shell.show()
+            if arguments.contains("--full-screen") { shell.toggleFullScreen() }
             if smokeOutput != nil, let address = Self.argument("--smoke-url", from: arguments) {
                 shell.startSmoke(url: address)
             } else {
                 shell.startUpdates()
+                if let address = Self.argument("--open-url", from: arguments) {
+                    shell.openInitialAddress(address)
+                }
             }
         } catch {
             if let result = Self.argument("--smoke", from: arguments),
@@ -265,6 +269,17 @@ private final class CraWinUIWindow {
         #endif
     }
 
+    func toggleFullScreen() {
+        guard let presenter = window.appWindow else { return }
+        let isFullScreen = presenter.presenter?.kind == .fullScreen
+        try? presenter.setPresenter(isFullScreen ? .overlapped : .fullScreen)
+    }
+
+    func openInitialAddress(_ address: String) {
+        guard let scheme = URL(string: address)?.scheme?.lowercased(), ["http", "https"].contains(scheme) else { return }
+        open(address)
+    }
+
     private func installMenu() {
         guard let button = try? root.findName("CraMenu") as? Button else { return }
         let menu = MenuFlyout()
@@ -356,6 +371,7 @@ private final class CraWinUIWindow {
         accelerate(.y) { [weak self] in self?.showHistory() }
         accelerate(.r) { [weak self] in try? self?.activeView?.reload() }
         accelerate(.j) { [weak self] in try? self?.activeView?.coreWebView2?.openDefaultDownloadDialog() }
+        accelerate(.f11, .none) { [weak self] in self?.toggleFullScreen() }
         accelerate(.f12, .none) { [weak self] in try? self?.activeView?.coreWebView2?.openDevToolsWindow() }
         let digits: [UWP.VirtualKey] = [.number1, .number2, .number3, .number4, .number5, .number6, .number7, .number8, .number9]
         for (index, key) in digits.enumerated() {
@@ -790,7 +806,10 @@ private final class CraWinUIWindow {
             guard let self, let view, let args else { return }
             recordSmokePhase(self.smokeResult, "Navigation completed callback")
             guard args.isSuccess else {
-                self.showError("WebView2 navigation failed (\(args.webErrorStatus.rawValue)).")
+                let failure = args.webErrorStatus
+                if failure != .operationCanceled {
+                    self.showError("WebView2 navigation failed (\(failure.rawValue)).")
+                }
                 return
             }
             let url = view.source?.absoluteUri
@@ -877,11 +896,7 @@ private final class CraWinUIWindow {
             guard let path = folder.withUnsafeFileSystemRepresentation({ pointer in
                 pointer.map { String(cString: $0) }
             }) else { throw CocoaError(.fileWriteInvalidFileName) }
-            let options = CoreWebView2EnvironmentOptions()
-            options.areBrowserExtensionsEnabled = true
-            guard let activation = try CoreWebView2Environment.createWithOptionsAsync("", path, options) else {
-                throw CocoaError(.featureUnsupported)
-            }
+            let activation = try CraWebView2Environment.create(userDataFolder: path)
             environmentInitialization = activation
             recordSmokePhase(smokeResult, "WebView2 environment requested")
             activation.completed = { [weak self] operation, _ in
