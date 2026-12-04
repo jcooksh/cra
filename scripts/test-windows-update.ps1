@@ -3,6 +3,7 @@
 param(
     [switch] $RequireSharedCore,
     [switch] $SwiftWinUI,
+    [switch] $RequireRuntimeInstall,
     [Parameter(ParameterSetName = 'Build')]
     [string] $CoreDirectory,
     [Parameter(ParameterSetName = 'Build')]
@@ -35,6 +36,17 @@ if (!$prebuilt -and $PSVersionTable.PSVersion -lt [version] '7.4') {
 }
 if ($SwiftWinUI -and ($CoreDirectory -or $SkipSharedCore)) {
     throw 'Swift WinUI packages compile CraCore directly.'
+}
+if ($RequireRuntimeInstall -and !$SwiftWinUI) {
+    throw 'Windows App Runtime provisioning applies to the native WinUI installation.'
+}
+
+function Get-CompatibleRuntime {
+    $runtime = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../windows/Swift/WinRT/runtime.json') -Raw | ConvertFrom-Json
+    $minimum = [version] ($runtime.version + '.0')
+    Get-AppxPackage -Name 'Microsoft.WindowsAppRuntime.2' |
+        Where-Object { $_.Architecture -eq 'X64' -and [version] $_.Version -ge $minimum } |
+        Select-Object -First 1
 }
 
 function Wait-For([string] $What, [scriptblock] $Condition, [int] $Seconds = 60) {
@@ -103,6 +115,7 @@ if (!$prebuilt) {
 $baseUrl = "http://127.0.0.1:$port/"
 $log = Join-Path $temp 'feed.log'
 $feedStop = Join-Path $temp 'feed.stop'
+$browserFixtureName = 'CraBrowserFixture.html'
 $savedKey = $env:CRA_WINDOWS_UPDATE_KEY
 New-Item -ItemType Directory -Path $temp, $profile | Out-Null
 try {
@@ -138,9 +151,13 @@ try {
     $envelope.signature = [Convert]::ToBase64String($signature)
     [IO.File]::WriteAllText($feedPath, ($envelope | ConvertTo-Json -Compress))
 
-    # Serve only the two fixture file types, on loopback. This needs no extra runtime on the test PC.
-    $server = Start-Job -ArgumentList $port, $next, $log, $feedStop -ScriptBlock {
-        param($port, $root, $log, $feedStop)
+    if ($SwiftWinUI) {
+        '<!doctype html><title>Cra Swift Fixture</title><h1>Browser rendering fixture</h1>' |
+            Set-Content -LiteralPath (Join-Path $next $browserFixtureName) -Encoding UTF8
+    }
+    # Serve the signed feed, installer payload and one browser fixture, on loopback.
+    $server = Start-Job -ArgumentList $port, $next, $log, $feedStop, $browserFixtureName -ScriptBlock {
+        param($port, $root, $log, $feedStop, $browserFixtureName)
         $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $port)
         $listener.Start()
         try {
@@ -158,13 +175,19 @@ try {
                     $reader = [IO.StreamReader]::new($stream)
                     $request = $reader.ReadLine()
                     while ($reader.ReadLine()) { }
-                    if ($request -match '^GET /(Cra[A-Za-z0-9._-]+\.(json|nupkg)) HTTP/1\.[01]$') {
-                        $file = Join-Path $root $Matches[1]
+                    $fileName = if ($request -match '^GET /(Cra[A-Za-z0-9._-]+\.(json|nupkg)) HTTP/1\.[01]$') {
+                        $Matches[1]
+                    } elseif ($request -match "^GET /$([regex]::Escape($browserFixtureName)) HTTP/1\.[01]$") {
+                        $browserFixtureName
+                    }
+                    if ($fileName) {
+                        $file = Join-Path $root $fileName
                         if (Test-Path -LiteralPath $file -PathType Leaf) {
                             $body = [IO.File]::OpenRead($file)
                             try {
                                 Add-Content -LiteralPath $log -Value $request
-                                $headers = "HTTP/1.1 200 OK`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n"
+                                $type = if ($fileName -eq $browserFixtureName) { 'text/html; charset=utf-8' } else { 'application/octet-stream' }
+                                $headers = "HTTP/1.1 200 OK`r`nContent-Type: $type`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n"
                                 $bytes = [Text.Encoding]::ASCII.GetBytes($headers)
                                 $stream.Write($bytes, 0, $bytes.Length)
                                 $body.CopyTo($stream)
@@ -185,6 +208,9 @@ try {
     }
     Wait-For 'the local update feed to start' { Test-Path -LiteralPath $log }
 
+    if ($RequireRuntimeInstall -and (Get-CompatibleRuntime)) {
+        throw 'The installer runtime test requires Windows without the compatible App Runtime already registered.'
+    }
     $installer = Start-WithArguments (Join-Path $old 'Cra-Windows-x64-Setup.exe') @('--silent', '--installto', $install)
     if (!$installer.WaitForExit(120000) -or $installer.ExitCode -ne 0) {
         throw 'The old Cra installer failed.'
@@ -232,6 +258,10 @@ try {
     $targetPackage = Get-ChildItem -LiteralPath $next -Filter '*.nupkg' | Select-Object -First 1
     $packagePath = Join-Path $install "packages/$($targetPackage.Name)"
     $app = Start-WithArguments $exe @('--data-root', $profile)
+    if ($RequireRuntimeInstall) {
+        Wait-For 'installed Cra to provision Windows App Runtime' { Get-CompatibleRuntime } -Seconds 360
+        Write-Host "Installed Cra provisioned Windows App Runtime $((Get-CompatibleRuntime).Version) on first launch."
+    }
     Wait-For 'Cra to request the tampered manifest' {
         (Get-Content -LiteralPath $log -Raw).Contains("GET /$feedName")
     }
@@ -270,7 +300,37 @@ try {
     }
     Confirm-SavedSidebar $sidebarPath $spaceId $tabId
     Write-Host 'Cra 0.0.1 rejected a tampered feed, downloaded the valid update, and upgraded to 0.0.2 in place.'
-    if (!$SwiftWinUI) {
+    if ($SwiftWinUI) {
+        $result = Join-Path $temp 'browser-smoke.json'
+        $url = "$baseUrl$browserFixtureName"
+        $app = Start-WithArguments $exe @('--data-root', (Join-Path $temp 'browser-profile'), '--smoke', $result, '--smoke-url', $url)
+        if (!$app.WaitForExit(180000) -or !(Test-Path -LiteralPath $result -PathType Leaf)) {
+            throw 'The installed WinUI browser did not return navigation smoke results.'
+        }
+        $evidence = Get-Content -LiteralPath $result -Raw
+        Write-Host $evidence
+        $browser = $evidence | ConvertFrom-Json
+        if ($app.ExitCode -ne 0 -or $browser.passed -ne $true -or $browser.swift -ne $true -or
+            $browser.engine -ne 'WinUI WebView2' -or $browser.url -ne $url -or $browser.title -ne 'Cra Swift Fixture' -or
+            $browser.rendered -ne $true -or $browser.heading -ne 'Browser rendering fixture') {
+            throw 'The installed WinUI browser did not render the fixture after upgrading.'
+        }
+
+        $result = Join-Path $temp 'model-smoke.json'
+        $macFixture = Join-Path $repo 'Tests/Fixtures/LongSidebarProfile/sidebar.json'
+        $app = Start-WithArguments $exe @('--model-smoke', $result, '--model-fixture', $macFixture,
+            '--windows-preview-fixture', $sourceFixture)
+        if (!$app.WaitForExit(30000) -or !(Test-Path -LiteralPath $result -PathType Leaf)) {
+            throw 'The installed WinUI browser did not return model smoke results.'
+        }
+        $evidence = Get-Content -LiteralPath $result -Raw
+        Write-Host $evidence
+        $model = $evidence | ConvertFrom-Json
+        if ($app.ExitCode -ne 0 -or $model.passed -ne $true -or $model.checks.macSidebarTreeCompatibility -ne $true -or
+            $model.checks.previewWorkspaceMigrates -ne $true -or $model.checks.previewMigrationRunsOnce -ne $true) {
+            throw 'The installed WinUI browser failed the shared Mac and Windows preview profile fixtures.'
+        }
+    } else {
         & (Join-Path $PSScriptRoot 'test-windows-browser.ps1') -AppPath $exe -RequireSharedCore:$RequireSharedCore
     }
 } catch {

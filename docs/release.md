@@ -167,10 +167,11 @@ plus one `SHA256SUMS.txt` for the Mac and Windows assets. The Mac names carry no
 
 ## Windows releases
 
-The Windows x64 preview follows the same tags as the macOS New channel. The Windows job runs a real
-installer upgrade on a Windows runner before packaging the tagged version. Both jobs
-must pass for the release to publish. Windows assets include `Cra-Windows-x64-Setup.exe`,
-a versioned Velopack update package, and `Cra-updates-win-x64.json`.
+The Windows x64 preview follows the same tags as the macOS New channel. The Windows job compiles
+the native Swift WinUI app with shared CraCore source and the Swift/WinRT projection. It verifies
+a clean install, a signed upgrade, browser rendering, and shared profile fixtures on Windows before
+packaging the tagged version. Both platform jobs must pass for the release to publish. Windows assets
+include `Cra-Windows-x64-Setup.exe`, a versioned Velopack update package, and `Cra-updates-win-x64.json`.
 
 Before cutting the first Windows release, generate and back up an ECDSA P-256 key. Set
 the `CRA_WINDOWS_UPDATE_KEY` Actions secret to its PKCS#8 DER bytes encoded as base64.
@@ -195,13 +196,16 @@ required update-feed signature.
 
 Cra checks on launch and periodically while open. It applies a downloaded update on
 normal exit. The app's data is stored outside the installation directory. WebView2
-Evergreen receives engine fixes through Microsoft's runtime updates.
+Evergreen receives engine fixes through Microsoft's runtime updates. On a PC that needs
+the Windows App Runtime, Cra downloads Microsoft's pinned x64 installer on first launch
+and verifies its checksum and Authenticode signature before running it.
 
-On Windows, run `./scripts/test-windows-update.ps1` with PowerShell 7.4 or later, .NET 10,
-and Swift installed. The test creates an isolated installation and a loopback feed,
-rejects a modified signature, upgrades to a valid release and verifies that the profile
-survives. To package a release locally, set the signing key and run
-`./scripts/package-windows.ps1 -Version 0.1.0`.
+On Windows, run `./scripts/test-windows-update.ps1 -SwiftWinUI` with PowerShell 7.4 or later,
+.NET 10 for Velopack, Swift 6.2.4, and the Visual Studio C++ build tools and Windows SDK. The test
+uses an isolated installation and a loopback feed to verify signature rejection, a signed upgrade,
+profile preservation, and browser rendering. On a test PC with no compatible Windows App Runtime,
+add `-RequireRuntimeInstall` to verify provisioning. To package a release locally, set the signing
+key and run `./scripts/package-windows.ps1 -SwiftWinUI -Version 0.1.0`.
 
 ## Locally
 

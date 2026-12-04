@@ -179,11 +179,14 @@ jobs:
           swift-build: 6.2.4-RELEASE
           build_arch: amd64
 
-      - name: Build shared CraCore
-        run: ./scripts/build-windows-core.ps1 -OutputDirectory "$env:RUNNER_TEMP/cra-windows"
-
-      - name: Verify installer, in-place update and browser on Windows
-        run: ./scripts/test-windows-update.ps1 -CoreDirectory "$env:RUNNER_TEMP/cra-windows/Core" -RequireSharedCore
+      - name: Verify clean Swift WinUI installation, browser and signed upgrade
+        run: |
+          $runtime = Get-Content -LiteralPath 'windows/Swift/WinRT/runtime.json' -Raw | ConvertFrom-Json
+          $minimum = [version] ($runtime.version + '.0')
+          Get-AppxPackage -Name 'Microsoft.WindowsAppRuntime.2' |
+            Where-Object { $_.Architecture -eq 'X64' -and [version] $_.Version -ge $minimum } |
+            Remove-AppxPackage -ErrorAction Stop
+          ./scripts/test-windows-update.ps1 -SwiftWinUI -RequireRuntimeInstall
 
       - name: Package Windows release
         env:
@@ -195,7 +198,7 @@ jobs:
         run: |
           $options = @{
             Version = $env:CRA_VERSION -replace '^v', ''
-            CoreDirectory = "$env:RUNNER_TEMP/cra-windows/Core"
+            SwiftWinUI = $true
             OutputDirectory = 'build/windows/dist'
             UpdateBaseUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/latest/download/"
           }

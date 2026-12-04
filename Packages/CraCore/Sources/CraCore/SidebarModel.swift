@@ -1,55 +1,7 @@
 import Foundation
 
-/// Arc offers 12 hours to 30 days; 90 and 180 days are Cra's (#278).
-public enum AutoArchiveThreshold: String, Codable, CaseIterable, Identifiable {
-    case twelveHours, twentyFourHours, sevenDays, thirtyDays, ninetyDays, oneHundredEightyDays
-    public var id: String { rawValue }
-    public var seconds: TimeInterval {
-        switch self {
-        case .twelveHours: return 12 * 3600
-        case .twentyFourHours: return 24 * 3600
-        case .sevenDays: return 7 * 86400
-        case .thirtyDays: return 30 * 86400
-        case .ninetyDays: return 90 * 86400
-        case .oneHundredEightyDays: return 180 * 86400
-        }
-    }
-    public var label: String {
-        switch self {
-        case .twelveHours: return "12 hours"
-        case .twentyFourHours: return "24 hours"
-        case .sevenDays: return "7 days"
-        case .thirtyDays: return "30 days"
-        case .ninetyDays: return "90 days"
-        case .oneHundredEightyDays: return "180 days"
-        }
-    }
-
-    /// Cra 0.1.36 and older know Arc's four and set the whole settings.json aside as corrupt on
-    /// any other value, so a longer one is saved as 30 days with `AppSettings.autoArchiveDays`
-    /// beside it, which they ignore. A value from a newer Cra loads as the longest one this Cra
-    /// knows: a threshold only ever archives later than asked, never sooner.
-    public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self = Self(rawValue: raw) ?? Self.allCases.last!
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(longerThanArc ? Self.thirtyDays.rawValue : rawValue)
-    }
-
-    var longerThanArc: Bool { seconds > Self.thirtyDays.seconds }
-    var days: Int { Int(seconds / 86400) }
-
-    /// The shortest threshold that archives no sooner than `days`.
-    init(days: Int) {
-        self = Self.allCases.first { $0.seconds >= TimeInterval(days) * 86400 } ?? Self.allCases.last!
-    }
-}
-
 public struct AppSettings: Codable, Equatable {
-    public var autoArchive: AutoArchiveThreshold = .twelveHours {
+    public var autoArchive: AutoArchiveThreshold = AutoArchive.defaultThreshold {
         didSet { autoArchiveDays = autoArchive.longerThanArc ? autoArchive.days : nil }
     }
     /// 90 or 180 when `autoArchive` is longer than Arc's 30 days, which settings.json then holds.
@@ -108,6 +60,10 @@ public struct AppSettings: Codable, Equatable {
     /// Air Traffic Control routes, checked in order (LinkRouting.swift). Starts with Arc's
     /// Google Meet route.
     public var linkRoutes: [LinkRoute] = [.googleMeet]
+    /// Settings ▸ Links ▸ "Links in apps" (Discussion #470): where a link to another site, clicked in a site
+    /// installed as an app, opens. By default it leaves the app through Air Traffic Control, as a link from any other
+    /// app does (`WebAppLinks`).
+    public var appLinks: WebAppLinkPolicy = .default
     /// Arc's "Open a Peek window when clicking on links to other sites" (modalEnabled): only
     /// links clicked in favorites and pinned tabs.
     public var peekLinksToOtherSites: Bool = true
@@ -352,6 +308,9 @@ public struct AppSettings: Codable, Equatable {
     public var narrowSidebar: Bool = false
     /// The three as the sidebar draws them.
     public var tabSize: TabSize { TabSize(height: tabHeight, text: tabTextSize, narrow: narrowSidebar) }
+    /// Settings ▸ Tabs ▸ "Click beside the Library closes it" (not in Arc), off by default: a left click on the page
+    /// beside the open Library leaves it, as its back arrow does, and goes no further (LibraryClickBeside).
+    public var libraryClickBesideCloses: Bool = false
     /// GitHub #464, not in Arc: the sidebar docks on the window's right (SidebarSide). Left is Arc's.
     public var sidebarSide: SidebarSide = .left
     /// GitHub #91, Settings ▸ Performance: Cra records its own performance on this Mac (stalls,
@@ -370,6 +329,10 @@ public struct AppSettings: Codable, Equatable {
     /// Arc Max's Tidy Downloads (renameDownloadsEnabled): a finished download gets a readable name from
     /// the Mac's Apple Intelligence model. Off by default, like Arc Max.
     public var tidyDownloads: Bool = false
+    /// Max ▸ Tidy Group Names (Cra's own, Victor 3 Dec 2026): a folder ⌘-clicked links make ("Group 1",
+    /// LinkGroupFolder) gets a short name from its tabs by the Mac's Apple Intelligence model (LinkGroupNames).
+    /// Off by default, as Max's other renames are.
+    public var tidyGroupNames: Bool = false
     /// Arc Max's 5-Second Previews (fiveSecondPreviewsEnabled / fiveSecondPreviews): hover or Shift-hover
     /// on a link generates a summary of the webpage using the Mac's Apple Intelligence model.
     /// Off by default, like Arc Max.
@@ -557,28 +520,6 @@ public struct WindowPrefs: Codable, Equatable {
     }
 }
 
-public struct HistoryEntry: Codable, Equatable {
-    public var url: String
-    public var title: String
-    public var lastVisit: Date
-    public var visitCount: Int
-    /// The profiles the page was visited in (CommandBarProfileScope.key), so the command bar of a
-    /// space on one profile doesn't suggest what was browsed on another (#609). nil for an entry
-    /// saved before Cra kept them: its profile isn't known, and it is suggested everywhere as before.
-    public var profiles: [String]? = nil
-    /// How often the address was entered in the command bar (typed, or an Open URL or visited-page row
-    /// picked; not a search), as Chromium's typed_count: ⌘T completes a site's name to the address typed
-    /// most on it (TypedCompletion, #667). nil for never, so older files load and save as they were.
-    public var typedCount: Int? = nil
-
-    public init(url: String, title: String, lastVisit: Date, visitCount: Int) {
-        self.url = url
-        self.title = title
-        self.lastVisit = lastVisit
-        self.visitCount = visitCount
-    }
-}
-
 /// Signals the command bar learns from, mirroring Arc's
 /// StorableCommandBarAdditionalRanking.json (recentlySwitchedToTabs,
 /// queriesToSelectedArchetype, typeTravelUsage).
@@ -605,7 +546,7 @@ extension AppSettings {
         if let days = try? c.decodeIfPresent(Int.self, forKey: .autoArchiveDays) {
             autoArchive = AutoArchiveThreshold(days: days)
         } else {
-            autoArchive = (try? c.decodeIfPresent(AutoArchiveThreshold.self, forKey: .autoArchive)) ?? .twelveHours
+            autoArchive = (try? c.decodeIfPresent(AutoArchiveThreshold.self, forKey: .autoArchive)) ?? AutoArchive.defaultThreshold
         }
         // An initializer doesn't run didSet.
         autoArchiveDays = autoArchive.longerThanArc ? autoArchive.days : nil
@@ -659,6 +600,7 @@ extension AppSettings {
         // Settings from before Air Traffic Control get Arc's Google Meet route once.
         linkRoutes = c.contains(.linkRoutes) ? (try? c.decode([LinkRoute].self, forKey: .linkRoutes)) ?? [] : [.googleMeet]
         peekLinksToOtherSites = try c.decodeIfPresent(Bool.self, forKey: .peekLinksToOtherSites) ?? true
+        appLinks = (try? c.decodeIfPresent(WebAppLinkPolicy.self, forKey: .appLinks)) ?? .default
         peekInEveryTab = try c.decodeIfPresent(Bool.self, forKey: .peekInEveryTab) ?? false
         peekExpandInSourceTab = try c.decodeIfPresent(Bool.self, forKey: .peekExpandInSourceTab) ?? false
         peekOnShiftClick = try c.decodeIfPresent(Bool.self, forKey: .peekOnShiftClick) ?? true
@@ -731,12 +673,14 @@ extension AppSettings {
         tabHeight = (try? c.decodeIfPresent(Double.self, forKey: .tabHeight)) ?? sidebarDensity.tabHeight
         tabTextSize = (try? c.decodeIfPresent(Double.self, forKey: .tabTextSize)) ?? TabSize.arcText
         narrowSidebar = try c.decodeIfPresent(Bool.self, forKey: .narrowSidebar) ?? false
+        libraryClickBesideCloses = try c.decodeIfPresent(Bool.self, forKey: .libraryClickBesideCloses) ?? false
         sidebarSide = (try? c.decodeIfPresent(SidebarSide.self, forKey: .sidebarSide)) ?? .left
         perfRecording = try c.decodeIfPresent(Bool.self, forKey: .perfRecording) ?? Self.perfRecordingDefault
         perfHidesSiteNames = try c.decodeIfPresent(Bool.self, forKey: .perfHidesSiteNames) ?? false
         tidyTabs = try c.decodeIfPresent(Bool.self, forKey: .tidyTabs) ?? true
         tidyTabTitles = try c.decodeIfPresent(Bool.self, forKey: .tidyTabTitles) ?? false
         tidyDownloads = try c.decodeIfPresent(Bool.self, forKey: .tidyDownloads) ?? false
+        tidyGroupNames = try c.decodeIfPresent(Bool.self, forKey: .tidyGroupNames) ?? false
         fiveSecondPreviews = try c.decodeIfPresent(Bool.self, forKey: .fiveSecondPreviews) ?? false
         askOnPage = try c.decodeIfPresent(Bool.self, forKey: .askOnPage) ?? false
         instantLinks = try c.decodeIfPresent(Bool.self, forKey: .instantLinks) ?? false
@@ -840,5 +784,28 @@ public enum WebsiteAppearance: String, Codable, CaseIterable, Sendable {
     public init?(chromiumMode: Int) {
         guard let appearance = Self.allCases.first(where: { $0.chromiumMode == chromiumMode }) else { return nil }
         self = appearance
+    }
+}
+
+public extension AppSettings {
+    /// Arc's per-profile "Archive tabs after" (GitHub #693). Default's is `autoArchive` and
+    /// `autoArchiveEnabled`, the setting every Cra had and older ones still read; another profile has
+    /// its own in `profileAutoArchive`, and one never set archives as Default does.
+    func autoArchive(profileID: UUID?) -> AutoArchiveChoice {
+        AutoArchive.choice(profileID: profileID, defaultChoice: autoArchiveEnabled ? .after(autoArchive) : .never,
+                           stored: profileAutoArchive)
+    }
+
+    /// Sets one profile's timer. Changing Default's first gives `otherProfiles` that were following
+    /// it the timer they had, so a change on one profile never moves another's.
+    mutating func setAutoArchive(_ choice: AutoArchiveChoice, profileID: UUID?, otherProfiles: [UUID]) {
+        var defaultChoice = autoArchive(profileID: nil)
+        AutoArchive.setChoice(choice, profileID: profileID, otherProfiles: otherProfiles,
+                              defaultChoice: &defaultChoice, stored: &profileAutoArchive)
+        guard profileID == nil else { return }
+        switch defaultChoice {
+        case .never: autoArchiveEnabled = false
+        case .after(let t): autoArchiveEnabled = true; autoArchive = t
+        }
     }
 }

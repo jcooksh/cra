@@ -1,12 +1,60 @@
 import Foundation
 
+/// Arc offers 12 hours to 30 days; 90 and 180 days are Cra's (#278).
+public enum AutoArchiveThreshold: String, Codable, CaseIterable, Identifiable, Sendable {
+    case twelveHours, twentyFourHours, sevenDays, thirtyDays, ninetyDays, oneHundredEightyDays
+    public var id: String { rawValue }
+    public var seconds: TimeInterval {
+        switch self {
+        case .twelveHours: return 12 * 3600
+        case .twentyFourHours: return 24 * 3600
+        case .sevenDays: return 7 * 86400
+        case .thirtyDays: return 30 * 86400
+        case .ninetyDays: return 90 * 86400
+        case .oneHundredEightyDays: return 180 * 86400
+        }
+    }
+    public var label: String {
+        switch self {
+        case .twelveHours: return "12 hours"
+        case .twentyFourHours: return "24 hours"
+        case .sevenDays: return "7 days"
+        case .thirtyDays: return "30 days"
+        case .ninetyDays: return "90 days"
+        case .oneHundredEightyDays: return "180 days"
+        }
+    }
+
+    /// Cra 0.1.36 and older know Arc's four and set the whole settings.json aside as corrupt on
+    /// any other value, so a longer one is saved as 30 days with `AppSettings.autoArchiveDays`
+    /// beside it, which they ignore. A value from a newer Cra loads as the longest one this Cra
+    /// knows: a threshold only ever archives later than asked, never sooner.
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? Self.allCases.last!
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(longerThanArc ? Self.thirtyDays.rawValue : rawValue)
+    }
+
+    var longerThanArc: Bool { seconds > Self.thirtyDays.seconds }
+    var days: Int { Int(seconds / 86400) }
+
+    /// The shortest threshold that archives no sooner than `days`.
+    init(days: Int) {
+        self = Self.allCases.first { $0.seconds >= TimeInterval(days) * 86400 } ?? Self.allCases.last!
+    }
+}
+
 /// One profile's "Archive tabs after" (Settings ▸ Profiles): a timer, or never.
 public enum AutoArchiveChoice: Equatable, Hashable, Sendable {
     case after(AutoArchiveThreshold)
     case never
 
     /// As AppSettings.profileAutoArchive holds it: "never" or the threshold's name.
-    var stored: String {
+    public var stored: String {
         switch self {
         case .never: "never"
         case .after(let t): t.rawValue
@@ -14,43 +62,43 @@ public enum AutoArchiveChoice: Equatable, Hashable, Sendable {
     }
 
     /// A name from a newer Cra is the longest timer this one knows: never sooner than asked.
-    init(stored: String) {
+    public init(stored: String) {
         self = stored == "never" ? .never : .after(AutoArchiveThreshold(rawValue: stored) ?? AutoArchiveThreshold.allCases.last!)
     }
-}
 
-public extension AppSettings {
-    /// Arc's per-profile "Archive tabs after" (GitHub #693). Default's is `autoArchive` and
-    /// `autoArchiveEnabled`, the setting every Cra had and older ones still read; another profile has
-    /// its own in `profileAutoArchive`, and one never set archives as Default does.
-    func autoArchive(profileID: UUID?) -> AutoArchiveChoice {
-        if let profileID, let stored = profileAutoArchive[DownloadLocation.key(profileID: profileID)] {
-            return AutoArchiveChoice(stored: stored)
-        }
-        return autoArchiveEnabled ? .after(autoArchive) : .never
-    }
-
-    /// Sets one profile's timer. Changing Default's first gives `otherProfiles` that were following
-    /// it the timer they had, so a change on one profile never moves another's.
-    mutating func setAutoArchive(_ choice: AutoArchiveChoice, profileID: UUID?, otherProfiles: [UUID]) {
-        guard let profileID else {
-            let before = autoArchive(profileID: nil)
-            for p in otherProfiles where profileAutoArchive[DownloadLocation.key(profileID: p)] == nil {
-                profileAutoArchive[DownloadLocation.key(profileID: p)] = before.stored
-            }
-            switch choice {
-            case .never: autoArchiveEnabled = false
-            case .after(let t): autoArchiveEnabled = true; autoArchive = t
-            }
-            return
-        }
-        profileAutoArchive[DownloadLocation.key(profileID: profileID)] = choice.stored
+    var interval: TimeInterval? {
+        if case .after(let threshold) = self { return threshold.seconds }
+        return nil
     }
 }
 
 /// Which Today tabs the archive clock takes (Arc: ArchiveState+AutoArchive, autoArchiveTimeThreshold),
 /// each space by its profile's timer (#693).
 public enum AutoArchive {
+    public static let defaultThreshold: AutoArchiveThreshold = .twelveHours
+    public static let defaultChoice: AutoArchiveChoice = .after(defaultThreshold)
+    public static let passInterval: TimeInterval = 30 * 60
+
+    /// An unset profile inherits Default's choice. Overrides keep the same names as Cra's settings.json.
+    public static func choice(profileID: UUID?, defaultChoice: AutoArchiveChoice = AutoArchive.defaultChoice,
+                              stored: [String: String]) -> AutoArchiveChoice {
+        guard let profileID, let setting = stored[profileID.uuidString] else { return defaultChoice }
+        return AutoArchiveChoice(stored: setting)
+    }
+
+    /// Changing Default keeps the timer of each existing profile that was following it.
+    public static func setChoice(_ choice: AutoArchiveChoice, profileID: UUID?, otherProfiles: [UUID],
+                                 defaultChoice: inout AutoArchiveChoice, stored: inout [String: String]) {
+        if let profileID {
+            stored[profileID.uuidString] = choice.stored
+            return
+        }
+        for profile in otherProfiles where stored[profile.uuidString] == nil {
+            stored[profile.uuidString] = defaultChoice.stored
+        }
+        defaultChoice = choice
+    }
+
     public struct Tab: Equatable, Sendable {
         public var id: UUID
         /// When it was last shown, or made if never.
@@ -60,12 +108,21 @@ public enum AutoArchive {
             self.id = id
             self.lastActive = lastActive
         }
+
+        public init(_ item: SidebarItem) {
+            self.init(id: item.id, lastActive: item.tab?.timeLastActiveAt ?? item.createdAt)
+        }
     }
 
     /// The tabs idle longer than `choice`'s timer, in order; a tab selected in a window stays.
     public static func due(_ tabs: [Tab], selected: Set<UUID>, choice: AutoArchiveChoice, now: Date) -> [UUID] {
-        guard case .after(let threshold) = choice else { return [] }
-        let cutoff = now.addingTimeInterval(-threshold.seconds)
+        guard let delay = choice.interval else { return [] }
+        return due(tabs, selected: selected, after: delay, now: now)
+    }
+
+    static func due(_ tabs: [Tab], selected: Set<UUID>, after delay: TimeInterval, now: Date) -> [UUID] {
+        guard delay > 0 else { return [] }
+        let cutoff = now.addingTimeInterval(-delay)
         return tabs.filter { !selected.contains($0.id) && $0.lastActive < cutoff }.map(\.id)
     }
 }

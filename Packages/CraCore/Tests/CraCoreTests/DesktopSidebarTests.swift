@@ -64,10 +64,40 @@ struct DesktopSidebarTests {
         #expect(state.archive.isEmpty)
         let idle = state.openTab(url: "https://example.org/idle")
         let stillOpen = state.openTab(url: "https://example.org/open")
-        state.autoArchive(after: 60, now: Date().addingTimeInterval(90))
+        #expect(state.autoArchive(after: 60, now: Date().addingTimeInterval(90)) == [idle.id])
         #expect(state.archive.first?.id == idle.id)
         #expect(state.archive.first?.reason == .auto)
         #expect(state.selectedTab?.id == stillOpen.id)
+    }
+
+    @Test func automaticArchiveSeparatesProfilesAndReturnsAllClosedPages() {
+        let state = DesktopSidebar()
+        let stale = state.openTab(url: "https://example.org/stale")
+        let blank = state.openTab(url: "about:blank")
+        let pinned = state.openTab(url: "https://example.org/pinned")
+        state.setPinned(pinned.id, true)
+        let visible = state.openTab(url: "https://example.org/visible")
+        let selected = state.openTab(url: "https://example.org/current")
+        let profile = state.addProfile(name: "Late shift")
+        let space = state.makeSpace(title: "Work", emoji: "", theme: nil, profileID: profile.id)
+        let slower = state.openTab(url: "https://example.org/slower")
+        let workSelected = state.openTab(url: "https://example.org/work")
+        let overrides = [profile.id.uuidString: AutoArchiveChoice.never.stored]
+        let now = Date().addingTimeInterval(13 * 3600)
+
+        let removed = state.autoArchive(now: now, preserving: [visible.id]) { id in
+            AutoArchive.choice(profileID: id, stored: overrides)
+        }
+        #expect(removed == [blank.id, stale.id])
+        #expect(state.archive.map(\.id) == [stale.id])
+        #expect(state.archive.first?.reason == .auto)
+        #expect(state.item(pinned.id) != nil && state.item(visible.id) != nil && state.item(selected.id) != nil)
+        #expect(state.activeSpace.id == space.id && state.selectedTab?.id == workSelected.id)
+        #expect(state.item(slower.id) != nil)
+
+        #expect(state.autoArchive(now: now, preserving: [visible.id]) == [slower.id])
+        #expect(state.item(slower.id) == nil)
+        #expect(state.item(workSelected.id) != nil)
     }
 
     @Test func portableImportsUseCoreReadersAndCanRepeat() throws {

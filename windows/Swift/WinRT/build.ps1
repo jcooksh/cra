@@ -63,7 +63,7 @@ try {
     $appFiles = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Sources') -Filter '*.swift' -File | ForEach-Object FullName)
     $appFiles += Join-Path $windowsSwift 'Sources/ModelSmoke.swift'
     $appFiles += @(Get-CraSwiftCoreSources $root)
-    $sourceNames = @('UpdateBuildConfiguration.swift')
+    $sourceNames = @('RuntimeBuildConfiguration.swift', 'UpdateBuildConfiguration.swift')
     foreach ($file in $appFiles) {
         $name = Split-Path $file -Leaf
         $sourceNames += $name
@@ -122,6 +122,7 @@ try {
         $updateLinker = @"
                 .linkedLibrary("bcrypt"),
                 .linkedLibrary("winhttp"),
+                .linkedLibrary("wintrust"),
                 .unsafeFlags(["-Xlinker", "$nativeLibrary", "-Xlinker", "$import"]),
 "@
     } elseif ($UpdateBaseUrl -or $UpdatePublicKey -or $UpdatePackageId) {
@@ -148,6 +149,25 @@ enum CraWindowsUpdateBuildConfiguration {
 }
 "@
     Write-ChangedText $configuration (Join-Path $sources 'UpdateBuildConfiguration.swift')
+
+    $pins = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'projections.json') | ConvertFrom-Json
+    $runtime = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'runtime.json') | ConvertFrom-Json
+    if ($runtime.version -cne $pins.windowsAppSdk -or
+        $runtime.version -notmatch '^2\.\d+\.\d+$' -or
+        $runtime.installer -notmatch '^https://aka\.ms/windowsappsdk/[0-9./-]+/windowsappruntimeinstall-x64\.exe$' -or
+        $runtime.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $runtime.size -le 0) {
+        throw 'Pin the x64 Microsoft Windows App Runtime installer matching the projected SDK.'
+    }
+    $runtimeVersion = [version] ($runtime.version + '.0')
+    $runtimeConfiguration = @"
+enum CraWindowsRuntimeBuildConfiguration {
+    static let version: UInt64 = ($($runtimeVersion.Major) << 48) | ($($runtimeVersion.Minor) << 32) | ($($runtimeVersion.Build) << 16)
+    static let installer = "$($runtime.installer)"
+    static let size: UInt64 = $($runtime.size)
+    static let sha256 = "$($runtime.sha256)"
+}
+"@
+    Write-ChangedText $runtimeConfiguration (Join-Path $sources 'RuntimeBuildConfiguration.swift')
 
     $manifest = @'
 // swift-tools-version: 5.10
@@ -192,7 +212,6 @@ let package = Package(
 
     $native = Join-Path $bindings 'Native/x64'
     Get-ChildItem -LiteralPath $native -Filter '*.dll' -File | Copy-Item -Destination $stage
-    $pins = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'projections.json') | ConvertFrom-Json
     $packages = Join-Path $work 'NuGet/packages'
     $foundation = Join-Path $packages "Microsoft.WindowsAppSDK.Foundation.$($pins.windowsAppSdk)"
     $webView = Join-Path $packages "Microsoft.Web.WebView2.$($pins.webView2)"
@@ -220,8 +239,8 @@ let package = Package(
   </trustInfo>
 </assembly>
 '@ | Set-Content -LiteralPath $appManifest -Encoding utf8
-    & (Get-Command mt.exe).Source -nologo -manifest $appManifest $manifest "-outputresource:$exe;#1"
     Copy-CraSwiftRuntime $swiftc $exe $stage
+    & (Get-Command mt.exe).Source -nologo -manifest $appManifest $manifest "-outputresource:$exe;#1"
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
     Get-ChildItem -LiteralPath (Join-Path $root 'windows/Core') -Filter 'SWIFT*-LICENSE.txt' |
         Copy-Item -Destination $stage

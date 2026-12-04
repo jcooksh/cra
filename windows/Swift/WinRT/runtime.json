@@ -1,0 +1,6 @@
+{
+  "version": "2.7.0",
+  "installer": "https://aka.ms/windowsappsdk/2.7/2.7.0/windowsappruntimeinstall-x64.exe",
+  "size": 125486904,
+  "sha256": "ed1ac8aa9497473389a288017c7fc352c382ba8df6c08f36ddb5815bff283b2a"
+}

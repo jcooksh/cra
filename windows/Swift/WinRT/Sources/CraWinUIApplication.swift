@@ -100,16 +100,25 @@ private final class CraWinUIWindow {
     private var suggestions: [DesktopCommandBar.Row] = []
     private var highlightedSuggestion = 0
     private var sidebarVisible = true
+    private var windowActive = false
+    private lazy var permissions = CraPermissionAdapter(root: root, dispatcher: dispatcher) { [weak self] id in
+        guard let self else { return false }
+        return self.windowActive && self.workspace.selectedTab?.id == id
+    }
     private var collapsedFolders: Set<UUID> = []
     private var boosts: [Boost] = []
     private var history: [String: HistoryEntry] = [:]
     private var historyDirty = false
+    private var archiveDefault = AutoArchive.defaultChoice
+    private var archiveProfiles: [String: String] = [:]
+    private var archiveTimer: WinAppSDK.DispatcherQueueTimer?
     private var visibleTheme: SpaceTheme?
     private var rowInk = RGB.white
     private var privateWindows: [CraWinUIWindow] = []
     private var closedAction: (() -> Void)?
     private var smokeResult: URL?
     private var smokeAddress: String?
+    private var smokeDOMCheck: AnyIAsyncOperation<String>?
 
     init(directory: URL, privateBrowsing: Bool = false) throws {
         self.directory = directory
@@ -165,6 +174,11 @@ private final class CraWinUIWindow {
                     history = HistoryEntry.index(entries)
                 }
             }
+            if let data = try? Data(contentsOf: directory.appendingPathComponent("windows-auto-archive.json")),
+               let settings = try? JSONDecoder().decode(ArchiveSettings.self, from: data) {
+                archiveDefault = AutoArchiveChoice(stored: settings.defaultChoice)
+                archiveProfiles = settings.profiles
+            }
         }
     }
 
@@ -179,10 +193,6 @@ private final class CraWinUIWindow {
         hook("Split") { [weak self] in self?.toggleSplit() }
         hook("PrivateWindow") { [weak self] in self?.openPrivateWindow() }
         hook("Boost") { [weak self] in self?.editBoost() }
-        hook("Downloads") { [weak self] in try? self?.activeView?.coreWebView2?.openDefaultDownloadDialog() }
-        hook("RestoreTab") { [weak self] in self?.restoreTab() }
-        hook("History") { [weak self] in self?.showHistory() }
-        hook("NewFolder") { [weak self] in self?.promptForFolder() }
         hook("NewSpace") { [weak self] in self?.promptForSpace() }
         hook("AddressLabel") { [weak self] in self?.showAddress(edit: true) }
         hook("Go") { [weak self] in self?.submitAddress() }
@@ -198,7 +208,15 @@ private final class CraWinUIWindow {
             default: break
             }
         }
+        window.activated.addHandler { [weak self] _, args in
+            guard let self, let args else { return }
+            self.windowActive = args.windowActivationState != .deactivated
+            self.permissions.cancelInactiveRequest()
+        }
         window.closed.addHandler { [weak self] _, _ in
+            self?.windowActive = false
+            self?.permissions.cancelAll()
+            try? self?.archiveTimer?.stop()
             self?.save()
             self?.closedAction?()
         }
@@ -207,6 +225,7 @@ private final class CraWinUIWindow {
         window.content = root
         showSelected()
         try window.activate()
+        if !privateBrowsing { startAutoArchive() }
     }
 
     func startSmoke(url: String, output: URL) {
@@ -239,8 +258,14 @@ private final class CraWinUIWindow {
             item.click.addHandler { _, _ in action() }
             menu.items.append(item)
         }
+        add("Downloads") { [weak self] in try? self?.activeView?.coreWebView2?.openDefaultDownloadDialog() }
+        add("History and Archive") { [weak self] in self?.showHistory() }
+        add("Restore Closed Tab") { [weak self] in self?.restoreTab() }
+        add("New Folder…") { [weak self] in self?.promptForFolder() }
         add("Import Bookmarks…") { [weak self] in self?.importFile(arc: false) }
         add("Import Arc Sidebar…") { [weak self] in self?.importFile(arc: true) }
+        add("New Profile…") { [weak self] in self?.promptForProfile() }
+        add("Auto Archive…") { [weak self] in self?.editAutoArchive() }
         #if canImport(CraUpdateHost)
         add("Check for Updates…") { CraWindowsUpdates.check() }
         #endif
@@ -399,6 +424,13 @@ private final class CraWinUIWindow {
     }
 
     private func closeTab(_ id: UUID) {
+        removeView(id)
+        workspace.closeTab(id)
+        showSelected()
+    }
+
+    private func removeView(_ id: UUID) {
+        permissions.cancel(tabID: id)
         if let view = views.removeValue(forKey: id) {
             var index: UInt32 = 0
             if host.children.indexOf(view, &index) { host.children.removeAt(index) }
@@ -407,8 +439,6 @@ private final class CraWinUIWindow {
         readyViews.remove(id)
         requestedAddresses.removeValue(forKey: id)
         initializingViews.removeValue(forKey: id)
-        workspace.closeTab(id)
-        showSelected()
     }
 
     private func promptForFolder() {
@@ -419,19 +449,40 @@ private final class CraWinUIWindow {
     }
 
     private func promptForSpace() {
-        nameDialog("New Space", placeholder: "Space name") { [weak self] name in
-            _ = self?.workspace.makeSpace(title: name)
-            self?.showSelected()
+        let profiles = workspace.document.profiles ?? []
+        let picker = ComboBox()
+        picker.header = "Profile"
+        picker.items.append("Default")
+        for profile in profiles { picker.items.append(profile.name) }
+        picker.selectedIndex = 0
+        nameDialog("New Space", placeholder: "Space name", accessory: picker) { [weak self] name in
+            guard let self else { return }
+            let index = Int(picker.selectedIndex) - 1
+            let profile = profiles.indices.contains(index) ? profiles[index].id : nil
+            _ = self.workspace.makeSpace(title: name, emoji: "", theme: nil, profileID: profile)
+            self.showSelected()
         }
     }
 
-    private func nameDialog(_ title: String, placeholder: String, apply: @escaping (String) -> Void) {
+    private func promptForProfile() {
+        nameDialog("New Profile", placeholder: "Profile name") { [weak self] name in
+            _ = self?.workspace.addProfile(name: name)
+            self?.save()
+        }
+    }
+
+    private func nameDialog(_ title: String, placeholder: String, accessory: UIElement? = nil,
+                            apply: @escaping (String) -> Void) {
         let input = TextBox()
         input.placeholderText = placeholder
         input.maxLength = 80
+        let fields = StackPanel()
+        fields.spacing = 8
+        fields.children.append(input)
+        if let accessory { fields.children.append(accessory) }
         let dialog = ContentDialog()
         dialog.title = title
-        dialog.content = input
+        dialog.content = fields
         dialog.xamlRoot = root.xamlRoot
         dialog.primaryButtonText = "Create"
         dialog.closeButtonText = "Cancel"
@@ -439,6 +490,61 @@ private final class CraWinUIWindow {
             let name = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if name.isEmpty { args?.cancel = true }
             else { apply(name) }
+        }
+        _ = try? dialog.showAsync()
+    }
+
+    private struct ArchiveSettings: Codable {
+        let defaultChoice: String
+        let profiles: [String: String]
+    }
+
+    private func startAutoArchive() {
+        archiveIdleTabs()
+        guard let timer = try? dispatcher.createTimer() else { return }
+        timer.interval = WindowsFoundation.TimeSpan(duration: Int64(AutoArchive.passInterval * 10_000_000))
+        timer.isRepeating = true
+        timer.tick.addHandler { [weak self] _, _ in self?.archiveIdleTabs() }
+        archiveTimer = timer
+        try? timer.start()
+    }
+
+    private func archiveIdleTabs() {
+        let activePanes = Set(workspace.selectedSplit?.children ?? [])
+        let archived = workspace.autoArchive(preserving: activePanes) { [self] profile in
+            AutoArchive.choice(profileID: profile, defaultChoice: archiveDefault, stored: archiveProfiles)
+        }
+        guard !archived.isEmpty else { return }
+        for id in archived { removeView(id) }
+        showSelected()
+        notice(AutoArchiveNotice.text(count: archived.count))
+    }
+
+    private func editAutoArchive() {
+        let profile = workspace.activeSpace.profileID
+        let profiles = workspace.document.profiles ?? []
+        let choices = AutoArchiveThreshold.allCases.map(AutoArchiveChoice.after) + [.never]
+        let current = AutoArchive.choice(profileID: profile, defaultChoice: archiveDefault, stored: archiveProfiles)
+        let picker = ComboBox()
+        picker.header = "Archive tabs after"
+        for threshold in AutoArchiveThreshold.allCases { picker.items.append(threshold.label) }
+        picker.items.append("Never")
+        picker.selectedIndex = Int32(choices.firstIndex(of: current) ?? 0)
+        let dialog = ContentDialog()
+        dialog.title = profiles.first { $0.id == profile }?.name ?? "Default Profile"
+        dialog.content = picker
+        dialog.xamlRoot = root.xamlRoot
+        dialog.primaryButtonText = "Save"
+        dialog.closeButtonText = "Cancel"
+        dialog.primaryButtonClick.addHandler { [weak self] _, _ in
+            guard let self, choices.indices.contains(Int(picker.selectedIndex)) else { return }
+            AutoArchive.setChoice(choices[Int(picker.selectedIndex)], profileID: profile, otherProfiles: profiles.map(\.id),
+                                  defaultChoice: &self.archiveDefault, stored: &self.archiveProfiles)
+            do {
+                let settings = ArchiveSettings(defaultChoice: self.archiveDefault.stored, profiles: self.archiveProfiles)
+                let data = try JSONEncoder().encode(settings)
+                try data.write(to: self.directory.appendingPathComponent("windows-auto-archive.json"), options: .atomic)
+            } catch { self.notice(error.localizedDescription) }
         }
         _ = try? dialog.showAsync()
     }
@@ -628,6 +734,7 @@ private final class CraWinUIWindow {
     }
 
     private func showSelected() {
+        permissions.cancelInactiveRequest()
         let selected = workspace.selectedTab
         let split = workspace.selectedSplit
         let displayed = split?.children ?? selected.map { [$0.id] } ?? []
@@ -678,7 +785,7 @@ private final class CraWinUIWindow {
             }
             self.refreshSidebar()
             self.save()
-            self.finishSmoke(url: url, title: title)
+            self.checkSmokePage(view, url: url, title: title)
         }
         views[id] = view
         host.children.append(view)
@@ -702,6 +809,7 @@ private final class CraWinUIWindow {
                     guard let core = view.coreWebView2 else { return }
                     core.settings?.areHostObjectsAllowed = false
                     core.settings?.isWebMessageEnabled = false
+                    self.permissions.attach(to: core, tabID: id)
                     core.newWindowRequested.addHandler { [weak self] _, request in
                         guard let request else { return }
                         request.handled = true
@@ -737,9 +845,12 @@ private final class CraWinUIWindow {
         do {
             let folder = directory.appendingPathComponent("WebView2", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            guard let path = folder.withUnsafeFileSystemRepresentation({ pointer in
+                pointer.map { String(cString: $0) }
+            }) else { throw CocoaError(.fileWriteInvalidFileName) }
             let options = CoreWebView2EnvironmentOptions()
             options.areBrowserExtensionsEnabled = true
-            guard let activation = try CoreWebView2Environment.createWithOptionsAsync("", folder.path, options) else {
+            guard let activation = try CoreWebView2Environment.createWithOptionsAsync("", path, options) else {
                 throw CocoaError(.featureUnsupported)
             }
             environmentInitialization = activation
@@ -832,8 +943,17 @@ private final class CraWinUIWindow {
             favorites.children.append(row)
         }
         var visited = Set<UUID>()
-        for item in workspace.children(of: space.pinnedContainerID) { addRow(item, depth: 0, visited: &visited) }
-        for item in workspace.children(of: space.todayContainerID) { addRow(item, depth: 0, visited: &visited) }
+        let pins = workspace.children(of: space.pinnedContainerID)
+        let today = workspace.children(of: space.todayContainerID)
+        for item in pins { addRow(item, depth: 0, visited: &visited) }
+        if !pins.isEmpty && !today.isEmpty {
+            let separator = Border()
+            separator.height = 1
+            separator.margin = Thickness(left: 8, top: 4, right: 8, bottom: 4)
+            separator.background = brush(rowInk, alpha: 0.12)
+            tabRail.children.append(separator)
+        }
+        for item in today { addRow(item, depth: 0, visited: &visited) }
         for item in workspace.orderedSpaces {
             let button = Button()
             button.content = item.emoji.isEmpty ? String(item.title.prefix(1)) : item.emoji
@@ -930,10 +1050,36 @@ private final class CraWinUIWindow {
         }
     }
 
-    private func finishSmoke(url: String?, title: String?) {
-        guard let result = smokeResult, let url, url == smokeAddress, let title, !title.isEmpty else { return }
+    private func checkSmokePage(_ view: WebView2, url: String?, title: String?) {
+        guard smokeResult != nil, smokeDOMCheck == nil, let url, url == smokeAddress,
+              let title, !title.isEmpty, let core = view.coreWebView2 else { return }
+        do {
+            let script = "({title: document.title, text: document.querySelector('h1')?.textContent || ''})"
+            guard let check = try core.executeScriptAsync(script) else { throw CocoaError(.featureUnsupported) }
+            smokeDOMCheck = check
+            check.completed = { [weak self] operation, _ in
+                self?.onUI { [weak self] in
+                    guard let self else { return }
+                    self.smokeDOMCheck = nil
+                    do {
+                        let value = try operation?.getResults() ?? ""
+                        let dom = try JSONDecoder().decode([String: String].self, from: Data(value.utf8))
+                        guard dom["title"] == title else {
+                            self.showError("The browser did not return the test page DOM.")
+                            return
+                        }
+                        self.finishSmoke(url: url, title: title, heading: dom["text"] ?? "")
+                    } catch { self.showError(error) }
+                }
+            }
+        } catch { showError(error) }
+    }
+
+    private func finishSmoke(url: String, title: String, heading: String) {
+        guard let result = smokeResult else { return }
         smokeResult = nil
-        let details: [String: Any] = ["passed": true, "swift": true, "engine": "WinUI WebView2", "url": url, "title": title]
+        let details: [String: Any] = ["passed": true, "swift": true, "engine": "WinUI WebView2", "url": url,
+                                      "title": title, "heading": heading, "rendered": true]
         if let json = try? JSONSerialization.data(withJSONObject: details, options: [.prettyPrinted, .sortedKeys]) {
             try? json.write(to: result, options: .atomic)
         }
@@ -969,11 +1115,7 @@ private final class CraWinUIWindow {
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <StackPanel x:Name="Spaces" Orientation="Horizontal" Spacing="3"/>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
-            <Button x:Name="Downloads" Content="↓" AutomationProperties.Name="Downloads"/>
-            <Button x:Name="History" Content="◷" AutomationProperties.Name="History and archive"/>
-            <Button x:Name="RestoreTab" Content="↶" AutomationProperties.Name="Restore closed tab"/>
             <Button x:Name="NewSpace" Content="+" AutomationProperties.Name="New space"/>
-            <Button x:Name="NewFolder" Content="▱" AutomationProperties.Name="New folder"/>
             <Button x:Name="CraMenu" Content="…" Visibility="Collapsed" AutomationProperties.Name="Cra menu"/>
           </StackPanel>
         </Grid>

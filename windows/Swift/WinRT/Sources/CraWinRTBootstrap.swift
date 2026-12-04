@@ -1,5 +1,8 @@
 import Foundation
 import WinSDK
+#if canImport(CraUpdateHost)
+import CraUpdateHost
+#endif
 @_spi(WinRTImplements) import WindowsFoundation
 @_spi(WinRTInternal) @_spi(WinRTImplements) import WinUI
 
@@ -9,6 +12,8 @@ private final class CraWinRTBootstrap {
         UInt32, UnsafePointer<UInt16>?, PACKAGE_VERSION, UInt32
     ) -> Int32
     private typealias BootstrapShutdown = @convention(c) () -> Void
+    // STATEREPOSITORY_E_DEPENDENCY_NOT_RESOLVED, reported when no matching package exists.
+    private static let runtimeMissing = Int32(bitPattern: 0x8067_0016)
 
     private let library: HMODULE
     private let shutdown: BootstrapShutdown
@@ -16,40 +21,86 @@ private final class CraWinRTBootstrap {
     init() throws {
         let status = CoInitializeEx(nil, DWORD(COINIT_APARTMENTTHREADED.rawValue))
         guard status >= 0 else { throw Self.failure("Could not initialize the Windows UI thread", status) }
+        var ready = false
+        defer { if !ready { CoUninitialize() } }
 
         let flags = DWORD(LOAD_LIBRARY_SEARCH_APPLICATION_DIR) | DWORD(LOAD_LIBRARY_SEARCH_SYSTEM32)
         let module = Self.withWide("Microsoft.WindowsAppRuntime.Bootstrap.dll") { LoadLibraryExW($0, nil, flags) }
         guard let module else {
             let status = Int32(bitPattern: GetLastError())
-            CoUninitialize()
             throw Self.failure("Could not load the Windows App Runtime bootstrap", status)
         }
+        defer { if !ready { FreeLibrary(module) } }
 
         guard let initializeAddress = GetProcAddress(module, "MddBootstrapInitialize2"),
               let shutdownAddress = GetProcAddress(module, "MddBootstrapShutdown") else {
-            FreeLibrary(module)
-            CoUninitialize()
             throw Self.failure("The Windows App Runtime bootstrap is incomplete", -1)
         }
 
         let initialize = unsafeBitCast(initializeAddress, to: BootstrapInitialize.self)
-        // Windows App SDK 2.x ignores the minor release in this ABI. Choose the newest
-        // installed 2.x framework; Microsoft's servicing can update it independently.
-        let result = initialize(0x0002_0000, nil, PACKAGE_VERSION(), 0)
+        var minimum = PACKAGE_VERSION()
+        minimum.Version = CraWindowsRuntimeBuildConfiguration.version
+        var result = initialize(0x0002_0000, nil, minimum, 0)
+        if result == Self.runtimeMissing {
+            result = try Self.withRuntimeInstallLock {
+                let current = initialize(0x0002_0000, nil, minimum, 0)
+                guard current == Self.runtimeMissing else { return current }
+                try Self.installRuntime()
+                return initialize(0x0002_0000, nil, minimum, 0)
+            }
+        }
         guard result >= 0 else {
-            FreeLibrary(module)
-            CoUninitialize()
-            throw Self.failure("Install Windows App Runtime 2.0 to open Cra", result)
+            throw Self.failure("Could not initialize the Windows App Runtime", result)
         }
 
         library = module
         shutdown = unsafeBitCast(shutdownAddress, to: BootstrapShutdown.self)
+        ready = true
     }
 
     deinit {
         shutdown()
         FreeLibrary(library)
         CoUninitialize()
+    }
+
+    private static func withRuntimeInstallLock(_ operation: () throws -> Int32) throws -> Int32 {
+        let mutex = withWide("Local\\Cra.WindowsAppRuntime.Install") { CreateMutexW(nil, false, $0) }
+        guard let mutex else { throw failure("Could not start Windows App Runtime setup", Int32(bitPattern: GetLastError())) }
+        defer { CloseHandle(mutex) }
+        let result = WaitForSingleObject(mutex, 420_000)
+        guard result == WAIT_OBJECT_0 || result == WAIT_ABANDONED else {
+            throw failure("Could not wait for Windows App Runtime setup", Int32(bitPattern: result))
+        }
+        defer { ReleaseMutex(mutex) }
+        return try operation()
+    }
+
+    private static func installRuntime() throws {
+        #if canImport(CraUpdateHost)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CraRuntime-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let installer = directory.appendingPathComponent("WindowsAppRuntimeInstall-x64.exe")
+        guard let file = installer.withUnsafeFileSystemRepresentation({ path in path.map { String(cString: $0) } }) else {
+            throw failure("Could not create a path for Windows App Runtime setup", runtimeMissing)
+        }
+        var error = [CChar](repeating: 0, count: 256)
+        let succeeded = error.withUnsafeMutableBufferPointer { message in
+            withWide(file) { path in
+                CraInstallWindowsAppRuntime(CraWindowsRuntimeBuildConfiguration.installer, path,
+                                            CraWindowsRuntimeBuildConfiguration.size, CraWindowsRuntimeBuildConfiguration.sha256,
+                                            message.baseAddress, message.count)
+            }
+        }
+        guard !succeeded else { return }
+        let detail = error.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+        throw NSError(domain: "Cra.WindowsAppRuntime", code: Int(runtimeMissing), userInfo: [
+            NSLocalizedDescriptionKey: "Could not install the Windows App Runtime. \(detail)"
+        ])
+        #else
+        throw failure("Install Windows App Runtime 2.7 to open Cra", runtimeMissing)
+        #endif
     }
 
     static func display(_ error: any Swift.Error) {

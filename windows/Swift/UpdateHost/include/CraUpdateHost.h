@@ -28,6 +28,10 @@ bool CraUpdateVerifySignature(const uint8_t *publicKey, size_t publicKeyLength,
                               const uint8_t *payload, size_t payloadLength,
                               const uint8_t *signature, size_t signatureLength);
 
+// Downloads and validates the pinned Microsoft installer before launching it.
+bool CraInstallWindowsAppRuntime(const char *url, const uint16_t *path, uint64_t size,
+                                const char *sha256, char *error, size_t errorCapacity);
+
 // The decode callback copies its verified JSON using this allocator.
 char *CraUpdateCopyFeed(const uint8_t *bytes, size_t length);
 

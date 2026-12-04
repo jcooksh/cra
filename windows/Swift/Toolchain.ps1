@@ -12,6 +12,11 @@ function Initialize-CraSwiftWindowsToolchain {
 
 function Copy-CraSwiftRuntime([string] $Swift, [string] $Executable, [string] $Destination) {
     $dumpbin = (Get-Command dumpbin.exe).Source
+    $readobj = @(
+        Get-Command llvm-readobj.exe -ErrorAction SilentlyContinue | ForEach-Object Source
+        Join-Path (Split-Path $Swift -Parent) 'llvm-readobj.exe'
+        Join-Path $env:ProgramFiles 'LLVM/bin/llvm-readobj.exe'
+    ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
     $info = ((& $Swift -print-target-info -target x86_64-unknown-windows-msvc) -join [Environment]::NewLine) | ConvertFrom-Json
     $runtimeVersion = [regex]::Match($info.compilerVersion, 'Swift version (\d+\.\d+(?:\.\d+)?)').Groups[1].Value
     $swiftHome = Join-Path $env:LOCALAPPDATA 'Programs/Swift'
@@ -35,8 +40,20 @@ function Copy-CraSwiftRuntime([string] $Swift, [string] $Executable, [string] $D
     }
     while ($pending.Count -gt 0) {
         $binary = $pending.Dequeue()
-        foreach ($line in (& $dumpbin /nologo /dependents $binary)) {
-            if ($line -notmatch '^\s+([\w.+-]+\.dll)\s*$') { continue }
+        $PSNativeCommandUseErrorActionPreference = $false
+        $dump = & $dumpbin /nologo /dependents $binary 2>&1
+        $status = $LASTEXITCODE
+        $pattern = '^\s+([\w.+-]+\.dll)\s*$'
+        if ($status -eq 1328 -and $readobj) {
+            # DUMPBIN rejects valid LLVM COFF images with long section names (LNK1328).
+            Write-Host "Inspecting $([IO.Path]::GetFileName($binary)) with LLVM after DUMPBIN LNK1328."
+            $dump = & $readobj --coff-imports $binary 2>&1
+            $status = $LASTEXITCODE
+            $pattern = '^\s+Name:\s+([\w.+-]+\.dll)\s*$'
+        }
+        if ($status -ne 0) { throw "Cannot inspect dependencies in $binary ($status): $($dump -join ' ')" }
+        foreach ($line in $dump) {
+            if ($line -notmatch $pattern) { continue }
             $name = $Matches[1]
             if (!$visited.Add($name) -or $name -match '^(api-ms-|ext-ms-)') { continue }
             $staged = Join-Path $Destination $name
@@ -55,7 +72,7 @@ function Copy-CraSwiftRuntime([string] $Swift, [string] $Executable, [string] $D
 function Get-CraSwiftCoreSources([string] $Root) {
     $core = Join-Path $root 'Packages/CraCore/Sources/CraCore'
     @(
-        'ArchiveLimit', 'CloseSuccessor', 'DesktopSidebar', 'SidebarDocument', 'SidebarEdits',
+        'ArchiveLimit', 'CloseSuccessor', 'DesktopSidebar', 'SidebarDocument', 'SidebarEdits', 'ProfileAutoArchive',
         'SpaceTheme', 'ThemeTones', 'SpaceIcon', 'FaviconKey', 'FolderSymbol', 'LiveFolderModel',
         'LiveFolderPluginConfiguration', 'LiveFolderPluginOutput', 'TabCustomIcon', 'GitLabLiveClient',
         'LiveFolderPlugin', 'Boost', 'TypedURL', 'ChromePageAddress', 'IDNDisplay', 'SearchEngine', 'PinnedNavigation',
@@ -63,6 +80,6 @@ function Get-CraSwiftCoreSources([string] $Root) {
         'BookmarksHTML', 'ChromiumImportData', 'ExtensionProfiles', 'ImportedAddress', 'ImportReport',
         'DesktopCommandBar', 'CommandBarInput', 'CommandBarRanking', 'CommandBarScore',
         'CommandBarDedupe', 'CommandBarRowWindow', 'CommandBarSpaceRow', 'CommandBarProfileScope',
-        'CommandBarSelectionKeys', 'DateComparison', 'HistoryEntry'
+        'CommandBarSelectionKeys', 'DateComparison', 'HistoryEntry', 'PermissionAsk', 'PermissionPrompt'
     ) | ForEach-Object { Join-Path $core "$_.swift" }
 }

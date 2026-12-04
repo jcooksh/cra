@@ -1,5 +1,6 @@
 import Foundation
 import WinSDK
+import WinSDK.Controls.CommDlg
 
 enum CraFilePicker {
     static func open(title: String, label: String, pattern: String) -> URL? {

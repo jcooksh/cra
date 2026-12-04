@@ -4,8 +4,8 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$config = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'projections.json') | ConvertFrom-Json
-$minimum = [version] ($config.windowsAppSdk + '.0')
+$config = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'runtime.json') | ConvertFrom-Json
+$minimum = [version] ($config.version + '.0')
 $ready = Get-AppxPackage -Name 'Microsoft.WindowsAppRuntime.2' |
     Where-Object { $_.Architecture -eq 'X64' -and [version] $_.Version -ge $minimum } |
     Select-Object -First 1
@@ -14,16 +14,15 @@ if ($ready) {
     return
 }
 
-if ($config.windowsAppSdk -ne '2.7.0') {
-    throw 'Update the pinned Windows App Runtime installer when changing the WinAppSDK version.'
-}
-$url = 'https://aka.ms/windowsappsdk/2.7/2.7.0/windowsappruntimeinstall-x64.exe'
-$expectedHash = 'ed1ac8aa9497473389a288017c7fc352c382ba8df6c08f36ddb5815bff283b2a'
 $installer = Join-Path ([IO.Path]::GetTempPath()) "Cra-WindowsAppRuntime-$([guid]::NewGuid().ToString('N')).exe"
 try {
-    Invoke-WebRequest -Uri $url -OutFile $installer -TimeoutSec 180
-    if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $expectedHash) {
+    Invoke-WebRequest -Uri $config.installer -OutFile $installer -TimeoutSec 180
+    if ((Get-Item -LiteralPath $installer).Length -ne $config.size -or
+        (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $config.sha256) {
         throw 'Windows App Runtime installer hash did not match.'
+    }
+    if ((Get-AuthenticodeSignature -LiteralPath $installer).Status -ne 'Valid') {
+        throw 'Windows App Runtime installer signature did not validate.'
     }
     $process = Start-Process -FilePath $installer -ArgumentList '--quiet' -PassThru
     if (!$process.WaitForExit(180000)) {

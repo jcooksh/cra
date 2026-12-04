@@ -340,15 +340,31 @@ public final class DesktopSidebar {
         if overflow > 0 { archive.removeLast(overflow) }
     }
 
-    public func autoArchive(after seconds: TimeInterval, now: Date = Date()) {
-        guard seconds > 0 else { return }
-        let selected = Set(selection.values)
-        let cutoff = now.addingTimeInterval(-seconds)
-        let due = items.values.filter { item in
-            guard let tab = item.tab, !selected.contains(item.id), !isPinned(item.id) else { return false }
-            return (tab.timeLastActiveAt ?? item.createdAt) < cutoff
-        }.map(\.id)
-        for id in due { archiveTab(id, reason: .auto, now: now) }
+    /// Returns every tab removed from Today, including empty tabs with no archive entry.
+    @discardableResult
+    public func autoArchive(now: Date = Date(), preserving: Set<UUID> = [],
+                            choiceForProfile: (UUID?) -> AutoArchiveChoice = { _ in AutoArchive.defaultChoice }) -> [UUID] {
+        archiveIdleTabs(now: now, preserving: preserving) { choiceForProfile($0).interval }
+    }
+
+    @discardableResult
+    public func autoArchive(after seconds: TimeInterval, now: Date = Date()) -> [UUID] {
+        archiveIdleTabs(now: now, preserving: []) { _ in seconds }
+    }
+
+    private func archiveIdleTabs(now: Date, preserving: Set<UUID>, delay: (UUID?) -> TimeInterval?) -> [UUID] {
+        let selected = Set(selection.values).union(preserving)
+        var removed: [UUID] = []
+        for space in orderedSpaces {
+            guard let delay = delay(space.profileID), delay > 0 else { continue }
+            let today = tabItems(below: space.todayContainerID).map(AutoArchive.Tab.init)
+            let due = AutoArchive.due(today, selected: selected, after: delay, now: now)
+            for id in due {
+                archiveTab(id, reason: .auto, now: now)
+                if items[id] == nil { removed.append(id) }
+            }
+        }
+        return removed
     }
 
     @discardableResult
