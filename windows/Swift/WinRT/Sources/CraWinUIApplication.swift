@@ -5,6 +5,12 @@ import WindowsFoundation
 import WinUI
 import WebView2Core
 
+private func recordSmokePhase(_ destination: URL?, _ phase: String) {
+    guard let destination,
+          let data = try? JSONSerialization.data(withJSONObject: ["passed": false, "phase": phase]) else { return }
+    try? data.write(to: destination, options: .atomic)
+}
+
 /// Windows presentation over the same sidebar document and mutation rules used by the Mac app.
 @main
 public final class CraWinUIApplication: SwiftApplication {
@@ -28,13 +34,15 @@ public final class CraWinUIApplication: SwiftApplication {
             return
         }
 
+        let smokeOutput = Self.argument("--smoke", from: arguments).map { URL(fileURLWithPath: $0) }
+        recordSmokePhase(smokeOutput, "WinUI launch received")
         do {
             let shell = try CraWinUIWindow(directory: directory)
             browser = shell
+            shell.prepareSmoke(output: smokeOutput)
             try shell.show()
-            if let result = Self.argument("--smoke", from: arguments),
-               let address = Self.argument("--smoke-url", from: arguments) {
-                shell.startSmoke(url: address, output: URL(fileURLWithPath: result))
+            if smokeOutput != nil, let address = Self.argument("--smoke-url", from: arguments) {
+                shell.startSmoke(url: address)
             } else {
                 shell.startUpdates()
             }
@@ -223,15 +231,23 @@ private final class CraWinUIWindow {
         if !privateBrowsing { installMenu() }
         installAccelerators()
         window.content = root
+        recordSmokePhase(smokeResult, "WinUI content attached")
         showSelected()
+        recordSmokePhase(smokeResult, "Sidebar displayed")
         try window.activate()
+        recordSmokePhase(smokeResult, "WinUI window activated")
         if !privateBrowsing { startAutoArchive() }
     }
 
-    func startSmoke(url: String, output: URL) {
-        smokeAddress = url
+    func prepareSmoke(output: URL?) {
         smokeResult = output
+        recordSmokePhase(smokeResult, "WinUI layout loaded")
+    }
+
+    func startSmoke(url: String) {
+        smokeAddress = url
         showAddress(edit: false)
+        recordSmokePhase(smokeResult, "Command bar opened")
         address.text = url
         updateSuggestions()
         guard suggestions.first?.action == .navigate(url) else {
@@ -766,13 +782,21 @@ private final class CraWinUIWindow {
     private func prepareView(_ item: SidebarItem) -> WebView2? {
         if let current = views[item.id] { return current }
         guard let tab = item.tab else { return nil }
+        recordSmokePhase(smokeResult, "Creating WebView2 control")
         let view = WebView2()
         let id = item.id
         let profileID = workspace.activeSpace.profileID
         view.navigationCompleted.addHandler { [weak self, weak view] _, args in
-            guard let self, let view, args?.isSuccess == true else { return }
+            guard let self, let view, let args else { return }
+            recordSmokePhase(self.smokeResult, "Navigation completed callback")
+            guard args.isSuccess else {
+                self.showError("WebView2 navigation failed (\(args.webErrorStatus.rawValue)).")
+                return
+            }
             let url = view.source?.absoluteUri
+            recordSmokePhase(self.smokeResult, "WebView2 source received")
             let title = view.coreWebView2?.documentTitle
+            recordSmokePhase(self.smokeResult, "Page title received")
             self.workspace.recordNavigation(id, url: url, title: title)
             if let url {
                 self.applyBoost(to: view, address: url)
@@ -785,6 +809,7 @@ private final class CraWinUIWindow {
             }
             self.refreshSidebar()
             self.save()
+            recordSmokePhase(self.smokeResult, "Page state saved")
             self.checkSmokePage(view, url: url, title: title)
         }
         views[id] = view
@@ -793,6 +818,7 @@ private final class CraWinUIWindow {
         let profile = profileID.map { "Cra-" + $0.uuidString.replacingOccurrences(of: "-", with: "").lowercased() } ?? "Default"
         withEnvironment { [weak self, weak view] environment in
             guard let self, let view, self.views[id] != nil else { return }
+            recordSmokePhase(self.smokeResult, "WebView2 environment received")
             do {
                 guard let options = try environment.createCoreWebView2ControllerOptions() else {
                     throw CocoaError(.featureUnsupported)
@@ -801,6 +827,7 @@ private final class CraWinUIWindow {
                 options.isInPrivateModeEnabled = self.privateBrowsing
                 view.coreWebView2Initialized.addHandler { [weak self, weak view] _, args in
                     guard let self, let view, self.views[id] != nil else { return }
+                    recordSmokePhase(self.smokeResult, "WebView2 initialized callback")
                     if let args, args.exception < 0 {
                         let code = String(format: "0x%08X", UInt32(bitPattern: args.exception))
                         self.showError("WebView2 could not create this browser profile (\(code)).")
@@ -818,6 +845,7 @@ private final class CraWinUIWindow {
                     self.readyViews.insert(id)
                     if let address = self.requestedAddresses.removeValue(forKey: id) {
                         self.navigate(view, id: id, to: address)
+                        recordSmokePhase(self.smokeResult, "WebView2 source assigned")
                     }
                 }
                 guard let action = try view.ensureCoreWebView2Async(environment, options) else {
@@ -843,6 +871,7 @@ private final class CraWinUIWindow {
         guard waitingForEnvironment.count == 1 else { return }
 
         do {
+            recordSmokePhase(smokeResult, "Preparing WebView2 environment")
             let folder = directory.appendingPathComponent("WebView2", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             guard let path = folder.withUnsafeFileSystemRepresentation({ pointer in
@@ -854,6 +883,7 @@ private final class CraWinUIWindow {
                 throw CocoaError(.featureUnsupported)
             }
             environmentInitialization = activation
+            recordSmokePhase(smokeResult, "WebView2 environment requested")
             activation.completed = { [weak self] operation, _ in
                 self?.onUI { [weak self] in
                     guard let self else { return }
@@ -1054,6 +1084,7 @@ private final class CraWinUIWindow {
         guard smokeResult != nil, smokeDOMCheck == nil, let url, url == smokeAddress,
               let title, !title.isEmpty, let core = view.coreWebView2 else { return }
         do {
+            recordSmokePhase(smokeResult, "Requesting DOM evidence")
             let script = "({title: document.title, text: document.querySelector('h1')?.textContent || ''})"
             guard let check = try core.executeScriptAsync(script) else { throw CocoaError(.featureUnsupported) }
             smokeDOMCheck = check
@@ -1072,6 +1103,7 @@ private final class CraWinUIWindow {
                     } catch { self.showError(error) }
                 }
             }
+            recordSmokePhase(smokeResult, "Waiting for DOM evidence")
         } catch { showError(error) }
     }
 
