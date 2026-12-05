@@ -17,36 +17,32 @@ enum PageRevealMotion {
         // The moving edge is the card's edge, rounded like it.
         mask.cornerRadius = layer.cornerRadius
         mask.cornerCurve = .continuous
-        #if os(Windows)
-        mask.frame = start
-        #else
+        #if !os(Windows)
         mask.maskedCorners = layer.maskedCorners
+        #endif
         mask.frame = end
-        #endif
         layer.mask = mask
-        #if os(Windows)
-        CATransaction.setDisableActions(false)
-        CATransaction.setAnimationDuration(duration)
-        CATransaction.setAnimationTimingFunction(timing)
-        #endif
         CATransaction.setCompletionBlock { [weak layer, weak mask] in
             if let layer, let mask, layer.mask === mask { layer.mask = nil }
         }
-        #if os(Windows)
-        mask.frame = end
-        #else
         let bounds = CABasicAnimation(keyPath: "bounds")
+        let position = CABasicAnimation(keyPath: "position")
+        #if os(Windows)
+        bounds.fromValue = NSRect(origin: .zero, size: start.size)
+        bounds.toValue = NSRect(origin: .zero, size: end.size)
+        position.fromValue = NSPoint(x: start.midX, y: start.midY)
+        position.toValue = NSPoint(x: end.midX, y: end.midY)
+        #else
         bounds.fromValue = NSValue(rect: NSRect(origin: .zero, size: start.size))
         bounds.toValue = NSValue(rect: NSRect(origin: .zero, size: end.size))
-        let position = CABasicAnimation(keyPath: "position")
         position.fromValue = NSValue(point: NSPoint(x: start.midX, y: start.midY))
         position.toValue = NSValue(point: NSPoint(x: end.midX, y: end.midY))
+        #endif
         let group = CAAnimationGroup()
         group.animations = [bounds, position]
         group.duration = duration
         group.timingFunction = timing
         mask.add(group, forKey: "reveal")
-        #endif
         CATransaction.commit()
     }
 }

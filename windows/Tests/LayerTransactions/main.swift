@@ -78,6 +78,66 @@ final class LayerTransactionChecks: NSApplicationDelegate {
         DispatchQueue.main.async {
             self.check(self.completions.last == "cancelled" && self.red(at: 25),
                        "removing a live layer animation immediately completes its transaction")
+            self.playGroup()
+        }
+    }
+
+    private func playGroup() {
+        guard let model = page.layer else { return finish() }
+        let stage = CALayer()
+        stage.frame = CGRect(x: 0, y: 0, width: 40, height: 40)
+        model.addSublayer(stage)
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        fade.values = [0.2, 0.5, 0.8]
+        fade.keyTimes = [0, 0.5, 1]
+        fade.duration = 0.10
+        fade.beginTime = 0.14
+        fade.autoreverses = true
+        fade.fillMode = .both
+        fade.timingFunction = CAMediaTimingFunction(name: .linear)
+        let move = CABasicAnimation(keyPath: "position.x")
+        move.fromValue = 20.0
+        move.toValue = 120.0
+        move.duration = 1
+        move.beginTime = 0.1
+        move.timingFunction = CAMediaTimingFunction(name: .linear)
+        let childGroup = CAAnimationGroup()
+        childGroup.duration = 0.8
+        childGroup.animations = [move]
+        let group = CAAnimationGroup()
+        group.duration = 0.5
+        group.animations = [fade, childGroup]
+        group.fillMode = .forwards
+        group.isRemovedOnCompletion = false
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { self.completions.append("group") }
+        stage.add(group, forKey: "nested")
+        CATransaction.commit()
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(65)) {
+            let sample = stage.presentation()
+            self.check(abs((sample?.opacity ?? 0) - 0.2) < 0.03 && abs((sample?.position.x ?? 0) - 20) < 2,
+                       "Delayed keyframes fill backwards while a later child is still inactive")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(215)) {
+            let sample = stage.presentation()
+            let opacity = sample?.opacity ?? 0
+            let x = sample?.position.x ?? 0
+            self.check(opacity > 0.5 && opacity < 0.84 && x > 26 && x < 42 && self.completions.last != "group",
+                       "Nested group samples distinct child timelines (opacity \(opacity), x \(x))")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(295)) {
+            let opacity = stage.presentation()?.opacity ?? 0
+            self.check(opacity > 0.3 && opacity < 0.78, "Keyframes autoreverse within the group (opacity \(opacity))")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(630)) {
+            let sample = stage.presentation()
+            let x = sample?.position.x ?? 0
+            self.check(abs(x - 60) < 1 && abs((sample?.opacity ?? 0) - 0.2) < 0.03 &&
+                       stage.animationKeys() == ["nested"] && self.completions.last == "group",
+                       "Outer duration clips the long child and forwards fill survives transaction completion (x \(x))")
+            stage.removeAnimation(forKey: "nested")
+            self.check(stage.animation(forKey: "nested") == nil && stage.position.x == 20 && stage.opacity == 1,
+                       "Removing the retained group restores model values")
             self.finish()
         }
     }
@@ -96,7 +156,7 @@ final class LayerTransactionChecks: NSApplicationDelegate {
     private func check(_ passed: Bool, _ label: String) { results.append((passed ? "PASS " : "FAIL ") + label) }
 
     private func finish() {
-        let success = results.count == 8 && results.allSatisfy { $0.hasPrefix("PASS ") }
+        let success = results.count == 13 && results.allSatisfy { $0.hasPrefix("PASS ") }
         if success { results.append("PASS framework integration finished") }
         let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
         try? (results.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)

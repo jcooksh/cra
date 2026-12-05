@@ -121,6 +121,9 @@ open class CALayer {
             position = CGPoint(x: transition.minX + transition.width * anchorPoint.x,
                                y: transition.minY + transition.height * anchorPoint.y)
         }
+        if let animatedBounds = animationSample(for: .bounds)?.rect { bounds = animatedBounds }
+        if let animatedPosition = animationSample(for: .position)?.point { position = animatedPosition }
+        if let height = animationValue(for: .height) { bounds.size.height = max(0, height) }
         if let width = animationValue(for: .width) { bounds.size.width = max(0, width) }
         if let x = animationValue(for: .positionX) { position.x = x }
         return (position, bounds)
@@ -157,11 +160,15 @@ open class CALayer {
     private var animations: [LayerPlayback] = []
 
     private func animationValue(for property: LayerAnimationProperty) -> CGFloat? {
-        animations.last { $0.property == property }?.value.scalar
+        animationSample(for: property)?.scalar
+    }
+
+    private func animationSample(for property: LayerAnimationProperty) -> LayerAnimationValue? {
+        animations.reversed().lazy.compactMap { $0.value(for: property) }.first
     }
 
     var presentationTransform: CATransform3D {
-        var result = animations.last { $0.property == .transform }?.value.matrix ?? transform
+        var result = animationSample(for: .transform)?.matrix ?? transform
         if let angle = animationValue(for: .rotationZ) {
             let difference = angle - atan2(result.m12, result.m11)
             let translation = (result.m41, result.m42, result.m43)
@@ -178,7 +185,7 @@ open class CALayer {
     }
 
     var presentationSublayerTransform: CATransform3D {
-        var result = animations.last { $0.property == .sublayerTransform }?.value.matrix ?? sublayerTransform
+        var result = animationSample(for: .sublayerTransform)?.matrix ?? sublayerTransform
         if let y = animationValue(for: .sublayerTranslationY) { result.m42 = y }
         return result
     }
@@ -198,29 +205,37 @@ open class CALayer {
 
     public func animation(forKey key: String) -> CAAnimation? { animations.last { $0.key == key }?.animation }
 
+    public func animationKeys() -> [String]? {
+        let keys = animations.compactMap(\.key)
+        return keys.isEmpty ? nil : keys
+    }
+
     public func add(_ animation: CAAnimation, forKey key: String?) {
-        guard Thread.isMainThread, let rawProperty = animation.keyPath ?? key,
-              let property = LayerAnimationProperty(rawValue: rawProperty) else { return }
-        let current: LayerAnimationValue
-        let model: LayerAnimationValue
-        switch property {
-        case .opacity: (current, model) = (.scalar(CGFloat(presentationOpacity)), .scalar(CGFloat(opacity)))
-        case .width: (current, model) = (.scalar(presentationGeometry().bounds.width), .scalar(bounds.width))
-        case .positionX: (current, model) = (.scalar(presentationGeometry().position.x), .scalar(position.x))
-        case .transform: (current, model) = (.matrix(presentationTransform), .matrix(transform))
-        case .sublayerTransform: (current, model) = (.matrix(presentationSublayerTransform), .matrix(sublayerTransform))
-        default:
-            guard let value = value(forKeyPath: rawProperty) as? CGFloat else { return }
-            let present = presentation()?.value(forKeyPath: rawProperty) as? CGFloat ?? value
-            (current, model) = (.scalar(present), .scalar(value))
-        }
-        guard let player = LayerPlayback(animation, key: key, property: property, current: current, model: model) else { return }
+        guard Thread.isMainThread,
+              let player = LayerPlayback(animation, key: key, values: animationEndpoints(for:)) else { return }
         if let key { removeAnimation(forKey: key) }
         animations.append(player)
         player.schedule(redraw: { [weak self] in self?.invalidate() }) { [weak self, weak player] in
             self?.animations.removeAll { $0 === player }
         }
         invalidate()
+    }
+
+    private func animationEndpoints(for property: LayerAnimationProperty) -> (LayerAnimationValue, LayerAnimationValue)? {
+        switch property {
+        case .opacity: return (.scalar(CGFloat(presentationOpacity)), .scalar(CGFloat(opacity)))
+        case .bounds: return (.rect(presentationGeometry().bounds), .rect(bounds))
+        case .position: return (.point(presentationGeometry().position), .point(position))
+        case .width: return (.scalar(presentationGeometry().bounds.width), .scalar(bounds.width))
+        case .height: return (.scalar(presentationGeometry().bounds.height), .scalar(bounds.height))
+        case .positionX: return (.scalar(presentationGeometry().position.x), .scalar(position.x))
+        case .transform: return (.matrix(presentationTransform), .matrix(transform))
+        case .sublayerTransform: return (.matrix(presentationSublayerTransform), .matrix(sublayerTransform))
+        default:
+            guard let value = value(forKeyPath: property.rawValue) as? CGFloat else { return nil }
+            let present = presentation()?.value(forKeyPath: property.rawValue) as? CGFloat ?? value
+            return (.scalar(present), .scalar(value))
+        }
     }
 
     public func removeAnimation(forKey key: String) {

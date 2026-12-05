@@ -1,13 +1,24 @@
 import Foundation
+import CoreGraphics
+
+public enum CAMediaTimingFillMode { case removed, forwards, backwards, both }
 
 public class CAAnimation {
     public var duration: CFTimeInterval = 0
     public var timingFunction: CAMediaTimingFunction?
     public var repeatCount: Float = 0
+    public var beginTime: CFTimeInterval = 0
+    public var autoreverses = false
+    public var fillMode: CAMediaTimingFillMode = .removed
+    public var isRemovedOnCompletion = true
     public var timeOffset: CFTimeInterval = 0
     public var keyPath: String?
 
     public init(keyPath: String? = nil) { self.keyPath = keyPath }
+}
+
+public final class CAAnimationGroup: CAAnimation {
+    public var animations: [CAAnimation]?
 }
 
 public class CABasicAnimation: CAAnimation {
@@ -26,6 +37,9 @@ public final class CAKeyframeAnimation: CAAnimation {
 
 enum LayerAnimationProperty: String {
     case opacity
+    case bounds
+    case position
+    case height = "bounds.size.height"
     case width = "bounds.size.width"
     case positionX = "position.x"
     case rotationZ = "transform.rotation.z"
@@ -40,9 +54,16 @@ enum LayerAnimationProperty: String {
 enum LayerAnimationValue {
     case scalar(CGFloat)
     case matrix(CATransform3D)
+    case point(CGPoint)
+    case rect(CGRect)
 
     func interpolated(to: Self, progress: Double) -> Self {
+        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * progress }
         switch (self, to) {
+        case (.point(let a), .point(let b)): return .point(CGPoint(x: mix(a.x, b.x), y: mix(a.y, b.y)))
+        case (.rect(let a), .rect(let b)):
+            return .rect(CGRect(x: mix(a.origin.x, b.origin.x), y: mix(a.origin.y, b.origin.y),
+                                width: mix(a.width, b.width), height: mix(a.height, b.height)))
         case (.scalar(let a), .scalar(let b)): return .scalar(a + (b - a) * progress)
         case (.matrix(let a), .matrix(let b)): return .matrix(a.animated(toward: b, progress: progress))
         default: return self
@@ -58,39 +79,93 @@ enum LayerAnimationValue {
         guard case .matrix(let value) = self else { return nil }
         return value
     }
+
+    var point: CGPoint? {
+        guard case .point(let value) = self else { return nil }
+        return value
+    }
+
+    var rect: CGRect? {
+        guard case .rect(let value) = self else { return nil }
+        return value
+    }
 }
 
-final class LayerPlayback {
-    let key: String?
-    let property: LayerAnimationProperty
-    private let duration: Double
-    private let repeatCount: Double
-    private let offset: Double
-    let animation: CAAnimation
-    private let sample: (Double) -> LayerAnimationValue
-    private var startedAt: Double?
-    private var timer: WindowAnimation?
-    private var completion: (() -> Void)?
+private struct AnimationClock {
+    let begin: Double
+    let duration: Double
+    let offset: Double
+    let activeDuration: Double
+    let fill: CAMediaTimingFillMode
+    let autoreverses: Bool
 
-    init?(_ animation: CAAnimation, key: String?, property: LayerAnimationProperty, current: LayerAnimationValue, model: LayerAnimationValue) {
-        guard animation.duration.isFinite, animation.duration > 0,
+    init?(_ animation: CAAnimation, duration: Double, begin: Double) {
+        guard begin.isFinite, duration.isFinite, duration > 0,
               !animation.repeatCount.isNaN, animation.repeatCount >= 0,
               animation.timeOffset.isFinite, animation.timeOffset >= 0 else { return nil }
-        self.key = key
-        self.property = property
-        self.animation = animation
-        self.duration = animation.duration
-        self.repeatCount = max(1, Double(animation.repeatCount))
-        self.offset = animation.timeOffset
+        self.begin = begin
+        self.duration = duration
+        offset = animation.timeOffset
+        fill = animation.fillMode
+        autoreverses = animation.autoreverses
+        let repeats = animation.repeatCount == 0 ? 1 : Double(animation.repeatCount)
+        activeDuration = duration * (autoreverses ? 2 : 1) * repeats
+    }
 
+    var end: Double { max(0, begin + activeDuration - offset) }
+
+    func fraction(at time: Double) -> Double? {
+        let local = time - begin + offset
+        if local < 0 { return fill == .backwards || fill == .both ? 0 : nil }
+        if local > activeDuration && fill != .forwards && fill != .both { return nil }
+        let cycle = autoreverses ? 2.0 : 1.0
+        let step = min(local, activeDuration) / duration
+        let phase = step.truncatingRemainder(dividingBy: cycle)
+        if phase == 0, local >= activeDuration, !autoreverses { return 1 }
+        return phase > 1 ? 2 - phase : phase
+    }
+}
+
+private struct AnimationNode {
+    typealias Values = (LayerAnimationProperty) -> (current: LayerAnimationValue, model: LayerAnimationValue)?
+    let clock: AnimationClock
+    private let sample: (LayerAnimationProperty, Double) -> LayerAnimationValue?
+
+    init?(_ animation: CAAnimation, key: String?, begin: Double, duration: Double,
+          depth: Int = 0, values: Values) {
+        guard depth < 32, let clock = AnimationClock(animation, duration: duration, begin: begin) else { return nil }
+        self.clock = clock
+        let timing = animation.timingFunction
+        if let group = animation as? CAAnimationGroup {
+            let children = (group.animations ?? []).compactMap { child in
+                AnimationNode(child, key: nil, begin: child.beginTime, duration: child.duration == 0 ? duration : child.duration,
+                              depth: depth + 1, values: values)
+            }
+            guard !children.isEmpty else { return nil }
+            sample = { property, fraction in
+                let time = (timing?.progress(at: fraction) ?? fraction) * duration
+                return children.reversed().lazy.compactMap { $0.value(for: property, at: time) }.first
+            }
+            return
+        }
+        guard let path = animation.keyPath ?? key, let property = LayerAnimationProperty(rawValue: path),
+              let (current, model) = values(property) else { return nil }
+        let curve: (Double) -> LayerAnimationValue
         func value(_ input: Any?) -> LayerAnimationValue? {
-            if model.matrix != nil {
+            switch model {
+            case .scalar: return Self.scalar(input).map(LayerAnimationValue.scalar)
+            case .matrix:
                 guard let matrix = input as? CATransform3D, matrix.isFinite else { return nil }
                 return .matrix(matrix)
+            case .point:
+                guard let point = input as? CGPoint, point.x.isFinite, point.y.isFinite else { return nil }
+                return .point(point)
+            case .rect:
+                guard let rect = input as? CGRect,
+                      [rect.origin.x, rect.origin.y, rect.width, rect.height].allSatisfy(\.isFinite) else { return nil }
+                return .rect(rect)
             }
-            return Self.scalar(input).map(LayerAnimationValue.scalar)
         }
-        let overallTiming = animation.timingFunction
         if let basic = animation as? CABasicAnimation {
             let from: LayerAnimationValue
             let to: LayerAnimationValue
@@ -99,13 +174,16 @@ final class LayerPlayback {
                 guard endpoints.0.isFinite, endpoints.1.isFinite else { return nil }
                 (from, to) = (.scalar(endpoints.0), .scalar(endpoints.1))
             } else {
-                from = value(basic.fromValue) ?? current
-                to = value(basic.toValue) ?? model
+                let start = value(basic.fromValue)
+                let end = value(basic.toValue)
+                guard basic.fromValue == nil || start != nil, basic.toValue == nil || end != nil,
+                      basic.byValue == nil else { return nil }
+                from = start ?? current
+                to = end ?? model
             }
             let spring = (basic as? CASpringAnimation)?.dynamics
-            let duration = animation.duration
-            sample = { fraction in
-                let progress = spring?(fraction * duration) ?? overallTiming?.progress(at: fraction) ?? fraction
+            curve = { fraction in
+                let progress = spring?(fraction * duration) ?? timing?.progress(at: fraction) ?? fraction
                 return from.interpolated(to: to, progress: progress)
             }
         } else if let keyframe = animation as? CAKeyframeAnimation, let entries = keyframe.values, entries.count >= 2 {
@@ -116,8 +194,8 @@ final class LayerPlayback {
                   times.first == 0, times.last == 1,
                   zip(times, times.dropFirst()).allSatisfy({ $0 < $1 }),
                   timings == nil || timings?.count == entries.count - 1 else { return nil }
-            sample = { time in
-                let fraction = overallTiming?.progress(at: time) ?? time
+            curve = { time in
+                let fraction = timing?.progress(at: time) ?? time
                 let end = times.indices.dropFirst().first(where: { times[$0] >= fraction }) ?? values.count - 1
                 let start = end - 1
                 let progress = (fraction - times[start]) / (times[end] - times[start])
@@ -126,6 +204,12 @@ final class LayerPlayback {
         } else {
             return nil
         }
+        sample = { requested, time in requested == property ? curve(time) : nil }
+    }
+
+    func value(for property: LayerAnimationProperty, at time: Double) -> LayerAnimationValue? {
+        guard let fraction = clock.fraction(at: time) else { return nil }
+        return sample(property, fraction)
     }
 
     // Endpoint defaults adapted from WinObjC CABasicAnimation::_createAnimation.
@@ -146,28 +230,59 @@ final class LayerPlayback {
         return CGFloat(value.doubleValue)
     }
 
-    var value: LayerAnimationValue {
-        let elapsed = startedAt.map { CACurrentMediaTime() - $0 } ?? 0
-        let output = max(0, elapsed + offset) / duration
-        let fraction = output >= repeatCount
-            ? (repeatCount.truncatingRemainder(dividingBy: 1) == 0 ? 1 : repeatCount.truncatingRemainder(dividingBy: 1))
-            : output.truncatingRemainder(dividingBy: 1)
-        return sample(fraction)
+}
+
+final class LayerPlayback {
+    let key: String?
+    let animation: CAAnimation
+    private let node: AnimationNode
+    private let start: Double
+    private let removeOnCompletion: Bool
+    private var startedAt: Double?
+    private var timer: WindowAnimation?
+    private var completion: (() -> Void)?
+
+    init?(_ animation: CAAnimation, key: String?,
+          values: (LayerAnimationProperty) -> (current: LayerAnimationValue, model: LayerAnimationValue)?) {
+        let now = CACurrentMediaTime()
+        start = animation.beginTime == 0 ? now : animation.beginTime
+        let delay = animation.beginTime == 0 ? 0 : animation.beginTime - now
+        guard let node = AnimationNode(animation, key: key, begin: delay, duration: animation.duration,
+                                       values: values) else { return nil }
+        self.node = node
+        self.key = key
+        self.animation = animation
+        removeOnCompletion = animation.isRemovedOnCompletion
+    }
+
+    func value(for property: LayerAnimationProperty) -> LayerAnimationValue? {
+        let elapsed = startedAt.map { CACurrentMediaTime() - $0 } ?? min(0, node.clock.begin)
+        return node.value(for: property, at: elapsed)
     }
 
     func schedule(redraw: @escaping () -> Void, remove: @escaping () -> Void) {
         completion = CATransaction.startExplicitAnimation { [weak self] in
             guard let self else { return }
             MainActor.assumeIsolated {
-                self.startedAt = CACurrentMediaTime()
-                let remaining = self.duration * self.repeatCount - self.offset
-                guard remaining > 0 else {
-                    remove()
-                    return
+                // Root beginTime is a host timestamp. A zero start enters at transaction commit.
+                self.startedAt = self.node.clock.begin == 0 ? CACurrentMediaTime() : self.start - self.node.clock.begin
+                let elapsed = CACurrentMediaTime() - (self.startedAt ?? self.start)
+                let remaining = self.node.clock.end - elapsed
+                let finish = { [weak self] in
+                    guard let self else { return }
+                    self.timer = nil
+                    if self.removeOnCompletion { remove() }
+                    let complete = self.completion
+                    self.completion = nil
+                    complete?()
                 }
-                self.timer = WindowAnimation(duration: remaining, timing: nil) { _, finished in
-                    if finished { remove() }
-                    redraw()
+                if remaining > 0 {
+                    self.timer = WindowAnimation(duration: remaining, timing: nil) { _, finished in
+                        if finished { finish() }
+                        redraw()
+                    }
+                } else {
+                    finish()
                 }
                 redraw()
             }
