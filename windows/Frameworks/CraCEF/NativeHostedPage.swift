@@ -233,6 +233,8 @@ extension CraCEFRuntime {
             guard let api = NativeHostedPageAPI(module: chromeModule, profileRoot: profileRoot) else { return false }
             NativeHostedPages.api = api
             applyHostedPrivacySettings()
+            applyHostedWebsiteAppearance()
+            observeHostedWebsiteAppearance()
             startProfileNotificationsIfRequested()
             observeHostedDNS()
             api.downloads.registerDestinationPolicy()

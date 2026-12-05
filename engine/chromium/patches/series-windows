@@ -29,3 +29,4 @@ cra-page-translate-win.patch
 # Same registered privacy preference and Blink implementation as macOS.
 cra-prefs.patch
 fingerprinting-protection.patch
+cra-website-appearance-win.patch

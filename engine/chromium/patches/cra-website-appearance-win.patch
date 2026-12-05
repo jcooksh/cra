@@ -1,0 +1,53 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -452,6 +452,8 @@
+       "//cra/windows/hosted_plugin_fetch.h",
+       "//cra/windows/hosted_web_contents.cc",
+       "//cra/windows/hosted_web_contents.h",
++      "//cra/windows/hosted_website_appearance.cc",
++      "//cra/windows/hosted_website_appearance.h",
+       "//cra/windows/page_evaluation_win.cc",
+       "//cra/windows/page_evaluation_win.h",
+       "//cra/windows/page_screenshot_win.cc",
+@@ -485,6 +487,7 @@
+       "//chrome/browser/lifetime",
+       "//chrome/browser/profiles:profile",
+       "//chrome/browser/profiles:profile_util",
++      "//chrome/browser/themes",
+       "//chrome/browser/ui:browser_tabstrip",
+       "//chrome/browser/ui:unload_controller",
+       "//chrome/browser/ui/browser_window",
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -482,6 +482,7 @@
+ #include "url/url_constants.h"
+
+ #if BUILDFLAG(IS_WIN)
++#include "chrome/browser/cra_engine_hooks.h"  // nogncheck: Cra overlay
+ #include "base/files/file_util.h"
+ #include "base/strings/string_tokenizer.h"
+ #include "base/version.h"
+@@ -4144,6 +4145,21 @@
+                                    ? blink::mojom::PreferredColorScheme::kLight
+                                    : blink::mojom::PreferredColorScheme::kDark;
+     }
++#if BUILDFLAG(IS_WIN)
++    // Cra's externally hosted viewport is outside the themed BrowserView.
++    // Use its profile's website mode here, before accessibility colors win.
++    if (cra::g_hosted_website_color_scheme) {
++      const int mode = cra::g_hosted_website_color_scheme(web_contents);
++      if (mode == 0) {
++        preferred_color_scheme = ToBlinkPreferredColorScheme(
++            ui::NativeTheme::GetInstanceForWeb()->preferred_color_scheme());
++      } else if (mode == 1 || mode == 2) {
++        preferred_color_scheme = mode == 2
++                                     ? blink::mojom::PreferredColorScheme::kDark
++                                     : blink::mojom::PreferredColorScheme::kLight;
++      }
++    }
++#endif
+     const auto effective_page_colors =
+         PageColorsController::GetEffectivePageColors(*profile.GetPrefs());
+     if (effective_page_colors.forced_colors !=

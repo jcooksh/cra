@@ -139,6 +139,11 @@ inline PageWindowActiveHook g_page_window_active = nullptr;
 using ExclusiveAccessNoticeHook = bool (*)(content::WebContents* contents, int type, bool force_update);
 inline ExclusiveAccessNoticeHook g_exclusive_access_notice = nullptr;
 
+// The Windows viewport follows its actual profile's website color mode.
+// -1 for an ordinary Chromium page, 0 for system, 1 for light and 2 for dark.
+using HostedWebsiteColorScheme = int (*)(content::WebContents* contents);
+inline HostedWebsiteColorScheme g_hosted_website_color_scheme = nullptr;
+
 // A copy of Cra on a data folder of its own (CRA_DATA_DIR: a scenario's, a second copy for testing) never makes
 // itself the Mac's app for a kind of link a site was let open: that would take mailto: away from the user's real Cra
 // or mail app (patches/cra-link-handlers.patch, GitHub #1103).

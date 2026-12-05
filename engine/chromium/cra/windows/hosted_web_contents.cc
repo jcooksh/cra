@@ -847,6 +847,9 @@ CraWindowsPage* __cdecl CraCreateHostedWebContents(const wchar_t* profile_folder
   params.initially_hidden = true;
   auto page = content::WebContents::Create(params);
   page->SetUserData(views::CraHostedPageKey(), std::make_unique<base::SupportsUserData::Data>());
+  if (cra::g_hosted_website_color_scheme) {
+    page->NotifyPreferencesChanged();
+  }
   cra::InstallHostedDocumentStart(*page);
   auto handle = std::make_unique<CraWindowsPage>(page.get());
   host->GetTabStripModel()->AppendWebContents(std::move(page), /*foreground=*/false);

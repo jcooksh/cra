@@ -47,7 +47,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, relaunch, updating, quitting }
+    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, appearance, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -85,6 +85,9 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var fullscreenVerified = false
     private var linkMenuStarted = false
     private var linkMenuVerified = false
+    private var appearanceVerified = false
+    private var changedAppearance: [Int] = []
+    private var checkAppearance: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_APPEARANCE_CHECK"] == "1" }
     #if CRA_INSTALLED_UPGRADE
     var upgrade: InstalledUpgrade?
     var deadline = Date().addingTimeInterval(240)
@@ -110,6 +113,10 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         upgrade.initialize(quit: { [weak self] in self?.finishUpgrade() }, fail: { [weak self] in self?.fail($0) })
         #endif
         write(String(GetCurrentProcessId()), to: "browser.pid")
+        if checkAppearance {
+            CraCEFRuntime.setWebsiteAppearance(1)
+            CraCEFRuntime.setWebsiteAppearanceChangeHandler { [weak self] in self?.changedAppearance.append($0) }
+        }
         if checkPrivacy {
             // Exercise choices made before the original Swift engine-ready callback.
             CraCEFRuntime.setHttpsOnlyModeEnabled(true)
@@ -288,12 +295,17 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 phase = .quitting
                 quit()
             }
-        case .finding, .screenshot, .fetching, .updating, .quitting: break
+        case .finding, .screenshot, .fetching, .appearance, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
 
     private func completeChecks() {
+        if checkAppearance, !appearanceVerified, let browser {
+            phase = .appearance
+            Task { await verifyAppearance(browser) }
+            return
+        }
         if ProcessInfo.processInfo.environment["CRA_HOSTED_FULLSCREEN_CHECK"] == "1", !fullscreenVerified {
             phase = .fullscreen
             return
@@ -314,6 +326,59 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             quit()
         }
         #endif
+    }
+
+    private func verifyAppearance(_ browser: CraBrowser) async {
+        let key = "browser.theme.color_scheme2"
+        let late = DataFolderPath.craChromiumDirectory.appendingPathComponent("Profile 1").path
+        func scheme() async -> String? {
+            await withCheckedContinuation { continuation in
+                browser.evaluate(inIsolatedWorld: "cra",
+                                 params: #"{"expression":"matchMedia('(prefers-color-scheme: dark)').matches ? 'cra-dark' : 'cra-light'","returnByValue":true}"#) { result, error in
+                    continuation.resume(returning: error == nil ? result : nil)
+                }
+            }
+        }
+        func waitForScheme(_ wanted: String) async -> Bool {
+            for _ in 0..<12 {
+                if await scheme()?.contains(wanted) == true { return true }
+                try? await Task.sleep(nanoseconds: 80_000_000)
+            }
+            return false
+        }
+        guard CraCEFRuntime.websiteAppearance() == 1,
+              CraCEFRuntime.preference(key, forProfile: late) == "1",
+              await waitForScheme("cra-light") else {
+            fail("The default renderer or late profile missed the original Light website preference")
+            return
+        }
+        CraCEFRuntime.setWebsiteAppearance(2)
+        guard CraCEFRuntime.preference(key, forProfile: late) == "2", await waitForScheme("cra-dark"),
+              changedAppearance.isEmpty else {
+            fail("Dark website appearance did not update the existing Blink media query and late profile")
+            return
+        }
+        guard CraCEFRuntime.setPreference(key, json: "1", forProfile: late),
+              await waitForScheme("cra-light") else {
+            fail("The Chromium profile preference did not restore the existing page's Light media query")
+            return
+        }
+        for _ in 0..<12 {
+            if changedAppearance == [1] { break }
+            try? await Task.sleep(nanoseconds: 80_000_000)
+        }
+        guard changedAppearance == [1], CraCEFRuntime.preference(key, forProfile: nil) == "1" else {
+            fail("Chromium's native preference did not send a single original settings callback")
+            return
+        }
+        CraCEFRuntime.setWebsiteAppearance(0)
+        guard CraCEFRuntime.websiteAppearance() == 0, CraCEFRuntime.preference(key, forProfile: late) == "0" else {
+            fail("Automatic website appearance did not restore Chromium's system mode")
+            return
+        }
+        note("PASS Website appearance changed Blink on a live page and synchronized the late profile with original Swift settings")
+        appearanceVerified = true
+        completeChecks()
     }
 
     private func verifyFullscreen(_ browser: CraBrowser) {

@@ -18,6 +18,7 @@ param(
     [switch] $PluginFetch,
     [switch] $Fullscreen,
     [switch] $LinkMenu,
+    [switch] $Appearance,
     [switch] $OnDesktop
 )
 
@@ -47,6 +48,7 @@ if (!$OnDesktop) {
     if ($SecureDNS) { $args += ' -SecureDNS' }
     if ($Fullscreen) { $args += ' -Fullscreen' }
     if ($LinkMenu) { $args += ' -LinkMenu' }
+    if ($Appearance) { $args += ' -Appearance' }
     if ($ProfileLoads -and !$Privacy) { $args += ' -ProfileLoads' }
     $action = New-ScheduledTaskAction -Execute $pwsh -Argument $args -WorkingDirectory $app
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
@@ -194,7 +196,7 @@ try {
     }
     $profile = Join-Path $result 'profile'
     if (Test-Path -LiteralPath $profile) { throw 'The component requires a fresh isolated profile.' }
-    if ($ProfileLoads -or $Privacy -or $PluginFetch) {
+    if ($ProfileLoads -or $Privacy -or $PluginFetch -or $Appearance) {
         $cache = Join-Path $profile 'Chromium'
         $named = Join-Path $cache 'Profile 1'
         $null = New-Item -ItemType Directory -Path $named -Force
@@ -209,6 +211,7 @@ try {
     if ($Find) { $env:CRA_HOSTED_FIND_CHECK = '1' }
     if ($Fullscreen) { $env:CRA_HOSTED_FULLSCREEN_CHECK = '1' }
     if ($LinkMenu) { $env:CRA_HOSTED_LINK_MENU_CHECK = '1' }
+    if ($Appearance) { $env:CRA_HOSTED_APPEARANCE_CHECK = '1' }
     if ($Relaunch) { $env:CRA_HOSTED_RELAUNCH_CHECK = '1' }
     $env:CRA_DATA_DIR = $profile
     $env:CRA_HOSTED_COMPONENT_ROOT = $result
@@ -285,6 +288,9 @@ try {
     }
     if ($LinkMenu -and (!$linkMenuInvoked -or !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Native Chromium Little Window context action' -Quiet))) {
         throw 'The owned Chromium menu selection did not reach the original delegate.'
+    }
+    if ($Appearance -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Website appearance changed Blink' -Quiet)) {
+        throw 'The native website appearance media query and profile round trip did not pass.'
     }
     Set-Content -LiteralPath (Join-Path $result 'success') -Value 'browser exited normally'
 } catch {
