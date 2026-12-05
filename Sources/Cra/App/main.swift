@@ -208,7 +208,8 @@ func runCraApplication(arguments: [String] = CommandLine.arguments, launchURLs: 
         delegate.applicationWillShutdown()
         CraCEFRuntime.shutdown()
         #if os(Windows)
-        SPUWindowsLifecycle.applyApprovedUpdateBeforeTermination()
+        SPUWindowsLifecycle.applyApprovedUpdateBeforeTermination(relaunchIfInstalling: delegate.hasManualRelaunch)
+        if !SPUWindowsLifecycle.hasQueuedInstaller { delegate.finishManualRelaunch() }
         #endif
     }
 }

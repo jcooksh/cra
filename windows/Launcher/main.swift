@@ -39,6 +39,16 @@ struct WindowsLauncher {
         let launcher = URL(fileURLWithPath: String(decoding: module.prefix(Int(length)), as: UTF16.self))
         let directory = launcher.deletingLastPathComponent()
         let host = directory.appendingPathComponent("CraHost.exe")
+        let appArguments: [String]
+        if arguments.first?.hasPrefix(WindowsApplicationRelaunch.option) == true {
+            guard arguments.count == 1, let request = WindowsApplicationRelaunch(argument: arguments[0]) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            try request.waitForHost(at: host)
+            appArguments = []
+        } else {
+            appArguments = arguments
+        }
         guard let hostPath = realpath(host.path, nil) else {
             throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: host.path])
         }
@@ -62,7 +72,7 @@ struct WindowsLauncher {
         defer { free(profilePath) }
 
         // Application arguments stay separate from Chromium's strict native launch switches.
-        let projected = try WindowsLaunchArguments.project(arguments)
+        let projected = try WindowsLaunchArguments.project(appArguments)
         let projectedName = Array(WindowsLaunchArguments.environmentKey.utf16) + [0]
         let projectedValue = Array(projected.utf16) + [0]
         guard projectedName.withUnsafeBufferPointer({ name in

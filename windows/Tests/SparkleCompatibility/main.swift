@@ -180,6 +180,19 @@ private enum SparkleCompatibilityChecks {
         automaticDriver.install?()
         require(SPUWindowsLifecycle.applyApprovedUpdateBeforeTermination() && automaticWorker.approvedRelaunch == true,
                 "approved quit preserves the requested relaunch at the fixture handoff")
+        SPUWindowsLifecycle.updater = nil
+        let manualDriver = Driver()
+        let manualWorker = FixtureWorker(version: version, size: worker.offer.bytes, path: package, sha256: worker.sha256)
+        let manualUpdater = SPUUpdater(hostBundle: .main, userDriver: manualDriver, delegate: manualDriver,
+                                       preferences: preferences, makeWorker: { manualWorker })
+        manualUpdater.automaticallyDownloadsUpdates = true
+        try manualUpdater.start()
+        await wait { manualDriver.ready != nil }
+        require(!SPUWindowsLifecycle.hasQueuedInstaller && manualWorker.approvedRelaunch == nil,
+                "staging an update alone has not started an installer")
+        require(SPUWindowsLifecycle.applyApprovedUpdateBeforeTermination(relaunchIfInstalling: true)
+                && SPUWindowsLifecycle.hasQueuedInstaller && manualWorker.approvedRelaunch == true,
+                "a manual restart delegates its one relaunch to the approved staged installer")
         Receipt.record("PASS framework integration finished")
         try Receipt.write()
         if Receipt.destination != nil { try await Task.sleep(nanoseconds: 3_000_000_000) }

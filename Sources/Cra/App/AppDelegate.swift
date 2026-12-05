@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var isRelaunching = false
     #if os(Windows)
     private var isUpdateRelaunching = false
+    private var manualRelaunch: (WindowsApplicationRelaunch, URL)?
     #endif
     private lazy var extensionsMenu = ExtensionsMenu(app: self)
     private lazy var extensionInstallPrompts = ExtensionInstallPrompts(clock: composition.clock)
@@ -349,6 +350,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// its environment; an installed one goes through LaunchServices.
     func relaunch() {
         store.saveAll()
+        #if os(Windows)
+        guard manualRelaunch == nil, !isUpdateRelaunching,
+              let host = NSRunningApplication.current.executableURL,
+              let launcher = WindowsApplicationRelaunch.launcher(nextTo: host),
+              let request = WindowsApplicationRelaunch() else { return }
+        manualRelaunch = (request, launcher)
+        #else
         let custom = ProcessInfo.processInfo.environment["CRA_DATA_DIR"] != nil
         let target = custom ? (Bundle.main.executablePath ?? "") : Bundle.main.bundlePath
         let p = Process()
@@ -358,9 +366,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { main.showWindow(nil); return }
+        #endif
         isRelaunching = true
         NSApp.terminate(nil)
     }
+
+    #if os(Windows)
+    var hasManualRelaunch: Bool { manualRelaunch != nil && !isUpdateRelaunching }
+
+    func finishManualRelaunch() {
+        guard let (request, launcher) = manualRelaunch, !isUpdateRelaunching else { return }
+        manualRelaunch = nil
+        let process = Process()
+        process.executableURL = launcher
+        process.arguments = [request.argument]
+        do { try process.run() }
+        catch { NSLog("Cra: could not relaunch: %@", error.localizedDescription) }
+    }
+    #endif
 
     /// Third-party ad and tracker blocking (Settings > Privacy, Dia's onboarding
     /// checkbox). The bundled list (resources/blocklist) and the lists added in Settings (#507)
@@ -1041,6 +1064,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func quitWasCancelled(byBrowser: Bool = true) {
         #if os(Windows)
         CraLog.note(byBrowser ? "quit: cancelled by Chromium" : "quit: Chromium could not start shutdown")
+        if manualRelaunch != nil {
+            manualRelaunch = nil
+            isRelaunching = false
+        }
         if isUpdateRelaunching {
             isUpdateRelaunching = false
             isRelaunching = false

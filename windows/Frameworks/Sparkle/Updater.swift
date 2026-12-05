@@ -79,9 +79,11 @@ public enum SPUWindowsLifecycle {
     }
 
     @discardableResult
-    public static func applyApprovedUpdateBeforeTermination() -> Bool {
-        updater?.applyOnExit() ?? true
+    public static func applyApprovedUpdateBeforeTermination(relaunchIfInstalling: Bool = false) -> Bool {
+        updater?.applyOnExit(relaunchIfInstalling: relaunchIfInstalling) ?? true
     }
+
+    public static var hasQueuedInstaller: Bool { updater?.queuedInstaller == true }
 
     public static func applicationDeclinedUpdateRelaunch() {
         updater?.cancelRelaunch()
@@ -104,7 +106,7 @@ public final class SPUUpdater {
     private var readyItem: SUAppcastItem?
     private var approvedForQuit = false
     private var relaunch = false
-    private var queuedInstaller = false
+    fileprivate private(set) var queuedInstaller = false
     public private(set) var lastUpdateCheckDate: Date?
     public var installedVersion: String? { worker?.installedVersion }
 
@@ -266,10 +268,10 @@ public final class SPUUpdater {
         SPUWindowsLifecycle.requestQuit?()
     }
 
-    fileprivate func applyOnExit() -> Bool {
+    fileprivate func applyOnExit(relaunchIfInstalling: Bool) -> Bool {
         if queuedInstaller { return true }
         guard let item = readyItem, state == .ready, approvedForQuit || relaunch else { return true }
-        guard worker?.applyOnExit(relaunch: relaunch) == true else {
+        guard worker?.applyOnExit(relaunch: relaunch || relaunchIfInstalling) == true else {
             delegate?.updater(self, didAbortWithError: issue("Windows could not queue the verified update."))
             return false
         }
