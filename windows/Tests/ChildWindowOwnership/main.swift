@@ -50,6 +50,16 @@ final class ChildWindowChecks: NSApplicationDelegate {
                   "new window first appeared behind existing windows without activation")
             check(GetLayeredWindowAttributes(handle, nil, &opacity, &flags) && flags & DWORD(LWA_ALPHA) != 0 && opacity == 128,
                   "pre-show fractional opacity reached the Windows compositor")
+            let own = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(probe.windowNumber))
+            let frame = own?.first?[kCGWindowBounds] as? [String: CGFloat]
+            check(own?.count == 1 && own?.first?[kCGWindowOwnerPID] as? Int == Int(GetCurrentProcessId()) &&
+                  (own?.first?[kCGWindowAlpha] as? Double).map { abs($0 - 0.5) < 0.01 } == true &&
+                  (frame?["Width"] ?? 0) > 0 && (frame?["Height"] ?? 0) > 0,
+                  "window server reports the real owner, composited bounds and alpha")
+            let over = CGWindowListCopyWindowInfo(.optionOnScreenAboveWindow, CGWindowID(probe.windowNumber))
+            let upperIDs = over?.compactMap { $0[kCGWindowNumber] as? Int } ?? []
+            check(upperIDs.contains(root.windowNumber) && !upperIDs.contains(probe.windowNumber),
+                  "window server returns exactly the side of the native stack above the anchor")
             probe.orderFront(nil)
             check(order().first == probe.windowNumber, "ordering a visible window to front updated native z-order")
             probe.orderBack(nil)
@@ -61,6 +71,10 @@ final class ChildWindowChecks: NSApplicationDelegate {
                   "native all-application window snapshot included the fixture")
             probe.orderOut(nil)
             check(!order().contains(probe.windowNumber), "ordered-out window disappeared from the visible snapshot")
+            let hidden = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(probe.windowNumber))?.first
+            check(hidden?["kCGWindowIsOnscreen"] as? Bool == false &&
+                  CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)?.contains { $0[kCGWindowNumber] as? Int == probe.windowNumber } == false,
+                  "the hidden HWND retains its identity and is absent from the on-screen window list")
         } else {
             check(false, "window snapshots include both visible fixture windows")
         }

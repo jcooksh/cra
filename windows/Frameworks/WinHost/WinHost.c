@@ -333,6 +333,52 @@ int craVisitVisibleWindowNumbers(unsigned options, CraApplicationWindowVisitor v
     return result != FALSE;
 }
 
+struct DesktopWindowVisit {
+    CraDesktopWindowVisitor visit;
+    void *context;
+    CraGetDwmAttribute getAttribute;
+};
+
+static BOOL CALLBACK visitDesktopWindow(HWND hwnd, LPARAM parameter) {
+    const struct DesktopWindowVisit *request = (struct DesktopWindowVisit *)parameter;
+    RECT bounds;
+    DWORD pid = 0, cloaked = 0, affinity = WDA_NONE;
+    if (!GetWindowThreadProcessId(hwnd, &pid) || !GetWindowRect(hwnd, &bounds)) return TRUE;
+    BOOL visible = IsWindowVisible(hwnd) && !IsIconic(hwnd);
+    if (request->getAttribute && visible) {
+        if (SUCCEEDED(request->getAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)
+            visible = FALSE;
+        RECT frame;
+        if (SUCCEEDED(request->getAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof(frame))))
+            bounds = frame;
+    }
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    WCHAR cls[96] = {0};
+    GetClassNameW(hwnd, cls, ARRAYSIZE(cls));
+    int layer = (style & WS_EX_TOPMOST) ? 3 : 0;
+    if (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW")) layer = -1;
+    else if (!wcscmp(cls, L"Shell_TrayWnd") || !wcscmp(cls, L"Shell_SecondaryTrayWnd")) layer = 20;
+    BYTE alpha = 255;
+    DWORD flags = 0;
+    if ((style & WS_EX_LAYERED) && (!GetLayeredWindowAttributes(hwnd, NULL, &alpha, &flags) || !(flags & LWA_ALPHA)))
+        alpha = 255;
+    const BOOL shared = !GetWindowDisplayAffinity(hwnd, &affinity) || affinity == WDA_NONE;
+    CraDesktopWindowInfo info = {hwnd, pid, bounds.left, bounds.top, bounds.right, bounds.bottom,
+                                layer, visible && !IsRectEmpty(&bounds), shared, (double)alpha / 255.0};
+    request->visit(request->context, &info);
+    return TRUE;
+}
+
+int craVisitDesktopWindows(CraDesktopWindowVisitor visit, void *context) {
+    if (!visit) return 0;
+    HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    struct DesktopWindowVisit request = {visit, context,
+        dwm ? (CraGetDwmAttribute)GetProcAddress(dwm, "DwmGetWindowAttribute") : NULL};
+    BOOL ok = EnumWindows(visitDesktopWindow, (LPARAM)&request);
+    if (dwm) FreeLibrary(dwm);
+    return ok != FALSE;
+}
+
 void *craForegroundApplicationWindow(void) {
     HWND foreground = GetForegroundWindow();
     if (!foreground || GetActiveWindow() != foreground) return NULL;

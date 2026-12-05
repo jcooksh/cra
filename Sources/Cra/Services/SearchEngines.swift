@@ -45,7 +45,7 @@ final class SearchEngines {
     /// Settings ▸ Profiles' picker: `engine` becomes that profile's default only, as its own row for it where it has
     /// one, as in Arc (#1057). A profile that hasn't loaded takes it once it has. Cra's setting follows Default's pick
     /// only (ProfileSearchEngine.appSettingFollows), so profiles with no engine of their own take Default's.
-    func setDefault(_ engine: ChromiumSearchEngine, profileID: UUID?, store: SidebarStore) {
+    func setDefault(_ engine: ChromiumSearchEngine, profileID: Foundation.UUID?, store: SidebarStore) {
         let path = store.profilePath(profile: profileID)
         let own = keywords(profilePath: path).first { ($0.isBuiltIn && $0.prepopulateID == engine.prepopulateID) || $0.keyword == engine.keyword }
         setProfileDefault(own ?? engine, profilePath: path)

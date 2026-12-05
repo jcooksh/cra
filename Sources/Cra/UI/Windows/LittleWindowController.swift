@@ -3564,7 +3564,7 @@ final class LittleShellView: NSView {
 
 extension StackedWindow {
     /// The windows on screen now, front to back.
-    static func onScreen() -> [StackedWindow] {
+    @MainActor static func onScreen() -> [StackedWindow] {
         stack(from: CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
     }
 }

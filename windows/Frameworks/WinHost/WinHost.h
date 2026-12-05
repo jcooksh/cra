@@ -99,6 +99,15 @@ void *craWindowHandle(CraWindow *window);
 /* Owned WinHost windows only, in the desktop's front-to-back order. */
 typedef void (*CraApplicationWindowVisitor)(void *context, void *hwnd, int visible);
 void craVisitApplicationWindows(CraApplicationWindowVisitor visit, void *context);
+typedef struct {
+    void *handle;
+    uint32_t pid;
+    int32_t left, top, right, bottom;
+    int layer, onScreen, shared;
+    double alpha;
+} CraDesktopWindowInfo;
+typedef void (*CraDesktopWindowVisitor)(void *, const CraDesktopWindowInfo *);
+int craVisitDesktopWindows(CraDesktopWindowVisitor visit, void *context);
 int craVisitVisibleWindowNumbers(unsigned options, CraApplicationWindowVisitor visit, void *context);
 void *craForegroundApplicationWindow(void);
 int craActivateApplicationWindow(void *hwnd);
