@@ -169,7 +169,11 @@ final class SoftwareUpdater: NSObject {
         d.removeObject(forKey: Keys.autoRelaunch)
         let pendingBuild = d.string(forKey: Keys.pendingBuild)
         d.removeObject(forKey: Keys.pendingBuild)
-        #if !os(Windows)
+        #if os(Windows)
+        // The Chromium-hosted Windows process must commit both consumed markers
+        // before another process can launch against the same preferences.
+        if launchedByAutoUpdate || pendingBuild != nil { _ = d.synchronize() }
+        #else
         if let pendingBuild, pendingBuild == Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
             updatedTo = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         }
@@ -480,7 +484,13 @@ extension SoftwareUpdater: SPUUpdaterDelegate {
     }
 
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
-        UserDefaults.standard.set(item.versionString, forKey: Keys.pendingBuild)
+        let defaults = UserDefaults.standard
+        defaults.set(item.versionString, forKey: Keys.pendingBuild)
+        #if os(Windows)
+        // Velopack waits for the native host to exit. Flush before handing off
+        // to that process so the relaunched app can read the restart state.
+        if !defaults.synchronize() { CraLog.note("updater: could not persist Windows restart state") }
+        #endif
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
