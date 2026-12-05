@@ -170,6 +170,7 @@ private final class FrameworkChecks {
                 for (passed, message) in checkColorBridge() { check(passed, message) }
                 check(checkAppKitObservation(), "AppKit exposes Swift Observation and tracks selected item changes")
             }
+            for (passed, message) in checkWeakCollections() { check(passed, message) }
             check(near(colorPixel, 0xf1645d), "original BrandMark color pixels \(String(describing: colorPixel))")
             check(libraryRendered, "all six original library icons paint, clip and composite on the native device context")
             check(near(monoPixel, 0), "original BrandMark monochrome pixels \(String(describing: monoPixel))")

@@ -351,7 +351,11 @@ if ($FullCore) { $coreArguments = @('-D', 'CRA_COMPLETE_CORE', $coreLibrary)
         '-Xlinker', 'runtimeobject.lib', '-Xlinker', 'powrprof.lib'
     $coreArguments += $displayProjection.Objects
 }
-else { $sources += $foundationSupport }
+else {
+    $sources += $foundationSupport
+    $sources += Join-Path $frameworks 'AppSupport/WeakCollections.swift'
+}
+$sources += Join-Path $test 'WeakCollectionChecks.swift'
 $sources += (Join-Path $test 'ColorBridgeChecks.swift'), (Join-Path $test 'ObservationChecks.swift')
 $sources += Join-Path $test 'CompressionChecks.swift'
 $sources += Join-Path $test 'LibraryDrawingChecks.swift'
