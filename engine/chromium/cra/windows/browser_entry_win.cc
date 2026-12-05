@@ -59,7 +59,8 @@ int RunHostedWindowsBrowser(void* chrome_module,
   EngineContinuation continuation{engine, engine_context, errors.invalid_launch};
   const CraWindowsBrowserStartup startup{sizeof(CraWindowsBrowserStartup),
                                         chrome_module, ::GetCommandLineW(),
-                                        &EnterEngine, &continuation};
+                                        &EnterEngine, &continuation,
+                                        errors.process_notified};
   // Keep the Swift runtime and its code resident through process teardown.
   return start(&startup);
 }

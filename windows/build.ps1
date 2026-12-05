@@ -102,7 +102,8 @@ if ($CheckApplication) {
     if ($FullCore) {
         $security = Join-Path $frameworks 'Security/Native'
         $common += @('-I', (Join-Path $frameworks 'Sparkle/UpdateHost/include'),
-            '-I', (Join-Path $frameworks 'CraCEF/Transport/include'), '-I', (Join-Path $frameworks 'Carbon/Native'),
+            '-I', (Join-Path $frameworks 'CraCEF/Transport/include'), '-I', (Join-Path $frameworks 'CraCEF/HostedStartup'),
+            '-I', (Join-Path $frameworks 'Carbon/Native'),
             '-I', (Join-Path $frameworks 'IOKitPowerSources/Native'), '-I', $security)
         $PSNativeCommandUseErrorActionPreference = $true
         . (Join-Path $PSScriptRoot 'CryptoCompatibility.ps1')

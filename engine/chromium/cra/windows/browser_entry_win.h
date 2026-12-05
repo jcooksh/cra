@@ -24,6 +24,7 @@ typedef struct CraWindowsBrowserStartup {
   const wchar_t* native_command_line;
   CraRunWindowsEngineFn run_engine;
   CRA_ENTRY_ABI_POINTER void* context;
+  int32_t process_notified_exit_code;
 } CraWindowsBrowserStartup;
 typedef int(__cdecl* CraStartWindowsBrowserFn)(
     const CraWindowsBrowserStartup* startup);
@@ -36,6 +37,7 @@ namespace cra {
 struct WindowsBrowserLaunchErrors {
   int invalid_launch;
   int missing_data;
+  int process_notified;
 };
 
 // The caller supplies the fully qualified path to CraApp.dll beside the EXE

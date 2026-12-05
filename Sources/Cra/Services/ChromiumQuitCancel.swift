@@ -26,6 +26,7 @@ enum ChromiumQuitCancel {
 }
 #elseif os(Windows)
 import AppKit
+import CraCEF
 import WinSDK
 
 @MainActor
@@ -39,7 +40,7 @@ enum ChromiumQuitCancel {
         // The browser is already running inside the stock launcher’s loaded
         // DLL. Registration succeeds only in its active hosted UI process.
         guard didCancel == nil,
-              let engine = GetModuleHandleW(Array("chrome.dll".utf16) + [0]),
+              let engine = CraWindowsBrowserHost.chromeModule,
               let configure = GetProcAddress(engine, "CraConfigureHostedQuit"),
               let request = GetProcAddress(engine, "CraRequestHostedQuit") else { return false }
         let configureQuit = unsafeBitCast(configure, to: Configure.self)
