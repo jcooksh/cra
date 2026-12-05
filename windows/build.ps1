@@ -596,6 +596,14 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $gradientProof $appOutput
     Write-Host "Built $gradientProof from the original capture hint."
 
+    $dialogScroll = Join-Path $repo 'Sources/Cra/UI/Windows/DialogScrollContent.swift'
+    $representableTest = Join-Path $PSScriptRoot 'Tests/ViewRepresentable/main.swift'
+    $representableProof = Join-Path $appOutput 'CraViewRepresentableTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraViewRepresentableTests `
+        -o $representableProof $dialogScroll $representableTest @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $representableProof $appOutput
+    Write-Host "Built $representableProof from the original dialog scroll content."
+
     $menuSource = Join-Path $repo 'Sources/Cra/UI/SiteControlCenterMenu.swift'
     $generatedMenu = Join-Path $work 'SiteControlCenterMenu.windows.swift'
     & $translator $menuSource $generatedMenu

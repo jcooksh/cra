@@ -710,6 +710,7 @@ struct HostedPresentation {
         case image(Image)
         case text(Text)
         case textField(TextField, value: String)
+        case native(HostedNativeDescription)
         case picker(HostedPicker)
         case section(String, HostedPresentation?)
         case divider
@@ -1039,6 +1040,8 @@ extension ModifiedView: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         var child = identity.child()
         switch modifier {
+        case .disabled(let disabled):
+            child.environment.isEnabled = child.environment.isEnabled && !disabled
         case .environment(let type, let object):
             child.environment.objects[type] = object
         case .environmentValue(let apply):
@@ -1122,7 +1125,6 @@ extension ModifiedView: HostedView {
 extension View {
     func hostedPresentation(at identity: HostedIdentity = HostedIdentity(state: nil)) -> HostedPresentation? {
         if let leaf = self as? any HostedView { return leaf.presentation(at: identity) }
-        guard Body.self != Never.self else { return nil }
         let view = ObjectIdentifier(Self.self)
         for (index, field) in Mirror(reflecting: self).children.enumerated() {
             (field.value as? any HostedEnvironmentProperty)?.bind(to: identity.environment)
@@ -1131,6 +1133,8 @@ extension View {
                 property.bind(to: state, key: key)
             }
         }
+        if let native = self as? any NSViewRepresentable { return native.hostedNativeView(at: identity) }
+        guard Body.self != Never.self else { return nil }
         return body.hostedPresentation(at: identity.child())
     }
 }
