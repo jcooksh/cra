@@ -791,6 +791,15 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $pinnedTabsProof $appOutput
     Write-Host "Built $pinnedTabsProof from the original onboarding pinned tabs page."
 
+    $progressSources = @('UI/Onboarding/ImportColors', 'UI/Onboarding/ImportControls', 'UI/Onboarding/ImportProgressHeader',
+        'UI/Updates/UpdaterProgress' | ForEach-Object { Join-Path $repo "Sources/Cra/$_.swift" })
+    $progressSource = Join-Path $PSScriptRoot 'Tests/StartupProgress/main.swift'
+    $progressProof = Join-Path $appOutput 'CraStartupProgressTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraStartupProgressTests `
+        -o $progressProof $progressSource @progressSources @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $progressProof $appOutput
+    Write-Host "Built $progressProof from the original import and updater progress views."
+
     $settingsSearchContent = Join-Path $repo 'Sources/Cra/UI/Settings/SettingsSearchContent.swift'
     $swiftUIGroupTest = Join-Path $PSScriptRoot 'Tests/SwiftUIGroup/main.swift'
     $swiftUIGroupProof = Join-Path $appOutput 'CraSwiftUIGroupTests.exe'

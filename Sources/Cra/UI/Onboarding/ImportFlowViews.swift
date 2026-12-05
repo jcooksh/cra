@@ -269,19 +269,8 @@ private struct ProgressStep: View {
     let c: ImportColors
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Text("\(model.finished ? "Imported" : "Importing") from \(model.source?.rawValue ?? "Arc")")
-                .font(.system(size: 29, weight: .regular, design: .serif))
-                .tracking(-0.6)
-                .foregroundStyle(c.title)
-                .frame(width: ImportMetrics.columnWidth, height: 36, alignment: .leading)
-                .offset(y: ImportMetrics.titleTop)
-            HStack(spacing: 8) {
-                if !model.finished { ProgressView().controlSize(.small) }
-                Text(model.finished ? (model.failures.isEmpty ? "Everything is in place." : "Some import steps failed:") : "Hold on while we fetch your data")
-                    .font(.system(size: 15)).foregroundStyle(model.finished ? c.body : c.loading)
-            }
-            .frame(height: 22)
-            .offset(y: ImportMetrics.subtitleTop)
+            ImportProgressHeader(sourceName: model.source?.rawValue ?? "Arc", finished: model.finished,
+                                 hasFailures: !model.failures.isEmpty, c: c)
             // Up to eight tiles: a fourth row only fits above the notes and the button when the
             // tiles are shorter.
             let compact = model.categories.count > 6

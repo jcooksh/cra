@@ -98,17 +98,17 @@ struct UpdaterWindowView: View {
             UpdaterButton(title: downloaded ? "Install and Relaunch" : "Download") { updater.installAndRelaunch() }
             LaterButton(title: "Later") { updater.dismissWindowAction() }
         case .downloading(let received, let expected):
-            progress(expected > 0 ? Double(received) / Double(expected) : nil,
-                     expected > 0 ? "\(Self.bytes(received)) of \(Self.bytes(expected))" : "Downloading…")
+            UpdaterProgress(value: expected > 0 ? Double(received) / Double(expected) : nil,
+                            label: expected > 0 ? "\(Self.bytes(received)) of \(Self.bytes(expected))" : "Downloading…")
             UpdaterButton(title: "Cancel") { updater.dismissWindowAction() }
         case .extracting:
-            progress(nil, "Preparing update…")
+            UpdaterProgress(value: nil, label: "Preparing update…")
             UpdaterButton(title: "Install and Relaunch") {}.disabled(true)
         case .readyToInstall:
             status("Ready to Install")
             UpdaterButton(title: "Install and Relaunch") { updater.installAndRelaunch() }
         case .installing:
-            progress(nil, "Installing update…")
+            UpdaterProgress(value: nil, label: "Installing update…")
             UpdaterButton(title: "Install and Relaunch") {}.disabled(true)
         case .failed(let message):
             status(message)
@@ -127,17 +127,6 @@ struct UpdaterWindowView: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 18)
             .padding(.bottom, 10)
-    }
-
-    private func progress(_ value: Double?, _ label: String) -> some View {
-        VStack(spacing: 6) {
-            if let value { ProgressView(value: value) } else { ProgressView().progressViewStyle(.linear) }
-            Text(label).font(.system(size: 11)).foregroundStyle(Color(nsColor: .updaterSecondary)).monospacedDigit()
-        }
-        .controlSize(.small)
-        .frame(width: 170)
-        .padding(.top, 18)
-        .padding(.bottom, 10)
     }
 
     private static func bytes(_ n: UInt64) -> String {
@@ -227,11 +216,6 @@ private struct ReleaseNotesView: View {
 }
 
 private extension NSColor {
-    /// The version and status lines: white 50% in dark mode (Arc measures 0.50, a touch under
-    /// secondaryLabelColor's 0.55).
-    static let updaterSecondary = NSColor(name: nil) { appearance in
-        NSColor(white: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 1 : 0, alpha: 0.5)
-    }
     static let updaterButton = NSColor(name: "UpdaterButtonBackgroundColor") { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .white
     }
