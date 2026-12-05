@@ -381,7 +381,7 @@ try {
                 }
                 $printProcesses = @([uint32]$browser.Id)
                 $printProcesses += @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($browser.Id) AND Name = 'CraHost.exe'" |
-                    Where-Object { $_.ExecutablePath -ieq $hostPath -and $_.CommandLine -match '(?:^|\s|")--utility-sub-type=printing\.mojom\.PrintBackendService(?:\s|")' } |
+                    Where-Object { $_.ExecutablePath -ieq $hostPath -and $_.CommandLine -match '(?:^|\s|")--utility-sub-type=printing\.mojom\.UnsandboxedPrintBackendHost(?:\s|")' } |
                     ForEach-Object { [uint32]$_.ProcessId })
                 $dialog = [CraRendererSandbox]::CancelOwnedPrintDialog([uint32]$browser.Id, [uint32[]]$printProcesses, $owner)
                 if ($dialog -eq [IntPtr](-1)) { throw "The verified $key system print dialog had no usable Cancel button." }
