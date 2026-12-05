@@ -66,6 +66,7 @@ public extension NSApplication {
     }
 
     func activate(ignoringOtherApps: Bool = false) {
+        if allowsHostedActivation?(NSRunningApplication.current.isActive) == false { return }
         if isActive { return }
         // Windows enforces its foreground policy even when the caller requests activation explicitly.
         let target = mainWindow ?? orderedWindows.first ?? windows.first
