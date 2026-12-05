@@ -13,11 +13,32 @@ function Find-CraSwiftCompiler {
     $swift
 }
 
+function Build-CraSwiftPackage([string] $Compiler, [string] $Package, [string] $ScratchDirectory, [string[]] $BuildOptions = @()) {
+    $driver = Join-Path (Split-Path $Compiler -Parent) 'swift-build.exe'
+    if (!(Test-Path -LiteralPath $driver -PathType Leaf)) {
+        $driver = (Get-Command swift-build.exe -ErrorAction Stop).Source
+    }
+    $compilerVersion = [regex]::Match((& $Compiler --version | Out-String), 'Swift version (\d+\.\d+\.\d+)').Groups[1].Value
+    $builderVersion = [regex]::Match((& $driver --version | Out-String), 'Swift (\d+\.\d+\.\d+)').Groups[1].Value
+    if (!$compilerVersion -or $builderVersion -ne $compilerVersion) {
+        throw "Swift Package Manager $builderVersion must match Swift $compilerVersion."
+    }
+    $arguments = @('--package-path', $Package, '--scratch-path', $ScratchDirectory)
+    $previousCompiler = $env:SWIFT_EXEC
+    try {
+        $env:SWIFT_EXEC = $Compiler
+        & $driver @arguments --jobs 4 @BuildOptions | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "SwiftPM failed to build $Package." }
+        $binaryDirectory = (& $driver @arguments --show-bin-path | Select-Object -Last 1).Trim()
+        if ($LASTEXITCODE -ne 0 -or !$binaryDirectory) { throw "SwiftPM did not locate the build output for $Package." }
+        $binaryDirectory
+    } finally {
+        $env:SWIFT_EXEC = $previousCompiler
+    }
+}
+
 function Build-CraTranslator([string] $Swift, [string] $Package, [string] $ScratchDirectory) {
-    $swiftPackage = Join-Path (Split-Path $Swift -Parent) 'swift.exe'
-    $options = @('--package-path', $Package, '--scratch-path', $ScratchDirectory)
-    & $swiftPackage build @options --jobs 4 | Out-Host
-    $bin = (& $swiftPackage build @options --show-bin-path | Select-Object -Last 1).Trim()
+    $bin = Build-CraSwiftPackage -Compiler $Swift -Package $Package -ScratchDirectory $ScratchDirectory
     Join-Path $bin 'translate-button-actions.exe'
 }
 
