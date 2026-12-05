@@ -2,15 +2,27 @@ import Foundation
 import CoreGraphics
 
 open class CALayer {
+    public var actions: [String: any CAAction]?
+
+    // A dictionary entry replaces the implicit action for just this property.
+    // NSNull explicitly suppresses it. Explicit add(_:forKey:) remains independent.
+    @discardableResult
+    func useDefaultAction(for key: String) -> Bool {
+        guard !CATransaction.disableActions() else { return false }
+        guard let action = actions?[key] else { return true }
+        if !(action is NSNull) { action.run(forKey: key, object: self, arguments: nil) }
+        return false
+    }
+
     public enum CornerCurve { case circular, continuous }
     public var contents: Any? {
-        didSet { refreshBitmap() }
+        didSet { useDefaultAction(for: "contents"); refreshBitmap() }
     }
     public var contentsCenter = CGRect(x: 0, y: 0, width: 1, height: 1) {
-        didSet { if contentsCenter != oldValue { refreshBitmap() } }
+        didSet { if contentsCenter != oldValue { useDefaultAction(for: "contentsCenter"); refreshBitmap() } }
     }
-    public var contentsGravity: CALayerContentsGravity = .resize { didSet { invalidate() } }
-    public var contentsScale: CGFloat = 1 { didSet { invalidate() } }
+    public var contentsGravity: CALayerContentsGravity = .resize { didSet { propertyChanged("contentsGravity") } }
+    public var contentsScale: CGFloat = 1 { didSet { propertyChanged("contentsScale") } }
     private(set) var contentsBitmap: LayerBitmap?
 
     private func refreshBitmap() {
@@ -18,43 +30,59 @@ open class CALayer {
         invalidate()
     }
 
-    public var backgroundColor: CGColor? { didSet { invalidate() } }
-    public var borderColor: CGColor? { didSet { invalidate() } }
-    public var borderWidth: CGFloat = 0 { didSet { invalidate() } }
-    public var cornerRadius: CGFloat = 0 { didSet { invalidate() } }
-    public var cornerCurve: CornerCurve = .circular { didSet { invalidate() } }
-    public var maskedCorners: CACornerMask = .all { didSet { if maskedCorners != oldValue { invalidate() } } }
-    public var shadowColor: CGColor? = CGColor(gray: 0, alpha: 1) { didSet { invalidate() } }
-    public var shadowOpacity: Float = 0 { didSet { invalidate() } }
-    public var shadowRadius: CGFloat = 3 { didSet { invalidate() } }
-    public var shadowOffset = CGSize(width: 0, height: -3) { didSet { invalidate() } }
+    public var backgroundColor: CGColor? { didSet { propertyChanged("backgroundColor") } }
+    public var borderColor: CGColor? { didSet { propertyChanged("borderColor") } }
+    public var borderWidth: CGFloat = 0 { didSet { propertyChanged("borderWidth") } }
+    public var cornerRadius: CGFloat = 0 { didSet { propertyChanged("cornerRadius") } }
+    public var cornerCurve: CornerCurve = .circular { didSet { propertyChanged("cornerCurve") } }
+    public var maskedCorners: CACornerMask = .all { didSet { if maskedCorners != oldValue { propertyChanged("maskedCorners") } } }
+    public var shadowColor: CGColor? = CGColor(gray: 0, alpha: 1) { didSet { propertyChanged("shadowColor") } }
+    public var shadowOpacity: Float = 0 { didSet { propertyChanged("shadowOpacity") } }
+    public var shadowRadius: CGFloat = 3 { didSet { propertyChanged("shadowRadius") } }
+    public var shadowOffset = CGSize(width: 0, height: -3) { didSet { propertyChanged("shadowOffset") } }
     private var modelShadowPath: CGPath?
     public var shadowPath: CGPath? {
         get { modelShadowPath }
         set {
             modelShadowPath = newValue?.copy()
             cachedShadow = nil
-            invalidate()
+            propertyChanged("shadowPath")
         }
     }
     var cachedShadow: LayerShadowRaster?
 
-    public var masksToBounds = false { didSet { invalidate() } }
+    public var masksToBounds = false { didSet { propertyChanged("masksToBounds") } }
     private var modelBounds: CGRect = .zero
     private var modelPosition: CGPoint = .zero
     public var bounds: CGRect {
         get { modelBounds }
-        set { modelBounds = newValue; frameTransition = nil; invalidate() }
+        set {
+            guard newValue != modelBounds else { return }
+            let from = boundsTransition?.value ?? modelBounds
+            modelBounds = newValue
+            boundsTransition = useDefaultAction(for: "bounds") ? CATransaction.animate(
+                from: from, to: newValue, interpolate: Self.move, redraw: { [weak self] in self?.invalidate() }) : nil
+            invalidate()
+        }
     }
     public var position: CGPoint {
         get { modelPosition }
-        set { modelPosition = newValue; frameTransition = nil; invalidate() }
+        set {
+            guard newValue != modelPosition else { return }
+            let from = positionTransition?.value ?? modelPosition
+            modelPosition = newValue
+            positionTransition = useDefaultAction(for: "position") ? CATransaction.animate(
+                from: from, to: newValue, interpolate: { a, b, t in
+                    CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+                }, redraw: { [weak self] in self?.invalidate() }) : nil
+            invalidate()
+        }
     }
     public var anchorPoint = CGPoint(x: 0.5, y: 0.5) {
-        didSet { frameTransition = nil; invalidate() }
+        didSet { propertyChanged("anchorPoint") }
     }
-    public var transform = CATransform3DIdentity { didSet { if transform != oldValue { invalidate() } } }
-    public var sublayerTransform = CATransform3DIdentity { didSet { if sublayerTransform != oldValue { invalidate() } } }
+    public var transform = CATransform3DIdentity { didSet { if transform != oldValue { propertyChanged("transform") } } }
+    public var sublayerTransform = CATransform3DIdentity { didSet { if sublayerTransform != oldValue { propertyChanged("sublayerTransform") } } }
 
     public func affineTransform() -> CGAffineTransform { CATransform3DGetAffineTransform(transform) }
 
@@ -71,16 +99,13 @@ open class CALayer {
         set {
             let old = Self.frame(position: position, size: bounds.size, anchor: anchorPoint)
             guard newValue != old else { return }
-            let from = frameTransition?.value ?? old
-            modelBounds.size = newValue.size
-            modelPosition = CGPoint(x: newValue.minX + newValue.width * anchorPoint.x,
-                                    y: newValue.minY + newValue.height * anchorPoint.y)
-            frameTransition = CATransaction.animate(from: from, to: newValue,
-                                                    interpolate: Self.move, redraw: { [weak self] in self?.invalidate() })
-            invalidate()
+            bounds.size = newValue.size
+            position = CGPoint(x: newValue.minX + newValue.width * anchorPoint.x,
+                               y: newValue.minY + newValue.height * anchorPoint.y)
         }
     }
-    private var frameTransition: LayerTransition<CGRect>?
+    private var positionTransition: LayerTransition<CGPoint>?
+    private var boundsTransition: LayerTransition<CGRect>?
 
     var presentationFrame: CGRect {
         let layout = presentationLayoutFrame
@@ -130,13 +155,8 @@ open class CALayer {
     }
 
     private func presentationGeometry() -> (position: CGPoint, bounds: CGRect) {
-        var bounds = self.bounds
-        var position = self.position
-        if let transition = frameTransition?.value {
-            bounds.size = transition.size
-            position = CGPoint(x: transition.minX + transition.width * anchorPoint.x,
-                               y: transition.minY + transition.height * anchorPoint.y)
-        }
+        var bounds = boundsTransition?.value ?? self.bounds
+        var position = positionTransition?.value ?? self.position
         if let animatedBounds = animationSample(for: .bounds)?.rect { bounds = animatedBounds }
         if let animatedPosition = animationSample(for: .position)?.point { position = animatedPosition }
         if let height = animationValue(for: .height) { bounds.size.height = max(0, height) }
@@ -154,7 +174,7 @@ open class CALayer {
         CGRect(x: from.minX + (to.minX - from.minX) * progress, y: from.minY + (to.minY - from.minY) * progress,
                width: from.width + (to.width - from.width) * progress, height: from.height + (to.height - from.height) * progress)
     }
-    public var zPosition: CGFloat = 0 { didSet { invalidate() } }
+    public var zPosition: CGFloat = 0 { didSet { propertyChanged("zPosition") } }
     private var modelOpacity: Float = 1
     public var opacity: Float {
         get { modelOpacity }
@@ -162,8 +182,8 @@ open class CALayer {
             guard newValue != modelOpacity else { return }
             let from = opacityTransition?.value ?? modelOpacity
             modelOpacity = newValue
-            opacityTransition = CATransaction.animate(from: from, to: newValue,
-                interpolate: { $0 + ($1 - $0) * Float($2) }, redraw: { [weak self] in self?.invalidate() })
+            opacityTransition = useDefaultAction(for: "opacity") ? CATransaction.animate(from: from, to: newValue,
+                interpolate: { $0 + ($1 - $0) * Float($2) }, redraw: { [weak self] in self?.invalidate() }) : nil
             invalidate()
         }
     }
@@ -269,7 +289,8 @@ open class CALayer {
 
     public func removeAllAnimations() {
         animations.removeAll()
-        frameTransition = nil
+        positionTransition = nil
+        boundsTransition = nil
         opacityTransition = nil
         invalidate()
     }
@@ -278,7 +299,7 @@ open class CALayer {
         let viewFrame = presentedViewFrame?()
         let viewOpacity = presentedViewOpacity?()
         let shape = self as? CAShapeLayer
-        guard viewFrame != nil || viewOpacity != nil || frameTransition != nil ||
+        guard viewFrame != nil || viewOpacity != nil || positionTransition != nil || boundsTransition != nil ||
               opacityTransition != nil || !animations.isEmpty || shape?.hasRunningStrokeTransition == true else { return nil }
         let layer: CALayer = shape?.snapshotShape() ?? CALayer()
         let geometry = presentationGeometry()
@@ -296,7 +317,7 @@ open class CALayer {
         return layer
     }
 
-    public var isHidden = false { didSet { invalidate() } }
+    public var isHidden = false { didSet { propertyChanged("hidden") } }
     public private(set) weak var superlayer: CALayer?
     public private(set) var sublayers: [CALayer] = []
     private weak var maskOwner: CALayer?
@@ -349,6 +370,11 @@ open class CALayer {
         return true
     }
 
+    func propertyChanged(_ key: String) {
+        useDefaultAction(for: key)
+        invalidate()
+    }
+
     func invalidate() {
         changed?()
         (superlayer ?? maskOwner)?.invalidate()
@@ -362,13 +388,13 @@ open class CALayer {
 }
 
 public final class CAShapeLayer: CALayer {
-    public var path: CGPath? { didSet { invalidate() } }
-    public var fillColor: CGColor? = NSColor.black.cgColor { didSet { invalidate() } }
-    public var strokeColor: CGColor? { didSet { invalidate() } }
-    public var fillRule: CGPathFillRule = .winding { didSet { invalidate() } }
-    public var lineWidth: CGFloat = 1 { didSet { invalidate() } }
-    public var lineCap: CGLineCap = .butt { didSet { invalidate() } }
-    public var lineJoin: CGLineJoin = .miter { didSet { invalidate() } }
+    public var path: CGPath? { didSet { propertyChanged("path") } }
+    public var fillColor: CGColor? = NSColor.black.cgColor { didSet { propertyChanged("fillColor") } }
+    public var strokeColor: CGColor? { didSet { propertyChanged("strokeColor") } }
+    public var fillRule: CGPathFillRule = .winding { didSet { propertyChanged("fillRule") } }
+    public var lineWidth: CGFloat = 1 { didSet { propertyChanged("lineWidth") } }
+    public var lineCap: CGLineCap = .butt { didSet { propertyChanged("lineCap") } }
+    public var lineJoin: CGLineJoin = .miter { didSet { propertyChanged("lineJoin") } }
 
     private var modelStrokeStart: CGFloat = 0
     private var modelStrokeEnd: CGFloat = 1
@@ -381,7 +407,7 @@ public final class CAShapeLayer: CALayer {
             guard newValue != modelStrokeStart else { return }
             let from = presentationStrokeStart
             modelStrokeStart = newValue
-            startTransition = animateStroke(from: from, to: newValue)
+            startTransition = useDefaultAction(for: "strokeStart") ? animateStroke(from: from, to: newValue) : nil
             invalidate()
         }
     }
@@ -392,7 +418,7 @@ public final class CAShapeLayer: CALayer {
             guard newValue != modelStrokeEnd else { return }
             let from = presentationStrokeEnd
             modelStrokeEnd = newValue
-            endTransition = animateStroke(from: from, to: newValue)
+            endTransition = useDefaultAction(for: "strokeEnd") ? animateStroke(from: from, to: newValue) : nil
             invalidate()
         }
     }

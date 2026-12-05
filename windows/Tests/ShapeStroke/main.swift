@@ -7,12 +7,22 @@ import QuartzCore
 import WinSDK
 #endif
 
+private final class ActionRecorder: NSObject, CAAction {
+    var calls: [String] = []
+    weak var target: CALayer?
+    func run(forKey event: String, object: Any, arguments: [AnyHashable: Any]?) {
+        target = object as? CALayer
+        calls.append(event)
+    }
+}
+
 @MainActor
 private final class Checks: NSObject, NSApplicationDelegate {
     private let window = NSWindow(contentRect: CGRect(x: 120, y: 100, width: 560, height: 380),
                                   styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     private let indicator = NewSpacePlusView(frame: CGRect(x: 85, y: 90, width: 82, height: 100))
     private let moving = CAShapeLayer()
+    private let actionLayer = CAShapeLayer()
     private var results: [String] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -30,6 +40,8 @@ private final class Checks: NSObject, NSApplicationDelegate {
         path.addLine(to: CGPoint(x: 90, y: 50))
         moving.path = path
         root.layer?.addSublayer(moving)
+        actionLayer.frame = CGRect(x: 30, y: 10, width: 15, height: 10)
+        root.layer?.addSublayer(actionLayer)
         #if os(Windows)
         guard PlatformWindow(window: window).open(title: "Original Cra sidebar progress stroke", maximized: true) else {
             return finish()
@@ -106,6 +118,22 @@ private final class Checks: NSObject, NSApplicationDelegate {
     }
 
     private func startAnimation() {
+        let recorder = ActionRecorder()
+        actionLayer.actions = ["bounds": NSNull(), "opacity": NSNull(), "strokeEnd": recorder]
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.5)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .linear))
+        actionLayer.frame = CGRect(x: 185, y: 10, width: 30, height: 10)
+        actionLayer.opacity = 0.25
+        actionLayer.strokeEnd = 0.7
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        actionLayer.strokeEnd = 0.8
+        CATransaction.commit()
+        CATransaction.commit()
+        expect(recorder.calls == ["strokeEnd"] && recorder.target === actionLayer,
+               "A custom action receives its layer and key exactly once across nested transactions")
+
         let start = CABasicAnimation(keyPath: "strokeStart")
         start.fromValue = 0
         start.toValue = 0.3
@@ -124,6 +152,10 @@ private final class Checks: NSObject, NSApplicationDelegate {
         CATransaction.commit()
         CATransaction.flush()
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(205)) {
+            let action = self.actionLayer.presentation()
+            let x = action?.position.x ?? -1
+            self.expect(x > 38 && x < 200 && action?.bounds.width == 30 && action?.opacity == 0.25,
+                        "Disabling bounds and opacity keeps those values immediate while position moves (\(x))")
             let shape = self.moving.presentation()
             let first = shape?.strokeStart ?? -1
             let last = shape?.strokeEnd ?? -1
@@ -189,9 +221,9 @@ private final class Checks: NSObject, NSApplicationDelegate {
 
     private func finish() {
         #if os(Windows)
-        let count = 7
+        let count = 9
         #else
-        let count = 6
+        let count = 8
         #endif
         let success = results.count == count && results.allSatisfy { $0.hasPrefix("PASS ") }
         if success { results.append("PASS framework integration finished") }

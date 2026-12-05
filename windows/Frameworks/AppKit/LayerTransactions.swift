@@ -65,6 +65,8 @@ public final class CATransaction {
         current?.timing = value
     }
 
+    public static func disableActions() -> Bool { current?.disablesActions ?? false }
+
     public static func setDisableActions(_ value: Bool) { current?.disablesActions = value }
 
     public static func setCompletionBlock(_ block: (() -> Void)?) {

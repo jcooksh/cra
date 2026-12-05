@@ -4,17 +4,17 @@ import CoreGraphics
 public enum CAGradientLayerType { case axial, radial, conic }
 
 public final class CAGradientLayer: CALayer {
-    public var colors: [Any]? { didSet { clearRaster() } }
-    public var locations: [NSNumber]? { didSet { clearRaster() } }
-    public var startPoint = CGPoint(x: 0.5, y: 0) { didSet { if startPoint != oldValue { clearRaster() } } }
-    public var endPoint = CGPoint(x: 0.5, y: 1) { didSet { if endPoint != oldValue { clearRaster() } } }
-    public var type: CAGradientLayerType = .axial { didSet { if type != oldValue { clearRaster() } } }
+    public var colors: [Any]? { didSet { clearRaster("colors") } }
+    public var locations: [NSNumber]? { didSet { clearRaster("locations") } }
+    public var startPoint = CGPoint(x: 0.5, y: 0) { didSet { if startPoint != oldValue { clearRaster("startPoint") } } }
+    public var endPoint = CGPoint(x: 0.5, y: 1) { didSet { if endPoint != oldValue { clearRaster("endPoint") } } }
+    public var type: CAGradientLayerType = .axial { didSet { if type != oldValue { clearRaster("type") } } }
 
     private var cached: GradientRaster?
 
-    private func clearRaster() {
+    private func clearRaster(_ key: String) {
         cached = nil
-        invalidate()
+        propertyChanged(key)
     }
 
     func raster(in bounds: CGRect, transform: CGAffineTransform, flipped: Bool) -> GradientRaster? {

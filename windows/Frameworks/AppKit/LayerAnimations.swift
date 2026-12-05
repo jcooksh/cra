@@ -3,7 +3,19 @@ import CoreGraphics
 
 public enum CAMediaTimingFillMode { case removed, forwards, backwards, both }
 
-public class CAAnimation {
+public protocol CAAction {
+    func run(forKey event: String, object: Any, arguments: [AnyHashable: Any]?)
+}
+
+extension NSNull: CAAction {
+    public func run(forKey event: String, object: Any, arguments: [AnyHashable: Any]?) {}
+}
+
+public class CAAnimation: CAAction {
+    public func run(forKey event: String, object: Any, arguments: [AnyHashable: Any]?) {
+        (object as? CALayer)?.add(self, forKey: event)
+    }
+
     public var duration: CFTimeInterval = 0
     public var timingFunction: CAMediaTimingFunction?
     public var repeatCount: Float = 0
