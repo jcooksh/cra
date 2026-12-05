@@ -87,66 +87,6 @@ struct PerfProcessSampler {
     static func nanoseconds(_ ticks: UInt64) -> UInt64 { ticks.multipliedReportingOverflow(by: timebase.numer).partialValue / timebase.denom }
 }
 
-/// The Mac as a whole: CPU over the last interval, memory pressure, heat, Low Power Mode, free disk.
-struct PerfSystemSampler {
-    private var previousTicks: [UInt64]?
-    private var freeDisk: (bytes: Int64?, at: UInt64) = (nil, 0)
-
-    mutating func read(dataFolder: URL) -> PerfSystemSample {
-        let now = Perf.now()
-        // The volume's free space changes slowly and costs a file-system call: once a minute.
-        if freeDisk.at == 0 || now &- freeDisk.at > 60_000_000_000 {
-            // Foundation's "important usage" capacity asks storage policy about reclaimable
-            // space (6–18 ms CPU here). The recorder needs free space, not a purge estimate.
-            // statfs reads the volume's available blocks directly, in a few microseconds.
-            freeDisk = (Self.availableDisk(dataFolder), now)
-        }
-        let thermal: String
-        switch ProcessInfo.processInfo.thermalState {
-        case .nominal: thermal = "nominal"
-        case .fair: thermal = "fair"
-        case .serious: thermal = "serious"
-        case .critical: thermal = "critical"
-        @unknown default: thermal = "unknown"
-        }
-        return PerfSystemSample(cpuPct: cpu(), memoryPressure: PerfSystemSample.pressure(level: Self.pressureLevel()),
-                                thermalState: thermal, lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
-                                freeDiskBytes: freeDisk.bytes)
-    }
-
-    static func availableDisk(_ folder: URL) -> Int64? {
-        var info = statfs()
-        guard statfs(folder.path, &info) == 0, info.f_bsize > 0 else { return nil }
-        let bytes = info.f_bavail.multipliedReportingOverflow(by: UInt64(info.f_bsize))
-        guard !bytes.overflow else { return nil }
-        return Int64(clamping: bytes.partialValue)
-    }
-
-    /// All cores' user, system, idle and nice ticks since boot; busy share since the last call.
-    private mutating func cpu() -> Double? {
-        var info = host_cpu_load_info()
-        var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.size / MemoryLayout<integer_t>.size)
-        let r = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count) }
-        }
-        guard r == KERN_SUCCESS else { return nil }
-        let t = info.cpu_ticks
-        let ticks = [UInt64(t.0), UInt64(t.1), UInt64(t.2), UInt64(t.3)]   // user, system, idle, nice
-        defer { previousTicks = ticks }
-        guard let p = previousTicks else { return nil }
-        let d = zip(ticks, p).map { $0 >= $1 ? $0 - $1 : 0 }
-        let total = d.reduce(0, +)
-        guard total > 0 else { return nil }
-        return Double(total - d[2]) / Double(total) * 100
-    }
-
-    static func pressureLevel() -> Int32? {
-        var level: Int32 = 0
-        var size = MemoryLayout<Int32>.size
-        return sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 ? level : nil
-    }
-}
-
 enum PerfFolderSizes {
     /// Chromium's caches inside a profile: they grow and shrink by themselves.
     static let cacheFolders: Set<String> = ["Cache", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache", "GrShaderCache", "ShaderCache"]
