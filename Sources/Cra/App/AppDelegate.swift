@@ -6450,7 +6450,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         appMenu.addItem(std("Quit Cra", #selector(NSApplication.terminate(_:)), "q", beforePage: true))
         #else
         let quit = Selector(NSApplication.self) { app in app.terminate(nil) }
-        appMenu.addItem(withTitle: "Quit Cra", action: quit, keyEquivalent: "").target = NSApp
+        appMenu.addItem(withTitle: "Quit Cra", action: quit, keyEquivalent: "q").target = NSApp
         #endif
         menubar.addItem(submenu: appMenu, title: "Cra")
 

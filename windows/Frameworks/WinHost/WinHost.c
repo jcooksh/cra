@@ -207,6 +207,32 @@ static void setCursorKind(int kind) {
     SetCursor(LoadCursorW(NULL, shape));
 }
 
+static int tryMenuShortcut(CraWindow *window, UINT key, LPARAM details) {
+    HWND hwnd = window->hwnd;
+    if (window->creating || window->closing || !GetMenu(hwnd) ||
+        GetForegroundWindow() != hwnd || GetFocus() != hwnd ||
+        !(GetKeyState(VK_CONTROL) & 0x8000) || (GetKeyState(VK_RMENU) & 0x8000) ||
+        (GetKeyState(VK_LWIN) & 0x8000) || (GetKeyState(VK_RWIN) & 0x8000) ||
+        ((uint32_t)details & (1u << 30))) return 0;
+
+    // Resolve the base key using the current layout without changing its
+    // dead-key state. Report Shift and Alt separately from the base key.
+    const BYTE state[256] = {0};
+    WCHAR character[4];
+    UINT scan = ((uint32_t)details >> 16) & 0xff;
+    const UINT preserveKeyboardState = 1u << 2;
+    int length = ToUnicodeEx(key, scan, state, character, ARRAYSIZE(character),
+                             preserveKeyboardState, GetKeyboardLayout(0));
+    if (length != 1 || character[0] < 0x20 || character[0] == 0x7f) return 0;
+
+    CraHostEvent event = {0};
+    event.kind = CraMenuShortcut;
+    event.menuKey = character[0];
+    event.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    event.menuAlt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+    return window->callback(window, &event, window->context);
+}
+
 static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     CraWindow *w = (CraWindow *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if (msg == WM_NCCREATE) {
@@ -237,6 +263,10 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         w->callback(w, &e, w->context);
         break;
     }
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+        if (tryMenuShortcut(w, (UINT)wp, lp)) return 0;
+        break;
     case WM_INITMENUPOPUP:
     case WM_MENUCOMMAND: {
         CraHostEvent e = {0};

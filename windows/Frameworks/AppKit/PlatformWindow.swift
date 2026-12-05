@@ -124,6 +124,14 @@ public final class PlatformWindow {
         let modifiers: NSEvent.ModifierFlags = e.shift == 0 ? [] : [.shift]
         var cursor: NSCursor?
         switch e.kind {
+        case CraMenuShortcut:
+            guard let scalar = UnicodeScalar(e.menuKey) else { return 0 }
+            var modifiers: NSEvent.ModifierFlags = .command
+            if e.shift != 0 { modifiers.insert(.shift) }
+            if e.menuAlt != 0 { modifiers.insert(.option) }
+            return MainActor.assumeIsolated {
+                applicationMenu?.performKeyEquivalent(String(scalar), modifiers: modifiers) == true ? 1 : 0
+            }
         case CraMenuPopup, CraMenuCommand:
             guard let menu = e.menu else { return 0 }
             let nativeMenu = menu.assumingMemoryBound(to: HMENU__.self)

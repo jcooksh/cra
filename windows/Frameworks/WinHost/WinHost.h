@@ -13,7 +13,7 @@ enum CraEvent {
     CraGeometry, CraActive, CraPaint, CraPointerMove, CraPointerDown,
     CraPointerUp, CraPointerDouble, CraPointerLeave, CraPointerCancel,
     CraWheel, CraTimer, CraClosed, CraQueryCursor, CraCloseRequested, CraWillClose,
-    CraAppearanceChanged, CraApplicationActivation, CraMenuPopup, CraMenuCommand
+    CraAppearanceChanged, CraApplicationActivation, CraMenuPopup, CraMenuCommand, CraMenuShortcut
 };
 
 typedef struct {
@@ -26,6 +26,8 @@ typedef struct {
     void *dc;                   /* Borrowed, valid only for CraPaint. */
     void *menu;                 /* Borrowed HMENU for CraMenuPopup and CraMenuCommand. */
     unsigned menuIndex;
+    uint16_t menuKey;           /* Unshifted character from the current Windows layout. */
+    int menuAlt;
 } CraHostEvent;
 
 enum CraCursor { CraArrow, CraHorizontalResize, CraVerticalResize };

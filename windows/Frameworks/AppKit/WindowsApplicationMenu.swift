@@ -50,11 +50,33 @@ final class WindowsApplicationMenu {
 
     func perform(_ handle: HMENU, at index: Int) -> Bool {
         guard let branch = branches[handle], branch.rows.indices.contains(index) else { return false }
-        let item = branch.rows[index]
-        guard item.menu === branch.source, branch.source.descends(from: source, enabledOnly: true),
-              item.submenu == nil, !item.isHidden, item.isEnabled,
-              !branch.source.autoenablesItems || branch.source.validatesAction(of: item),
-              item.menu === branch.source, !item.isHidden, item.isEnabled,
+        return perform(branch.rows[index], in: branch.source)
+    }
+
+    func performKeyEquivalent(_ key: String, modifiers: NSEvent.ModifierFlags) -> Bool {
+        performKeyEquivalent(key.lowercased(), modifiers: modifiers, in: source)
+    }
+
+    private func performKeyEquivalent(_ key: String, modifiers: NSEvent.ModifierFlags, in menu: NSMenu) -> Bool {
+        for item in menu.items where item.isEnabled {
+            if let child = item.submenu {
+                if !item.isHidden, performKeyEquivalent(key, modifiers: modifiers, in: child) { return true }
+                continue
+            }
+            let equivalent = item.keyEquivalent.lowercased()
+            guard !equivalent.isEmpty, equivalent == key else { continue }
+            var mask = item.keyEquivalentModifierMask
+            if equivalent != item.keyEquivalent { mask.insert(.shift) }
+            if mask == modifiers, perform(item, in: menu, allowHidden: item.allowsKeyEquivalentWhenHidden) { return true }
+        }
+        return false
+    }
+
+    private func perform(_ item: NSMenuItem, in menu: NSMenu, allowHidden: Bool = false) -> Bool {
+        guard item.menu === menu, menu.descends(from: source, enabledOnly: true),
+              item.submenu == nil, allowHidden || !item.isHidden, item.isEnabled,
+              !menu.autoenablesItems || menu.validatesAction(of: item),
+              item.menu === menu, !item.isHidden || (allowHidden && item.allowsKeyEquivalentWhenHidden), item.isEnabled,
               let target = item.target, let action = item.action else { return false }
         return action.perform(on: target, sender: item)
     }
