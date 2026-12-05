@@ -2880,8 +2880,18 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         // Only a full-screen-primary window gets a full-screen Space of its own (#277: not while it opens).
         if fullscreen, !isPeek { window.collectionBehavior.insert(.fullScreenPrimary) }
         if fullscreen != window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
+        #else
+        if !fullscreen { window.hostedContentFullscreenDidEnd() }
         #endif
     }
+
+    #if os(Windows)
+    func windowExitHostedContentFullscreen(_ sender: NSWindow) -> Bool {
+        guard sender === window, pageFullscreen, let browser else { return false }
+        browser.exitFullscreen()
+        return true
+    }
+    #endif
 
     /// Arc's toast for what the page took (Little Arc: only the pointer, "Your cursor is hidden…").
     func browser(_ browser: CraBrowser, exclusiveAccessNotice notice: CraExclusiveAccessNotice, force: Bool) {

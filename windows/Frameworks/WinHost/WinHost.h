@@ -124,6 +124,10 @@ void *craCreateWindowIcon(const uint8_t *pixels, uint32_t width, uint32_t height
 void craDestroyWindowIcon(void *icon);
 /* On the HWND owner thread, takes ownership of both icons and updates current/future windows. */
 void craSetApplicationIcons(void *largeIcon, void *smallIcon);
+int craWindowCanFullscreen(void *window);
+int craWindowHasHostedFullscreen(void *window);
+int craWindowSetFullscreen(void *window, int fullscreen);
+void craWindowRefreshFullscreenTaskbar(void *window);
 void craWindowSetContentFrame(CraWindow *window, CraRect frame);
 /* -1 if unavailable. Coordinates are points relative to the bottom left of the client. */
 int craWindowResizeHit(void *window, double x, double y);

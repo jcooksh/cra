@@ -6227,7 +6227,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard event.type == .keyDown, bindings.action(for: event) == nil else { return false }
         #if os(Windows)
         return nativePageShortcuts.contains { shortcut in
-            shortcut.menu?.performKeyEquivalent(with: event, matching: shortcut) == true
+            if shortcut.action == Selector("toggleFullScreen:"), (event.window ?? NSApp.keyWindow)?.isFullscreenForMenu != true {
+                return false
+            }
+            return shortcut.menu?.performKeyEquivalent(with: event, matching: shortcut) == true
         }
         #else
         let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control, .function])
@@ -6902,8 +6905,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         dev.addItem(.separator())
         dev.addItem(item("toggleDeveloperMode"))
         view.addItem(submenu: dev, title: "Developer")
-        #if os(macOS)
         view.addItem(.separator())
+        #if os(Windows)
+        view.addItem(std("Enter Full Screen", Selector("toggleFullScreen:"), "\u{f70e}", [], beforePage: true))
+        #else
         view.addItem(std("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control], beforePage: true))
         #endif
         menubar.addItem(submenu: view, title: "View")

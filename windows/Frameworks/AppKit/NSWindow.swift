@@ -127,6 +127,8 @@ open class NSWindow: NSResponder {
     }
 
     func platformWindowClosed() {
+        hostedFullscreenExitRequest = nil
+        if styleMask.contains(.fullScreen) { styleMask.remove(.fullScreen) }
         frameAnimation = nil
         opacityAnimation = nil
         closingAttachment = true
@@ -151,6 +153,8 @@ open class NSWindow: NSResponder {
     public private(set) var frame: NSRect
     public private(set) var backingScaleFactor: CGFloat = 1
     var frameAnimation: WindowAnimation?
+    var fullscreenTransition = false
+    var hostedFullscreenExitRequest: Bool?
     var opacityAnimation: WindowAnimation?
     open var backgroundColor: NSColor = .clear {
         didSet { if oldValue != backgroundColor { platformHost?.invalidate() } }
@@ -266,6 +270,19 @@ open class NSWindow: NSResponder {
         let native = WindowsCaptionButton(window: self, type: button)
         captionButtons[button] = native
         return native
+    }
+
+    @MainActor open func toggleFullScreen(_ sender: Any?) { performFullscreenToggle() }
+
+    @MainActor open override func acceptsAction(named name: String) -> Bool {
+        name == "toggleFullScreen:" ? canToggleFullScreen : super.acceptsAction(named: name)
+    }
+
+    @MainActor open override func performAction(named name: String, sender: AnyObject?) -> Bool {
+        guard name == "toggleFullScreen:" else { return super.performAction(named: name, sender: sender) }
+        guard canToggleFullScreen else { return false }
+        toggleFullScreen(sender)
+        return true
     }
 
     open func performClose(_ sender: Any?) { performNativeCaptionAction(.closeButton) }

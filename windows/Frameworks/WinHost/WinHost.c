@@ -8,6 +8,7 @@
 #pragma comment(lib, "wtsapi32.lib")
 #include <oleacc.h>
 #include <dwmapi.h>
+#include <shobjidl.h>
 #include <stdlib.h>
 #include <wchar.h>
 #include <math.h>
@@ -46,6 +47,9 @@ struct CraWindow {
     BOOL nativeShadowSuppressed;
     LONG_PTR managedLayerStyles;
     int minimumWidth, minimumHeight;
+    BOOL fullscreen;
+    WINDOWPLACEMENT windowedPlacement;
+    LONG_PTR windowedStyle, windowedExtendedStyle;
     CraWindow *next;
 };
 
@@ -55,6 +59,8 @@ static __declspec(thread) CraWindow *windows;
 static __declspec(thread) HICON applicationLargeIcon, applicationSmallIcon;
 static __declspec(thread) CraLastWindowClosedCallback lastWindowClosed;
 static const wchar_t className[] = L"CraFrameworkWindow";
+// The existing Chromium viewport owns the frame while this property is set.
+static const wchar_t hostedFullscreenProperty[] = L"CraHostedContentFullscreen";
 static const UINT_PTR timerID = 1;
 enum { closeFromApp = WM_APP + 1 };
 
@@ -772,7 +778,10 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_NCCALCSIZE:
     case WM_NCPAINT:
-        if (GetPropW(hwnd, L"CraHostedContentFullscreen")) return 0;
+        if (w->fullscreen || GetPropW(hwnd, hostedFullscreenProperty)) return 0;
+        break;
+    case WM_NCHITTEST:
+        if (w->fullscreen) return HTCLIENT;
         break;
     case WM_SIZE:
     case WM_MOVE:
@@ -819,6 +828,15 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SETTINGCHANGE:
     case WM_SYSCOLORCHANGE:
     case WM_THEMECHANGED: {
+        if (msg == WM_DISPLAYCHANGE && w->fullscreen && !GetPropW(hwnd, hostedFullscreenProperty)) {
+            MONITORINFO monitor = {.cbSize = sizeof(monitor)};
+            if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+                const RECT r = monitor.rcMonitor;
+                SetWindowPos(hwnd, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_NOZORDER);
+            }
+            w = findApplicationWindow(hwnd);
+            if (!w) return 0;
+        }
         if (msg == WM_DISPLAYCHANGE || msg == WM_SETTINGCHANGE) {
             CraHostEvent e = eventFor(hwnd, CraDisplayChanged);
             w->callback(w, &e, w->context);
@@ -854,6 +872,11 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         RECT *r = (RECT *)lp;
         CraHostEvent e = eventFor(hwnd, CraDisplayChanged);
         w->callback(w, &e, w->context);
+        w = findApplicationWindow(hwnd);
+        if (!w) return 0;
+        MONITORINFO monitor = {.cbSize = sizeof(monitor)};
+        if (w->fullscreen && GetMonitorInfoW(MonitorFromRect(r, MONITOR_DEFAULTTONEAREST), &monitor))
+            r = &monitor.rcMonitor;
         SetWindowPos(hwnd, NULL, r->left, r->top, r->right-r->left, r->bottom-r->top,
                      SWP_NOACTIVATE | SWP_NOZORDER);
         return 0;
@@ -1049,6 +1072,7 @@ CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, vo
 }
 
 static void applyWindowChrome(CraWindow *w) {
+    if (w->fullscreen || GetPropW(w->hwnd, hostedFullscreenProperty)) return;
     HWND hwnd = w->hwnd;
     const unsigned options = w->captionConfigured ? w->captionStyle : w->panelOptions;
     const DWORD oldStyle = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE);
@@ -1098,6 +1122,108 @@ static void applyWindowChrome(CraWindow *w) {
         if (previous != (UINT)-1 && (!!(previous & (MF_DISABLED | MF_GRAYED)) == closeAllowed)) DrawMenuBar(hwnd);
     }
     if (findApplicationWindow(hwnd) == w && w->panel) updatePanelLevel(w);
+}
+
+static void updateFullscreenTaskbar(HWND hwnd, BOOL fullscreen) {
+    ITaskbarList2 *taskbar = NULL;
+    if (SUCCEEDED(CoCreateInstance(&CLSID_TaskbarList, NULL, CLSCTX_INPROC_SERVER,
+                                   &IID_ITaskbarList2, (void **)&taskbar))) {
+        if (SUCCEEDED(taskbar->lpVtbl->HrInit(taskbar))) taskbar->lpVtbl->MarkFullscreenWindow(taskbar, hwnd, fullscreen);
+        taskbar->lpVtbl->Release(taskbar);
+    }
+}
+
+int craWindowHasHostedFullscreen(void *window) {
+    return findApplicationWindow((HWND)window) && GetPropW((HWND)window, hostedFullscreenProperty);
+}
+
+int craWindowCanFullscreen(void *window) {
+    HWND hwnd = (HWND)window;
+    CraWindow *w = findApplicationWindow(hwnd);
+    return w && !w->closing && !w->attachedParent && IsWindowVisible(hwnd) && IsWindowEnabled(hwnd) && !IsIconic(hwnd);
+}
+
+void craWindowRefreshFullscreenTaskbar(void *window) {
+    HWND hwnd = (HWND)window;
+    CraWindow *w = findApplicationWindow(hwnd);
+    if (w && !GetPropW(hwnd, hostedFullscreenProperty)) updateFullscreenTaskbar(hwnd, w->fullscreen);
+}
+
+static BOOL setFullscreenStyle(HWND hwnd, int index, LONG_PTR style) {
+    SetLastError(0);
+    return SetWindowLongPtrW(hwnd, index, style) != 0 || GetLastError() == 0;
+}
+
+static BOOL restoreWindowedPlacement(HWND hwnd, CraWindow *w, const WINDOWPLACEMENT *placement,
+                                     LONG_PTR style, LONG_PTR extended) {
+    if (findApplicationWindow(hwnd) != w) return FALSE;
+    // Restore the normal rectangle using WINDOWPLACEMENT's workspace
+    // coordinates. Win32 reinstates WS_MAXIMIZE from the saved show command.
+    w->fullscreen = FALSE;
+    const BOOL styled = setFullscreenStyle(hwnd, GWL_STYLE, style & ~WS_MAXIMIZE) &&
+                        setFullscreenStyle(hwnd, GWL_EXSTYLE, extended);
+    const BOOL positioned = findApplicationWindow(hwnd) == w && SetWindowPlacement(hwnd, placement);
+    const BOOL framed = findApplicationWindow(hwnd) == w &&
+        SetWindowPos(hwnd, NULL, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    return styled && positioned && framed && findApplicationWindow(hwnd) == w;
+}
+
+int craWindowSetFullscreen(void *window, int fullscreen) {
+    HWND hwnd = (HWND)window;
+    CraWindow *w = findApplicationWindow(hwnd);
+    if (!w || !craWindowCanFullscreen(hwnd) || GetPropW(hwnd, hostedFullscreenProperty)) return 0;
+    const BOOL entering = fullscreen != 0;
+    if (w->fullscreen == entering) return 1;
+
+    if (entering) {
+        WINDOWPLACEMENT placement = {.length = sizeof(placement)};
+        MONITORINFO monitor = {.cbSize = sizeof(monitor)};
+        if (!GetWindowPlacement(hwnd, &placement) ||
+            !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) return 0;
+        const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        const LONG_PTR extended = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        w->windowedPlacement = placement;
+        w->windowedStyle = style;
+        w->windowedExtendedStyle = extended;
+        w->fullscreen = TRUE;
+        if (IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+        if (findApplicationWindow(hwnd) != w) return 0;
+        const LONG_PTR fullscreenStyle = (style | WS_POPUP) &
+            ~(LONG_PTR)(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_MAXIMIZE);
+        const LONG_PTR fullscreenExtended = extended &
+            ~(LONG_PTR)(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE);
+        const RECT frame = monitor.rcMonitor;
+        if (!setFullscreenStyle(hwnd, GWL_STYLE, fullscreenStyle) ||
+            !setFullscreenStyle(hwnd, GWL_EXSTYLE, fullscreenExtended) ||
+            !SetWindowPos(hwnd, NULL, frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top,
+                          SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED)) {
+            restoreWindowedPlacement(hwnd, w, &placement, style, extended);
+            return 0;
+        }
+        if (findApplicationWindow(hwnd) != w) return 0;
+    } else {
+        const WINDOWPLACEMENT placement = w->windowedPlacement;
+        const LONG_PTR style = w->windowedStyle, extended = w->windowedExtendedStyle;
+        const LONG_PTR fullscreenStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        const LONG_PTR fullscreenExtended = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        RECT frame;
+        if (!GetWindowRect(hwnd, &frame)) return 0;
+        if (!restoreWindowedPlacement(hwnd, w, &placement, style, extended)) {
+            if (findApplicationWindow(hwnd) == w) {
+                w->fullscreen = TRUE;
+                setFullscreenStyle(hwnd, GWL_STYLE, fullscreenStyle);
+                setFullscreenStyle(hwnd, GWL_EXSTYLE, fullscreenExtended);
+                SetWindowPos(hwnd, NULL, frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top,
+                             SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED);
+            }
+            return 0;
+        }
+        applyWindowChrome(w);
+        if (findApplicationWindow(hwnd) != w) return 0;
+    }
+    updateFullscreenTaskbar(hwnd, entering);
+    return 1;
 }
 
 void craWindowConfigurePanel(CraWindow *w, unsigned options) {
@@ -1321,6 +1447,7 @@ void craWindowSetTitle(CraWindow *w, const uint16_t *title) {
 }
 
 void craWindowSetContentFrame(CraWindow *w, CraRect frame) {
+    if (w && (w->fullscreen || GetPropW(w->hwnd, hostedFullscreenProperty))) return;
     const DWORD dpi = GetDpiForWindow(w->hwnd);
     const double scale = dpi / 96.0;
     const double width = round(frame.width * scale), height = round(frame.height * scale);

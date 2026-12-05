@@ -1848,8 +1848,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         case .enter, .leave: window.toggleFullScreen(nil)
         case .stay: break
         }
+        #else
+        if !fullscreen { window.hostedContentFullscreenDidEnd() }
         #endif
     }
+
+    #if os(Windows)
+    func windowExitHostedContentFullscreen(_ sender: NSWindow) -> Bool {
+        guard sender === window, let id = contentFullscreenTab,
+              let browser = browsers.runtime(for: id)?.browser else { return false }
+        browser.exitFullscreen()
+        return true
+    }
+    #endif
 
     /// Arc's toast for what the page took: "To exit full screen, press ⎋." or "Your cursor is hidden…", over
     /// the page it is about (docs/web-features.md). In the middle of going full screen it waits for the window.
