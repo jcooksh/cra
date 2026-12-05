@@ -43,6 +43,34 @@ open class NSTextView: NSView {
 
     public func selectAllAtStart() { field?.nativeEditor?.selectAllAtStart() }
 
+    @MainActor open override func acceptsAction(named name: String) -> Bool {
+        guard let field, let editor = field.nativeEditor, editor.hasFocus else { return false }
+        switch name {
+        case "copy:": return editor.selection.length > 0
+        case "selectAll:": return !field.stringValue.isEmpty
+        case "cut:", "delete:": return field.isEditable && editor.selection.length > 0
+        case "paste:", "pasteAsPlainText:": return field.isEditable && IsClipboardFormatAvailable(UINT(CF_UNICODETEXT))
+        case "undo:": return field.window?.undoManager?.canUndo == true
+        case "redo:": return field.window?.undoManager?.canRedo == true
+        default: return false
+        }
+    }
+
+    @MainActor open override func performAction(named name: String, sender: AnyObject?) -> Bool {
+        guard acceptsAction(named: name), let field, let editor = field.nativeEditor else { return false }
+        switch name {
+        case "copy:": return craTextEditCommand(editor.handle, CraEditCopy) != 0
+        case "cut:": return craTextEditCommand(editor.handle, CraEditCut) != 0
+        case "paste:", "pasteAsPlainText:": return craTextEditCommand(editor.handle, CraEditPaste) != 0
+        case "delete:": return craTextEditCommand(editor.handle, CraEditDelete) != 0
+        case "selectAll:": return craTextEditCommand(editor.handle, CraEditSelectAll) != 0
+        case "undo:": field.window?.undoManager?.undo()
+        case "redo:": field.window?.undoManager?.redo()
+        default: return false
+        }
+        return true
+    }
+
     @MainActor open override var nextResponder: NSResponder? { field }
 }
 

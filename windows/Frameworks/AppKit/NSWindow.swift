@@ -141,12 +141,17 @@ open class NSWindow: NSResponder {
         didSet { if oldValue != displayHandle { updatePlatformPresentation() } }
     }
     public var nativeWindowHandle: UnsafeMutableRawPointer? { displayHandle }
-    private var platformPresentationObservers: [UUID: @MainActor () -> Void] = [:]
+    private struct PresentationObserver {
+        let update: @MainActor () -> Void
+        let focusedResponder: (@MainActor () -> NSResponder?)?
+    }
+    private var platformPresentationObservers: [UUID: PresentationObserver] = [:]
 
     @MainActor
-    public func addPlatformPresentationObserver(_ update: @escaping @MainActor () -> Void) -> UUID {
+    public func addPlatformPresentationObserver(focusedResponder: (@MainActor () -> NSResponder?)? = nil,
+                                                _ update: @escaping @MainActor () -> Void) -> UUID {
         let id = UUID()
-        platformPresentationObservers[id] = update
+        platformPresentationObservers[id] = PresentationObserver(update: update, focusedResponder: focusedResponder)
         return id
     }
 
@@ -159,7 +164,7 @@ open class NSWindow: NSResponder {
         guard !platformPresentationObservers.isEmpty else { return }
         let observers = Array(platformPresentationObservers.values)
         MainActor.assumeIsolated {
-            for update in observers { update() }
+            for observer in observers { observer.update() }
         }
     }
     public var styleMask: StyleMask {
@@ -435,6 +440,10 @@ open class NSWindow: NSResponder {
     }
 
     @MainActor open var firstResponder: NSResponder? {
+        // A renderer can take focus directly through its own child HWND.
+        for observer in platformPresentationObservers.values {
+            if let responder = observer.focusedResponder?() { return responder }
+        }
         guard let keyboardView, keyboardView.window === self,
               !keyboardView.isHiddenOrHasHiddenAncestor else { return self }
         if let field = keyboardView as? NSTextField, let editor = field.currentEditor() { return editor }

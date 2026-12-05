@@ -72,6 +72,7 @@ struct NativeHostedPageAPI {
     let attach: Attach
     let resize: Resize
     let show: Show
+    let edit: Show?
     let focus: Show
     let detach: Detach
     let exitFullscreen: Detach?
@@ -134,6 +135,7 @@ struct NativeHostedPageAPI {
         self.attach = attach
         self.resize = resize
         self.show = show
+        edit = resolve("CraRunFocusedPageEdit", as: Show.self)
         self.focus = focus
         self.detach = detach
         exitFullscreen = resolve("CraExitWindowsViewportFullscreen", as: Detach.self)

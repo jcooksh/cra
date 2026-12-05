@@ -6,13 +6,25 @@ import CraControls
 public struct Selector: Equatable {
     private let action: (AnyObject, AnyObject?) -> Bool
     let accepts: (AnyObject, AnyObject?) -> Bool
-    private let name: String?
+    let name: String?
     private let identity = UUID()
 
     public init(_ name: String) {
         self.name = name
         action = { _, _ in false }
         accepts = { _, _ in false }
+    }
+
+    @MainActor func canDispatch(to target: AnyObject, sender: AnyObject?) -> Bool {
+        if let name, let responder = target as? NSResponder, responder.acceptsAction(named: name) { return true }
+        return accepts(target, sender)
+    }
+
+    @MainActor func dispatch(to target: AnyObject, sender: AnyObject?) -> Bool {
+        if let name, let responder = target as? NSResponder, responder.acceptsAction(named: name) {
+            return responder.performAction(named: name, sender: sender)
+        }
+        return perform(on: target, sender: sender)
     }
 
     public static func == (lhs: Selector, rhs: Selector) -> Bool {
@@ -30,9 +42,9 @@ public struct Selector: Equatable {
         }
     }
 
-    public init<Target: AnyObject, Sender: AnyObject>(_ target: Target.Type, sender: Sender.Type,
+    public init<Target: AnyObject, Sender: AnyObject>(_ target: Target.Type, sender: Sender.Type, name: String? = nil,
                                                     invoke: @escaping (Target, Sender) -> Void) {
-        name = nil
+        self.name = name
         accepts = { object, sender in object is Target && sender is Sender }
         action = { object, sender in
             guard let receiver = object as? Target, let sender = sender as? Sender else { return false }

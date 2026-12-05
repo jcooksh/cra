@@ -1,6 +1,11 @@
 import Foundation
 
+public func NSSelectorFromString(_ name: String) -> Selector { Selector(name) }
+
 open class NSResponder: NSObject {
+    @MainActor open func acceptsAction(named name: String) -> Bool { false }
+    @MainActor open func performAction(named name: String, sender: AnyObject?) -> Bool { false }
+    @MainActor public func responds(to selector: Selector) -> Bool { selector.canDispatch(to: self, sender: nil) }
     @MainActor open var nextResponder: NSResponder? { nil }
     @MainActor open var acceptsFirstResponder: Bool { false }
     @MainActor open func becomeFirstResponder() -> Bool { true }

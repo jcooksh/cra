@@ -608,6 +608,11 @@ public final class CraBrowser: NSObject {
         }
         _ = api.setLinkDrop?(page, UnsafeMutableRawPointer(bitPattern: token), NativeHostedPages.linkDrop)
         releaseHistoryBinding = NativeHostedPages.historyBinding?(view, contents, api.module)
+        view.runFocusedEdit = { [weak self] command in
+            guard let self, viewportVisible, !closing, !isClosed, let native,
+                  let contents = native.api.contents(native.page), let edit = native.api.edit else { return false }
+            return edit(contents, command) != 0
+        }
         view.startViewportUpdates { [weak self] in self?.syncViewport() }
     }
 
@@ -631,6 +636,7 @@ public final class CraBrowser: NSObject {
         }
         releaseHistoryBinding = nil
         view.stopViewportUpdates()
+        view.runFocusedEdit = nil
         viewportParent = nil
         viewportBounds = nil
         viewportVisible = false
@@ -848,6 +854,20 @@ public final class CraBrowser: NSObject {
 }
 
 final class WindowsPageView: NSView {
+    @MainActor fileprivate var runFocusedEdit: ((Int32) -> Bool)?
+    // Values correspond to CraFocusedPageEdit in the viewport ABI.
+    private static let editCommands: [String: Int32] = [
+        "undo:": 1, "redo:": 2, "cut:": 3, "copy:": 4, "paste:": 5,
+        "pasteAndMatchStyle:": 6, "delete:": 7, "selectAll:": 8
+    ]
+    @MainActor override func acceptsAction(named name: String) -> Bool {
+        Self.editCommands[name] != nil && runFocusedEdit?(0) == true
+    }
+    @MainActor override func performAction(named name: String, sender: AnyObject?) -> Bool {
+        guard let command = Self.editCommands[name] else { return false }
+        return runFocusedEdit?(command) == true
+    }
+
     private var pixels: PagePixels?
     @MainActor private var updateViewport: (() -> Void)?
     @MainActor private weak var presentationWindow: NSWindow?
@@ -898,7 +918,10 @@ final class WindowsPageView: NSView {
         presentationWindow = nil
         if updateViewport != nil, let window {
             presentationWindow = window
-            presentationObserver = window.addPlatformPresentationObserver { [weak self] in self?.updateViewport?() }
+            presentationObserver = window.addPlatformPresentationObserver(focusedResponder: { [weak self] in
+                guard let self, runFocusedEdit?(0) == true else { return nil }
+                return self
+            }) { [weak self] in self?.updateViewport?() }
         }
     }
 

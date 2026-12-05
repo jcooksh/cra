@@ -299,7 +299,7 @@ public final class NSMenu: NSObject {
               item.menu === self, item.isEnabled, item.submenu == nil,
               !item.isHidden || (allowHidden && item.allowsKeyEquivalentWhenHidden),
               resolveTarget(of: item, window: window) === target else { return false }
-        return action.perform(on: target, sender: item)
+        return action.dispatch(to: target, sender: item)
     }
 
     @MainActor private func validate(_ item: NSMenuItem, target: AnyObject?) -> Bool {
@@ -314,20 +314,33 @@ public final class NSMenu: NSObject {
     @MainActor private func resolveTarget(of item: NSMenuItem, window: NSWindow?) -> AnyObject? {
         guard let action = item.action else { return nil }
         if item.hasExplicitTarget {
-            guard let target = item.target, action.accepts(target, item) else { return nil }
+            guard let target = item.target, action.canDispatch(to: target, sender: item) else { return nil }
             return target
         }
-        let app = NSApplication.shared
-        let targetWindow = window ?? app.keyWindow ?? app.mainWindow
+        return NSApplication.shared.actionTarget(action, window: window, sender: item)
+    }
+}
+
+public extension NSApplication {
+    @discardableResult
+    func sendAction(_ action: Selector, to target: AnyObject?, from sender: Any?) -> Bool {
+        let object = sender.map { $0 as AnyObject }
+        guard let receiver = target ?? actionTarget(action, window: nil, sender: object),
+              action.canDispatch(to: receiver, sender: object) else { return false }
+        return action.dispatch(to: receiver, sender: object)
+    }
+
+    fileprivate func actionTarget(_ action: Selector, window: NSWindow?, sender: AnyObject?) -> AnyObject? {
+        let targetWindow = window ?? keyWindow ?? mainWindow
         var responder = targetWindow?.firstResponder
         var visited = Set<ObjectIdentifier>()
         while let current = responder, visited.insert(ObjectIdentifier(current)).inserted {
-            if action.accepts(current, item) { return current }
+            if action.canDispatch(to: current, sender: sender) { return current }
             responder = current.nextResponder
         }
-        let candidates: [AnyObject?] = [targetWindow?.windowController, targetWindow?.delegate, app, app.delegate]
+        let candidates: [AnyObject?] = [targetWindow?.windowController, targetWindow?.delegate, self, delegate]
         for target in candidates {
-            if let target, action.accepts(target, item) { return target }
+            if let target, action.canDispatch(to: target, sender: sender) { return target }
         }
         return nil
     }

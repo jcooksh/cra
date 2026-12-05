@@ -5693,12 +5693,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// WebKit tabs answer themselves. A Chromium page names the same command `pasteAndMatchStyle:`,
     /// so here, at the end of the responder chain, the menu item reaches it (GitHub #192).
     private static let chromiumPasteAndMatchStyle = NSSelectorFromString("pasteAndMatchStyle:")
+    #if os(Windows)
+    private static let pastePlainTextAction = Selector(AppDelegate.self, sender: NSMenuItem.self, name: "pasteAsPlainText:") { delegate, sender in
+        delegate.pasteAsPlainText(sender)
+    }
+    #else
+    private static let pastePlainTextAction = #selector(pasteAsPlainText(_:))
+    #endif
     private var pageTakingPasteAndMatchStyle: NSResponder? {
         guard let responder = NSApp.keyWindow?.firstResponder, responder.responds(to: Self.chromiumPasteAndMatchStyle) else { return nil }
         return responder
     }
 
-    @objc func pasteAsPlainText(_ sender: Any?) {
+    #if os(macOS)
+    @objc
+    #endif
+    func pasteAsPlainText(_ sender: Any?) {
         guard let page = pageTakingPasteAndMatchStyle else { return }
         NSApp.sendAction(Self.chromiumPasteAndMatchStyle, to: page, from: sender)
     }
@@ -5740,7 +5750,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(pasteAsPlainText(_:)) { return pageTakingPasteAndMatchStyle != nil }
+        if item.action == Self.pastePlainTextAction { return pageTakingPasteAndMatchStyle != nil }
         if let id = item.representedObject as? String, let title = flippingTitle(id), item.title != title { item.title = title }
         // The menu bar's Tabs rows can act only when there is something to act on (CraCore TabsMenu, #622).
         if let id = item.representedObject as? String, item.menu === tabsMenu, let state = tabsMenuState(id) {
@@ -5972,7 +5982,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .paste:
             pasteAndGoPastes += 1
             CraLog.note("paste and go: pasted into the field (\(pasteAndGoPastes))")
-            NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
+            NSApp.sendAction(NSSelectorFromString("paste:"), to: nil, from: nil)
         case .open(let text):
             CraLog.note("paste and go: \(SuggestionEngine.looksLikeURL(text) ? "address" : "search")")
             main.sidebarActions.openTyped(text)
@@ -6734,21 +6744,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         menubar.addItem(submenu: file, title: "File")
 
         let edit = NSMenu(title: "Edit")
-        #if os(macOS)
         edit.addItem(std("Undo", Selector(("undo:")), "z"))
         edit.addItem(std("Redo", Selector(("redo:")), "z", [.command, .shift]))
         edit.addItem(.separator())
-        edit.addItem(std("Cut", #selector(NSText.cut(_:)), "x"))
-        edit.addItem(std("Copy", #selector(NSText.copy(_:)), "c"))
-        #endif
+        edit.addItem(std("Cut", NSSelectorFromString("cut:"), "x"))
+        edit.addItem(std("Copy", NSSelectorFromString("copy:"), "c"))
         edit.addItem(item("copyURL")); edit.addItem(item("copyURLMarkdown")); edit.addItem(item("copyURLQuote"))
         edit.addItem(item("pasteAndGo"))
-        #if os(macOS)
-        edit.addItem(std("Paste", #selector(NSText.paste(_:)), "v"))
-        edit.addItem(std("Paste and Match Style", #selector(pasteAsPlainText(_:)), "v", [.command, .shift]))
-        edit.addItem(std("Delete", #selector(NSText.delete(_:))))
-        edit.addItem(std("Select All", #selector(NSText.selectAll(_:)), "a"))
-        #endif
+        edit.addItem(std("Paste", NSSelectorFromString("paste:"), "v"))
+        edit.addItem(std("Paste and Match Style", Self.pastePlainTextAction, "v", [.command, .shift]))
+        edit.addItem(std("Delete", NSSelectorFromString("delete:")))
+        edit.addItem(std("Select All", NSSelectorFromString("selectAll:"), "a"))
         edit.addItem(.separator())
         let find = NSMenu(title: "Find")
         for id in ["find", "findNext", "findPrevious", "useSelectionForFind", "jumpToSelection"] { find.addItem(item(id)) }

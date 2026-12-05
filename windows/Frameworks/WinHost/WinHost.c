@@ -1554,6 +1554,20 @@ void craTextEditSetSelection(CraTextEdit *edit, uint32_t start, uint32_t end) {
 }
 
 
+int craTextEditCommand(CraTextEdit *edit, enum CraEditCommand command) {
+    if (!craTextEditHasFocus(edit)) return 0;
+    HWND hwnd = edit->hwnd;
+    switch (command) {
+    case CraEditCopy: SendMessageW(hwnd, WM_COPY, 0, 0); break;
+    case CraEditCut: SendMessageW(hwnd, WM_CUT, 0, 0); break;
+    case CraEditPaste: SendMessageW(hwnd, WM_PASTE, 0, 0); break;
+    case CraEditDelete: SendMessageW(hwnd, WM_CLEAR, 0, 0); break;
+    case CraEditSelectAll: SendMessageW(hwnd, EM_SETSEL, 0, -1); break;
+    default: return 0;
+    }
+    return 1;
+}
+
 void craTextEditSelectAllAtStart(CraTextEdit *edit) {
     if (!edit || !edit->hwnd) return;
     SendMessageW(edit->hwnd, EM_SETSEL, GetWindowTextLengthW(edit->hwnd), 0);

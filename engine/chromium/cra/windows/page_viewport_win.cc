@@ -520,6 +520,30 @@ extern "C" __declspec(dllexport) int __cdecl CraExitWindowsViewportFullscreen(
   return 0;
 }
 
+extern "C" __declspec(dllexport) int __cdecl CraRunFocusedPageEdit(
+    void* web_contents, int command) {
+  auto* page = LivePage(web_contents);
+  auto* viewport = page ? Viewport::Get(*page) : nullptr;
+  const HWND child = viewport ? viewport->Window() : nullptr;
+  if (!child || ::GetAncestor(child, GA_ROOT) != ::GetForegroundWindow() ||
+      !::IsWindowVisible(child) || !::IsWindowEnabled(child) || !ContainsFocus(child)) {
+    return 0;
+  }
+  switch (command) {
+    case kCraCheckFocus: break;
+    case kCraUndo: page->Undo(); break;
+    case kCraRedo: page->Redo(); break;
+    case kCraCut: page->Cut(); break;
+    case kCraCopy: page->Copy(); break;
+    case kCraPaste: page->Paste(); break;
+    case kCraPasteAndMatchStyle: page->PasteAndMatchStyle(); break;
+    case kCraDelete: page->Delete(); break;
+    case kCraSelectAll: page->SelectAll(); break;
+    default: return 0;
+  }
+  return 1;
+}
+
 extern "C" __declspec(dllexport) int __cdecl CraFocusWindowsViewport(
     void* web_contents,
     int focused) {

@@ -38,6 +38,10 @@ typedef int(__cdecl* CraDetachWindowsViewportFn)(void* web_contents);
 // Release focus to the parent only when the focus belongs to this viewport.
 typedef int(__cdecl* CraFocusWindowsViewportFn)(void* web_contents, int focused);
 
+enum CraFocusedPageEdit { kCraCheckFocus, kCraUndo, kCraRedo, kCraCut, kCraCopy,
+                          kCraPaste, kCraPasteAndMatchStyle, kCraDelete, kCraSelectAll };
+typedef int(__cdecl* CraRunFocusedPageEditFn)(void* web_contents, int command);
+
 typedef int(__cdecl* CraExitWindowsViewportFullscreenFn)(void* web_contents);
 
 #ifdef __cplusplus
