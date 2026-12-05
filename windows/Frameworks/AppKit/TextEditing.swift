@@ -9,11 +9,15 @@ public extension NSAttributedString.Key {
 
 @MainActor
 public protocol NSTextFieldDelegate: AnyObject {
+    func controlTextDidBeginEditing(_ notification: Notification)
+    func controlTextDidEndEditing(_ notification: Notification)
     func controlTextDidChange(_ notification: Notification)
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool
 }
 
 public extension NSTextFieldDelegate {
+    func controlTextDidBeginEditing(_ notification: Notification) {}
+    func controlTextDidEndEditing(_ notification: Notification) {}
     func controlTextDidChange(_ notification: Notification) {}
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool { false }
 }
@@ -169,6 +173,14 @@ final class NativeTextFieldEditor {
             return false
         case CraTextFocused:
             if let window = field.window, window.firstResponder !== textView { window.makeFirstResponder(field) }
+            let notification = Notification(name: NSControl.textDidBeginEditingNotification, object: field)
+            field.delegate?.controlTextDidBeginEditing(notification)
+            NotificationCenter.default.post(notification)
+            return false
+        case CraTextBlurred:
+            let notification = Notification(name: NSControl.textDidEndEditingNotification, object: field)
+            field.delegate?.controlTextDidEndEditing(notification)
+            NotificationCenter.default.post(notification)
             return false
         case CraTextKey:
             let keyCode: UInt16
@@ -241,5 +253,7 @@ final class NativeTextFieldEditor {
 }
 
 public extension NSControl {
+    static let textDidBeginEditingNotification = Notification.Name("NSControlTextDidBeginEditingNotification")
+    static let textDidEndEditingNotification = Notification.Name("NSControlTextDidEndEditingNotification")
     static let textDidChangeNotification = Notification.Name("NSControlTextDidChangeNotification")
 }

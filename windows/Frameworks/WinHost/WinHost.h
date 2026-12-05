@@ -169,7 +169,7 @@ void craMediaPlayerHide(CraMediaPlayer *player);
 int craMediaPlayerRead(CraMediaPlayer *player, CraMediaPlayerState *state);
 int craMediaPlayerToggle(CraMediaPlayer *player);
 typedef struct CraTextEdit CraTextEdit;
-enum CraTextEditEvent { CraTextChanged, CraTextFocused, CraTextKey };
+enum CraTextEditEvent { CraTextChanged, CraTextFocused, CraTextKey, CraTextBlurred };
 /* A native Unicode single-line EDIT on the owning Cra window's UI thread. */
 typedef int (*CraTextEditCallback)(void *context, enum CraTextEditEvent event, unsigned key,
                                    unsigned modifiers, const uint16_t *text);

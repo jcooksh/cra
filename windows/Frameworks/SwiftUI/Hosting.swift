@@ -36,6 +36,50 @@ private final class HostingButton: NSButton {
     }
 }
 
+private final class HostingTextFieldDelegate: NSTextFieldDelegate {
+    private weak var field: HostingTextField?
+
+    init(field: HostingTextField) { self.field = field }
+
+    func controlTextDidChange(_ notification: Notification) {
+        guard let field else { return }
+        field.text?.wrappedValue = field.stringValue
+    }
+
+    func controlTextDidBeginEditing(_ notification: Notification) { field?.focus?.update(true) }
+
+    func controlTextDidEndEditing(_ notification: Notification) { field?.focus?.update(false) }
+}
+
+private final class HostingTextField: NSTextField {
+    var text: Binding<String>?
+    var focus: HostedFocus?
+    private var focusUpdatePending = false
+    private lazy var editorDelegate = MainActor.assumeIsolated { HostingTextFieldDelegate(field: self) }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        delegate = editorDelegate
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    func scheduleFocusUpdate() {
+        guard focus != nil, !focusUpdatePending else { return }
+        focusUpdatePending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.focusUpdatePending = false
+            guard let window = self.window, let focus = self.focus else { return }
+            if self.isEditable && focus.isFocused() {
+                if self.currentEditor() == nil { window.makeFirstResponder(self) }
+            } else if self.currentEditor() != nil || window.firstResponder === self {
+                window.makeFirstResponder(nil)
+            }
+        }
+    }
+}
+
 private final class HostedMount {
     private let buttonTarget = HostingButtonTarget()
     private(set) var view: NSView?
@@ -52,6 +96,9 @@ private final class HostedMount {
         switch (description.content, view) {
         case (.spacer(let length), _):
             intrinsic = horizontal ? NSSize(width: length, height: 0) : NSSize(width: 0, height: length)
+        case (.textField, let field as HostingTextField):
+            let size = field.fittingSize(proposedWidth: contentWidth)
+            intrinsic = NSSize(width: max(100, size.width + 12), height: max(24, size.height + 6))
         case (_, let text as NSTextField): intrinsic = text.fittingSize(proposedWidth: contentWidth)
         case (_, let stack as HostingStackView): intrinsic = stack.fittingSize(proposedWidth: contentWidth)
         default: intrinsic = view?.fittingSize ?? .zero
@@ -72,6 +119,7 @@ private final class HostedMount {
         view?.frame = NSRect(x: rect.minX + inset.left, y: rect.minY + inset.bottom,
                              width: max(0, rect.width - inset.left - inset.right),
                              height: max(0, rect.height - inset.top - inset.bottom))
+        (view as? HostingTextField)?.scheduleFocusUpdate()
     }
 
     func render(_ description: HostedPresentation?, in parent: NSView, disabled: Bool = false) {
@@ -91,12 +139,22 @@ private final class HostedMount {
             }
             mount(view, in: parent)
         case .text(let text):
-            let view = self.view as? NSTextField ?? NSTextField()
+            let view = self.view.flatMap { $0 is HostingTextField ? nil : $0 as? NSTextField } ?? NSTextField()
             view.stringValue = text.string
             view.font = text.nativeFont
             view.textColor = text.foreground == .secondary ? .secondaryLabelColor : nil
             view.wraps = text.wraps
             mount(view, in: parent)
+        case .textField(let field, let value):
+            let view = self.view as? HostingTextField ?? HostingTextField(frame: .zero)
+            view.text = field.text
+            view.focus = description?.focus
+            if view.isEditable == isDisabled { view.isEditable = !isDisabled }
+            view.stringValue = value
+            let prompt = field.prompt?.string ?? field.title
+            if view.placeholderString != prompt { view.placeholderString = prompt }
+            mount(view, in: parent)
+            view.scheduleFocusUpdate()
         case .button(let title, let checked, let action):
             let view = self.view as? HostingButton ?? HostingButton()
             view.title = title
@@ -252,8 +310,13 @@ open class NSHostingView<Content: View>: NSView {
         state.beginUpdate()
         renderGeneration += 1
         let generation = renderGeneration
+        var environment = EnvironmentValues()
+        environment.dismiss = DismissAction { [weak self] in
+            guard let sheet = self?.window, let parent = sheet.sheetParent else { return }
+            parent.endSheet(sheet)
+        }
         let description = withObservationTracking {
-            rootView.hostedPresentation(at: HostedIdentity(state: state))
+            rootView.hostedPresentation(at: HostedIdentity(state: state, environment: environment))
         } onChange: { [weak self] in
             // Observation fires before mutation. Rebuild after it completes,
             // and ignore notifications belonging to a replaced root value.

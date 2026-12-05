@@ -388,6 +388,16 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $infoBarTest $appOutput
     Write-Host "Built $infoBarTest with the generated typed button actions."
 
+    $environmentSources = @(
+        (Join-Path $repo 'Sources/Cra/UI/Settings/AirTrafficControlRouteField.swift')
+        (Join-Path $PSScriptRoot 'Tests/SwiftUIEnvironment/main.swift')
+    )
+    $environmentProof = Join-Path $appOutput 'CraSwiftUIEnvironmentTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraSwiftUIEnvironmentTests `
+        -o $environmentProof @environmentSources @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $environmentProof $appOutput
+    Write-Host "Built $environmentProof with the original Air Traffic Control route field."
+
     $libraryViews = @('LibraryGlyphView', 'LibraryRailIconView' | ForEach-Object {
         $view = Join-Path $repo "Sources/Cra/UI/Sidebar/$_.swift"
         $generatedView = Join-Path $work "$_.windows.swift"

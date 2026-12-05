@@ -89,10 +89,7 @@ struct AirTrafficControlView: View {
                 }
                 .labelsHidden()
                 .frame(width: 110)
-                TextField("URL", text: binding(id, \.text), prompt: Text("crabrowser.app"))
-                    .textFieldStyle(.roundedBorder)
-                    .focused($focusedRoute, equals: id)
-                    .frame(width: 210)
+                AirTrafficControlRouteField(id: id, text: binding(id, \.text), focus: $focusedRoute)
                 Button { removeRoute(id) } label: {
                     Image(systemName: "minus.circle.fill").font(.system(size: 13))
                         .symbolRenderingMode(.palette)

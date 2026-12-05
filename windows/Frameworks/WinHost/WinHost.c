@@ -1364,10 +1364,14 @@ static LRESULT CALLBACK textEditProc(HWND hwnd, UINT message, WPARAM wp, LPARAM 
         edit->hwnd = NULL;
         RemoveWindowSubclass(hwnd, textEditProc, id);
         break;
-    case WM_SETFOCUS: {
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS: {
+        edit->notifying++;
         LRESULT result = DefSubclassProc(hwnd, message, wp, lp);
         InvalidateRect(hwnd, NULL, FALSE);
-        notifyTextEdit(edit, CraTextFocused, 0, 0, NULL);
+        notifyTextEdit(edit, message == WM_SETFOCUS ? CraTextFocused : CraTextBlurred, 0, 0, NULL);
+        edit->notifying--;
+        if (edit->closed && !edit->notifying) disposeTextEdit(edit);
         return result;
     }
     case WM_IME_STARTCOMPOSITION:

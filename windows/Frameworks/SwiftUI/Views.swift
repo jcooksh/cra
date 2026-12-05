@@ -73,6 +73,8 @@ public struct ModifiedView<Content: View>: View {
         case fixedSize(horizontal: Bool, vertical: Bool)
         case keyboardShortcut(KeyboardShortcut)
         case onAppear(() -> Void)
+        case environment(ObjectIdentifier, AnyObject)
+        case focused(HostedFocus)
     }
 
     let content: Content
@@ -194,6 +196,29 @@ public struct Text: View {
     }
 }
 
+public struct TextField: View {
+    let title: String
+    let text: Binding<String>
+    let prompt: Text?
+
+    public init(_ title: String, text: Binding<String>, prompt: Text? = nil) {
+        self.title = title
+        self.text = text
+        self.prompt = prompt
+    }
+
+    public var body: Never { fatalError("TextField is rendered by its host") }
+}
+
+public struct RoundedBorderTextFieldStyle {
+    public static var roundedBorder: Self { Self() }
+}
+
+public extension TextField {
+    // The Win32 EDIT control drawn by the host carries its native border.
+    func textFieldStyle(_ style: RoundedBorderTextFieldStyle) -> Self { self }
+}
+
 public enum ButtonRole { case cancel, destructive }
 public enum KeyboardShortcut { case defaultAction, cancelAction }
 
@@ -263,7 +288,7 @@ public extension Button where Label == Text {
     }
 }
 
-private protocol HostedStateProperty {
+protocol HostedStateProperty {
     func bind(to context: HostingStateContext, key: HostingStateContext.Key)
 }
 
@@ -312,9 +337,10 @@ enum HostedPosition: Hashable {
 struct HostedIdentity {
     let state: HostingStateContext?
     var path: [HostedPosition] = []
+    var environment = EnvironmentValues()
 
     func child(_ position: HostedPosition = .ordinal(0)) -> Self {
-        Self(state: state, path: path + [position])
+        Self(state: state, path: path + [position], environment: environment)
     }
 }
 
@@ -362,7 +388,7 @@ public struct State<Value> {
 }
 
 extension State: HostedStateProperty {
-    fileprivate func bind(to context: HostingStateContext, key: HostingStateContext.Key) {
+    func bind(to context: HostingStateContext, key: HostingStateContext.Key) {
         storage.slot = context.retain(storage.slot, at: key)
     }
 }
@@ -374,6 +400,7 @@ struct HostedPresentation {
         case spacer(CGFloat)
         case image(Image)
         case text(Text)
+        case textField(TextField, value: String)
         case button(String, checked: Bool?, action: () -> Void)
     }
     var content: Content
@@ -383,6 +410,7 @@ struct HostedPresentation {
     var disabled = false
     var padding = Padding()
     var shortcut: KeyboardShortcut?
+    var focus: HostedFocus?
 
     struct Padding {
         var top: CGFloat = 0
@@ -462,6 +490,12 @@ extension Text: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? { HostedPresentation(content: .text(self)) }
 }
 
+extension TextField: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        HostedPresentation(content: .textField(self, value: text.wrappedValue))
+    }
+}
+
 extension Button: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         guard let label = label as? Text else { return nil }
@@ -491,7 +525,11 @@ extension ForEach: HostedView {
 
 extension ModifiedView: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
-        guard var presentation = content.hostedPresentation(at: identity.child()) else { return nil }
+        var child = identity.child()
+        if case .environment(let type, let object) = modifier {
+            child.environment.objects[type] = object
+        }
+        guard var presentation = content.hostedPresentation(at: child) else { return nil }
         switch modifier {
         case .frame(let width, let height):
             presentation.width = width ?? presentation.width
@@ -514,6 +552,11 @@ extension ModifiedView: HostedView {
             presentation.shortcut = shortcut
         case .onAppear(let action):
             identity.state?.onAppear(at: identity.path, action)
+        case .environment:
+            break
+        case .focused(let focus):
+            _ = focus.isFocused() // Track the binding even when body only projects it.
+            presentation.focus = focus
         }
         return presentation
     }
@@ -523,13 +566,12 @@ extension View {
     func hostedPresentation(at identity: HostedIdentity = HostedIdentity(state: nil)) -> HostedPresentation? {
         if let leaf = self as? any HostedView { return leaf.presentation(at: identity) }
         guard Body.self != Never.self else { return nil }
-        if let state = identity.state {
-            // A parent's body recreates child view values. Reconnect their state
-            // wrappers at the same structural position before evaluating body.
-            let view = ObjectIdentifier(Self.self)
-            for (index, field) in Mirror(reflecting: self).children.enumerated() {
+        let view = ObjectIdentifier(Self.self)
+        for (index, field) in Mirror(reflecting: self).children.enumerated() {
+            (field.value as? any HostedEnvironmentProperty)?.bind(to: identity.environment)
+            if let state = identity.state, let property = field.value as? any HostedStateProperty {
                 let key = HostingStateContext.Key(path: identity.path, view: view, field: index)
-                (field.value as? any HostedStateProperty)?.bind(to: state, key: key)
+                property.bind(to: state, key: key)
             }
         }
         return body.hostedPresentation(at: identity.child())
