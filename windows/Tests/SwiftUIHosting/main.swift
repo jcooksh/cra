@@ -4,6 +4,18 @@ import Foundation
 import SwiftUI
 import WinSDK
 
+private struct AdvancedRows: View {
+    let actions: AdvancedSettingsActions
+    let updates: AdvancedUpdateCheck
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            actions
+            updates
+        }
+    }
+}
+
 @MainActor
 final class HostingChecks: NSApplicationDelegate {
     private let app = NSApplication.shared
@@ -12,6 +24,9 @@ final class HostingChecks: NSApplicationDelegate {
     private var resets = 0
     private var replacementResets = 0
     private var results: [String] = []
+    private var openedURLs: [String] = []
+    private var exports = 0
+    private var updateChecks = 0
     private lazy var controls = NSHostingController(rootView: ResetTranslatedSitesButton { [weak self] in
         self?.resets += 1
     })
@@ -83,7 +98,88 @@ final class HostingChecks: NSApplicationDelegate {
         check(mark.view.subviews.first.flatMap { ($0 as? NSImageView)?.image?.sourceURL?.lastPathComponent } ==
                 "cra-mark-mono.png" && mark.preferredContentSize == CGSize(width: 36, height: 36),
               "changing the original BrandMark value updates its image and native layout")
-        finish()
+        checkAdvancedRows()
+    }
+
+    private func advancedRows(available: Bool, summary: String) -> AdvancedRows {
+        AdvancedRows(actions: AdvancedSettingsActions(openURL: { [weak self] in self?.openedURLs.append($0) },
+                                                       resetTranslatedSitePrompts: { [weak self] in self?.resets += 1 },
+                                                       exportData: { [weak self] in self?.exports += 1 }),
+                     updates: AdvancedUpdateCheck(isAvailable: available, summary: summary,
+                                                  checkForUpdates: { [weak self] in self?.updateChecks += 1 }))
+    }
+
+    private func checkAdvancedRows() {
+        let controller = NSHostingController(rootView: advancedRows(available: true, summary: "Ready to check"))
+        window.contentViewController = controller
+        controller.view.layoutSubtreeIfNeeded()
+        let buttons = controller.view.subviews.first?.subviews.first?.subviews.compactMap { $0 as? NSButton } ?? []
+        guard let stack = controller.view.subviews.first,
+              let actionRow = stack.subviews.first,
+              let updateRow = stack.subviews.last,
+              buttons.count == 3,
+              let update = updateRow.subviews.first as? NSButton,
+              let status = updateRow.subviews.last as? NSTextField else {
+            check(false, "mount both original Advanced settings rows")
+            finish()
+            return
+        }
+        let more = buttons[0]
+        let reset = buttons[1]
+        let export = buttons[2]
+        check(buttons.map(\.title) == ["More Settings…", "Reset Translated-site Prompts", "Export Data"] &&
+              more.frame.minX == actionRow.bounds.minX && reset.frame.minX - more.frame.maxX == 16 &&
+              export.frame.maxX == actionRow.bounds.maxX && export.frame.minX - reset.frame.maxX > 32 &&
+              stack.bounds.maxY - actionRow.frame.maxY == 14,
+              "original three-button row applies its spacing and top padding and keeps Export Data at the trailing edge")
+        check(updateRow.frame.minX == actionRow.frame.minX && actionRow.frame.minY - updateRow.frame.maxY == 20 &&
+              status.frame.minX - update.frame.maxX == 8 && status.frame.midY == update.frame.midY,
+              "nested stacks apply horizontal, vertical, and leading alignment with the requested gaps")
+        check(status.stringValue == "Ready to check" && status.textColor == .secondaryLabelColor &&
+              status.frame.size == status.fittingSize,
+              "original update status uses measured native text and the Windows secondary label color")
+        if let handle {
+            _ = UpdateWindow(handle)
+            check(hasTextPixels(status, in: handle), "paint the original update-status text on the native window")
+        }
+        click(more)
+        click(export)
+        click(update)
+        check(openedURLs == ["chrome://settings"] && exports == 1 && updateChecks == 1,
+              "clicks reach each original row's separate product action")
+        click(reset)
+        DispatchQueue.main.async {
+            controller.view.layoutSubtreeIfNeeded()
+            self.check(self.resets == 2 && reset.title == "Done" && !reset.isEnabled &&
+                       actionRow.subviews.contains { $0 === reset } && export.frame.maxX == actionRow.bounds.maxX,
+                       "nested observed state updates the same Reset button and retains trailing export alignment")
+            controller.rootView = self.advancedRows(available: false, summary: "Last checked")
+            controller.view.layoutSubtreeIfNeeded()
+            self.click(update)
+            self.check(updateRow.subviews.first === update && !update.isEnabled && self.updateChecks == 1 &&
+                       updateRow.subviews.last === status && status.stringValue == "Last checked",
+                       "changed update state reuses native controls and prevents disabled activation")
+            self.finish()
+        }
+    }
+
+    private func hasTextPixels(_ field: NSTextField, in handle: HWND) -> Bool {
+        guard let dc = GetDC(handle) else { return false }
+        defer { _ = ReleaseDC(handle, dc) }
+        let rect = field.convert(field.bounds, to: nil)
+        let scale = window.backingScaleFactor
+        let x = Int32((rect.minX * scale).rounded(.up))
+        let y = Int32(((window.frame.height - rect.maxY) * scale).rounded(.up))
+        let width = Int32((rect.width * scale).rounded(.down))
+        let height = Int32((rect.height * scale).rounded(.down))
+        guard width > 1, height > 1 else { return false }
+        let background = GetPixel(dc, x, y)
+        for row in 1..<height {
+            for column in 1..<width {
+                if GetPixel(dc, x + column, y + row) != background { return true }
+            }
+        }
+        return false
     }
 
     private func finish() {

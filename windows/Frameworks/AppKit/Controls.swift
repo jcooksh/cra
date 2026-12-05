@@ -85,6 +85,7 @@ open class NSControl: NSView {
 open class NSTextField: NSControl {
     public var stringValue = "" { didSet { needsDisplay = true } }
     public var font: NSFont? { didSet { needsDisplay = true } }
+    public var textColor: NSColor? { didSet { needsDisplay = true } }
     public var lineBreakMode: NSLineBreakMode = .byClipping { didSet { needsDisplay = true } }
 
     private var resolvedFont: NSFont { font ?? .systemFont(ofSize: 13) }
@@ -101,7 +102,7 @@ open class NSTextField: NSControl {
 
 extension NSTextField: NativeControlDrawing {
     fileprivate var controlAppearance: ControlAppearance {
-        ControlAppearance(text: stringValue, font: resolvedFont, color: .labelColor, truncate: lineBreakMode == .byTruncatingTail)
+        ControlAppearance(text: stringValue, font: resolvedFont, color: textColor ?? .labelColor, truncate: lineBreakMode == .byTruncatingTail)
     }
 }
 

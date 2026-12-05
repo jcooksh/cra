@@ -11,6 +11,10 @@ public protocol View {
 @resultBuilder
 public enum ViewBuilder {
     public static func buildBlock<Content: View>(_ content: Content) -> Content { content }
+    public static func buildBlock() -> EmptyView { EmptyView() }
+    public static func buildBlock<each Content: View>(_ content: repeat each Content) -> ViewList<repeat each Content> {
+        ViewList(content: (repeat each content))
+    }
     public static func buildOptional<Content: View>(_ content: Content?) -> OptionalView<Content> {
         OptionalView(content: content)
     }
@@ -18,6 +22,16 @@ public enum ViewBuilder {
 
 extension Never: View {
     public var body: Never { self }
+}
+
+public struct EmptyView: View {
+    public init() {}
+    public var body: Never { fatalError("EmptyView is rendered by the host") }
+}
+
+public struct ViewList<each Content: View>: View {
+    let content: (repeat each Content)
+    public var body: Never { fatalError("ViewList is rendered by the host") }
 }
 
 public struct OptionalView<Content: View>: View {
@@ -55,6 +69,7 @@ public struct ModifiedView<Content: View>: View {
         case frame(width: CGFloat?, height: CGFloat?)
         case accessibilityLabel(String)
         case disabled(Bool)
+        case padding(Edge.Set, CGFloat)
     }
 
     let content: Content
@@ -71,10 +86,65 @@ public extension View {
         ModifiedView(content: self, modifier: .accessibilityLabel(label))
     }
 
+    func padding(_ edges: Edge.Set, _ length: CGFloat) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .padding(edges, length))
+    }
+
     func disabled(_ disabled: Bool) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .disabled(disabled))
     }
 }
+
+public enum Edge {
+    public struct Set: OptionSet, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+        public static let top = Self(rawValue: 1)
+        public static let leading = Self(rawValue: 2)
+        public static let bottom = Self(rawValue: 4)
+        public static let trailing = Self(rawValue: 8)
+        public static let horizontal: Self = [.leading, .trailing]
+        public static let vertical: Self = [.top, .bottom]
+        public static let all: Self = [.horizontal, .vertical]
+    }
+}
+
+public enum HorizontalAlignment { case leading, center, trailing }
+public enum VerticalAlignment { case top, center, bottom }
+
+public struct HStack<Content: View>: View {
+    let alignment: VerticalAlignment
+    let spacing: CGFloat
+    let content: Content
+
+    public init(alignment: VerticalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) {
+        self.alignment = alignment
+        self.spacing = spacing ?? 8
+        self.content = content()
+    }
+    public var body: Never { fatalError("HStack is rendered by the host") }
+}
+
+public struct VStack<Content: View>: View {
+    let alignment: HorizontalAlignment
+    let spacing: CGFloat
+    let content: Content
+
+    public init(alignment: HorizontalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) {
+        self.alignment = alignment
+        self.spacing = spacing ?? 8
+        self.content = content()
+    }
+    public var body: Never { fatalError("VStack is rendered by the host") }
+}
+
+public struct Spacer: View {
+    let minLength: CGFloat
+    public init(minLength: CGFloat? = nil) { self.minLength = max(0, minLength ?? 8) }
+    public var body: Never { fatalError("Spacer is rendered by the host") }
+}
+
+public enum HierarchicalShapeStyle { case primary, secondary }
 
 public struct Font {
     let pointSize: CGFloat
@@ -85,10 +155,17 @@ public struct Font {
 public struct Text: View {
     let string: String
     var nativeFont: NSFont?
+    var foreground: HierarchicalShapeStyle = .primary
 
     public init(_ string: String) { self.string = string }
 
     public var body: Never { fatalError("Text is rendered by its host") }
+
+    public func foregroundStyle(_ style: HierarchicalShapeStyle) -> Text {
+        var result = self
+        result.foreground = style
+        return result
+    }
 
     public func font(_ font: Font?) -> Text {
         var result = self
@@ -110,9 +187,42 @@ public extension Button where Label == Text {
     }
 }
 
+private protocol HostedStateProperty {
+    func bind(to context: HostingStateContext, key: HostingStateContext.Key)
+}
+
+final class HostingStateContext {
+    struct Key: Hashable {
+        let path: [Int]
+        let view: ObjectIdentifier
+        let field: Int
+    }
+
+    private var previous: [Key: Any] = [:]
+    private var current: [Key: Any] = [:]
+
+    func retain<Value>(_ slot: Value, at key: Key) -> Value {
+        let retained = previous[key] as? Value ?? slot
+        current[key] = retained
+        return retained
+    }
+
+    func finishUpdate() {
+        previous = current
+        current.removeAll(keepingCapacity: true)
+    }
+}
+
+struct HostedIdentity {
+    let state: HostingStateContext?
+    var path: [Int] = []
+
+    func child(_ index: Int = 0) -> Self { Self(state: state, path: path + [index]) }
+}
+
 @propertyWrapper
 public struct State<Value> {
-    private final class Storage: Observable {
+    private final class Slot: Observable {
         private let observation = ObservationRegistrar()
         private var storedValue: Value
 
@@ -129,18 +239,32 @@ public struct State<Value> {
         }
     }
 
+    private final class Storage {
+        var slot: Slot
+        init(_ value: Value) { slot = Slot(value) }
+    }
+
     private let storage: Storage
 
     public init(wrappedValue: Value) { storage = Storage(wrappedValue) }
 
     public var wrappedValue: Value {
-        get { storage.value }
-        nonmutating set { storage.value = newValue }
+        get { storage.slot.value }
+        nonmutating set { storage.slot.value = newValue }
+    }
+}
+
+extension State: HostedStateProperty {
+    fileprivate func bind(to context: HostingStateContext, key: HostingStateContext.Key) {
+        storage.slot = context.retain(storage.slot, at: key)
     }
 }
 
 struct HostedPresentation {
-    enum Content {
+    indirect enum Content {
+        case list([HostedPresentation?])
+        case stack(HostedStack, [HostedPresentation?])
+        case spacer(CGFloat)
         case image(Image)
         case text(Text)
         case button(String, () -> Void)
@@ -150,34 +274,95 @@ struct HostedPresentation {
     var height: CGFloat?
     var label: String?
     var disabled = false
+    var padding = Padding()
+
+    struct Padding {
+        var top: CGFloat = 0
+        var left: CGFloat = 0
+        var bottom: CGFloat = 0
+        var right: CGFloat = 0
+    }
+}
+
+enum HostedStack {
+    case horizontal(VerticalAlignment, CGFloat)
+    case vertical(HorizontalAlignment, CGFloat)
+
+    var horizontal: Bool {
+        if case .horizontal = self { return true }
+        return false
+    }
+
+    var spacing: CGFloat {
+        switch self {
+        case .horizontal(_, let spacing), .vertical(_, let spacing): return spacing
+        }
+    }
 }
 
 private protocol HostedView {
-    var presentation: HostedPresentation? { get }
+    func presentation(at identity: HostedIdentity) -> HostedPresentation?
+}
+
+extension EmptyView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? { nil }
+}
+
+extension ViewList: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        var children: [HostedPresentation?] = []
+        func append(_ view: some View) {
+            children.append(view.hostedPresentation(at: identity.child(children.count)))
+        }
+        repeat append(each content)
+        return HostedPresentation(content: .list(children))
+    }
+}
+
+private func stackChildren(_ content: some View, at identity: HostedIdentity) -> [HostedPresentation?] {
+    let description = content.hostedPresentation(at: identity.child())
+    if case .list(let children) = description?.content { return children }
+    return [description]
+}
+
+extension HStack: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        HostedPresentation(content: .stack(.horizontal(alignment, spacing), stackChildren(content, at: identity)))
+    }
+}
+
+extension VStack: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        HostedPresentation(content: .stack(.vertical(alignment, spacing), stackChildren(content, at: identity)))
+    }
+}
+
+extension Spacer: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? { HostedPresentation(content: .spacer(minLength)) }
 }
 
 extension OptionalView: HostedView {
-    fileprivate var presentation: HostedPresentation? { content?.hostedPresentation }
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? { content?.hostedPresentation(at: identity.child()) }
 }
 
 extension Image: HostedView {
-    fileprivate var presentation: HostedPresentation? { HostedPresentation(content: .image(self)) }
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? { HostedPresentation(content: .image(self)) }
 }
 
 extension Text: HostedView {
-    fileprivate var presentation: HostedPresentation? { HostedPresentation(content: .text(self)) }
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? { HostedPresentation(content: .text(self)) }
 }
 
 extension Button: HostedView {
-    fileprivate var presentation: HostedPresentation? {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         guard let label = label as? Text else { return nil }
         return HostedPresentation(content: .button(label.string, action))
     }
 }
 
 extension ModifiedView: HostedView {
-    fileprivate var presentation: HostedPresentation? {
-        guard var presentation = content.hostedPresentation else { return nil }
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        guard var presentation = content.hostedPresentation(at: identity.child()) else { return nil }
         switch modifier {
         case .frame(let width, let height):
             presentation.width = width ?? presentation.width
@@ -186,16 +371,30 @@ extension ModifiedView: HostedView {
             presentation.label = label
         case .disabled(let disabled):
             presentation.disabled = presentation.disabled || disabled
+        case .padding(let edges, let length):
+            if edges.contains(.top) { presentation.padding.top += length }
+            if edges.contains(.leading) { presentation.padding.left += length }
+            if edges.contains(.bottom) { presentation.padding.bottom += length }
+            if edges.contains(.trailing) { presentation.padding.right += length }
         }
         return presentation
     }
 }
 
 extension View {
-    var hostedPresentation: HostedPresentation? {
-        if let leaf = self as? any HostedView { return leaf.presentation }
+    func hostedPresentation(at identity: HostedIdentity = HostedIdentity(state: nil)) -> HostedPresentation? {
+        if let leaf = self as? any HostedView { return leaf.presentation(at: identity) }
         guard Body.self != Never.self else { return nil }
-        return body.hostedPresentation
+        if let state = identity.state {
+            // A parent's body recreates child view values. Reconnect their state
+            // wrappers at the same structural position before evaluating body.
+            let view = ObjectIdentifier(Self.self)
+            for (index, field) in Mirror(reflecting: self).children.enumerated() {
+                let key = HostingStateContext.Key(path: identity.path, view: view, field: index)
+                (field.value as? any HostedStateProperty)?.bind(to: state, key: key)
+            }
+        }
+        return body.hostedPresentation(at: identity.child())
     }
 }
 
@@ -205,7 +404,7 @@ public enum WindowsSwiftUI {
     @discardableResult
     public static func draw<Content: View>(_ view: Content, in dc: UnsafeMutableRawPointer, x: Int32, y: Int32,
                                           scale: Double = 1) -> Bool {
-        guard scale.isFinite, scale > 0, let presentation = view.hostedPresentation,
+        guard scale.isFinite, scale > 0, let presentation = view.hostedPresentation(),
               case .image(let image) = presentation.content else { return false }
         func pixels(_ value: CGFloat?) -> Int32? {
             guard let value else { return -1 }
@@ -227,6 +426,6 @@ public enum WindowsSwiftUI {
 
     /// The image label provided by the same source view, for native accessibility.
     public static func accessibilityLabel<Content: View>(of view: Content) -> String? {
-        view.hostedPresentation?.label
+        view.hostedPresentation()?.label
     }
 }

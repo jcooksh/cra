@@ -49,14 +49,9 @@ struct AdvancedPane: View {
                 SettingsTileRow("Enable Boosts on websites you visit", symbol: "paintbrush.fill", tile: .purple, isOn: $store.settings.boostsEnabled)
             }
             .padding(.top, 9)
-            HStack(spacing: 16) {
-                Button("More Settings…") { actions.openURL("chrome://settings") }
-                ResetTranslatedSitesButton(reset: actions.resetTranslatedSitePrompts)
-                Spacer(minLength: 0)
-                // Arc 1.176's Export Data, at the row's trailing edge (GitHub #1200).
-                Button("Export Data") { SidebarExport.runDataExport(store, in: NSApp.keyWindow) }
-            }
-            .padding(.top, 14)
+            AdvancedSettingsActions(openURL: actions.openURL,
+                                    resetTranslatedSitePrompts: actions.resetTranslatedSitePrompts,
+                                    exportData: { SidebarExport.runDataExport(store, in: NSApp.keyWindow) })
 
             SettingsHeader("Cra").padding(.top, 20)
             SettingsFeatureCard {
@@ -64,11 +59,8 @@ struct AdvancedPane: View {
                 SettingsPlainRow("Updates",
                                  detail: "Cra downloads new versions in the background and installs them the next time it opens (General).",
                                  trailing: { EmptyView() }) {
-                    HStack(spacing: 8) {
-                        Button("Check for Updates…") { updater.checkForUpdates(nil) }
-                            .disabled(!updater.isAvailable)
-                        Text(updater.lastCheckSummary).foregroundStyle(.secondary)
-                    }
+                    AdvancedUpdateCheck(isAvailable: updater.isAvailable, summary: updater.lastCheckSummary,
+                                        checkForUpdates: { updater.checkForUpdates(nil) })
                 }
                 SettingsCardDivider()
                 // GitHub #476, not in Arc: a version that breaks something stays on New until it's fixed.
