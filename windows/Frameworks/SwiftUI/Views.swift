@@ -59,6 +59,19 @@ public struct ConditionalView<TrueContent: View, FalseContent: View>: View {
     public var body: Never { fatalError("ConditionalView is rendered by the host") }
 }
 
+public struct OverlayView<Content: View, Overlay: View>: View {
+    let content: Content
+    let overlay: Overlay
+
+    public var body: Never { fatalError("OverlayView is rendered by its host") }
+}
+
+public extension View {
+    func overlay<Overlay: View>(@ViewBuilder content: () -> Overlay) -> OverlayView<Self, Overlay> {
+        OverlayView(content: self, overlay: content())
+    }
+}
+
 public struct Image: View {
     public enum Interpolation: Int32 {
         case none, low, medium, high
@@ -86,7 +99,7 @@ public struct Image: View {
 
 public struct ModifiedView<Content: View>: View {
     enum Modifier {
-        case frame(width: CGFloat?, height: CGFloat?)
+        case frame(width: CGFloat?, height: CGFloat?, alignment: Alignment)
         case accessibilityLabel(String)
         case disabled(Bool)
         case padding(Edge.Set, CGFloat)
@@ -96,6 +109,8 @@ public struct ModifiedView<Content: View>: View {
         case environment(ObjectIdentifier, AnyObject)
         case focused(HostedFocus)
         case tag(AnyHashable)
+        case id(AnyHashable)
+        case flexibleFrame(minWidth: CGFloat?, maxWidth: CGFloat?, minHeight: CGFloat?, maxHeight: CGFloat?, alignment: Alignment)
     }
 
     let content: Content
@@ -104,8 +119,18 @@ public struct ModifiedView<Content: View>: View {
 }
 
 public extension View {
-    func frame(width: CGFloat? = nil, height: CGFloat? = nil) -> ModifiedView<Self> {
-        ModifiedView(content: self, modifier: .frame(width: width, height: height))
+    func frame(width: CGFloat? = nil, height: CGFloat? = nil, alignment: Alignment = .center) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .frame(width: width, height: height, alignment: alignment))
+    }
+
+    func frame(minWidth: CGFloat? = nil, maxWidth: CGFloat? = nil, minHeight: CGFloat? = nil,
+               maxHeight: CGFloat? = nil, alignment: Alignment = .center) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .flexibleFrame(minWidth: minWidth, maxWidth: maxWidth,
+                                                             minHeight: minHeight, maxHeight: maxHeight, alignment: alignment))
+    }
+
+    func id<Value: Hashable>(_ value: Value) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .id(AnyHashable(value)))
     }
 
     func accessibilityLabel(_ label: String) -> ModifiedView<Self> {
@@ -153,6 +178,7 @@ public enum Edge {
     }
 }
 
+public enum Alignment { case center, leading, top, topLeading }
 public enum HorizontalAlignment { case leading, center, trailing }
 public enum VerticalAlignment { case top, center, bottom }
 
@@ -341,6 +367,15 @@ final class HostingStateContext {
     private var current: [Key: Any] = [:]
     private var visibleAppearances: Set<[HostedPosition]> = []
     private var appearances: [([HostedPosition], () -> Void)] = []
+    private var changes: [() -> Void] = []
+
+    func afterUpdate(_ action: @escaping () -> Void) { changes.append(action) }
+
+    func reportChanges() {
+        let actions = changes
+        changes.removeAll(keepingCapacity: true)
+        actions.forEach { $0() }
+    }
 
     func onAppear(at path: [HostedPosition], _ action: @escaping () -> Void) {
         appearances.append((path, action))
@@ -376,9 +411,12 @@ struct HostedIdentity {
     let state: HostingStateContext?
     var path: [HostedPosition] = []
     var environment = EnvironmentValues()
+    var scrollCoordinator: HostedScrollCoordinator?
 
     func child(_ position: HostedPosition = .ordinal(0)) -> Self {
-        Self(state: state, path: path + [position], environment: environment)
+        var copy = self
+        copy.path.append(position)
+        return copy
     }
 }
 
@@ -442,6 +480,8 @@ struct HostedPresentation {
         case picker(HostedPicker)
         case section(String, HostedPresentation?)
         case divider
+        case scroll(HostedPresentation?, HostedScrollCoordinator?)
+        case overlay(HostedPresentation?, HostedPresentation?)
         case button(String, checked: Bool?, action: () -> Void)
     }
     var content: Content
@@ -453,6 +493,12 @@ struct HostedPresentation {
     var shortcut: KeyboardShortcut?
     var focus: HostedFocus?
     var tag: AnyHashable?
+    var id: AnyHashable?
+    var alignment = Alignment.center
+    var minWidth: CGFloat?
+    var maxWidth: CGFloat?
+    var minHeight: CGFloat?
+    var maxHeight: CGFloat?
 
     struct Padding {
         var top: CGFloat = 0
@@ -541,6 +587,38 @@ extension Text: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? { HostedPresentation(content: .text(self)) }
 }
 
+extension OverlayView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        let base = content.hostedPresentation(at: identity.child(.ordinal(0)))
+        let painted = overlay.hostedPresentation(at: identity.child(.ordinal(1)))
+        guard painted != nil else { return base }
+        return HostedPresentation(content: .overlay(base, painted))
+    }
+}
+
+extension ScrollView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        HostedPresentation(content: .scroll(content.hostedPresentation(at: identity.child()), identity.scrollCoordinator))
+    }
+}
+
+extension ScrollViewReader: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        let key = HostingStateContext.Key(path: identity.path, view: ObjectIdentifier(Self.self), field: 0)
+        let coordinator = identity.state?.retain(HostedScrollCoordinator(), at: key) ?? HostedScrollCoordinator()
+        var child = identity.child()
+        child.scrollCoordinator = coordinator
+        return content(ScrollViewProxy(coordinator: coordinator)).hostedPresentation(at: child)
+    }
+}
+
+extension OnChangeView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        registerChange(at: identity)
+        return content.hostedPresentation(at: identity.child())
+    }
+}
+
 extension Divider: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         HostedPresentation(content: .divider)
@@ -595,14 +673,20 @@ extension ForEach: HostedView {
 extension ModifiedView: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         var child = identity.child()
-        if case .environment(let type, let object) = modifier {
+        switch modifier {
+        case .environment(let type, let object):
             child.environment.objects[type] = object
+        case .id(let id):
+            child = identity.child(.key(id))
+        default:
+            break
         }
         guard var presentation = content.hostedPresentation(at: child) else { return nil }
         switch modifier {
-        case .frame(let width, let height):
+        case .frame(let width, let height, let alignment):
             presentation.width = width ?? presentation.width
             presentation.height = height ?? presentation.height
+            presentation.alignment = alignment
         case .accessibilityLabel(let label):
             presentation.label = label
         case .disabled(let disabled):
@@ -628,6 +712,14 @@ extension ModifiedView: HostedView {
             presentation.focus = focus
         case .tag(let tag):
             presentation.tag = tag
+        case .id(let id):
+            presentation.id = id
+        case .flexibleFrame(let minWidth, let maxWidth, let minHeight, let maxHeight, let alignment):
+            presentation.minWidth = minWidth ?? presentation.minWidth
+            presentation.maxWidth = maxWidth ?? presentation.maxWidth
+            presentation.minHeight = minHeight ?? presentation.minHeight
+            presentation.maxHeight = maxHeight ?? presentation.maxHeight
+            presentation.alignment = alignment
         }
         return presentation
     }

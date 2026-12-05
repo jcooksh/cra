@@ -138,25 +138,53 @@ private final class HostedMount {
             intrinsic = NSSize(width: max(100, size.width + 12), height: max(24, size.height + 6))
         case (_, let text as NSTextField): intrinsic = text.fittingSize(proposedWidth: contentWidth)
         case (_, let stack as HostingStackView): intrinsic = stack.fittingSize(proposedWidth: contentWidth)
+        case (_, let scroll as HostingScrollView): intrinsic = scroll.fittingSize(proposedWidth: contentWidth)
+        case (_, let overlay as HostingOverlayView): intrinsic = overlay.fittingSize(proposedWidth: contentWidth)
         default: intrinsic = view?.fittingSize ?? .zero
         }
-        return NSSize(width: max(0, description.width ?? intrinsic.width + padWidth),
-                      height: max(0, description.height ?? intrinsic.height + padHeight))
+        let width = description.width ?? intrinsic.width + padWidth
+        let height = description.height ?? intrinsic.height + padHeight
+        return NSSize(width: max(description.minWidth ?? 0, min(description.maxWidth ?? .infinity, width)),
+                      height: max(description.minHeight ?? 0, min(description.maxHeight ?? .infinity, height)))
     }
 
     func expands(horizontal: Bool) -> Bool {
         guard let description, (horizontal ? description.width : description.height) == nil else { return false }
+        let maximum = horizontal ? description.maxWidth : description.maxHeight
+        if maximum == .infinity { return true }
         if case .spacer = description.content { return true }
         if case .divider = description.content { return horizontal }
+        if let overlay = view as? HostingOverlayView { return overlay.expands(horizontal: horizontal) }
         return (view as? HostingStackView)?.expands(horizontal: horizontal) == true
+    }
+
+    func view(withID id: AnyHashable) -> NSView? {
+        if description?.id == id { return view }
+        if let overlay = view as? HostingOverlayView { return overlay.view(withID: id) }
+        return (view as? HostingStackView)?.view(withID: id)
     }
 
     func place(in rect: NSRect) {
         guard let description else { return }
         let inset = description.padding
-        view?.frame = NSRect(x: rect.minX + inset.left, y: rect.minY + inset.bottom,
-                             width: max(0, rect.width - inset.left - inset.right),
-                             height: max(0, rect.height - inset.top - inset.bottom))
+        var frame = NSRect(x: rect.minX + inset.left, y: rect.minY + inset.bottom,
+                           width: max(0, min(description.maxWidth ?? .infinity, rect.width) - inset.left - inset.right),
+                           height: max(0, min(description.maxHeight ?? .infinity, rect.height) - inset.top - inset.bottom))
+        if description.alignment != .center, let view {
+            let size = (view as? HostingStackView)?.fittingSize(proposedWidth: frame.width) ?? view.fittingSize
+            if !expands(horizontal: true) {
+                let width = min(frame.width, size.width)
+                if description.alignment == .top { frame.origin.x += (frame.width - width) / 2 }
+                frame.size.width = width
+            }
+            if !expands(horizontal: false) {
+                let height = min(frame.height, size.height)
+                let remaining = frame.height - height
+                frame.origin.y += description.alignment == .leading ? remaining / 2 : remaining
+                frame.size.height = height
+            }
+        }
+        view?.frame = frame
         (view as? HostingTextField)?.scheduleFocusUpdate()
     }
 
@@ -208,6 +236,15 @@ private final class HostedMount {
             mount(view, in: parent)
         case .divider:
             mount(view as? HostingDivider ?? HostingDivider(), in: parent)
+        case .overlay(let base, let overlay):
+            let view = self.view as? HostingOverlayView ?? HostingOverlayView()
+            mount(view, in: parent)
+            view.render(base, overlay: overlay, disabled: isDisabled)
+        case .scroll(let content, let coordinator):
+            let view = self.view as? HostingScrollView ?? HostingScrollView(frame: .zero)
+            mount(view, in: parent)
+            view.render(content, disabled: isDisabled)
+            coordinator?.target = view
         case .section(let title, let child):
             let header = HostedChild(position: .ordinal(0), description: HostedPresentation(content: .text(Text(title))))
             let content = HostedChild(position: .ordinal(1), description: child)
@@ -246,6 +283,102 @@ private final class HostedMount {
     }
 }
 
+private final class HostingOverlayView: NSView {
+    private let base = HostedMount()
+    private let overlay = HostedMount()
+
+    func render(_ content: HostedPresentation?, overlay: HostedPresentation?, disabled: Bool) {
+        base.render(content, in: self, disabled: disabled)
+        self.overlay.render(overlay, in: self, disabled: disabled)
+        if let view = self.overlay.view, subviews.last !== view { addSubview(view) }
+        needsLayout = true
+    }
+
+    func fittingSize(proposedWidth: CGFloat?) -> NSSize {
+        base.minimumSize(horizontal: false, proposedWidth: proposedWidth)
+    }
+
+    func expands(horizontal: Bool) -> Bool { base.expands(horizontal: horizontal) }
+
+    func view(withID id: AnyHashable) -> NSView? {
+        overlay.view(withID: id) ?? base.view(withID: id)
+    }
+
+    override func layout() {
+        super.layout()
+        base.place(in: bounds)
+        let ideal = overlay.minimumSize(horizontal: false, proposedWidth: bounds.width)
+        let width = overlay.expands(horizontal: true) ? bounds.width : min(bounds.width, ideal.width)
+        let height = overlay.expands(horizontal: false) ? bounds.height : min(bounds.height, ideal.height)
+        overlay.place(in: NSRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height))
+    }
+}
+
+private final class HostingScrollDocument: NSView {
+    override var isFlipped: Bool { true }
+}
+
+private final class HostingScrollView: NSScrollView, HostedScrollTarget {
+    private let document = HostingScrollDocument(frame: .zero)
+    private let mounted = HostedMount()
+    private var requestedTarget: (id: AnyHashable, anchor: UnitPoint?)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        drawsBackground = false
+        hasVerticalScroller = true
+        autohidesScrollers = true
+        documentView = document
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    func render(_ content: HostedPresentation?, disabled: Bool) {
+        mounted.render(content, in: document, disabled: disabled)
+        needsLayout = true
+    }
+
+    func fittingSize(proposedWidth: CGFloat?) -> NSSize {
+        let size = mounted.minimumSize(horizontal: false, proposedWidth: proposedWidth)
+        return NSSize(width: size.width, height: min(size.height, 96))
+    }
+
+    override func layout() {
+        let width = bounds.width
+        let height = mounted.minimumSize(horizontal: false, proposedWidth: width).height
+        let size = NSSize(width: width, height: max(height, bounds.height))
+        if document.frame.size != size { document.frame.size = size }
+        mounted.place(in: NSRect(origin: .zero, size: size))
+        document.layoutSubtreeIfNeeded()
+        super.layout()
+        revealRequestedTarget()
+    }
+
+    @MainActor func scroll(to id: AnyHashable, anchor: UnitPoint?) {
+        requestedTarget = (id, anchor)
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+    }
+
+    private func revealRequestedTarget() {
+        guard let requestedTarget else { return }
+        self.requestedTarget = nil
+        guard let view = mounted.view(withID: requestedTarget.id) else { return }
+        let target = view.convert(view.bounds, to: document)
+        let visible = documentVisibleRect
+        var origin = contentView.bounds.origin
+        if let anchor = requestedTarget.anchor {
+            let fromTop = 1 - anchor.verticalFraction
+            origin.y = target.minY - (visible.height - target.height) * fromTop
+        } else if target.minY < visible.minY {
+            origin.y = target.minY
+        } else if target.maxY > visible.maxY {
+            origin.y = target.maxY - visible.height
+        }
+        contentView.scroll(to: origin)
+    }
+}
+
 private final class HostingStackView: NSView {
     private var stack = HostedStack.vertical(.center, 8)
     private var children: [HostedMount] = []
@@ -267,6 +400,13 @@ private final class HostingStackView: NSView {
             for view in arranged { addSubview(view) }
         }
         needsLayout = true
+    }
+
+    func view(withID id: AnyHashable) -> NSView? {
+        for child in children {
+            if let view = child.view(withID: id) { return view }
+        }
+        return nil
     }
 
     func expands(horizontal: Bool) -> Bool {
@@ -387,6 +527,7 @@ open class NSHostingView<Content: View>: NSView {
         needsLayout = true
         needsDisplay = true
         state.updateVisibility(window != nil)
+        state.reportChanges()
     }
 }
 

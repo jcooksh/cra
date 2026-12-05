@@ -61,6 +61,30 @@ private struct RouteEditor: View {
     }
 }
 
+@Observable
+private final class RouteList {
+    var count = 12
+}
+
+private struct ScrollableRoutes: View {
+    let routes: RouteList
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(0..<routes.count, id: \.self) { number in
+                        Text("Route \(number)").frame(height: 24).id(number)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .onChange(of: routes.count) { _, count in proxy.scrollTo(count - 1, anchor: .bottom) }
+        }
+        .frame(width: 300, height: 120)
+    }
+}
+
 @MainActor
 private final class Checks: NSApplicationDelegate {
     private let outer = Routes("Outer preference")
@@ -69,6 +93,7 @@ private final class Checks: NSApplicationDelegate {
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
     private let sheet = NSPanel(contentRect: .init(x: 0, y: 0, width: 360, height: 360),
                                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    private let scrollRoutes = RouteList()
     private var detached = false
     private var failures = 0
     private var results: [String] = []
@@ -167,6 +192,42 @@ private final class Checks: NSApplicationDelegate {
         click("Close")
         expect(detached && parent.attachedSheet == nil && !sheet.isVisible && parent.isVisible,
                "environment dismiss ends only the presented native sheet")
+        parent.contentViewController = NSHostingController(rootView: ScrollableRoutes(routes: scrollRoutes))
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120)) { self.verifyScrollReader() }
+    }
+
+    private func verifyScrollReader() {
+        guard let scroll = descendants(parent.contentView).compactMap({ $0 as? NSScrollView }).first else {
+            expect(false, "SwiftUI scroll content is backed by an AppKit clip and native scroller")
+            writeReceipt()
+            return
+        }
+        expect(scroll.hasVerticalScroller && scroll.contentView.isFlipped &&
+               scroll.documentVisibleRect.minY == 0 && scroll.documentVisibleRect.height == 120,
+               "SwiftUI scroll content starts at the top in the original native clip view")
+        scrollRoutes.count += 1
+        DispatchQueue.main.async {
+            let end = scroll.documentVisibleRect
+            self.expect(end.minY > 0 && end.maxY == scroll.documentView?.bounds.maxY,
+                        "observed route insertion scrolls its SwiftUI identity into the bottom of the native clip")
+            if let raw = self.parent.nativeWindowHandle {
+                let hwnd = raw.assumingMemoryBound(to: HWND__.self)
+                let rect = scroll.convert(scroll.bounds, to: nil)
+                let scale = self.parent.backingScaleFactor
+                var point = POINT(x: Int32((rect.midX * scale).rounded()),
+                                  y: Int32(((self.parent.frame.height - rect.midY) * scale).rounded()))
+                if ClientToScreen(hwnd, &point) {
+                    let position = UInt32(UInt16(truncatingIfNeeded: point.x)) | UInt32(UInt16(truncatingIfNeeded: point.y)) << 16
+                    _ = SendMessageW(hwnd, UINT(WM_MOUSEWHEEL), WPARAM(120 << 16), LPARAM(position))
+                }
+            }
+            self.expect(scroll.documentVisibleRect.minY < end.minY,
+                        "a Win32 wheel event scrolls the actual SwiftUI-backed viewport")
+            self.writeReceipt()
+        }
+    }
+
+    private func writeReceipt() {
         parent.close()
         if failures == 0 { results.append("PASS framework integration finished") }
         let receipt = results.joined(separator: "\n") + "\n"
