@@ -26,11 +26,43 @@ int CraPointerType(UINT message, WPARAM wp) {
   }
 }
 
+LRESULT ForwardCraPointer(HWND child,
+                          HWND viewport,
+                          UINT message,
+                          WPARAM wp,
+                          LPARAM lp,
+                          bool focus_on_press) {
+  if (focus_on_press) {
+    const HWND parent = ::GetParent(viewport);
+    const HWND root = ::GetAncestor(viewport, GA_ROOT);
+    const HWND focused = ::GetFocus();
+    // Chromium's legacy input HWND deliberately preserves its parent's
+    // keyboard focus. In Cra that parent Widget is embedded under an AppKit
+    // window. Transfer focus to the clicked Widget while its root is active.
+    if (parent && root && root == ::GetForegroundWindow() &&
+        ::IsWindowVisible(viewport) && ::IsWindowEnabled(viewport) &&
+        ::IsWindowEnabled(root) && focused != viewport &&
+        (!focused || !::IsChild(viewport, focused))) {
+      ::SetFocus(viewport);
+      // A synchronous focus notification can close or move this pane.
+      if (!::IsWindow(child) || ::GetParent(viewport) != parent ||
+          (child != viewport && ::GetParent(child) != viewport)) {
+        return 0;
+      }
+    }
+  }
+  return ::DefSubclassProc(child, message, wp, lp);
+}
+
 LRESULT DispatchCraPointer(HWND child, HWND viewport, const CraViewportInput& input,
                            UINT message, WPARAM wp, LPARAM lp) {
   const int original_type = CraPointerType(message, wp);
+  const bool native_press = message == WM_LBUTTONDOWN ||
+                            message == WM_LBUTTONDBLCLK ||
+                            message == WM_RBUTTONDOWN ||
+                            message == WM_RBUTTONDBLCLK;
   if (!input.pointer || !original_type) {
-    return ::DefSubclassProc(child, message, wp, lp);
+    return ForwardCraPointer(child, viewport, message, wp, lp, native_press);
   }
   HWND parent = ::GetParent(viewport);
   RECT client;
@@ -38,7 +70,7 @@ LRESULT DispatchCraPointer(HWND child, HWND viewport, const CraViewportInput& in
   const double scale = ::GetDpiForWindow(parent) / 96.0;
   if (!parent || scale <= 0 || !::GetClientRect(parent, &client) ||
       !::ClientToScreen(child, &point) || !::ScreenToClient(parent, &point)) {
-    return ::DefSubclassProc(child, message, wp, lp);
+    return ForwardCraPointer(child, viewport, message, wp, lp, native_press);
   }
   int type = original_type;
   double x = point.x / scale, y = (client.bottom - point.y) / scale;
@@ -89,7 +121,8 @@ LRESULT DispatchCraPointer(HWND child, HWND viewport, const CraViewportInput& in
     }
     lp = MAKELPARAM(point.x, point.y);
   }
-  return ::DefSubclassProc(child, message, wp, lp);
+  return ForwardCraPointer(child, viewport, message, wp, lp,
+                           native_press && (type == 1 || type == 3));
 }
 
 // Chromium's intermediate renderer HWND handles activation itself. It also
