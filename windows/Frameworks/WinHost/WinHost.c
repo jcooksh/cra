@@ -21,6 +21,10 @@ struct CraWindow {
     POINT screenOrigin;
     HWND attachedParent;
     int attachedOrder;
+    BOOL panel;
+    unsigned panelOptions;
+    BOOL activationSuppressed;
+    BOOL requestedVisible;
     CraWindow *next;
 };
 
@@ -131,6 +135,22 @@ static CraWindow *findApplicationWindow(HWND hwnd) {
     return NULL;
 }
 
+static BOOL panelMayActivate(CraWindow *w) {
+    return !w->panel || ((w->panelOptions & CraPanelCanBecomeKey) &&
+           (!(w->panelOptions & CraPanelNonactivating) || craForegroundApplicationWindow()));
+}
+
+static void updatePanelLevel(CraWindow *w) {
+    if (!w->panel) return;
+    const HWND owner = GetWindow(w->hwnd, GW_OWNER);
+    const BOOL floating = ((w->panelOptions & CraPanelFloating) && w->attachedOrder >= 0) ||
+                          (owner && (GetWindowLongPtrW(owner, GWL_EXSTYLE) & WS_EX_TOPMOST));
+    const BOOL topmost = (GetWindowLongPtrW(w->hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    if (floating != topmost)
+        SetWindowPos(w->hwnd, floating ? HWND_TOPMOST : HWND_NOTOPMOST,
+                     0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+}
+
 static void orderAttachedWindows(CraWindow *parent, int dx, int dy) {
     if (!parent || parent->closing || parent->orderingAttached) return;
     const HWND owner = parent->hwnd;
@@ -155,14 +175,18 @@ static void orderAttachedWindows(CraWindow *parent, int dx, int dy) {
 
         HWND hwnd = child->hwnd;
         UINT flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
-        const BOOL visible = IsWindowVisible(owner) && !IsIconic(owner);
+        const BOOL visible = IsWindowVisible(owner) && !IsIconic(owner) &&
+                             !child->activationSuppressed;
         if (visible != !!IsWindowVisible(hwnd))
             flags |= visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW;
 
         RECT frame = {0};
         if ((!dx && !dy) || !GetWindowRect(hwnd, &frame)) flags |= SWP_NOMOVE;
         HWND after = child->attachedOrder < 0 ? owner : GetWindow(owner, GW_HWNDPREV);
-        if (after == hwnd || GetWindow(hwnd, GW_HWNDPREV) == after)
+        const BOOL floatsAboveOwner = child->attachedOrder > 0 &&
+            (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) &&
+            !(GetWindowLongPtrW(owner, GWL_EXSTYLE) & WS_EX_TOPMOST);
+        if (floatsAboveOwner || after == hwnd || GetWindow(hwnd, GW_HWNDPREV) == after)
             flags |= SWP_NOZORDER;
         if ((flags & SWP_NOMOVE) && (flags & SWP_NOZORDER) &&
             !(flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))) continue;
@@ -193,6 +217,8 @@ int craWindowSetAttachment(void *window, void *parent, int order) {
     if (!child) return 0;
     child->attachedParent = owner;
     child->attachedOrder = order;
+    if (owner) child->requestedVisible = TRUE;
+    updatePanelLevel(child);
     orderAttachedWindows(findApplicationWindow(owner), 0, 0);
     return 1;
 }
@@ -229,7 +255,8 @@ void *craForegroundApplicationWindow(void) {
 int craActivateApplicationWindow(void *requested) {
     HWND hwnd = (HWND)requested;
     CraWindow *window = findApplicationWindow(hwnd);
-    if (!window || window->closing || !IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd)) return 0;
+    if (!window || window->closing || !IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd) ||
+        !panelMayActivate(window)) return 0;
     if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
     if (!findApplicationWindow(hwnd)) return 0;
     return SetForegroundWindow(hwnd);
@@ -373,6 +400,19 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (!w) return DefWindowProcW(hwnd, msg, wp, lp);
     switch (msg) {
+    case WM_MOUSEACTIVATE:
+        if (w->panel) {
+            if (!panelMayActivate(w) || w->attachedOrder < 0) return MA_NOACTIVATE;
+            if (w->panelOptions & (CraPanelNonactivating | CraPanelOnlyKeyIfNeeded)) {
+                const BOOL nonactivating = (w->panelOptions & CraPanelNonactivating) != 0;
+                POINT pointer;
+                if (!GetCursorPos(&pointer) || !ScreenToClient(hwnd, &pointer) ||
+                    !emitAt(w, CraPanelKeyRequest, pointer, 0, 0)) return MA_NOACTIVATE;
+                if (nonactivating && !craActivateApplicationWindow(hwnd)) return MA_NOACTIVATE;
+                return MA_ACTIVATE;
+            }
+        }
+        break;
     case WM_NCCALCSIZE:
     case WM_NCPAINT:
         if (GetPropW(hwnd, L"CraHostedContentFullscreen")) return 0;
@@ -605,17 +645,81 @@ CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, vo
     return w;
 }
 
+void craWindowConfigurePanel(CraWindow *w, unsigned options) {
+    if (!w || w->closing || (w->panel && w->panelOptions == options)) return;
+    w->panel = TRUE;
+    w->panelOptions = options;
+    HWND hwnd = w->hwnd;
+    const DWORD oldStyle = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE);
+    const DWORD oldExtended = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    DWORD style = oldStyle & (WS_VISIBLE | WS_DISABLED | WS_MINIMIZE | WS_MAXIMIZE);
+    style |= WS_CLIPCHILDREN;
+    if (options & CraPanelTitled) {
+        style |= WS_CAPTION;
+        if (options & (CraPanelClosable | CraPanelMinimizable)) style |= WS_SYSMENU;
+    } else {
+        style |= WS_POPUP;
+    }
+    if (options & CraPanelMinimizable) style |= WS_MINIMIZEBOX;
+    if (options & CraPanelResizable) style |= WS_THICKFRAME | WS_MAXIMIZEBOX;
+    DWORD extended = oldExtended | WS_EX_TOOLWINDOW;
+    if ((options & CraPanelNonactivating) || !(options & CraPanelCanBecomeKey))
+        extended |= WS_EX_NOACTIVATE;
+    else
+        extended &= ~WS_EX_NOACTIVATE;
+
+    if (style != oldStyle || extended != oldExtended) {
+        RECT client = {0};
+        POINT origin = {0};
+        BOOL preserve = GetClientRect(hwnd, &client) && ClientToScreen(hwnd, &origin);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, extended);
+        UINT flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        if (preserve)
+            preserve = AdjustWindowRectExForDpi(&client, style, GetMenu(hwnd) != NULL,
+                                                extended, GetDpiForWindow(hwnd));
+        if (!preserve) flags |= SWP_NOMOVE | SWP_NOSIZE;
+        SetWindowPos(hwnd, NULL, origin.x + client.left, origin.y + client.top,
+                     client.right - client.left, client.bottom - client.top, flags);
+    }
+    if (findApplicationWindow(hwnd) == w) updatePanelLevel(w);
+}
+
+void craWindowSetActivationSuppressed(CraWindow *w, int suppressed) {
+    if (!w || w->closing || w->activationSuppressed == !!suppressed) return;
+    w->activationSuppressed = !!suppressed;
+    if (w->attachedParent)
+        orderAttachedWindows(findApplicationWindow(w->attachedParent), 0, 0);
+    else if (suppressed)
+        ShowWindow(w->hwnd, SW_HIDE);
+    else if (w->requestedVisible)
+        craWindowOrderFront(w, 0);
+}
+
 void craWindowShow(CraWindow *w, int maximized) {
+    if (w->panel || w->activationSuppressed) {
+        craWindowOrderFront(w, 1);
+        return;
+    }
+    w->requestedVisible = TRUE;
     ShowWindow(w->hwnd, maximized ? SW_MAXIMIZE : SW_SHOWNORMAL);
     SetForegroundWindow(w->hwnd);
     UpdateWindow(w->hwnd);
 }
 void craWindowOrderFront(CraWindow *w, int activate) {
+    const HWND orderWindow = w->hwnd;
+    const BOOL wasSuppressed = w->activationSuppressed;
+    w->requestedVisible = TRUE;
+    if (!panelMayActivate(w) || w->attachedOrder < 0) activate = 0;
+    if (wasSuppressed && !activate) return;
+    if (activate) w->activationSuppressed = FALSE;
     if (w->attachedParent) {
         const HWND hwnd = w->hwnd;
         const int order = w->attachedOrder;
         orderAttachedWindows(findApplicationWindow(w->attachedParent), 0, 0);
         if (activate && order > 0) craActivateApplicationWindow(hwnd);
+        if (wasSuppressed && !craForegroundApplicationWindow())
+            craWindowSetActivationSuppressed(findApplicationWindow(hwnd), TRUE);
         return;
     }
     if (activate) {
@@ -625,9 +729,15 @@ void craWindowOrderFront(CraWindow *w, int activate) {
         SetWindowPos(w->hwnd, HWND_TOP, 0, 0, 0, 0,
                      SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
     }
+    w = findApplicationWindow(orderWindow);
+    if (!w) return;
+    if (wasSuppressed && !craForegroundApplicationWindow()) {
+        craWindowSetActivationSuppressed(w, TRUE);
+        return;
+    }
     CraHostEvent e = eventFor(w->hwnd, CraActive);
     w->callback(w, &e, w->context);
-    UpdateWindow(w->hwnd);
+    UpdateWindow(orderWindow);
 }
 
 void craWindowFocus(CraWindow *window) {
@@ -637,6 +747,7 @@ void craWindowFocus(CraWindow *window) {
 }
 
 void craWindowHide(CraWindow *w) {
+    w->requestedVisible = FALSE;
     ShowWindow(w->hwnd, SW_HIDE);
     CraHostEvent e = eventFor(w->hwnd, CraActive);
     w->callback(w, &e, w->context);

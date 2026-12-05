@@ -341,6 +341,8 @@ open class NSView: NSResponder {
         for view in subviews { view.appendKeyViews(to: &views) }
     }
 
+    @MainActor open var needsPanelToBecomeKey: Bool { false }
+
     open func acceptsFirstMouse(for event: NSEvent?) -> Bool { false }
     open func mouseDown(with event: NSEvent) {}
     open func mouseDragged(with event: NSEvent) {}

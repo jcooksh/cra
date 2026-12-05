@@ -42,6 +42,7 @@ extension NSApplication {
             if let key = self.keyWindow, key.canBecomeMain { self.lastMainWindow = key }
             guard self.lastReportedActivation != active else { return }
             self.lastReportedActivation = active
+            for window in self.windows { window.platformHost?.updateWindowActivation(active) }
             self.sendActivationNotifications(active: active)
         }
     }

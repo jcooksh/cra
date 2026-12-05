@@ -19,6 +19,7 @@ open class NSWindow: NSResponder {
         public static let closable = Self(rawValue: 1 << 1)
         public static let miniaturizable = Self(rawValue: 1 << 2)
         public static let resizable = Self(rawValue: 1 << 3)
+        public static let nonactivatingPanel = Self(rawValue: 1 << 7)
         public static let fullScreen = Self(rawValue: 1 << 14)
         public static let fullSizeContentView = Self(rawValue: 1 << 15)
     }
@@ -136,7 +137,15 @@ open class NSWindow: NSResponder {
             for update in observers { update() }
         }
     }
-    public var styleMask: StyleMask
+    public var styleMask: StyleMask {
+        didSet { if let panel = self as? NSPanel { platformHost?.configure(panel: panel) } }
+    }
+    open var hidesOnDeactivate = false {
+        didSet {
+            guard let platformHost else { return }
+            MainActor.assumeIsolated { platformHost.updateWindowActivation(NSApplication.shared.isActive) }
+        }
+    }
     public var isMovable = true
     public var title = "" {
         didSet { platformHost?.setTitle(title) }
@@ -161,14 +170,15 @@ open class NSWindow: NSResponder {
         super.init()
     }
 
+    open var canBecomeKey: Bool { styleMask.contains(.titled) || styleMask.contains(.resizable) }
     open var canBecomeMain: Bool { styleMask.contains(.titled) || styleMask.contains(.resizable) }
 
     open func makeKey() {
-        guard attachmentOrder != .below else { return }
+        guard canBecomeKey, attachmentOrder != .below else { return }
         if let handle = nativeWindowHandle { _ = craActivateApplicationWindow(handle) }
     }
 
-    open func makeKeyAndOrderFront(_ sender: Any?) { show(activate: true) }
+    open func makeKeyAndOrderFront(_ sender: Any?) { show(activate: canBecomeKey) }
 
     open func orderFront(_ sender: Any?) { show(activate: false) }
 
@@ -374,6 +384,18 @@ open class NSWindow: NSResponder {
         return .arrow
     }
 
+    @MainActor
+    func panelNeedsKey(at point: NSPoint) -> Bool {
+        guard canBecomeKey, self is NSPanel else { return false }
+        content?.layoutSubtreeIfNeeded()
+        var hit = content?.hitTest(point)
+        while let view = hit {
+            if view.needsPanelToBecomeKey { return true }
+            hit = view.superview
+        }
+        return false
+    }
+
     @discardableResult
     public func dispatchPointer(_ type: NSEvent.EventType, at pointInWindow: NSPoint, clickCount: Int = 1,
                                 modifiers: NSEvent.ModifierFlags = []) -> NSCursor {
@@ -402,11 +424,13 @@ open class NSWindow: NSResponder {
         refreshTracking(at: point, modifiers: event.modifierFlags, dragging: event.type == .leftMouseDragged)
         switch event.type {
         case .leftMouseDown:
-            if let hit, isKeyWindow || hit.acceptsFirstMouse(for: event) {
+            if let hit, isKeyWindow || self is NSPanel || hit.acceptsFirstMouse(for: event) {
                 pressedView = hit
                 heldCursor = cursor
                 MainActor.assumeIsolated {
-                    if hit.acceptsFirstResponder { _ = makeFirstResponder(hit) }
+                    if (isKeyWindow || !(self is NSPanel)) && hit.acceptsFirstResponder {
+                        _ = makeFirstResponder(hit)
+                    }
                 }
                 hit.mouseDown(with: event)
             }

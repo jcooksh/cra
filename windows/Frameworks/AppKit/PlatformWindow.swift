@@ -60,6 +60,8 @@ public final class PlatformWindow {
             MainActor.assumeIsolated {
                 let app = NSApplication.shared
                 app.hostedWindows[handle] = window
+                if let panel = window as? NSPanel { configure(panel: panel) }
+                updateWindowActivation(app.isActive)
                 setApplicationMenu(app.mainMenu)
             }
         }
@@ -95,6 +97,26 @@ public final class PlatformWindow {
                 CFRunLoopGetMain().notify(waking == 0 ? .beforeWaiting : .afterWaiting)
             })
         }
+    }
+
+    func configure(panel: NSPanel) {
+        guard let host else { return }
+        let style = panel.styleMask
+        var options: Int32 = 0
+        if style.contains(.titled) { options |= CraPanelTitled.rawValue }
+        if style.contains(.closable) { options |= CraPanelClosable.rawValue }
+        if style.contains(.miniaturizable) { options |= CraPanelMinimizable.rawValue }
+        if style.contains(.resizable) { options |= CraPanelResizable.rawValue }
+        if style.contains(.nonactivatingPanel) { options |= CraPanelNonactivating.rawValue }
+        if panel.canBecomeKey { options |= CraPanelCanBecomeKey.rawValue }
+        if panel.becomesKeyOnlyIfNeeded { options |= CraPanelOnlyKeyIfNeeded.rawValue }
+        if panel.isFloatingPanel { options |= CraPanelFloating.rawValue }
+        craWindowConfigurePanel(host, UInt32(options))
+    }
+
+    func updateWindowActivation(_ active: Bool) {
+        guard let host else { return }
+        craWindowSetActivationSuppressed(host, window.hidesOnDeactivate && !active ? 1 : 0)
     }
 
     func orderFront(activate: Bool) {
@@ -139,6 +161,8 @@ public final class PlatformWindow {
         let modifiers: NSEvent.ModifierFlags = e.shift == 0 ? [] : [.shift]
         var cursor: NSCursor?
         switch e.kind {
+        case CraPanelKeyRequest:
+            return MainActor.assumeIsolated { window.panelNeedsKey(at: point) ? 1 : 0 }
         case CraKeyDown, CraKeyUp, CraFlagsChanged:
             let type: NSEvent.EventType = e.kind == CraKeyDown ? .keyDown : e.kind == CraKeyUp ? .keyUp : .flagsChanged
             let event = NSEvent(type: type, window: window, at: .zero,

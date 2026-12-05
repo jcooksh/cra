@@ -14,7 +14,7 @@ enum CraEvent {
     CraPointerUp, CraPointerDouble, CraPointerLeave, CraPointerCancel,
     CraWheel, CraTimer, CraClosed, CraQueryCursor, CraCloseRequested, CraWillClose,
     CraAppearanceChanged, CraApplicationActivation, CraMenuPopup, CraMenuCommand, CraKeyDown, CraKeyUp, CraFlagsChanged,
-    CraDisplayChanged
+    CraDisplayChanged, CraPanelKeyRequest
 };
 
 typedef struct {
@@ -47,6 +47,14 @@ void craWindowFocus(CraWindow *window);
    below, or 0 to detach (parent must then be NULL). */
 int craWindowSetAttachment(void *window, void *parent, int order);
 void craWindowSetTitle(CraWindow *window, const uint16_t *title);
+enum CraPanelOptions {
+    CraPanelTitled = 1 << 0, CraPanelClosable = 1 << 1,
+    CraPanelMinimizable = 1 << 2, CraPanelResizable = 1 << 3,
+    CraPanelNonactivating = 1 << 4, CraPanelCanBecomeKey = 1 << 5,
+    CraPanelOnlyKeyIfNeeded = 1 << 6, CraPanelFloating = 1 << 7
+};
+void craWindowConfigurePanel(CraWindow *window, unsigned options);
+void craWindowSetActivationSuppressed(CraWindow *window, int suppressed);
 typedef struct { uint32_t width, height; } CraIconSize;
 CraIconSize craApplicationIconSize(int smallIcon);
 /* Top-down, premultiplied RGBA. Returns an owned HICON. */

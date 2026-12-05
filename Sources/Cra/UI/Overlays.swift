@@ -236,20 +236,3 @@ final class FindBarView: NSView, NSTextFieldDelegate {
         field.frame = NSRect(x: fx - SidebarText.inset, y: (h - fh) / 2, width: max(0, x - fx + 2 * SidebarText.inset), height: fh)
     }
 }
-
-/// The find bar's own window, just the bar's size, over the page windows. The
-/// page-sized overlay panel can't take key and would swallow every click on the page.
-final class FindBarPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-
-    init() {
-        super.init(contentRect: NSRect(origin: .zero, size: CraMetrics.findBarSize),
-                   styleMask: [.borderless], backing: .buffered, defer: false)
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = false
-        isMovable = false
-        hidesOnDeactivate = false
-    }
-}
