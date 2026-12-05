@@ -333,6 +333,21 @@ public final class CraBrowser: NSObject {
         return name.withCString { run(native.page, $0, name.utf8.count) != 0 }
     }
 
+    public func zoomLevel() -> Double {
+        guard let native else { return 0 }
+        return native.api.zoomLevel?(native.page) ?? 0
+    }
+
+    public func setZoomLevel(_ level: Double) {
+        guard !closing, !isClosed, !isSpare, let native else { return }
+        native.api.setZoomLevel?(native.page, level)
+    }
+
+    public func chromeZoomBubbleShowing() -> Bool {
+        guard let native else { return false }
+        return native.api.chromeZoomBubbleShowing?(native.page) == 1
+    }
+
     public func findText(_ text: String, forward: Bool, matchCase: Bool, findNext: Bool, generation: UUID, quote: Bool) {
         guard !closing, !isClosed, !isSpare, let native, let find = native.api.find,
               native.api.stopFind != nil else { return }
@@ -391,6 +406,20 @@ public final class CraBrowser: NSObject {
 
     public func sendDevToolsMethod(_ method: String, params: String,
                                    completion: @escaping (String?, String?) -> Void) {
+        if method == "Emulation.setPageScaleFactor" {
+            struct PageScale: Decodable { let pageScaleFactor: Double }
+            guard let value = try? JSONDecoder().decode(PageScale.self, from: Data(params.utf8)) else {
+                completion(nil, #"{"code":-32602,"message":"invalid page scale parameters"}"#)
+                return
+            }
+            guard !closing, !isClosed, !isSpare, let native,
+                  native.api.setPageScale?(native.page, value.pageScaleFactor) == 1 else {
+                completion(nil, #"{"code":-32000,"message":"page scale is unavailable"}"#)
+                return
+            }
+            completion("{}", nil)
+            return
+        }
         if method == "Page.captureScreenshot" {
             captureScreenshot(params: params, completion: completion)
             return

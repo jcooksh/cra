@@ -70,6 +70,7 @@
 #include "cra/page_menu_labels.h"
 #include "components/find_in_page/find_result_observer.h"
 #include "cra/windows/hosted_document_start_win.h"
+#include "cra/windows/hosted_page_zoom_win.h"
 #include "cra/windows/hosted_tab_adoption_win.h"
 #include "cra/windows/hosted_translate_win.h"
 #include "net/base/net_errors.h"
@@ -386,6 +387,9 @@ void CraWindowsPage::SetObserver(void* context, CraPageObserver callback) {
   announced_fullscreen_ = false;
   media_capture_.Reset();
   if (observer_) {
+    if (contents) {
+      cra::SuppressHostedZoomBubble(*contents);
+    }
     media_capture_.Observe(MediaCaptureDevicesDispatcher::GetInstance()
                                ->GetMediaStreamCaptureIndicator()
                                .get());

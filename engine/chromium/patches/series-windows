@@ -38,3 +38,4 @@ cra-content-blocking.patch
 cra-chrome-commands-win.patch
 cra-page-javascript-win.patch
 cra-hosted-tab-adoption-win.patch
+cra-page-zoom-win.patch

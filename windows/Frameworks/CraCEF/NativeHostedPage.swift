@@ -44,6 +44,9 @@ struct NativeHostedPageAPI {
     typealias HistoryReply = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void
     typealias ReadHistory = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?, HistoryReply?) -> Int32
     typealias SetAudioMuted = @convention(c) (OpaquePointer?, Int32) -> Int32
+    typealias ZoomLevel = @convention(c) (OpaquePointer?) -> Double
+    typealias SetZoomLevel = @convention(c) (OpaquePointer?, Double) -> Void
+    typealias SetPageScale = @convention(c) (OpaquePointer?, Double) -> Int32
     typealias AudioStatus = @convention(c) (OpaquePointer?) -> Int32
     typealias RestoreHistory = @convention(c) (OpaquePointer?, UnsafePointer<CChar>?, Int32, UnsafePointer<CChar>?) -> Int32
     typealias CertificateReply = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void
@@ -66,6 +69,10 @@ struct NativeHostedPageAPI {
     let setAudioMuted: SetAudioMuted?
     let audioMuted: AudioStatus?
     let isCapturingUserMedia: AudioStatus?
+    let zoomLevel: ZoomLevel?
+    let setZoomLevel: SetZoomLevel?
+    let chromeZoomBubbleShowing: AudioStatus?
+    let setPageScale: SetPageScale?
     let executeJavaScript: ExecuteJavaScript?
     let soundUncontrollable: AudioStatus?
     let screenshots: NativeHostedScreenshots.API?
@@ -123,6 +130,10 @@ struct NativeHostedPageAPI {
         setAudioMuted = resolve("CraSetHostedAudioMuted", as: SetAudioMuted.self)
         audioMuted = resolve("CraHostedAudioMuted", as: AudioStatus.self)
         isCapturingUserMedia = resolve("CraHostedIsCapturingUserMedia", as: AudioStatus.self)
+        zoomLevel = resolve("CraHostedPageZoomLevel", as: ZoomLevel.self)
+        setZoomLevel = resolve("CraSetHostedPageZoomLevel", as: SetZoomLevel.self)
+        chromeZoomBubbleShowing = resolve("CraHostedChromeZoomBubbleShowing", as: AudioStatus.self)
+        setPageScale = resolve("CraSetHostedPageScale", as: SetPageScale.self)
         executeJavaScript = resolve("CraExecuteHostedPageJavaScript", as: ExecuteJavaScript.self)
         soundUncontrollable = resolve("CraHostedSoundUncontrollable", as: AudioStatus.self)
         if let capture = resolve("CraCaptureHostedScreenshot", as: NativeHostedScreenshots.Capture.self),

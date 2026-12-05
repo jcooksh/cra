@@ -1,0 +1,28 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -457,6 +457,8 @@
+       "//cra/windows/hosted_plugin_fetch.h",
+       "//cra/windows/hosted_translate_win.cc",
+       "//cra/windows/hosted_translate_win.h",
++      "//cra/windows/hosted_page_zoom_win.cc",
++      "//cra/windows/hosted_page_zoom_win.h",
+       "//cra/windows/hosted_web_contents.cc",
+       "//cra/windows/hosted_web_contents.h",
+       "//cra/windows/hosted_tab_adoption_win.cc",
+@@ -508,6 +510,7 @@
+       "//chrome/browser/ui/tabs:tab_strip",
+       "//chrome/browser/ui/tabs:utils",
+       "//chrome/browser/ui/exclusive_access",
++      "//chrome/browser/ui/views/location_bar",
+       "//chrome/browser/win:chrome_process_finder",
+       "//chrome/browser/win/isolated_browser:isolated_browser_support",
+       "//chrome/chrome_elf",
+@@ -526,6 +529,7 @@
+       "//components/policy:generated",
+       "//components/sessions",
+       "//components/webapps/isolated_web_apps:scheme",
++      "//components/zoom",
+       "//content/public/app",
+       "//content/public/browser",
+       "//crypto",
