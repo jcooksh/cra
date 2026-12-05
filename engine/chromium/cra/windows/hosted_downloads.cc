@@ -6,6 +6,7 @@
 #include "base/no_destructor.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_multi_source_observation.h"
+#include "chrome/browser/cra_engine_hooks.h"
 #include "components/download/public/common/download_item.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
@@ -30,6 +31,11 @@ class HostedDownloads : public content::DownloadManager::Observer,
   void Unwatch(uintptr_t token);
   void Stop();
   bool Control(uint32_t id, int action);
+  void SetDestinationHandler(CraHostedDownloadDestinationRequest handler);
+  bool RequestDestination(download::DownloadItem* item,
+                          const base::FilePath& suggestion,
+                          cra::HostedDownloadDestinationReply reply);
+  void ReplyDestination(uint32_t id, int result, const wchar_t* path);
 
  private:
   struct Page {
@@ -58,6 +64,8 @@ class HostedDownloads : public content::DownloadManager::Observer,
                                     download::DownloadItem::Observer>
       items_{this};
   uint32_t last_id_ = 0;
+  CraHostedDownloadDestinationRequest destination_handler_ = nullptr;
+  std::map<uint32_t, cra::HostedDownloadDestinationReply> destinations_;
 };
 
 HostedDownloads::HostedDownloads() = default;
@@ -86,6 +94,7 @@ void HostedDownloads::Unwatch(uintptr_t token) {
 }
 
 void HostedDownloads::Stop() {
+  SetDestinationHandler(nullptr);
   pages_.clear();
   items_.RemoveAllObservations();
   downloads_.clear();
@@ -113,6 +122,79 @@ bool HostedDownloads::Control(uint32_t id, int action) {
     }
   }
   return false;
+}
+
+void HostedDownloads::SetDestinationHandler(
+    CraHostedDownloadDestinationRequest handler) {
+  destination_handler_ = handler;
+  if (!handler) {
+    auto pending = std::move(destinations_);
+    destinations_.clear();
+    for (auto& [id, reply] : pending) {
+      std::move(reply).Run(cra::HostedDownloadDestination::kCancel, {});
+    }
+  }
+}
+
+bool HostedDownloads::RequestDestination(
+    download::DownloadItem* item,
+    const base::FilePath& suggestion,
+    cra::HostedDownloadDestinationReply reply) {
+  const auto download = downloads_.find(item);
+  if (!destination_handler_ || download == downloads_.end()) {
+    return false;
+  }
+  auto* context = content::DownloadItemUtils::GetBrowserContext(item);
+  auto* contents = content::DownloadItemUtils::GetWebContents(item);
+  const auto page = pages_.find(download->second.source);
+  if (!context || context->IsOffTheRecord() || !contents ||
+      contents->IsBeingDestroyed() || page == pages_.end() ||
+      page->second.contents.get() != contents ||
+      contents->GetBrowserContext() != context) {
+    return false;
+  }
+
+  const uint32_t id = download->second.id;
+  if (!destinations_.try_emplace(id, std::move(reply)).second) {
+    return false;
+  }
+  const base::FilePath profile = context->GetPath().BaseName();
+  const base::FilePath name = suggestion.BaseName();
+  destination_handler_(id, profile.value().c_str(), name.value().c_str());
+  return true;
+}
+
+void HostedDownloads::ReplyDestination(uint32_t id,
+                                       int result,
+                                       const wchar_t* path) {
+  auto entry = destinations_.extract(id);
+  if (entry.empty()) {
+    return;
+  }
+
+  auto reply = std::move(entry.mapped());
+  if (result == 2) {
+    std::move(reply).Run(cra::HostedDownloadDestination::kChromiumPicker, {});
+    return;
+  }
+  if (result == 1 && path) {
+    base::FilePath selected(path);
+    selected = selected.NormalizePathSeparators();
+    // Foundation's Windows URL.path may carry the file-URL '/' before a
+    // drive letter. Convert only that drive-prefixed form.
+    const auto& value = selected.value();
+    if (value.size() >= 4 && value[0] == L'\\' && value[2] == L':' &&
+        value[3] == L'\\') {
+      selected = base::FilePath(value.substr(1));
+    }
+    if (selected.IsAbsolute() && !selected.ReferencesParent() &&
+        selected != selected.DirName()) {
+      std::move(reply).Run(cra::HostedDownloadDestination::kPath,
+                           std::move(selected));
+      return;
+    }
+  }
+  std::move(reply).Run(cra::HostedDownloadDestination::kCancel, {});
 }
 
 void HostedDownloads::OnDownloadCreated(content::DownloadManager* manager,
@@ -192,12 +274,21 @@ void HostedDownloads::OnDownloadUpdated(download::DownloadItem* item) {
 
 void HostedDownloads::OnDownloadDestroyed(download::DownloadItem* item) {
   items_.RemoveObservation(item);
-  downloads_.erase(item);
+  if (const auto download = downloads_.find(item); download != downloads_.end()) {
+    destinations_.erase(download->second.id);
+    downloads_.erase(download);
+  }
 }
 
 HostedDownloads& Downloads() {
   static base::NoDestructor<HostedDownloads> downloads;
   return *downloads;
+}
+
+bool RequestDestination(download::DownloadItem* item,
+                        const base::FilePath& suggestion,
+                        cra::HostedDownloadDestinationReply reply) {
+  return Downloads().RequestDestination(item, suggestion, std::move(reply));
 }
 
 }  // namespace
@@ -221,8 +312,25 @@ int __cdecl CraControlHostedDownload(uint32_t download_id, int action) {
          Downloads().Control(download_id, action);
 }
 
+void __cdecl CraSetHostedDownloadDestination(
+    CraHostedDownloadDestinationRequest handler) {
+  if (content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)) {
+    cra::g_hosted_download_destination = handler ? &RequestDestination : nullptr;
+    Downloads().SetDestinationHandler(handler);
+  }
+}
+
+void __cdecl CraReplyHostedDownloadDestination(uint32_t id,
+                                               int result,
+                                               const wchar_t* path) {
+  if (content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)) {
+    Downloads().ReplyDestination(id, result, path);
+  }
+}
+
 void __cdecl CraStopHostedDownloads() {
   if (content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)) {
+    cra::g_hosted_download_destination = nullptr;
     Downloads().Stop();
   }
 }

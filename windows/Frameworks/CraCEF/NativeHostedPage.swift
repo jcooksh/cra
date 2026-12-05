@@ -155,6 +155,7 @@ extension CraCEFRuntime {
         } else {
             guard let api = NativeHostedPageAPI(module: chromeModule, profileRoot: profileRoot) else { return false }
             NativeHostedPages.api = api
+            api.downloads.registerDestinationPolicy()
         }
         if let historyBinding { NativeHostedPages.historyBinding = historyBinding }
         return true
@@ -164,6 +165,7 @@ extension CraCEFRuntime {
         NativeHostedPages.stopping = true
         NativeHostedPages.api?.downloads.stop()
         NativeHostedDownloads.withoutPage = nil
+        NativeHostedDownloads.destinationPolicy = nil
         NativeProfileLoads.failPending()
         for browser in Array(NativeHostedPages.running.values) {
             browser.stopNativePage()

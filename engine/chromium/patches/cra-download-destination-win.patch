@@ -1,0 +1,97 @@
+diff --git a/chrome/browser/download/download_target_determiner.cc b/chrome/browser/download/download_target_determiner.cc
+--- a/chrome/browser/download/download_target_determiner.cc
++++ b/chrome/browser/download/download_target_determiner.cc
+@@ -20,6 +20,9 @@
+ #include "base/task/thread_pool.h"
+ #include "base/time/time.h"
+ #include "build/build_config.h"
++#if BUILDFLAG(IS_WIN)
++#include "chrome/browser/cra_engine_hooks.h"
++#endif
+ #include "chrome/browser/download/chrome_download_manager_delegate.h"
+ #include "chrome/browser/download/download_confirmation_reason.h"
+ #include "chrome/browser/download/download_crx_util.h"
+@@ -418,6 +421,53 @@
+     CHECK(virtual_path_.IsAbsolute(), base::NotFatalUntil::M161);
+     containment_directory_ = virtual_path_.DirName();
+   }
++#if BUILDFLAG(IS_WIN)
++  // Resolve only the ordinary generated target. The selected path still
++  // goes through Chromium's insecure download, extension, reservation and
++  // URL checks. Explicit Save As keeps Chromium's normal confirmation.
++  if (cra::g_hosted_download_destination && should_notify_extensions_ &&
++      !is_resumption_ && !download_prefs_->IsDownloadPathManaged() &&
++      !download_prefs_->IsAutoOpenEnabled(download_->GetURL(), virtual_path_) &&
++#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
++      !download_crx_util::IsTrustedExtensionDownload(GetProfile(), *download_) &&
++#endif
++      download_->GetState() == DownloadItem::IN_PROGRESS &&
++      (confirmation_reason_ == DownloadConfirmationReason::NONE ||
++       confirmation_reason_ == DownloadConfirmationReason::PREFERENCE) &&
++      cra::g_hosted_download_destination(
++          download_, virtual_path_,
++          base::BindOnce(
++              [](base::WeakPtr<DownloadTargetDeterminer> self,
++                 cra::HostedDownloadDestination result, base::FilePath path) {
++                if (!self) {
++                  return;
++                }
++                if (self->download_->GetState() != DownloadItem::IN_PROGRESS) {
++                  result = cra::HostedDownloadDestination::kCancel;
++                }
++                switch (result) {
++                  case cra::HostedDownloadDestination::kCancel:
++                    RecordDownloadCancelReason(
++                        DownloadCancelReason::kTargetConfirmationResult);
++                    self->ScheduleCallbackAndDeleteSelf(
++                        download::DOWNLOAD_INTERRUPT_REASON_USER_CANCELED);
++                    return;
++                  case cra::HostedDownloadDestination::kPath:
++                    self->virtual_path_ = std::move(path);
++                    self->containment_directory_ = self->virtual_path_.DirName();
++                    self->confirmation_reason_ = DownloadConfirmationReason::NONE;
++                    break;
++                  case cra::HostedDownloadDestination::kChromiumPicker:
++                    self->confirmation_reason_ = DownloadConfirmationReason::PREFERENCE;
++                    break;
++                }
++                self->DoLoop();
++              },
++              weak_ptr_factory_.GetWeakPtr()))) {
++    return QUIT_DOLOOP;
++  }
++#endif
++
+   DVLOG(20) << "Generated virtual path: " << virtual_path_.AsUTF8Unsafe();
+
+   return CONTINUE;
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1006,7 +1006,6 @@
+     "chrome_browser_interface_binders_webui.h",
+     "chrome_browser_interface_binders_webui_parts_features.cc",
+     "chrome_browser_main.cc",
+-    "cra_engine_hooks.h",
+     "chrome_content_browser_client.cc",
+     "chrome_content_browser_client_binder_policies.cc",
+     "chrome_content_browser_client_binder_policies.h",
+@@ -4658,6 +4657,7 @@
+ source_set("primitives") {
+   sources = [
+     "command_updater.h",
++    "cra_engine_hooks.h",
+     "platform_util.h",
+   ]
+   public_deps = [
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -465,6 +465,7 @@
+       "//chrome/browser:chrome_content_browser_client",
+       "//chrome/browser:chrome_process_singleton",
+       "//chrome/browser:main_extra_parts",
++      "//chrome/browser:primitives",
+       "//chrome/browser:process_singleton",
+       "//chrome/browser:startup_data",
+       "//chrome/browser/lifetime",

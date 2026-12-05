@@ -11,11 +11,23 @@ enum DownloadDestinations {
 
     static func install(store: SidebarStore) {
         self.store = store
+        #if os(Windows)
+        CraCEFRuntime.setHostedDownloadDestinationPolicy { profilePath, name, completion in
+            if location(profileID: profileID(profilePath: profilePath)).askWhereToSave {
+                completion(.chromiumPicker)
+                return
+            }
+            destination(profilePath: profilePath, suggestedName: name) { file in
+                completion(file.map(CraCEFRuntime.HostedDownloadDestination.file) ?? .cancel)
+            }
+        }
+        #else
         CraCEFRuntime.setDownloadDestinationHandler { profilePath, name, completion in
             MainActor.assumeIsolated {
                 destination(profilePath: profilePath, suggestedName: name) { completion($0?.path) }
             }
         }
+        #endif
     }
 
     /// CRA_TEST_HOLD_DOWNLOAD_DESTINATION=1: Chromium's question where a download goes waits

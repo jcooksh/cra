@@ -84,6 +84,15 @@ using DownloadPathHook = void (*)(download::DownloadItem* download,
                                   base::OnceCallback<void(std::optional<base::FilePath>)> done);
 inline DownloadPathHook g_download_path = nullptr;
 
+// Before Windows Chromium checks and reserves its target. Callers keep the
+// original path and confirmation reason when the hook declines the item.
+enum class HostedDownloadDestination { kCancel, kPath, kChromiumPicker };
+using HostedDownloadDestinationReply =
+    base::OnceCallback<void(HostedDownloadDestination, base::FilePath)>;
+using HostedDownloadDestinationHook = bool (*)(
+    download::DownloadItem*, const base::FilePath&, HostedDownloadDestinationReply);
+inline HostedDownloadDestinationHook g_hosted_download_destination = nullptr;
+
 // Element fullscreen in a page of Cra's (a video's fullscreen button): Cra's window shows it, Chrome's never
 // does. `g_page_fullscreen` enters or leaves (false for a page that isn't Cra's); `g_page_is_fullscreen` is -1
 // for a page that isn't Cra's, else 0 or 1 (patches/cra-fullscreen-status.patch).
