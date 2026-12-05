@@ -20,6 +20,7 @@ enum NewestCopy {
         NSDictionary(contentsOf: bundle.appendingPathComponent("Contents/Info.plist"))?["CFBundleShortVersionString"] as? String
     }
 
+    #if os(macOS)
     /// An installed release opened while a newer one sits elsewhere on the Mac opens that
     /// one and exits. Only signed releases on the default data dir take part: dev builds
     /// (0.0.0-dev, no SUFeedURL) and CRA_DATA_DIR copies must run as themselves.
@@ -118,6 +119,8 @@ enum NewestCopy {
         return FileManager.default.fileExists(atPath: p) && !p.hasPrefix("/Volumes/")
             && !p.contains("/.Trash/") && !p.contains("/AppTranslocation/")
     }
+
+    #endif
 
     /// The signing team, checked without hashing every resource (CEF is large);
     /// Gatekeeper checks the whole bundle when it opens. nil for ad-hoc builds.

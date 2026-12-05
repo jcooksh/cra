@@ -49,6 +49,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var littleWindowArchiveCheck: ScheduledWork?
     /// The app in use before Cra came forward, which a Little Window opened from it goes back to (#430).
     private var frontmostApps = FrontmostAppHistory()
+    #if os(Windows)
+    private var lastFrontmostOther: NSRunningApplication?
+    #endif
 
     /// Use Both's presses between OnPreKeyEvent and OnKeyEvent (#374).
     private var useBoth = UseBothPresses()
@@ -715,16 +718,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Arc's frontmostApplicationHistory: which app was in front before Cra (#430).
     private func observeFrontmostApp() {
         let me = NSRunningApplication.current.processIdentifier
-        if let front = NSWorkspace.shared.frontmostApplication?.processIdentifier, front != me {
-            frontmostApps = FrontmostAppHistory(frontmost: front)
+        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != me {
+            frontmostApps = FrontmostAppHistory(frontmost: front.processIdentifier)
+            #if os(Windows)
+            lastFrontmostOther = front
+            #endif
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
                 guard let self, let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
                 let isCra = app.processIdentifier == me
                 self.frontmostApps.activated(app.processIdentifier, isCra: isCra, at: self.store.clock.now)
+                #if os(Windows)
+                if !isCra { self.lastFrontmostOther = app }
+                #endif
                 guard isCra else { return }
-                for w in self.littleWindows { w.focusReturn.craCameForward(from: self.frontmostApps.beforeCra) }
+                for w in self.littleWindows {
+                    w.focusReturn.craCameForward(from: self.frontmostApps.beforeCra)
+                    #if os(Windows)
+                    w.focusReturnApplication = w.focusReturn.app == self.lastFrontmostOther?.processIdentifier
+                        ? self.lastFrontmostOther : nil
+                    #endif
+                }
             }
         }
     }
@@ -1442,6 +1457,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Opened over another app (a link from it, the shortcut pressed in it): it goes back there (#430).
         if activate {
             w.focusReturn = LittleWindowReturn(app: frontmostApps.returnApp(at: store.clock.now))
+            #if os(Windows)
+            w.focusReturnApplication = w.focusReturn.app == lastFrontmostOther?.processIdentifier ? lastFrontmostOther : nil
+            #endif
             w.browsersBehind = behind
             w.show()
         } else {
@@ -1924,12 +1942,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             // deactivate=1: Cra goes behind as when the user picks another app (Finder), its windows still on
             // screen (#511). NSApp.deactivate() alone sometimes left Cra the active app with no key window.
             if dict["deactivate"] == "1" {
+                #if os(Windows)
+                if let other = lastFrontmostOther {
+                    NSApp.yieldActivation(to: other)
+                    other.activate(from: .current, options: [])
+                }
+                #else
                 if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
                     NSApp.yieldActivation(to: finder)
                     finder.activate(from: .current, options: [])
                 } else {
                     NSApp.deactivate()
                 }
+                #endif
                 return
             }
             // yieldTo=<pid>: Cra hands the front to that app, as when the user picks it: a scenario's `cover`, which

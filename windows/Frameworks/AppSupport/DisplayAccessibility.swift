@@ -14,19 +14,12 @@ extension NSWorkspace {
         display.startIfOnMainThread()
         return display.reduceTransparency
     }
-
-    public var notificationCenter: NotificationCenter {
-        let display = WindowsDisplayAccessibility.shared
-        display.startIfOnMainThread()
-        return display.notifications
-    }
 }
 
 /// The Windows setting enables transparency, the inverse of Cra's preference.
 /// UISettings and its event subscription live on the Windows UI thread.
 final class WindowsDisplayAccessibility: @unchecked Sendable {
     static let shared = WindowsDisplayAccessibility()
-    let notifications = NotificationCenter()
 
     private let lock = NSLock()
     private var reduced = true
@@ -81,7 +74,8 @@ final class WindowsDisplayAccessibility: @unchecked Sendable {
             return true
         }
         if changed {
-            notifications.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+            let workspace = NSWorkspace.shared
+            workspace.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: workspace)
         }
     }
 }

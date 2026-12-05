@@ -6,6 +6,12 @@ public func CACurrentMediaTime() -> TimeInterval { craDisplayMonotonicTime() }
 
 public final class NSWorkspace {
     public static let shared = NSWorkspace()
+    let notifications = NotificationCenter()
+
+    public var notificationCenter: NotificationCenter {
+        if Thread.isMainThread { MainActor.assumeIsolated { WorkspaceActivation.shared.start() } }
+        return notifications
+    }
 
     private init() {}
 

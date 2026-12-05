@@ -167,7 +167,16 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     private var promoted = false
     /// The app the window was opened over (a link from it, the shortcut pressed in it), which gets
     /// the keyboard back as the window closes (#430). AppDelegate keeps it up to date.
-    var focusReturn = LittleWindowReturn(app: nil)
+    var focusReturn = LittleWindowReturn(app: nil) {
+        didSet {
+            #if os(Windows)
+            if focusReturn.app != focusReturnApplication?.processIdentifier { focusReturnApplication = nil }
+            #endif
+        }
+    }
+    #if os(Windows)
+    var focusReturnApplication: NSRunningApplication?
+    #endif
     /// The page moved into a tab of the browser window (Open in): that's where the keyboard goes.
     private var movedToTab = false
     private var handedBack = false
@@ -2549,8 +2558,12 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             return
         }
         guard let pid = focusReturn.target(closingKeyWindow: close.closingKeyWindow, craActive: close.craActive, movedToTab: movedToTab,
-                                           littleWindowsLeft: next != nil),
-              let other = NSRunningApplication(processIdentifier: pid), !other.isTerminated else { return }
+                                           littleWindowsLeft: next != nil) else { return }
+        #if os(Windows)
+        guard let other = focusReturnApplication, other.processIdentifier == pid, !other.isTerminated else { return }
+        #else
+        guard let other = NSRunningApplication(processIdentifier: pid), !other.isTerminated else { return }
+        #endif
         CraLog.note("Little Window closed: the app it was opened over comes forward (#430)")
         // Cra is still the active app for a moment, or about to become it (the close button clicked while that app
         // was in front): with this window gone, AppKit gave the keyboard to the browser window then, which came

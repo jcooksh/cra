@@ -280,6 +280,9 @@ public final class NSApplication: NSObject {
         let notification = Notification(name: Self.willTerminateNotification, object: self)
         delegate?.applicationWillTerminate(notification)
         NotificationCenter.default.post(notification)
+        #if os(Windows)
+        WorkspaceActivation.shared.stop()
+        #endif
         if running { craQuitEventLoop() }
     }
 }

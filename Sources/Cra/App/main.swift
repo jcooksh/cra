@@ -39,10 +39,12 @@ func runCraApplication(arguments: [String] = CommandLine.arguments, launchURLs: 
         }
         Perf.phase("storeLoaded")
 
+        #if os(macOS)
         // The newest copy of Cra runs: an older install opens a newer one, and an older
         // Cra holding the profile quits rather than receiving this launch (NewestCopy).
         NewestCopy.openNewerInstalledCopy()
         NewestCopy.replaceOlderRunningCopy()
+        #endif
 
         // The icon picked in Settings, before the Dock first shows the running app.
         AppIconManager.shared.applyAtLaunch()
@@ -131,9 +133,11 @@ func runCraApplication(arguments: [String] = CommandLine.arguments, launchURLs: 
         // Chromium didn't start: another Cra is running and got our command line (just activate it), or it failed.
         @MainActor func didNotStart() -> Never {
             if CraCEFRuntime.anotherInstanceWasNotified() {
+                #if os(macOS)
                 NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "dk.kildahl.cra")
                     .first { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }?
                     .activate()
+                #endif
                 exit(0)
             }
             let alert = AppDialog(title: "Cra could not start Chromium",
