@@ -10,3 +10,5 @@
 @_exported import class AppKit.CABasicAnimation
 @_exported import class AppKit.CAKeyframeAnimation
 @_exported import enum AppKit.CALayerContentsGravity
+@_exported import class AppKit.CAGradientLayer
+@_exported import enum AppKit.CAGradientLayerType

@@ -584,6 +584,14 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $cardShadowProof $appOutput
     Write-Host "Built $cardShadowProof from the original pane-card shadow."
 
+    $captureBubble = Join-Path $repo 'Sources/Cra/UI/Windows/CaptureBubble.swift'
+    $gradientTest = Join-Path $PSScriptRoot 'Tests/GradientLayers/main.swift'
+    $gradientProof = Join-Path $appOutput 'CraGradientLayerTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraGradientLayerTests `
+        -o $gradientProof $captureBubble $gradientTest @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $gradientProof $appOutput
+    Write-Host "Built $gradientProof from the original capture hint."
+
     $menuSource = Join-Path $repo 'Sources/Cra/UI/SiteControlCenterMenu.swift'
     $generatedMenu = Join-Path $work 'SiteControlCenterMenu.windows.swift'
     & $translator $menuSource $generatedMenu

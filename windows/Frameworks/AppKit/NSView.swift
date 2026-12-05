@@ -571,6 +571,11 @@ open class NSView: NSResponder {
         let rect = convert(bounds, to: nil)
         let intersection = rect.intersection(clip)
         let layer = self.layer
+        func sublayerClip(_ sublayer: CALayer) -> CGRect {
+            guard sublayer is CAGradientLayer, layer?.masksToBounds != true, !clipsToBounds else { return intersection }
+            // The capture bubble's radial glows deliberately extend beyond its NSView.
+            return clip.intersection(convert(sublayer.presentationFrame, to: nil))
+        }
         var maskState: Int32?
         if let mask = layer?.mask, let pushLayerMask {
             guard let state = pushLayerMask(self, mask) else { return false }
@@ -586,7 +591,7 @@ open class NSView: NSResponder {
                                              cornerRadius: layer.cornerRadius, opacity: opacity))
             }
             for sublayer in layer?.orderedSublayers ?? [] where sublayer.zPosition < 0 {
-                drawSublayer?(self, sublayer, intersection, opacity)
+                drawSublayer?(self, sublayer, sublayerClip(sublayer), opacity)
             }
             dirty = false
             if let drawControl { drawControl(self, rect, clip, opacity) }
@@ -601,7 +606,7 @@ open class NSView: NSResponder {
                                 drawSublayer: drawSublayer, pushLayerMask: pushLayerMask, popLayerMask: popLayerMask) { animating = true }
             }
             for sublayer in layer?.orderedSublayers ?? [] where sublayer.zPosition >= 0 {
-                drawSublayer?(self, sublayer, intersection, opacity)
+                drawSublayer?(self, sublayer, sublayerClip(sublayer), opacity)
             }
         }
         return animating

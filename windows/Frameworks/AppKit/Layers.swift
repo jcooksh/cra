@@ -169,6 +169,10 @@ open class CALayer {
 
     public init() {}
 
+    public func render(in context: CGContext) {
+        NSGraphicsContext.renderLayer(self, in: context)
+    }
+
     public func addSublayer(_ layer: CALayer) {
         guard canAdopt(layer) else { return }
         layer.removeFromSuperlayer()

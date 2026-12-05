@@ -1,4 +1,5 @@
 @_exported import CoreGraphics
+@_spi(WindowsDrawing) import CoreGraphics
 import Foundation
 #if os(Windows)
 import WinSDK
@@ -68,6 +69,7 @@ public final class NSGraphicsContext {
             MainActor.assumeIsolated {
                 withCurrent(ctx) {
                     if let layer = view.layer, !layer.isHidden {
+                        paintGradient(layer, in: view.bounds, flipped: view.isFlipped, opacity: opacity, context: ctx)
                         paintBitmap(layer, in: view.bounds, flipped: view.isFlipped, opacity: opacity, context: ctx)
                     }
                     if opacity < 1 {
@@ -95,15 +97,29 @@ public final class NSGraphicsContext {
         }
     }
 
-    private static func paintLayers(_ layer: CALayer, in context: CGContext, opacity: CGFloat, flipped: Bool) {
+    static func renderLayer(_ layer: CALayer, in context: CGContext) {
+        paintLayers(layer, in: context, opacity: 1, flipped: false,
+                    frame: CGRect(origin: layer.bounds.origin, size: layer.presentationFrame.size))
+    }
+
+    private static func paintLayers(_ layer: CALayer, in context: CGContext, opacity: CGFloat, flipped: Bool,
+                                    frame: CGRect? = nil) {
         guard !layer.isHidden, layer.presentationOpacity.isFinite, opacity > 0 else { return }
         let opacity = opacity * CGFloat(max(0, min(1, layer.presentationOpacity)))
         guard opacity > 0 else { return }
         context.saveGState()
         defer { context.restoreGState() }
-        let frame = layer.presentationFrame
+        let frame = frame ?? layer.presentationFrame
         let bounds = CGRect(origin: .zero, size: frame.size)
         context.translateBy(x: frame.minX, y: frame.minY)
+        if let mask = layer.mask {
+            paintMaskedLayer(layer, mask: mask, bounds: bounds, opacity: opacity, flipped: flipped, context: context)
+        } else {
+            paintLayerBody(layer, bounds: bounds, opacity: opacity, flipped: flipped, context: context)
+        }
+    }
+
+    private static func paintLayerBody(_ layer: CALayer, bounds: CGRect, opacity: CGFloat, flipped: Bool, context: CGContext) {
         context.setAlpha(opacity)
         let rounded = roundedBounds(bounds, layer: layer)
         if layer.masksToBounds {
@@ -117,6 +133,7 @@ public final class NSGraphicsContext {
                 context.fillPath()
             } else { context.fill(bounds) }
         }
+        paintGradient(layer, in: bounds, flipped: flipped, opacity: opacity, context: context)
         paintBitmap(layer, in: bounds, flipped: flipped, opacity: opacity, context: context)
         context.translateBy(x: -layer.bounds.minX, y: -layer.bounds.minY)
         if let shape = layer as? CAShapeLayer, let path = shape.path {
@@ -135,6 +152,63 @@ public final class NSGraphicsContext {
         for child in layer.orderedSublayers { paintLayers(child, in: context, opacity: opacity, flipped: flipped) }
     }
 
+    private static func paintMaskedLayer(_ layer: CALayer, mask: CALayer, bounds: CGRect, opacity: CGFloat,
+                                         flipped: Bool, context: CGContext) {
+        guard let size = LayerRasterSize(bounds.size, transform: context.ctm) else { return }
+        func surface() -> CGContext? {
+            guard let bitmap = CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: 8,
+                                         bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            if flipped { bitmap.translateBy(x: 0, y: CGFloat(size.height)) }
+            bitmap.scaleBy(x: CGFloat(size.width) / bounds.width,
+                           y: CGFloat(size.height) / bounds.height * (flipped ? -1 : 1))
+            return bitmap
+        }
+        guard let coverage = surface(), let content = surface() else { return }
+        coverage.translateBy(x: -layer.bounds.minX, y: -layer.bounds.minY)
+        paintLayers(mask, in: coverage, opacity: 1, flipped: flipped)
+        guard let maskImage = coverage.makeImage() else { return }
+        paintLayerBody(layer, bounds: bounds, opacity: 1, flipped: flipped, context: content)
+        guard let image = content.makeImage() else { return }
+        var pixels = image.windowsBGRA
+        maskImage.windowsBGRA.withUnsafeBytes { (mask: UnsafeRawBufferPointer) in
+            pixels.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) in
+                for index in stride(from: 0, to: output.count, by: 4) {
+                    let alpha = Int(mask[index + 3])
+                    for channel in 0..<4 {
+                        output[index + channel] = UInt8((Int(output[index + channel]) * alpha + 127) / 255)
+                    }
+                }
+            }
+        }
+        drawLayerPixels(pixels, size: size, bounds: bounds, flipped: flipped, opacity: opacity, context: context)
+    }
+
+    private static func paintGradient(_ layer: CALayer, in bounds: CGRect, flipped: Bool, opacity: CGFloat, context: CGContext) {
+        guard let gradient = layer as? CAGradientLayer,
+              let raster = gradient.raster(in: bounds, transform: context.ctm, flipped: flipped) else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        if let rounded = roundedBounds(bounds, layer: layer) { context.clip(to: rounded) }
+        drawLayerPixels(raster.pixels, size: raster.size, bounds: bounds, flipped: flipped, opacity: opacity, context: context)
+    }
+
+    private static func drawLayerPixels(_ pixels: Data, size: LayerRasterSize, bounds: CGRect, flipped: Bool, opacity: CGFloat,
+                                        context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        orientBitmap(in: context, bounds: bounds, flipped: flipped)
+        context.setAlpha(opacity)
+        context.drawWindowsBGRA(pixels, width: size.width, height: size.height, in: bounds)
+    }
+
+    private static func orientBitmap(in context: CGContext, bounds: CGRect, flipped: Bool) {
+        if flipped {
+            context.translateBy(x: 0, y: bounds.minY + bounds.maxY)
+            context.scaleBy(x: 1, y: -1)
+        }
+    }
+
     private static func roundedBounds(_ bounds: CGRect, layer: CALayer) -> CGPath? {
         let radius = min(layer.cornerRadius, min(bounds.width, bounds.height) / 2)
         return radius > 0 ? CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil) : nil
@@ -148,10 +222,7 @@ public final class NSGraphicsContext {
             if let rounded = roundedBounds(bounds, layer: layer) { context.clip(to: rounded) }
             else { context.clip(to: bounds) }
         }
-        if flipped {
-            context.translateBy(x: 0, y: bounds.minY + bounds.maxY)
-            context.scaleBy(x: 1, y: -1)
-        }
+        orientBitmap(in: context, bounds: bounds, flipped: flipped)
         context.setAlpha(opacity)
         bitmap.draw(in: bounds, scale: layer.contentsScale, gravity: layer.contentsGravity, context: context)
     }

@@ -134,6 +134,8 @@ public final class CGContext {
         if let previous = savedStates.popLast() { state = previous }
     }
 
+    public var ctm: CGAffineTransform { state.transform }
+
     public func concatenate(_ transform: CGAffineTransform) { state.transform = transform.concatenating(state.transform) }
     public func translateBy(x: CGFloat, y: CGFloat) { concatenate(CGAffineTransform(translationX: x, y: y)) }
     public func scaleBy(x: CGFloat, y: CGFloat) { concatenate(CGAffineTransform(scaleX: x, y: y)) }
