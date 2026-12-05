@@ -1,5 +1,9 @@
 import AppKit
+#if os(Windows)
+import CraCEF
+#else
 import IOKit.pwr_mgt
+#endif
 import Observation
 import Sparkle
 
@@ -428,10 +432,14 @@ final class SoftwareUpdater: NSObject {
     /// Chromium holds a power assertion while a page plays audio or video and while a
     /// download runs (PowerSaveBlocker), which stands in for Arc's per-tab media check.
     private static var holdsPowerAssertion: Bool {
+        #if os(Windows)
+        return CraCEFRuntime.hasHostedMediaPlayback()
+        #else
         var byProcess: Unmanaged<CFDictionary>?
         guard IOPMCopyAssertionsByProcess(&byProcess) == kIOReturnSuccess,
               let all = byProcess?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return false }
         return !(all[NSNumber(value: ProcessInfo.processInfo.processIdentifier)] ?? []).isEmpty
+        #endif
     }
 }
 

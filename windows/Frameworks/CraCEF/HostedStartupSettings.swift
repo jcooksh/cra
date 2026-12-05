@@ -23,6 +23,13 @@ extension CraCEFRuntime {
         CraWindowsBrowserHost.chromeModule.flatMap(hostedChromiumVersion) ?? testedEngineVersion ?? ""
     }
 
+    public static func hasHostedMediaPlayback() -> Bool {
+        guard let engine = CraWindowsBrowserHost.chromeModule,
+              let symbol = GetProcAddress(engine, "CraHostedMediaIsPlaying") else { return true }
+        let playback = unsafeBitCast(symbol, to: (@convention(c) () -> Int32).self)
+        return playback() != 0
+    }
+
     private static func hostedChromiumVersion(_ engine: HMODULE) -> String? {
         guard let symbol = GetProcAddress(engine, "CraHostedChromiumVersion") else { return nil }
         let readVersion = unsafeBitCast(symbol, to: CraHostedChromiumVersionFn.self)

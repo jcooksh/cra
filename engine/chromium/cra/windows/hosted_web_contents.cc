@@ -21,6 +21,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/unload_controller.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
@@ -286,4 +287,41 @@ void __cdecl CraCloseHostedWebContents(CraWindowsPage* page) {
 
 void __cdecl CraReleaseHostedWebContents(CraWindowsPage* page) {
   delete page;
+}
+
+int __cdecl CraHostedMediaIsPlaying(void) {
+  if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI) ||
+      !cra::g_extra_parts_factory || browser_shutdown::HasShutdownStarted()) {
+    return -1;
+  }
+  auto* browsers = GlobalBrowserCollection::GetInstance();
+  if (!browsers) {
+    return -1;
+  }
+  bool playing = false;
+  browsers->ForEach([&](BrowserWindowInterface* browser) {
+    if (!cra::IsHostedBrowser(*browser)) {
+      return true;
+    }
+    auto* tabs = browser->GetTabStripModel();
+    for (int index = 0; index < tabs->count(); ++index) {
+      auto* contents = tabs->GetWebContentsAt(index);
+      if (!contents->GetUserData(views::CraHostedPageKey())) {
+        continue;
+      }
+      if (contents->IsCurrentlyAudible()) {
+        playing = true;
+        return false;
+      }
+      if (auto* session = content::MediaSession::GetIfExists(contents)) {
+        auto info = session->GetMediaSessionInfoSync();
+        if (info && info->playback_state == media_session::mojom::MediaPlaybackState::kPlaying) {
+          playing = true;
+          return false;
+        }
+      }
+    }
+    return true;
+  });
+  return playing ? 1 : 0;
 }

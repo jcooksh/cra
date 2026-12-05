@@ -72,6 +72,10 @@ __declspec(dllexport) void __cdecl CraCloseHostedWebContents(CraWindowsPage* pag
 // Releasing the handle does not close the tab.
 __declspec(dllexport) void __cdecl CraReleaseHostedWebContents(CraWindowsPage* page);
 
+// Whether any hosted page is playing media on Chromium's UI thread. Returns
+// -1 while the browser UI is unavailable, zero when idle, and 1 when playing.
+__declspec(dllexport) int __cdecl CraHostedMediaIsPlaying(void);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif
