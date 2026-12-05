@@ -592,7 +592,11 @@ open class NSView: NSResponder {
         func sublayerClip(_ sublayer: CALayer) -> CGRect {
             guard sublayer is CAGradientLayer, layer?.masksToBounds != true, !clipsToBounds else { return intersection }
             // The capture bubble's radial glows deliberately extend beyond its NSView.
-            return clip.intersection(convert(sublayer.presentationFrame, to: nil))
+            let rect = sublayer.presentationFrame
+            if let layer, let transform = layer.sublayerPlacement(in: bounds.size, transform: layer.presentationSublayerTransform) {
+                return clip.intersection(convert(rect.applying(transform), to: nil))
+            }
+            return clip.intersection(convert(rect, to: nil))
         }
         var maskState: Int32?
         if let mask = layer?.mask, let pushLayerMask {

@@ -8,6 +8,7 @@ trap 'rm -rf "$TEST_DIR"' EXIT
 xcrun swiftc -swift-version 5 -parse-as-library ${CRA_TEST_SWIFTC_FLAGS:-} \
   Packages/CraCore/Sources/CraCore/BackForwardMenu.swift \
   Sources/Cra/UI/Sidebar/SidebarCreationMenu.swift \
+  Sources/Cra/UI/Sidebar/SidebarPlusMark.swift \
   Sources/Cra/UI/BackForwardMenuView.swift \
   Sources/Cra/UI/ButtonHold.swift \
   Tests/BackForwardMenuViewTests.swift \

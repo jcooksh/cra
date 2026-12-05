@@ -604,6 +604,14 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $cardShadowProof $appOutput
     Write-Host "Built $cardShadowProof from the original pane-card shadow."
 
+    $sidebarPlusMark = Join-Path $repo 'Sources/Cra/UI/Sidebar/SidebarPlusMark.swift'
+    $layerTransformTest = Join-Path $PSScriptRoot 'Tests/LayerTransforms/main.swift'
+    $layerTransformProof = Join-Path $appOutput 'CraLayerTransformTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraLayerTransformTests `
+        -o $layerTransformProof $sidebarPlusMark $layerTransformTest @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $layerTransformProof $appOutput
+    Write-Host "Built $layerTransformProof from the original animated sidebar mark."
+
     $captureBubble = Join-Path $repo 'Sources/Cra/UI/Windows/CaptureBubble.swift'
     $gradientTest = Join-Path $PSScriptRoot 'Tests/GradientLayers/main.swift'
     $gradientProof = Join-Path $appOutput 'CraGradientLayerTests.exe'

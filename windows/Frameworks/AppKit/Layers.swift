@@ -37,10 +37,23 @@ open class CALayer {
     public var anchorPoint = CGPoint(x: 0.5, y: 0.5) {
         didSet { frameTransition = nil; invalidate() }
     }
+    public var transform = CATransform3DIdentity { didSet { if transform != oldValue { invalidate() } } }
+    public var sublayerTransform = CATransform3DIdentity { didSet { if sublayerTransform != oldValue { invalidate() } } }
+
+    public func affineTransform() -> CGAffineTransform { CATransform3DGetAffineTransform(transform) }
+
+    public func setAffineTransform(_ transform: CGAffineTransform) {
+        self.transform = CATransform3DMakeAffineTransform(transform)
+    }
+
     public var frame: CGRect {
-        get { Self.frame(position: position, size: bounds.size, anchor: anchorPoint) }
+        get {
+            let layout = Self.frame(position: position, size: bounds.size, anchor: anchorPoint)
+            guard let placement = placement(in: layout, transform: transform) else { return .null }
+            return CGRect(origin: .zero, size: bounds.size).applying(placement)
+        }
         set {
-            let old = frame
+            let old = Self.frame(position: position, size: bounds.size, anchor: anchorPoint)
             guard newValue != old else { return }
             let from = frameTransition?.value ?? old
             modelBounds.size = newValue.size
@@ -54,8 +67,50 @@ open class CALayer {
     private var frameTransition: LayerTransition<CGRect>?
 
     var presentationFrame: CGRect {
+        let layout = presentationLayoutFrame
+        guard let placement = placement(in: layout, transform: presentationTransform) else { return .null }
+        return CGRect(origin: .zero, size: layout.size).applying(placement)
+    }
+
+    var presentationLayoutFrame: CGRect {
         let state = presentationGeometry()
         return Self.frame(position: state.position, size: state.bounds.size, anchor: anchorPoint)
+    }
+
+    func placement(in layout: CGRect, transform: CATransform3D) -> CGAffineTransform? {
+        if transform == CATransform3DIdentity { return CGAffineTransform(translationX: layout.minX, y: layout.minY) }
+        guard let affine = transform.planarAffine else { return nil }
+        let x = layout.width * anchorPoint.x
+        let y = layout.height * anchorPoint.y
+        return CGAffineTransform(translationX: -x, y: -y)
+            .concatenating(affine)
+            .concatenating(CGAffineTransform(translationX: layout.minX + x, y: layout.minY + y))
+    }
+
+    func sublayerPlacement(in size: CGSize, transform: CATransform3D) -> CGAffineTransform? {
+        if transform == CATransform3DIdentity { return .identity }
+        guard let affine = transform.planarAffine else { return nil }
+        let x = bounds.minX + size.width * anchorPoint.x
+        let y = bounds.minY + size.height * anchorPoint.y
+        return CGAffineTransform(translationX: -x, y: -y)
+            .concatenating(affine)
+            .concatenating(CGAffineTransform(translationX: x, y: y))
+    }
+
+    public func hitTest(_ point: CGPoint) -> CALayer? {
+        let layout = Self.frame(position: position, size: bounds.size, anchor: anchorPoint)
+        guard !isHidden, opacity > 0, let affine = placement(in: layout, transform: transform),
+              affine.a * affine.d - affine.b * affine.c != 0 else { return nil }
+        let local = point.applying(affine.inverted())
+        guard CGRect(origin: .zero, size: bounds.size).contains(local) else { return nil }
+        if let geometry = sublayerPlacement(in: bounds.size, transform: sublayerTransform),
+           geometry.a * geometry.d - geometry.b * geometry.c != 0 {
+            let coordinates = CGPoint(x: local.x + bounds.minX, y: local.y + bounds.minY).applying(geometry.inverted())
+            for child in orderedSublayers.reversed() {
+                if let hit = child.hitTest(coordinates) { return hit }
+            }
+        }
+        return self
     }
 
     private func presentationGeometry() -> (position: CGPoint, bounds: CGRect) {
@@ -102,18 +157,62 @@ open class CALayer {
     private var animations: [LayerPlayback] = []
 
     private func animationValue(for property: LayerAnimationProperty) -> CGFloat? {
-        animations.last { $0.property == property }?.value
+        animations.last { $0.property == property }?.value.scalar
     }
+
+    var presentationTransform: CATransform3D {
+        var result = animations.last { $0.property == .transform }?.value.matrix ?? transform
+        if let angle = animationValue(for: .rotationZ) {
+            let difference = angle - atan2(result.m12, result.m11)
+            let translation = (result.m41, result.m42, result.m43)
+            result = CATransform3DConcat(result, CATransform3DMakeRotation(difference, 0, 0, 1))
+            (result.m41, result.m42, result.m43) = translation
+        }
+        if let scale = animationValue(for: .scale) {
+            let baseline = hypot(result.m11, result.m12)
+            if baseline > 0 { result = CATransform3DScale(result, scale / baseline, scale / baseline, 1) }
+        }
+        if let x = animationValue(for: .translationX) { result.m41 = x }
+        if let y = animationValue(for: .translationY) { result.m42 = y }
+        return result
+    }
+
+    var presentationSublayerTransform: CATransform3D {
+        var result = animations.last { $0.property == .sublayerTransform }?.value.matrix ?? sublayerTransform
+        if let y = animationValue(for: .sublayerTranslationY) { result.m42 = y }
+        return result
+    }
+
+    public func value(forKeyPath keyPath: String) -> Any? {
+        switch keyPath {
+        case "transform.rotation.z": return atan2(transform.m12, transform.m11)
+        case "transform.scale": return hypot(transform.m11, transform.m12)
+        case "transform.translation.x": return transform.m41
+        case "transform.translation.y": return transform.m42
+        case "sublayerTransform.translation.y": return sublayerTransform.m42
+        case "transform": return transform
+        case "sublayerTransform": return sublayerTransform
+        default: return nil
+        }
+    }
+
+    public func animation(forKey key: String) -> CAAnimation? { animations.last { $0.key == key }?.animation }
 
     public func add(_ animation: CAAnimation, forKey key: String?) {
         guard Thread.isMainThread, let rawProperty = animation.keyPath ?? key,
               let property = LayerAnimationProperty(rawValue: rawProperty) else { return }
-        let current: CGFloat
-        let model: CGFloat
+        let current: LayerAnimationValue
+        let model: LayerAnimationValue
         switch property {
-        case .opacity: (current, model) = (CGFloat(presentationOpacity), CGFloat(opacity))
-        case .width: (current, model) = (presentationGeometry().bounds.width, bounds.width)
-        case .positionX: (current, model) = (presentationGeometry().position.x, position.x)
+        case .opacity: (current, model) = (.scalar(CGFloat(presentationOpacity)), .scalar(CGFloat(opacity)))
+        case .width: (current, model) = (.scalar(presentationGeometry().bounds.width), .scalar(bounds.width))
+        case .positionX: (current, model) = (.scalar(presentationGeometry().position.x), .scalar(position.x))
+        case .transform: (current, model) = (.matrix(presentationTransform), .matrix(transform))
+        case .sublayerTransform: (current, model) = (.matrix(presentationSublayerTransform), .matrix(sublayerTransform))
+        default:
+            guard let value = value(forKeyPath: rawProperty) as? CGFloat else { return }
+            let present = presentation()?.value(forKeyPath: rawProperty) as? CGFloat ?? value
+            (current, model) = (.scalar(present), .scalar(value))
         }
         guard let player = LayerPlayback(animation, key: key, property: property, current: current, model: model) else { return }
         if let key { removeAnimation(forKey: key) }
@@ -144,6 +243,8 @@ open class CALayer {
         layer.modelPosition = geometry.position
         layer.anchorPoint = anchorPoint
         layer.modelOpacity = presentationOpacity
+        layer.transform = presentationTransform
+        layer.sublayerTransform = presentationSublayerTransform
         return layer
     }
 
@@ -216,6 +317,7 @@ public final class CAShapeLayer: CALayer {
     public var strokeColor: CGColor? { didSet { invalidate() } }
     public var fillRule: CGPathFillRule = .winding { didSet { invalidate() } }
     public var lineWidth: CGFloat = 1 { didSet { invalidate() } }
+    public var lineCap: CGLineCap = .butt { didSet { invalidate() } }
 }
 
 public struct NSViewLayerSnapshot {

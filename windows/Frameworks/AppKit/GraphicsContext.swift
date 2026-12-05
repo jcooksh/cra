@@ -93,13 +93,19 @@ public final class NSGraphicsContext {
                 if let rounded = roundedBounds(view.bounds, layer: owner) { context.clip(to: rounded) }
                 else { context.clip(to: view.bounds) }
             }
+            if let owner = view.layer {
+                // Backing-layer children share the NSView's coordinate space, including its bounds origin.
+                guard let placement = owner.sublayerPlacement(in: view.bounds.size,
+                                                               transform: owner.presentationSublayerTransform) else { return }
+                context.concatenate(placement)
+            }
             paintLayers(layer, in: context, opacity: opacity, flipped: view.isFlipped)
         }
     }
 
     static func renderLayer(_ layer: CALayer, in context: CGContext) {
         paintLayers(layer, in: context, opacity: 1, flipped: false,
-                    frame: CGRect(origin: layer.bounds.origin, size: layer.presentationFrame.size))
+                    frame: CGRect(origin: layer.bounds.origin, size: layer.presentationLayoutFrame.size))
     }
 
     private static func paintLayers(_ layer: CALayer, in context: CGContext, opacity: CGFloat, flipped: Bool,
@@ -109,9 +115,12 @@ public final class NSGraphicsContext {
         guard opacity > 0 else { return }
         context.saveGState()
         defer { context.restoreGState() }
-        let frame = frame ?? layer.presentationFrame
-        let bounds = CGRect(origin: .zero, size: frame.size)
-        context.translateBy(x: frame.minX, y: frame.minY)
+        let layout = frame ?? layer.presentationLayoutFrame
+        let bounds = CGRect(origin: .zero, size: layout.size)
+        // render(in:) receives the root's local coordinates. Sublayers use their own placement.
+        let transform = frame == nil ? layer.presentationTransform : CATransform3DIdentity
+        guard let placement = layer.placement(in: layout, transform: transform) else { return }
+        context.concatenate(placement)
         if let mask = layer.mask {
             paintMaskedLayer(layer, mask: mask, bounds: bounds, opacity: opacity, flipped: flipped, context: context)
         } else {
@@ -145,10 +154,13 @@ public final class NSGraphicsContext {
             if let stroke = shape.strokeColor, shape.lineWidth.isFinite, shape.lineWidth > 0 {
                 context.setStrokeColor(stroke)
                 context.setLineWidth(shape.lineWidth)
+                context.setLineCap(shape.lineCap)
                 context.addPath(path)
                 context.strokePath()
             }
         }
+        guard let sublayers = layer.sublayerPlacement(in: bounds.size, transform: layer.presentationSublayerTransform) else { return }
+        context.concatenate(sublayers)
         for child in layer.orderedSublayers { paintLayers(child, in: context, opacity: opacity, flipped: flipped) }
     }
 
@@ -228,9 +240,9 @@ public final class NSGraphicsContext {
     }
 
     static func maskRegion(_ mask: CALayer, of view: NSView, windowHeight: CGFloat, scale: CGFloat) -> HRGN? {
-        let frame = mask.presentationFrame
-        let transform = CGAffineTransform(translationX: frame.minX, y: frame.minY)
-            .concatenating(deviceTransform(of: view, windowHeight: windowHeight, scale: scale))
+        let frame = mask.presentationLayoutFrame
+        guard let placement = mask.placement(in: frame, transform: mask.presentationTransform) else { return nil }
+        let transform = placement.concatenating(deviceTransform(of: view, windowHeight: windowHeight, scale: scale))
         let path: CGPath?
         let fillRule: CGPathFillRule
         if let shape = mask as? CAShapeLayer {
