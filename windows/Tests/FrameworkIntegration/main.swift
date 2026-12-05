@@ -174,6 +174,16 @@ private final class FrameworkChecks {
             check(CFGetTypeID(NSNumber(value: true)) == CFBooleanGetTypeID() &&
                   CFGetTypeID(NSNumber(value: 1)) != CFBooleanGetTypeID(), "Foundation distinguishes boxed boolean from numeric one")
             #if CRA_COMPLETE_CORE
+            let boardName = NSPasteboard.Name(UUID().uuidString)
+            let board = NSPasteboard(name: boardName)
+            let text = "https://example.invalid/café/🦊"
+            board.setString(text, forType: .string)
+            let copied = NSPasteboard(name: boardName).string(forType: .string)
+            check(PasteAndGo.outcome(typing: false, clipboard: copied) == .open(text)
+                && PasteAndGo.outcome(typing: true, clipboard: copied) == .paste,
+                "original Paste and Go reads the named board and respects text focus")
+            board.clearContents()
+            check(board.string(forType: .string) == nil, "clearing named clipboard removes its text")
             do {
                 for (passed, message) in try checkOriginalPersistence() { check(passed, message) }
             } catch {
