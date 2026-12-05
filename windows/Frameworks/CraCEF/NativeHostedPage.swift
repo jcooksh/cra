@@ -36,6 +36,8 @@ struct NativeHostedPageAPI {
     let module: HMODULE
     let root: URL
     let create: Create
+    let ensureProfile: NativeProfileLoads.Ensure
+    let releaseProfile: NativeProfileLoads.Release
     let contents: Contents
     let navigate: Navigate
     let close: Close
@@ -52,6 +54,8 @@ struct NativeHostedPageAPI {
             return unsafeBitCast(address, to: type)
         }
         guard let create = resolve("CraCreateHostedWebContents", as: Create.self),
+              let ensureProfile = resolve("CraEnsureHostedProfileLoaded", as: NativeProfileLoads.Ensure.self),
+              let releaseProfile = resolve("CraReleaseHostedProfileLoad", as: NativeProfileLoads.Release.self),
               let contents = resolve("CraGetHostedWebContents", as: Contents.self),
               let navigate = resolve("CraNavigateHostedWebContents", as: Navigate.self),
               let close = resolve("CraCloseHostedWebContents", as: Close.self),
@@ -64,6 +68,8 @@ struct NativeHostedPageAPI {
         self.module = module
         self.root = URL(fileURLWithPath: profileRoot, isDirectory: true).standardizedFileURL
         self.create = create
+        self.ensureProfile = ensureProfile
+        self.releaseProfile = releaseProfile
         self.contents = contents
         self.navigate = navigate
         self.close = close
@@ -75,10 +81,9 @@ struct NativeHostedPageAPI {
         self.detach = detach
     }
 
-    func createPage(profilePath: String?, incognito: Bool) -> OpaquePointer? {
-        guard let profilePath else { return create(nil, incognito ? 1 : 0) }
-        guard let leaf = NativeProfileFolder.leaf(for: profilePath, under: root) else { return nil }
-        return (Array(leaf.utf16) + [0]).withUnsafeBufferPointer {
+    func createPage(profileFolder: String?, incognito: Bool) -> OpaquePointer? {
+        guard let profileFolder else { return create(nil, incognito ? 1 : 0) }
+        return (Array(profileFolder.utf16) + [0]).withUnsafeBufferPointer {
             create($0.baseAddress, incognito ? 1 : 0)
         }
     }
@@ -125,6 +130,7 @@ extension CraCEFRuntime {
 
     public static func stopNativePages() {
         NativeHostedPages.stopping = true
+        NativeProfileLoads.failPending()
         for browser in Array(NativeHostedPages.running.values) {
             browser.stopNativePage()
         }

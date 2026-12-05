@@ -1,25 +1,31 @@
 #include "cra/windows/hosted_web_contents.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/task/thread_pool.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/cra_engine_hooks.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_attributes_entry.h"
+#include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/unload_controller.h"
+#include "chrome/common/chrome_constants.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_controller.h"
@@ -157,15 +163,48 @@ void CraWindowsPage::Deliver(Event event) {
 
 namespace {
 
-Profile* FindProfile(const wchar_t* folder) {
-  const auto name = base::FilePath(folder ? folder : L"Default");
-  if (name.empty() || name.IsAbsolute() || name.ReferencesParent() ||
-      name != name.BaseName() || name.value() == L".") {
+ProfileManager* HostedProfileManager() {
+  if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI) ||
+      !cra::g_extra_parts_factory || !g_browser_process ||
+      browser_shutdown::IsTryingToQuit() ||
+      browser_shutdown::HasShutdownStarted()) {
     return nullptr;
   }
-  auto* manager = g_browser_process->profile_manager();
-  return manager ? manager->GetProfileByPath(manager->user_data_dir().Append(name))
-                 : nullptr;
+  return g_browser_process->profile_manager();
+}
+
+std::optional<base::FilePath> ProfilePath(ProfileManager& manager,
+                                          const wchar_t* folder) {
+  const base::FilePath name(folder ? folder : L"Default");
+  if (name.empty() || name.IsAbsolute() || name.ReferencesParent() ||
+      name != name.BaseName() || name.value() == L".") {
+    return std::nullopt;
+  }
+  return manager.user_data_dir().Append(name);
+}
+
+bool IsAvailableNamedProfile(ProfileManager& manager,
+                             const base::FilePath& path) {
+  if (base::FilePath::CompareEqualIgnoreCase(path.BaseName().value(),
+                                             L"Default")) {
+    return false;
+  }
+  auto* entry = manager.GetProfileAttributesStorage()
+                    .GetProfileAttributesWithPath(path);
+  return entry && !entry->IsOmitted() && !entry->IsSigninRequired();
+}
+
+bool HasExistingProfileFiles(const base::FilePath& path) {
+  const auto preferences = path.Append(chrome::kPreferencesFilename);
+  base::FilePath canonical;
+  return base::DirectoryExists(path) &&
+         base::NormalizeFilePath(path, &canonical) &&
+         base::FilePath::CompareEqualIgnoreCase(path.value(),
+                                                canonical.value()) &&
+         base::NormalizeFilePath(preferences, &canonical) &&
+         base::FilePath::CompareEqualIgnoreCase(preferences.value(),
+                                                canonical.value()) &&
+         !base::DirectoryExists(preferences);
 }
 
 BrowserWindowInterface* FindOrCreateHost(Profile& profile) {
@@ -184,20 +223,115 @@ BrowserWindowInterface* FindOrCreateHost(Profile& profile) {
 
 }  // namespace
 
-CraWindowsPage* __cdecl CraCreateHostedWebContents(const wchar_t* profile_folder,
-                                                  int off_the_record) {
-  if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI) ||
-      !cra::g_extra_parts_factory || !g_browser_process ||
-      browser_shutdown::IsTryingToQuit() || browser_shutdown::HasShutdownStarted()) {
+struct CraHostedProfileLoad {
+  CraHostedProfileLoad(base::FilePath path,
+                       void* context,
+                       CraHostedProfileLoaded callback);
+  ~CraHostedProfileLoad();
+
+  bool Start();
+
+ private:
+  void AfterDiskCheck(bool exists);
+  void ProfileInitialized(Profile* profile);
+  void Complete(bool ready);
+
+  const base::FilePath path_;
+  raw_ptr<void> context_;
+  CraHostedProfileLoaded callback_;
+  base::WeakPtrFactory<CraHostedProfileLoad> weak_factory_{this};
+};
+
+CraHostedProfileLoad::CraHostedProfileLoad(base::FilePath path,
+                                          void* context,
+                                          CraHostedProfileLoaded callback)
+    : path_(std::move(path)), context_(context), callback_(callback) {}
+
+CraHostedProfileLoad::~CraHostedProfileLoad() = default;
+
+bool CraHostedProfileLoad::Start() {
+  return base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock()},
+      base::BindOnce(&HasExistingProfileFiles, path_),
+      base::BindOnce(&CraHostedProfileLoad::AfterDiskCheck,
+                     weak_factory_.GetWeakPtr()));
+}
+
+void CraHostedProfileLoad::AfterDiskCheck(bool exists) {
+  auto* manager = HostedProfileManager();
+  if (!exists || !manager || !IsAvailableNamedProfile(*manager, path_)) {
+    Complete(false);
+    return;
+  }
+
+  manager->CreateProfileAsync(
+      path_, base::BindOnce(&CraHostedProfileLoad::ProfileInitialized,
+                            weak_factory_.GetWeakPtr()));
+}
+
+void CraHostedProfileLoad::ProfileInitialized(Profile* profile) {
+  auto* manager = HostedProfileManager();
+  Complete(manager && profile && profile->IsRegularProfile() &&
+           profile->GetPath() == path_ &&
+           manager->GetProfileByPath(path_) == profile &&
+           IsAvailableNamedProfile(*manager, path_));
+}
+
+void CraHostedProfileLoad::Complete(bool ready) {
+  auto callback = std::exchange(callback_, nullptr);
+  void* context = context_.get();
+  context_ = nullptr;
+  if (callback) {
+    callback(context, ready ? 1 : 0);
+  }
+}
+
+CraHostedProfileLoad* __cdecl CraEnsureHostedProfileLoaded(
+    const wchar_t* profile_folder,
+    void* context,
+    CraHostedProfileLoaded callback) {
+  auto* manager = HostedProfileManager();
+  if (!manager || !profile_folder || !callback ||
+      !base::SequencedTaskRunner::HasCurrentDefault()) {
     return nullptr;
   }
-  auto* profile = FindProfile(profile_folder);
-  if (!profile) {
+  auto path = ProfilePath(*manager, profile_folder);
+  if (!path || !IsAvailableNamedProfile(*manager, *path)) {
+    return nullptr;
+  }
+
+  auto load =
+      std::make_unique<CraHostedProfileLoad>(std::move(*path), context, callback);
+  return load->Start() ? load.release() : nullptr;
+}
+
+void __cdecl CraReleaseHostedProfileLoad(CraHostedProfileLoad* load) {
+  if (!load) {
+    return;
+  }
+  CHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  delete load;
+}
+
+CraWindowsPage* __cdecl CraCreateHostedWebContents(const wchar_t* profile_folder,
+                                                  int off_the_record) {
+  auto* manager = HostedProfileManager();
+  if (!manager) {
+    return nullptr;
+  }
+  const auto path = ProfilePath(*manager, profile_folder);
+  if (!path || (profile_folder && !IsAvailableNamedProfile(*manager, *path))) {
+    return nullptr;
+  }
+  auto* profile = manager->GetProfileByPath(*path);
+  if (!profile || !profile->IsRegularProfile()) {
     return nullptr;
   }
   if (off_the_record) {
-    profile = profile->GetPrimaryOTRProfile(/*create_if_needed=*/true);
-    if (!profile) {
+    auto* original = profile;
+    profile = original->GetPrimaryOTRProfile(/*create_if_needed=*/true);
+    if (!profile || !profile->IsOffTheRecord() ||
+        profile->GetOriginalProfile() != original) {
       return nullptr;
     }
   }

@@ -21,7 +21,7 @@ diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
        "//base/win/dllmain.cc",
        "app/chrome_main.cc",
        "app/chrome_main.h",
-@@ -446,9 +459,16 @@
+@@ -446,9 +459,17 @@
        "//chrome/app/theme:chrome_unscaled_resources",
        "//chrome/browser:chrome_content_browser_client",
        "//chrome/browser:chrome_process_singleton",
@@ -30,6 +30,7 @@ diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
        "//chrome/browser:startup_data",
        "//chrome/browser/lifetime",
 +      "//chrome/browser/profiles:profile",
++      "//chrome/browser/profiles:profile_util",
 +      "//chrome/browser/ui:browser_tabstrip",
 +      "//chrome/browser/ui:unload_controller",
 +      "//chrome/browser/ui/browser_window",
@@ -38,7 +39,7 @@ diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
        "//chrome/browser/win/isolated_browser:isolated_browser_support",
        "//chrome/chrome_elf",
        "//chrome/common:buildflags",
-@@ -460,12 +480,14 @@
+@@ -460,12 +481,14 @@
        "//components/memory_system",
        "//components/policy:generated",
        "//components/webapps/isolated_web_apps:scheme",

@@ -146,6 +146,7 @@ public final class CraBrowser: NSObject {
     private var closing = false
     private var lastFinish: (url: String, status: Int)?
     private var native: (api: NativeHostedPageAPI, page: OpaquePointer, token: UInt)?
+    private var pendingProfile: UInt?
     private var releaseHistoryBinding: ((Bool) -> Void)?
     private var viewportParent: UnsafeMutableRawPointer?
     private var viewportBounds: NativeViewportBounds?
@@ -196,7 +197,7 @@ public final class CraBrowser: NSObject {
     public func loadURL(_ url: String) {
         guard !isClosed, !closing, !isSpare else { return }
         requestedURL = url
-        if transport == nil && native == nil { start() }
+        if transport == nil && native == nil && pendingProfile == nil { start() }
         if isCreated { navigate() }
     }
 
@@ -213,6 +214,12 @@ public final class CraBrowser: NSObject {
 
     public func close() {
         guard !closing, !isClosed else { return }
+        if let pendingProfile {
+            self.pendingProfile = nil
+            NativeProfileLoads.cancel(pendingProfile)
+            finishClose()
+            return
+        }
         if let native {
             // Chromium may cancel the request through beforeunload.
             native.api.close(native.page)
@@ -230,7 +237,25 @@ public final class CraBrowser: NSObject {
     private func start() {
         guard !NativeHostedPages.stopping else { finishClose(); return }
         if let api = NativeHostedPages.api {
-            startNative(api)
+            if let profilePath {
+                guard let folder = NativeProfileFolder.leaf(for: profilePath, under: api.root) else {
+                    finishClose()
+                    return
+                }
+                pendingProfile = NativeProfileLoads.start(folder: folder, ensure: api.ensureProfile,
+                                                          release: api.releaseProfile) { loaded in
+                    self.pendingProfile = nil
+                    guard loaded, !self.isClosed, !NativeHostedPages.stopping else {
+                        self.finishClose()
+                        return
+                    }
+                    self.startNative(api, profileFolder: folder)
+                    if self.isCreated && !self.isSpare { self.navigate() }
+                }
+                if pendingProfile == nil { finishClose() }
+            } else {
+                startNative(api, profileFolder: nil)
+            }
             return
         }
         guard let config = PageProbe.configuration, config.owns(profilePath) else { finishClose(); return }
@@ -268,8 +293,8 @@ public final class CraBrowser: NSObject {
         }
     }
 
-    private func startNative(_ api: NativeHostedPageAPI) {
-        guard let page = api.createPage(profilePath: profilePath, incognito: isIncognito) else {
+    private func startNative(_ api: NativeHostedPageAPI, profileFolder: String?) {
+        guard let page = api.createPage(profileFolder: profileFolder, incognito: isIncognito) else {
             finishClose()
             return
         }

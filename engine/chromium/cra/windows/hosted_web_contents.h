@@ -9,6 +9,23 @@ extern "C" {
 
 typedef struct CraWindowsPage CraWindowsPage;
 
+typedef struct CraHostedProfileLoad CraHostedProfileLoad;
+typedef void(__cdecl* CraHostedProfileLoaded)(void* context, int loaded);
+
+// Loads an existing named profile's regular instance on Chromium's UI
+// sequence. NULL means the request was refused. Completion is asynchronous,
+// including for an already-loaded profile, and reports 1 only when that exact
+// profile is ready. The application owns context through request release.
+__declspec(dllexport) CraHostedProfileLoad* __cdecl CraEnsureHostedProfileLoaded(
+    const wchar_t* profile_folder,
+    void* context,
+    CraHostedProfileLoaded callback);
+
+// Releases this request on Chromium's UI sequence and suppresses its pending
+// callback. Chromium may finish a shared profile load for its other callers.
+__declspec(dllexport) void __cdecl CraReleaseHostedProfileLoad(
+    CraHostedProfileLoad* load);
+
 // Runs on Chromium's UI thread after the hosted engine reports ready. The
 // caller supplies a loaded profile's directory name, or NULL for Default.
 // A missing profile fails without opening a page in another profile.
