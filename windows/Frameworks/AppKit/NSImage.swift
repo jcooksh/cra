@@ -128,6 +128,25 @@ public final class NSImage {
                 path.move(to: point(arm / 3, arm / 6))
                 path.addLine(to: point(arm, -arm / 2))
                 path.addLine(to: point(arm / 3, -arm))
+            case "lock.fill":
+                path.move(to: point(-arm * 0.58, 0))
+                path.addLine(to: point(-arm * 0.58, arm * 0.55))
+                path.addQuadCurve(to: point(0, arm * 1.2), control: point(-arm * 0.58, arm * 1.2))
+                path.addQuadCurve(to: point(arm * 0.58, arm * 0.55), control: point(arm * 0.58, arm * 1.2))
+                path.addLine(to: point(arm * 0.58, 0))
+                let color = (tint ?? .labelColor).cgColor
+                context.saveGState()
+                defer { context.restoreGState() }
+                context.setStrokeColor(color)
+                context.setLineWidth(side * symbolStroke)
+                context.addPath(path)
+                context.strokePath()
+                let body = NSRect(x: rect.midX - arm, y: rect.midY - arm, width: arm * 2, height: arm * 1.25)
+                let lock = CGPath(roundedRect: body, cornerWidth: arm * 0.22, cornerHeight: arm * 0.22, transform: nil)
+                context.setFillColor(color)
+                context.addPath(lock)
+                context.fillPath()
+                return
             case "minus.circle.fill":
                 path.addEllipse(in: NSRect(x: rect.midX - side * 0.43, y: rect.midY - side * 0.43,
                                            width: side * 0.86, height: side * 0.86))
@@ -206,7 +225,7 @@ public final class NSImage {
 
     public convenience init?(systemSymbolName: String, accessibilityDescription: String?) {
         guard ["xmark", "chevron.up", "chevron.down", "magnifyingglass", "arrow.right", "globe", "info.circle",
-               "link", "arrow.turn.down.right", "minus.circle.fill"].contains(systemSymbolName) else { return nil }
+               "link", "arrow.turn.down.right", "minus.circle.fill", "lock.fill"].contains(systemSymbolName) else { return nil }
         self.init(symbolName: systemSymbolName, description: accessibilityDescription, size: 12, stroke: 0.13)
     }
 

@@ -440,6 +440,17 @@ if ($IncludeTranslatedControls) {
         Write-Host "Built $airTrafficProof from the original Links control and Air Traffic Control sheet."
     }
 
+    $linksHeroSources = @(
+        (Join-Path $repo 'Sources/Cra/UI/Settings/LinksHero.swift')
+        (Join-Path $repo 'Sources/Cra/UI/Settings/SettingsScallopedBand.swift')
+        (Join-Path $PSScriptRoot 'Tests/LinksHero/main.swift')
+    )
+    $linksHeroProof = Join-Path $appOutput 'CraLinksHeroTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraLinksHeroTests `
+        -o $linksHeroProof @linksHeroSources @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $linksHeroProof $appOutput
+    Write-Host "Built $linksHeroProof from the original Links settings illustration."
+
     $libraryViews = @('LibraryGlyphView', 'LibraryRailIconView' | ForEach-Object {
         $view = Join-Path $repo "Sources/Cra/UI/Sidebar/$_.swift"
         $generatedView = Join-Path $work "$_.windows.swift"

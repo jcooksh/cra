@@ -3,6 +3,7 @@ import CoreGraphics
 import Dispatch
 import Foundation
 import Observation
+import QuartzCore
 
 private final class HostingImageView: NSImageView {
     var interpolation: CGInterpolationQuality = .default
@@ -117,10 +118,34 @@ private func openPicker(_ picker: HostedPicker, from view: NSButton) {
     }
 }
 
+private final class HostingShapeView: NSView {
+    var shape: HostedShape? { didSet { needsDisplay = true } }
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override var fittingSize: NSSize { NSSize(width: 10, height: 10) }
+
+    @MainActor override func draw(_ dirtyRect: NSRect) {
+        guard let shape, let context = NSGraphicsContext.current?.cgContext, !bounds.isEmpty else { return }
+        context.addPath(shape.path(bounds).native)
+        if let lineWidth = shape.lineWidth {
+            context.setLineWidth(lineWidth)
+            context.setStrokeColor(shape.color.cgColor)
+            context.strokePath()
+        } else {
+            context.setFillColor(shape.color.cgColor)
+            context.fillPath()
+        }
+    }
+}
+
 private final class HostedMount {
     private let buttonTarget = HostingButtonTarget()
     private(set) var view: NSView?
     private var description: HostedPresentation?
+    private var shapeMask: CAShapeLayer?
 
     var isPresent: Bool { description != nil }
 
@@ -153,6 +178,7 @@ private final class HostedMount {
         let maximum = horizontal ? description.maxWidth : description.maxHeight
         if maximum == .infinity { return true }
         if case .spacer = description.content { return true }
+        if case .shape = description.content { return true }
         if case .divider = description.content { return horizontal }
         if let overlay = view as? HostingOverlayView { return overlay.expands(horizontal: horizontal) }
         return (view as? HostingStackView)?.expands(horizontal: horizontal) == true
@@ -185,11 +211,16 @@ private final class HostedMount {
             if !expands(horizontal: false) {
                 let height = min(frame.height, size.height)
                 let remaining = frame.height - height
-                frame.origin.y += description.alignment == .leading ? remaining / 2 : remaining
+                switch description.alignment {
+                case .leading: frame.origin.y += remaining / 2
+                case .top, .topLeading: frame.origin.y += remaining
+                case .center, .bottom: break
+                }
                 frame.size.height = height
             }
         }
         view?.frame = frame
+        applyClip()
         (view as? HostingTextField)?.scheduleFocusUpdate()
     }
 
@@ -201,7 +232,7 @@ private final class HostedMount {
         case .image(let image):
             let view = self.view as? HostingImageView ?? HostingImageView()
             view.image = image.image
-            view.contentTintColor = image.foreground == .secondary ? .secondaryLabelColor : nil
+            view.contentTintColor = image.foregroundColor ?? (image.foreground == .secondary ? .secondaryLabelColor : nil)
             view.imageScaling = image.stretches ? .scaleAxesIndependently : .scaleProportionallyDown
             switch image.sampling {
             case .none: view.interpolation = .none
@@ -214,7 +245,7 @@ private final class HostedMount {
             let view = self.view.flatMap { $0 is HostingTextField ? nil : $0 as? NSTextField } ?? NSTextField()
             view.stringValue = text.string
             view.font = text.nativeFont
-            view.textColor = text.foreground == .secondary ? .secondaryLabelColor : nil
+            view.textColor = text.foregroundColor ?? (text.foreground == .secondary ? .secondaryLabelColor : nil)
             view.wraps = text.wraps
             view.alignment = text.alignment
             mount(view, in: parent)
@@ -249,10 +280,14 @@ private final class HostedMount {
             mount(view, in: parent)
         case .divider:
             mount(view as? HostingDivider ?? HostingDivider(), in: parent)
-        case .overlay(let base, let overlay):
-            let view = self.view as? HostingOverlayView ?? HostingOverlayView()
+        case .overlay(let base, let accessory):
+            renderLayered(base, accessory: accessory, behind: false, parent: parent, disabled: isDisabled)
+        case .background(let base, let accessory):
+            renderLayered(base, accessory: accessory, behind: true, parent: parent, disabled: isDisabled)
+        case .shape(let shape):
+            let view = self.view as? HostingShapeView ?? HostingShapeView()
+            view.shape = shape
             mount(view, in: parent)
-            view.render(base, overlay: overlay, disabled: isDisabled)
         case .scroll(let content, let coordinator):
             let view = self.view as? HostingScrollView ?? HostingScrollView(frame: .zero)
             mount(view, in: parent)
@@ -270,13 +305,13 @@ private final class HostedMount {
                 view.image = nil
                 view.imagePosition = .noImage
                 view.font = text.nativeFont
-                view.contentTintColor = text.foreground == .secondary ? .secondaryLabelColor : nil
+                view.contentTintColor = text.foregroundColor ?? (text.foreground == .secondary ? .secondaryLabelColor : nil)
             case .image(let image):
                 view.title = description?.label ?? image.image?.accessibilityDescription ?? ""
                 view.image = image.image
                 view.imagePosition = .imageOnly
                 view.font = nil
-                view.contentTintColor = image.foreground == .secondary ? .secondaryLabelColor : nil
+                view.contentTintColor = image.foregroundColor ?? (image.foreground == .secondary ? .secondaryLabelColor : nil)
             }
             view.controlSize = description?.controlSize ?? .regular
             view.isBordered = description?.borderless != true
@@ -297,6 +332,36 @@ private final class HostedMount {
         }
     }
 
+    private func applyClip() {
+        guard let view else { return }
+        guard let path = description?.clipPath else {
+            if let shapeMask, view.layer?.mask === shapeMask { view.layer?.mask = nil }
+            shapeMask = nil
+            return
+        }
+        let mask = shapeMask ?? CAShapeLayer()
+        if shapeMask == nil { mask.fillColor = NSColor.labelColor.cgColor }
+        let nativePath = MainActor.assumeIsolated { path(view.bounds).native }
+        if view.isFlipped {
+            mask.path = nativePath
+        } else {
+            var flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: view.bounds.minY + view.bounds.maxY)
+            mask.path = nativePath.copy(using: &flip)
+        }
+        if shapeMask == nil {
+            view.wantsLayer = true
+            view.layer?.mask = mask
+            shapeMask = mask
+        }
+    }
+
+    private func renderLayered(_ content: HostedPresentation?, accessory: HostedPresentation?, behind: Bool,
+                               parent: NSView, disabled: Bool) {
+        let view = self.view as? HostingOverlayView ?? HostingOverlayView()
+        mount(view, in: parent)
+        view.render(content, accessory: accessory, behind: behind, disabled: disabled)
+    }
+
     private func renderStack(_ stack: HostedStack, children: [HostedChild], parent: NSView, disabled: Bool) {
         let view = self.view as? HostingStackView ?? HostingStackView()
         mount(view, in: parent)
@@ -306,6 +371,7 @@ private final class HostedMount {
     private func mount(_ view: NSView?, in parent: NSView) {
         guard self.view !== view else { return }
         self.view?.removeFromSuperview()
+        shapeMask = nil
         self.view = view
         if let view { parent.addSubview(view) }
     }
@@ -314,11 +380,14 @@ private final class HostedMount {
 private final class HostingOverlayView: NSView {
     private let base = HostedMount()
     private let overlay = HostedMount()
+    private var drawsBehind = false
 
-    func render(_ content: HostedPresentation?, overlay: HostedPresentation?, disabled: Bool) {
+    func render(_ content: HostedPresentation?, accessory: HostedPresentation?, behind: Bool, disabled: Bool) {
+        drawsBehind = behind
         base.render(content, in: self, disabled: disabled)
-        self.overlay.render(overlay, in: self, disabled: disabled)
-        if let view = self.overlay.view, subviews.last !== view { addSubview(view) }
+        overlay.render(accessory, in: self, disabled: disabled)
+        let front = behind ? base.view : overlay.view
+        if let front, subviews.last !== front { addSubview(front) }
         needsLayout = true
     }
 
@@ -335,6 +404,10 @@ private final class HostingOverlayView: NSView {
     override func layout() {
         super.layout()
         base.place(in: bounds)
+        if drawsBehind {
+            overlay.place(in: bounds)
+            return
+        }
         let ideal = overlay.minimumSize(horizontal: false, proposedWidth: bounds.width)
         let width = overlay.expands(horizontal: true) ? bounds.width : min(bounds.width, ideal.width)
         let height = overlay.expands(horizontal: false) ? bounds.height : min(bounds.height, ideal.height)
@@ -450,6 +523,9 @@ private final class HostingStackView: NSView {
         let visible = visibleChildren
         let sizes = visible.map { $0.minimumSize(horizontal: stack.horizontal,
                                                  proposedWidth: stack.horizontal ? nil : proposedWidth) }
+        if case .overlaid = stack {
+            return NSSize(width: sizes.map(\.width).max() ?? 0, height: sizes.map(\.height).max() ?? 0)
+        }
         let gaps = CGFloat(max(0, visible.count - 1)) * stack.spacing
         if stack.horizontal {
             return NSSize(width: sizes.reduce(gaps) { $0 + $1.width },
@@ -462,6 +538,22 @@ private final class HostingStackView: NSView {
     override func layout() {
         super.layout()
         let visible = visibleChildren
+        if case .overlaid(let alignment) = stack {
+            for child in visible {
+                let ideal = child.minimumSize(horizontal: false, proposedWidth: bounds.width)
+                let width = child.expands(horizontal: true) ? bounds.width : ideal.width
+                let height = child.expands(horizontal: false) ? bounds.height : ideal.height
+                let x = alignment == .leading || alignment == .topLeading ? bounds.minX : bounds.midX - width / 2
+                let y: CGFloat
+                switch alignment {
+                case .bottom: y = bounds.minY
+                case .top, .topLeading: y = bounds.maxY - height
+                case .center, .leading: y = bounds.midY - height / 2
+                }
+                child.place(in: NSRect(x: x, y: y, width: width, height: height))
+            }
+            return
+        }
         let horizontal = stack.horizontal
         let flexibleCount = visible.count { $0.expands(horizontal: horizontal) }
         let ideal = fittingSize(proposedWidth: bounds.width)
@@ -496,6 +588,7 @@ private final class HostingStackView: NSView {
         case .vertical(.leading, _): return bounds.minX
         case .vertical(.center, _): return bounds.midX - size.width / 2
         case .vertical(.trailing, _): return bounds.maxX - size.width
+        case .overlaid: return bounds.minX
         }
     }
 }
@@ -521,16 +614,25 @@ open class NSHostingView<Content: View>: NSView {
     private var renderGeneration = 0
     private var updateSheetsPending = false
     private var presentedSheets: [[HostedPosition]: PresentedHostingSheet] = [:]
+    private var appearanceObserver: NSObjectProtocol?
 
     public init(rootView: Content) {
         self.rootView = rootView
         super.init(frame: .zero)
         clipsToBounds = true
+        appearanceObserver = NotificationCenter.default.addObserver(forName: NSApplication.appearanceDidChangeNotification,
+                                                                    object: nil, queue: .main) { [weak self] _ in
+            self?.render()
+        }
         render()
         frame.size = fittingSize
     }
 
     public required init?(coder: NSCoder) { return nil }
+
+    deinit {
+        if let appearanceObserver { NotificationCenter.default.removeObserver(appearanceObserver) }
+    }
 
     open override var fittingSize: NSSize { mounted.minimumSize(horizontal: true) }
 
@@ -601,6 +703,9 @@ open class NSHostingView<Content: View>: NSView {
         renderGeneration += 1
         let generation = renderGeneration
         var environment = EnvironmentValues()
+        environment.colorScheme = MainActor.assumeIsolated {
+            effectiveAppearance.name == .darkAqua ? .dark : .light
+        }
         environment.dismiss = DismissAction { [weak self] in
             guard let sheet = self?.window, let parent = sheet.sheetParent else { return }
             parent.endSheet(sheet)

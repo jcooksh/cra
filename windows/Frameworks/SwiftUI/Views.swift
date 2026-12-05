@@ -59,6 +59,32 @@ public struct ConditionalView<TrueContent: View, FalseContent: View>: View {
     public var body: Never { fatalError("ConditionalView is rendered by the host") }
 }
 
+public struct ZStack<Content: View>: View {
+    let alignment: Alignment
+    let content: Content
+
+    public init(alignment: Alignment = .center, @ViewBuilder content: () -> Content) {
+        self.alignment = alignment
+        self.content = content()
+    }
+
+    public var body: Never { fatalError("ZStack is rendered by its host") }
+}
+
+public struct BackgroundView<Content: View, Background: View>: View {
+    let content: Content
+    let background: Background
+
+    public var body: Never { fatalError("BackgroundView is rendered by its host") }
+}
+
+public struct ClippedShapeView<Content: View, Bounds: Shape>: View {
+    let content: Content
+    let bounds: Bounds
+
+    public var body: Never { fatalError("ClippedShapeView is rendered by its host") }
+}
+
 public struct OverlayView<Content: View, Overlay: View>: View {
     let content: Content
     let overlay: Overlay
@@ -67,6 +93,18 @@ public struct OverlayView<Content: View, Overlay: View>: View {
 }
 
 public extension View {
+    func background<Background: View>(_ background: Background) -> BackgroundView<Self, Background> {
+        BackgroundView(content: self, background: background)
+    }
+
+    func background<Background: View>(@ViewBuilder content: () -> Background) -> BackgroundView<Self, Background> {
+        background(content())
+    }
+
+    func clipShape<Bounds: Shape>(_ bounds: Bounds) -> ClippedShapeView<Self, Bounds> {
+        ClippedShapeView(content: self, bounds: bounds)
+    }
+
     func overlay<Overlay: View>(@ViewBuilder content: () -> Overlay) -> OverlayView<Self, Overlay> {
         OverlayView(content: self, overlay: content())
     }
@@ -79,6 +117,7 @@ public struct Image: View {
 
     var image: NSImage?
     var foreground: HierarchicalShapeStyle?
+    var foregroundColor: NSColor?
     var stretches = false
     var sampling = Interpolation.medium
 
@@ -124,6 +163,7 @@ public struct ModifiedView<Content: View>: View {
         case focused(HostedFocus)
         case tag(AnyHashable)
         case foreground(HierarchicalShapeStyle)
+        case foregroundColor(Color)
         case controlSize(NSControl.ControlSize)
         case plainButton
         case id(AnyHashable)
@@ -168,6 +208,10 @@ public extension View {
         ModifiedView(content: self, modifier: .foreground(style))
     }
 
+    func foregroundStyle(_ color: Color) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .foregroundColor(color))
+    }
+
     func controlSize(_ size: NSControl.ControlSize) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .controlSize(size))
     }
@@ -207,7 +251,7 @@ public enum Edge {
     }
 }
 
-public enum Alignment { case center, leading, top, topLeading }
+public enum Alignment { case center, leading, top, topLeading, bottom }
 public enum HorizontalAlignment { case leading, center, trailing }
 public enum VerticalAlignment { case top, center, bottom, firstTextBaseline }
 
@@ -259,6 +303,7 @@ public struct Text: View {
     let string: String
     var nativeFont: NSFont?
     var foreground: HierarchicalShapeStyle?
+    var foregroundColor: NSColor?
     var wraps = false
     var alignment = NSTextAlignment.left
 
@@ -394,6 +439,12 @@ public extension ForEach where Data.Element: Identifiable, ID == Data.Element.ID
     }
 }
 
+public extension ForEach where Data == Range<Int>, ID == Int {
+    init(_ data: Range<Int>, @ViewBuilder content: @escaping (Int) -> Content) {
+        self.init(data, id: \.self, content: content)
+    }
+}
+
 public struct Button<Label: View>: View {
     let label: Label
     let action: () -> Void
@@ -480,6 +531,7 @@ struct HostedIdentity {
     var environment = EnvironmentValues()
     var scrollCoordinator: HostedScrollCoordinator?
     var foreground: HierarchicalShapeStyle?
+    var foregroundColor: NSColor?
 
     func child(_ position: HostedPosition = .ordinal(0)) -> Self {
         var copy = self
@@ -550,6 +602,8 @@ struct HostedPresentation {
         case divider
         case scroll(HostedPresentation?, HostedScrollCoordinator?)
         case overlay(HostedPresentation?, HostedPresentation?)
+        case background(HostedPresentation?, HostedPresentation?)
+        case shape(HostedShape)
         case button(HostedButtonLabel, checked: Bool?, action: () -> Void)
     }
     var content: Content
@@ -565,6 +619,7 @@ struct HostedPresentation {
     var alignment = Alignment.center
     var controlSize: NSControl.ControlSize?
     var borderless = false
+    var clipPath: (@MainActor (CGRect) -> Path)?
     var minWidth: CGFloat?
     var maxWidth: CGFloat?
     var minHeight: CGFloat?
@@ -586,6 +641,7 @@ enum HostedButtonLabel {
 enum HostedStack {
     case horizontal(VerticalAlignment, CGFloat)
     case vertical(HorizontalAlignment, CGFloat)
+    case overlaid(Alignment)
 
     var horizontal: Bool {
         if case .horizontal = self { return true }
@@ -595,6 +651,7 @@ enum HostedStack {
     var spacing: CGFloat {
         switch self {
         case .horizontal(_, let spacing), .vertical(_, let spacing): return spacing
+        case .overlaid: return 0
         }
     }
 }
@@ -637,6 +694,41 @@ extension VStack: HostedView {
     }
 }
 
+extension ZStack: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        HostedPresentation(content: .stack(.overlaid(alignment), stackChildren(content, at: identity)))
+    }
+}
+
+extension Color: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        HostedPresentation(content: .shape(HostedShape(path: { Rectangle().path(in: $0) }, color: native)))
+    }
+}
+
+extension ShapePaint: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        HostedPresentation(content: .shape(HostedShape(path: { shape.path(in: $0) }, color: fill.native, lineWidth: lineWidth)))
+    }
+}
+
+extension BackgroundView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        let base = content.hostedPresentation(at: identity.child(.ordinal(0)))
+        let backing = background.hostedPresentation(at: identity.child(.ordinal(1)))
+        return HostedPresentation(content: .background(base, backing))
+    }
+}
+
+extension ClippedShapeView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        guard let base = content.hostedPresentation(at: identity.child()) else { return nil }
+        var result = HostedPresentation(content: .overlay(base, nil))
+        result.clipPath = { bounds.path(in: $0) }
+        return result
+    }
+}
+
 extension Spacer: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? { HostedPresentation(content: .spacer(minLength)) }
 }
@@ -659,6 +751,7 @@ extension Image: HostedView {
         guard image != nil else { return nil }
         var copy = self
         copy.foreground = foreground ?? identity.foreground
+        copy.foregroundColor = foreground == nil ? identity.foregroundColor : nil
         return HostedPresentation(content: .image(copy))
     }
 }
@@ -667,6 +760,7 @@ extension Text: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         var copy = self
         copy.foreground = foreground ?? identity.foreground
+        copy.foregroundColor = foreground == nil ? identity.foregroundColor : nil
         return HostedPresentation(content: .text(copy))
     }
 }
@@ -800,6 +894,10 @@ extension ModifiedView: HostedView {
             child = identity.child(.key(id))
         case .foreground(let foreground):
             child.foreground = foreground
+            child.foregroundColor = nil
+        case .foregroundColor(let color):
+            child.foregroundColor = color.native
+            child.foreground = nil
         default:
             break
         }
@@ -834,7 +932,7 @@ extension ModifiedView: HostedView {
             presentation.focus = focus
         case .tag(let tag):
             presentation.tag = tag
-        case .foreground:
+        case .foreground, .foregroundColor:
             break
         case .controlSize(let size):
             presentation.controlSize = size
