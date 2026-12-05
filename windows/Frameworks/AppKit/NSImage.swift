@@ -15,6 +15,14 @@ public final class NSImage {
     #if os(Windows)
     private let pixels: Data?
 
+    private init(pixels: Data, size: NSSize) {
+        self.pixels = pixels
+        self.size = size
+        sourceURL = nil
+        systemSymbolName = nil
+        accessibilityDescription = nil
+    }
+
     /// Takes ownership of a buffer allocated by CraDrawing.
     @_spi(WindowsDrawing) public init?(bitmap: CraImagePixels, sourceURL: URL? = nil) {
         guard let pointer = bitmap.pixels else { return nil }
@@ -116,3 +124,33 @@ public final class NSImage {
         #endif
     }
 }
+
+#if os(Windows)
+extension NSImage: NSPasteboardWriting {
+    public convenience init?(pasteboard: NSPasteboard) {
+        guard let source = pasteboard.pasteboardItems?.lazy.compactMap(\.image).first,
+              let pixels = source.pixels else { return nil }
+        self.init(pixels: pixels, size: source.size)
+    }
+
+    public func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
+        pixels == nil ? [] : [.png, .windowsDIB]
+    }
+
+    public func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
+        guard let pixels else { return nil }
+        if type == .windowsDIB {
+            return WindowsClipboardBitmap.makeDIB(fromBGRA: pixels, width: Int(size.width), height: Int(size.height))
+        }
+        guard type == .png else { return nil }
+        var bytes: UnsafeMutablePointer<UInt8>?
+        var length: UInt32 = 0
+        let encoded = pixels.withUnsafeBytes {
+            craEncodeImageBGRA($0.bindMemory(to: UInt8.self).baseAddress, UInt32(size.width), UInt32(size.height),
+                               0, 0, &bytes, &length)
+        }
+        guard encoded != 0, let bytes else { return nil }
+        return Data(bytesNoCopy: bytes, count: Int(length), deallocator: .custom { buffer, _ in craFreeImageBuffer(buffer) })
+    }
+}
+#endif
