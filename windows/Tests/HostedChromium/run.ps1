@@ -66,7 +66,7 @@ if (!$OnDesktop) {
             $state = Get-ScheduledTaskInfo -TaskName $taskName
             if ($state.LastRunTime.Year -gt 2000 -and $task.State -ne 'Running' -and $state.LastTaskResult -ne 267009) { break }
         } while ((Get-Date) -lt $deadline)
-        foreach ($name in 'component.log', 'supervisor.log') {
+        foreach ($name in 'component.log', 'supervisor.log', 'menu-automation.log') {
             $diagnostics = Join-Path $result $name
             if (Test-Path -LiteralPath $diagnostics) { Get-Content -LiteralPath $diagnostics }
         }
@@ -278,7 +278,8 @@ try {
         }
         if ($LinkMenu -and !$linkMenuInvoked -and $browser -and !$browser.HasExited -and
                 (Test-Path -LiteralPath (Join-Path $result 'link-menu.request'))) {
-            & powershell.exe -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'invoke-link-menu.ps1') -BrowserPid $browser.Id
+            & powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -File (Join-Path $PSScriptRoot 'invoke-link-menu.ps1') `
+                -BrowserPid $browser.Id *> (Join-Path $result 'menu-automation.log')
             $linkMenuInvoked = $true
         }
         if ($Translation -and !$translationMenuInvoked -and $browser -and !$browser.HasExited -and

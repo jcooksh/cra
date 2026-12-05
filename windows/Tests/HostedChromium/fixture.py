@@ -66,17 +66,23 @@ des voyages que nous aimerions faire pendant les vacances.</p>
 <style>html,body{{margin:0;width:100%;height:100%}} body{{background:#063cdc}}
 #panel{{position:absolute;width:50%;height:100%;background:#e72416}}</style>
 <script>addEventListener('DOMContentLoaded', () => {{
-document.addEventListener('keydown', event => {{
-    if (event.key === 'F8') {{
-        event.preventDefault();
-        document.documentElement.requestFullscreen().catch(error => document.title = 'Fullscreen rejected: ' + error.name);
-    }}
-}});
 document.addEventListener('fullscreenchange', () => {{
     document.title = document.fullscreenElement ? 'Cra test document fullscreen' : 'Cra test document restored';
 }});
 const link = document.createElement('a'); link.id = 'menu-fixture'; link.href = '/second'; link.textContent = 'Context menu fixture';
-link.style.cssText = 'position:absolute;right:5%;top:5%;color:white'; document.body.append(link);
+link.style.cssText = 'position:absolute;z-index:2;left:75%;top:15%;width:20%;height:15%;background:white'; document.body.append(link);
+link.addEventListener('contextmenu', () => document.title = 'Cra test link context menu');
+const full = document.createElement('button'); full.textContent = 'Enter fullscreen';
+full.style.cssText = 'position:absolute;z-index:2;left:75%;top:32%;width:20%;height:15%';
+full.addEventListener('click', () => {{
+    const status = 'allowed=' + document.fullscreenEnabled + ', focused=' + document.hasFocus()
+        + ', visible=' + document.visibilityState + ', user gesture=' + navigator.userActivation.isActive;
+    document.title = 'Cra test fullscreen button clicked';
+    document.documentElement.requestFullscreen().catch(error => {{
+        document.title = 'Fullscreen rejected: ' + error.message + ' (' + status + ')';
+    }});
+}});
+document.body.append(full);
 const panel = document.createElement('div'); panel.id = 'panel'; panel.textContent = 'WindowNeedle windowneedle WindowNeedle'; document.body.append(panel);
 requestAnimationFrame(() => requestAnimationFrame(() => document.title = 'Cra DOM {page}'));
 }});</script><body></body>""".encode()

@@ -80,7 +80,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var firstMatch = 0
     private var fullscreenEvents: [Bool] = []
     private var fullscreenNotices: [CraExclusiveAccessNotice] = []
-    private var fullscreenKeySent = false
+    private var fullscreenClickSent = false
     private var fullscreenExitRequested = false
     private var fullscreenVerified = false
     private var linkMenuStarted = false
@@ -212,13 +212,19 @@ private final class HostedChromiumTest: CraBrowserDelegate {
 
     private func tick() {
         guard !quitting else { return }
-        guard Date() < deadline else { fail("Timed out waiting for \(phase) after \(browser?.currentURL ?? "no page")"); return }
+        guard Date() < deadline else {
+            let details = phase == .fullscreen
+                ? " (title \(browser?.currentTitle ?? ""), gesture sent \(fullscreenClickSent), viewport \(viewport(requireGeometry: false) != nil), events \(fullscreenEvents), notices \(fullscreenNotices))"
+                : ""
+            fail("Timed out waiting for \(phase) after \(browser?.currentURL ?? "no page")" + details)
+            return
+        }
         guard let browser else { fail("CraBrowser was not created"); return }
         switch phase {
         case .first:
             if browser.currentTitle == "Cra DOM first", successfulURLs.contains(first.absoluteString), let child = viewport() {
                 note("PASS HTTP 200 and live DOM title arrived from the loopback page")
-                note("PASS Chromium's child HWND is nested at the AppKit viewport on the primary foreground window\n\(child)")
+                note("PASS Chromium's child HWND is nested at the AppKit viewport on the primary foreground window\n\(child.detail)")
                 #if CRA_VERIFY_HOSTED_PREFERENCES
                 if ProcessInfo.processInfo.environment["CRA_HOSTED_DNS_CHECK"] == "1", !verifySecureDNS() { break }
                 guard verifyProfilePreferences() else { return }
@@ -462,13 +468,9 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     }
 
     private func verifyFullscreen(_ browser: CraBrowser) {
-        guard let handle = host.handle else { fail("The fullscreen test lost its owned window"); return }
-        let hwnd = handle.assumingMemoryBound(to: HWND__.self)
-        guard GetForegroundWindow() == hwnd else { return }
-        if !fullscreenKeySent {
-            guard viewport() != nil else { return }
-            browser.setFocused(true)
-            fullscreenKeySent = postKey(UINT(VK_F8), owner: hwnd)
+        guard host.handle != nil else { fail("The fullscreen test lost its owned window"); return }
+        if !fullscreenClickSent {
+            fullscreenClickSent = clickFixture(x: 0.85, y: 0.39, right: false)
         } else if !fullscreenExitRequested {
             if browser.currentTitle.hasPrefix("Fullscreen rejected:") {
                 fail(browser.currentTitle)
@@ -490,30 +492,36 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         }
     }
 
-    private func postKey(_ key: UINT, owner: HWND) -> Bool {
-        guard GetForegroundWindow() == owner, let target = GetFocus(), target != owner,
-              GetAncestor(target, UINT(GA_ROOT)) == owner else { return false }
-        // Post only to the focused Chromium child of our foreground fixture.
-        let scan = LPARAM(MapVirtualKeyW(key, UINT(MAPVK_VK_TO_VSC))) << 16
-        return PostMessageW(target, UINT(WM_KEYDOWN), WPARAM(key), scan | 1)
-            && PostMessageW(target, UINT(WM_KEYUP), WPARAM(key), scan | 0xC0000001)
+    private func clickFixture(x: Double, y: Double, right: Bool) -> Bool {
+        guard let owner = host.handle?.assumingMemoryBound(to: HWND__.self) else { return false }
+        if GetForegroundWindow() != owner { window.makeKeyAndOrderFront(nil) }
+        guard let viewport = viewport(requireGeometry: false) else { return false }
+        let rect = viewport.rect
+        let point = POINT(x: rect.left + Int32(Double(rect.right - rect.left) * x),
+                          y: rect.top + Int32(Double(rect.bottom - rect.top) * y))
+        guard let hit = WindowFromPoint(point), hit != owner,
+              GetForegroundWindow() == owner, GetAncestor(hit, UINT(GA_ROOT)) == owner else { return false }
+        let desktopWidth = GetSystemMetrics(SM_CXVIRTUALSCREEN)
+        let desktopHeight = GetSystemMetrics(SM_CYVIRTUALSCREEN)
+        guard desktopWidth > 1, desktopHeight > 1 else { return false }
+        var motion = INPUT()
+        motion.type = DWORD(INPUT_MOUSE)
+        motion.mi.dx = Int32(Int64(point.x - GetSystemMetrics(SM_XVIRTUALSCREEN)) * 65535 / Int64(desktopWidth - 1))
+        motion.mi.dy = Int32(Int64(point.y - GetSystemMetrics(SM_YVIRTUALSCREEN)) * 65535 / Int64(desktopHeight - 1))
+        motion.mi.dwFlags = DWORD(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE)
+        var down = INPUT()
+        down.type = DWORD(INPUT_MOUSE)
+        down.mi.dwFlags = DWORD(right ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN)
+        var up = down
+        up.mi.dwFlags = DWORD(right ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP)
+        var inputs = [motion, down, up]
+        return SendInput(UINT(inputs.count), &inputs, Int32(MemoryLayout<INPUT>.size)) == inputs.count
     }
 
     private func showLinkMenu(_ browser: CraBrowser) {
-        guard !linkMenuStarted, viewport() != nil,
-              let hwnd = host.handle?.assumingMemoryBound(to: HWND__.self) else { return }
+        guard !linkMenuStarted, clickFixture(x: 0.85, y: 0.225, right: true) else { return }
         linkMenuStarted = true
-        browser.setFocused(true)
-        browser.evaluate(inIsolatedWorld: "cra", params: #"{"expression":"document.getElementById('menu-fixture').focus(); document.activeElement.id","returnByValue":true}"#) {
-            [weak self] result, error in
-            guard let self else { return }
-            guard error == nil, result?.contains("menu-fixture") == true,
-                  self.postKey(UINT(VK_APPS), owner: hwnd) else {
-                self.fail("Could not open an actual Chromium context menu on the fixture link")
-                return
-            }
-            self.write("ready", to: "link-menu.request")
-        }
+        write("ready", to: "link-menu.request")
     }
 
     #if !CRA_INSTALLED_UPGRADE
@@ -895,11 +903,11 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         browser?.loadURL(second.absoluteString)
     }
 
-    private func viewport() -> String? {
+    private func viewport(requireGeometry: Bool = true) -> (rect: RECT, detail: String)? {
         guard let handle = host.handle else { return nil }
         let hwnd = handle.assumingMemoryBound(to: HWND__.self)
         let primary = MonitorFromPoint(POINT(x: 0, y: 0), DWORD(MONITOR_DEFAULTTOPRIMARY))
-        guard GetForegroundWindow() == hwnd, IsZoomed(hwnd),
+        guard GetForegroundWindow() == hwnd, !requireGeometry || IsZoomed(hwnd),
               MonitorFromWindow(hwnd, DWORD(MONITOR_DEFAULTTONEAREST)) == primary else { return nil }
         var origin = POINT(x: 0, y: 0)
         guard ClientToScreen(hwnd, &origin) else { return nil }
@@ -913,10 +921,10 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             let y = origin.y + Int32(((window.frame.height - frame.frame.maxY) * scale).rounded())
             if length > 0, String(decoding: name.prefix(Int(length)), as: UTF16.self).hasPrefix("Chrome_WidgetWin_"),
                GetParent(current) == hwnd, IsWindowVisible(current), GetWindowRect(current, &rect),
-               abs(rect.left - x) <= 2, abs(rect.top - y) <= 2,
-               abs(rect.right - rect.left - Int32((frame.frame.width * scale).rounded())) <= 2,
-               abs(rect.bottom - rect.top - Int32((frame.frame.height * scale).rounded())) <= 2 {
-                return "Viewport client-relative origin \(rect.left - origin.x),\(rect.top - origin.y)"
+               !requireGeometry || (abs(rect.left - x) <= 2 && abs(rect.top - y) <= 2 &&
+                    abs(rect.right - rect.left - Int32((frame.frame.width * scale).rounded())) <= 2 &&
+                    abs(rect.bottom - rect.top - Int32((frame.frame.height * scale).rounded())) <= 2) {
+                return (rect, "Viewport client-relative origin \(rect.left - origin.x),\(rect.top - origin.y)")
             }
             child = GetWindow(current, UINT(GW_HWNDNEXT))
         }
@@ -959,7 +967,11 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         if url == first.absoluteString || url == second.absoluteString { fail("Loopback page failed to load (\(errorCode))") }
     }
 
-    func browser(_ browser: CraBrowser, didChangeTitle title: String) {}
+    func browser(_ browser: CraBrowser, didChangeTitle title: String) {
+        if phase == .linkMenu, browser === self.browser, title == "Cra test link context menu" {
+            note("PASS Trusted input reached the loopback link's DOM contextmenu event")
+        }
+    }
     func browser(_ browser: CraBrowser, didChangeURL url: String) {}
     func browser(_ browser: CraBrowser, didChangeLoading loading: Bool, canGoBack: Bool, canGoForward: Bool) {}
     func browser(_ browser: CraBrowser, didChangeCommittedLoad committed: Bool) {}
