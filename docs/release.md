@@ -100,6 +100,35 @@ is enrolled, keep these assets on releases designated latest so that URL keeps s
 Manual workflow runs produce artifacts without publishing a release. Local Windows releases can still use
 `windows/build-release.ps1` independently.
 
+#### Assemble a paired release locally
+
+Start from the same clean full commit on the Mac and Windows. Both paired builders check that the source stays at
+that commit and reject untracked Swift under compiled source roots, including ignored files. Use Python 3.11 or
+later on both machines, the ordinary platform build prerequisites and the same signing inputs as the workflow.
+
+On the Mac, build both architectures with the source stamp enabled.
+
+```sh
+CRA_PAIRED_RELEASE=1 CRA_VERSION="$version" scripts/release.sh
+```
+
+On the Windows builder, use the intended stable HTTPS update base URL and the configured package ID and feed key.
+
+```powershell
+./windows/build-release.ps1 -PairedRelease -CheckoutRoot $chromium -OutputDirectory $windowsDist `
+    -Version $version -ReleaseBaseURL $baseURL -PackageID $packageID -PublicKey $publicKey
+```
+
+Transfer the four Windows output files to the Mac. Set `CRA_WINDOWS_RELEASE_PUBLIC_KEY` to the configured public
+key and assemble into a new directory. This verifies the app in each ZIP and DMG against the intended commit
+and version, checks both current appcasts, and verifies the signed Windows package and installer before copying
+them into one local release directory for inspection.
+
+```sh
+python3 scripts/paired-release.py assemble --macos build/dist --windows "$windows_dist" \
+    --output build/paired-dist --version "$version" --commit "$commit" --package-id "$package_id"
+```
+
 ### Notarization
 
 Each CPU is notarized twice (`scripts/notarize-dist.sh`): `release.sh` packages the signed app into its DMG,

@@ -28,6 +28,13 @@ ROOT="$PWD"
 CONFIG="${1:-release}"
 VERSION="${CRA_VERSION:-0.0.0-dev}"
 BUILD_NUMBER="${CRA_BUILD:-$(date +%Y%m%d%H%M)}"
+if [ "${CRA_PAIRED_RELEASE:-0}" = 1 ]; then
+  if [[ ! "${CRA_PAIRED_SOURCE_COMMIT:-}" =~ ^[0-9a-f]{40}$ ]] ||
+     [ "$CRA_PAIRED_SOURCE_COMMIT" != "$(git rev-parse --verify HEAD^{commit})" ]; then
+    echo "Build paired macOS releases with scripts/release.sh from the selected checkout" >&2
+    exit 1
+  fi
+fi
 
 # The host CPU keeps the usual paths; the other one gets its own engine, SwiftPM folder and
 # app, so building it never replaces vendor/engine (worktrees share it) or build/Cra.app.
@@ -89,6 +96,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Framewor
 cp "$BIN/Cra" "$APP/Contents/MacOS/$EXE"
 cp "$BIN/CraPluginHost" "$APP/Contents/MacOS/CraPluginHost"
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_NUMBER/" resources/Info.plist > "$APP/Contents/Info.plist"
+if [ "${CRA_PAIRED_RELEASE:-0}" = 1 ]; then
+  /usr/libexec/PlistBuddy -c "Add :CraReleaseSourceCommit string $CRA_PAIRED_SOURCE_COMMIT" "$APP/Contents/Info.plist"
+fi
 # CRA_BUNDLE_ID builds under another identifier: a test build signed with one's own team and
 # a provisioning profile for it (docs/release.md, "iCloud sync"). The data folder stays Cra's,
 # so run such a build with CRA_DATA_DIR.

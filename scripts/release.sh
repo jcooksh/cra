@@ -17,6 +17,15 @@ export CRA_BUILD="${CRA_BUILD:-$(date +%Y%m%d%H%M)}"
 export CRA_RELEASE=1
 IDENTITY="${CRA_SIGN_IDENTITY:--}"
 ARCHS="${CRA_ARCHS:-arm64 x86_64}"
+unset CRA_PAIRED_SOURCE_COMMIT
+if [ "${CRA_PAIRED_RELEASE:-0}" = 1 ]; then
+  if [[ ! "$CRA_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "A paired release requires a numeric CRA_VERSION" >&2
+    exit 1
+  fi
+  CRA_PAIRED_SOURCE_COMMIT="$(python3 scripts/paired-release.py source --checkout .)"
+  export CRA_PAIRED_SOURCE_COMMIT
+fi
 
 # A release ships an engine with every security fix Chrome stable has shipped: Chromium fixes security bugs only in
 # its newest builds. CRA_ALLOW_OLD_ENGINE=1 ships the pinned one anyway (an urgent fix while the new engine
@@ -50,6 +59,14 @@ for ARCH in $ARCHS; do
     echo "Resuming $ARCH from $RESUME/$ARCH (submission $(cat "$RESUME/$ARCH"/*.dmg.submission))"
     rm -rf "$APP" && mkdir -p "$(dirname "$APP")"
     ditto -x -k "$RESUME/$ARCH/Cra.app.zip" "$(dirname "$APP")"
+    if [ "${CRA_PAIRED_RELEASE:-0}" = 1 ]; then
+      plist="$APP/Contents/Info.plist"
+      if [ "$(/usr/libexec/PlistBuddy -c 'Print :CraReleaseSourceCommit' "$plist")" != "$CRA_PAIRED_SOURCE_COMMIT" ] ||
+         [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" != "$CRA_VERSION" ]; then
+        echo "The resumed macOS app is from another paired checkout or version" >&2
+        exit 1
+      fi
+    fi
     cp "$RESUME/$ARCH"/*.dmg "$RESUME/$ARCH"/*.dmg.submission build/dist/
     scripts/fetch-sparkle.sh   # build.sh fetches it; the appcast below signs with it
     SUFFIX="$(scripts/asset-suffix.sh "$APP")"
@@ -147,6 +164,12 @@ for ARCH in $ARCHS; do
   # Installed copies update from the zip; the appcast must sign the final one.
   scripts/appcast.sh "build/dist/Cra$SUFFIX.zip" "$APP" "${CRA_RELEASE_NOTES:-}"
 done
+if [ "${CRA_PAIRED_RELEASE:-0}" = 1 ]; then
+  if [ "$(python3 scripts/paired-release.py source --checkout .)" != "$CRA_PAIRED_SOURCE_COMMIT" ]; then
+    echo "The paired macOS checkout changed during the build" >&2
+    exit 1
+  fi
+fi
 (cd build/dist && shasum -a 256 Cra*.zip Cra*.dmg > SHA256SUMS.txt)
 echo "Release artifacts in build/dist:"
 ls -la build/dist

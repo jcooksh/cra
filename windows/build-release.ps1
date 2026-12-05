@@ -23,8 +23,9 @@ $commit = ''
 if ($PairedRelease) {
     if (!$env:CRA_WINDOWS_SIGN_PARAMS) { throw 'A paired release requires Authenticode signing.' }
     $repo = Split-Path $PSScriptRoot -Parent
-    if (git -C $repo status --porcelain --untracked-files=no) { throw 'A paired release requires an unmodified checkout.' }
-    $commit = (git -C $repo rev-parse --verify HEAD).Trim()
+    $python = (Get-Command python.exe -CommandType Application | Select-Object -First 1).Source
+    $pairedTool = Join-Path $repo 'scripts/paired-release.py'
+    $commit = (& $python $pairedTool source --checkout $repo).Trim()
 }
 
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
@@ -59,8 +60,9 @@ try {
 
     $paired = @{}
     if ($PairedRelease) {
-        if ((git -C $repo rev-parse --verify HEAD).Trim() -cne $commit -or
-            (git -C $repo status --porcelain --untracked-files=no)) { throw 'The paired release checkout changed during the build.' }
+        if ((& $python $pairedTool source --checkout $repo).Trim() -cne $commit) {
+            throw 'The paired release checkout changed during the build.'
+        }
         $paired.SourceCommit = $commit
     }
     & "$PSScriptRoot/package-release.ps1" -AppDirectory $stage -OutputDirectory $output -Version $Version `
