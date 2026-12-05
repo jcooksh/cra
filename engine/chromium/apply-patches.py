@@ -243,11 +243,10 @@ def main() -> int:
             if want == have:
                 continue
             if args.windows:
-                # A Windows checkout may have CRLF even though the Git blobs use LF.
-                if have is not None:
-                    have = have.replace(b"\r\n", b"\n")
-                matches_previous = path in previous and digest(have) == previous[path]
-                if have not in (original, want) and not matches_previous:
+                # Git's pristine blobs use LF, but a prior hook may have written CRLF.
+                normalized = None if have is None else have.replace(b"\r\n", b"\n")
+                matches_previous = path in previous and previous[path] in (digest(have), digest(normalized))
+                if normalized not in (original, want) and not matches_previous:
                     print(f"Windows Chromium patching would replace local changes in {path}", file=sys.stderr)
                     return 1
             changes.append((path, target, want))

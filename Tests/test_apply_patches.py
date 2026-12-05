@@ -3,6 +3,8 @@
 already patched. It used to ask each patch whether it was in (`git apply --reverse --check`), and a patch whose
 lines a later patch edits next to answered no, so apply.sh stopped on the tree it had made (30 Nov 2026,
 extension-profiles.patch). Run by scripts/test.sh."""
+import hashlib
+import json
 import pathlib
 import runpy
 import subprocess
@@ -145,6 +147,15 @@ class ApplyPatches(unittest.TestCase):
         again = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual(again.stdout, "")
+
+        # Model an earlier Windows patch hook that recorded its CRLF output as written.
+        service = self.src / "chrome/service.cc"
+        previous_bytes = want.replace("\n", "\r\n").encode()
+        service.write_bytes(previous_bytes)
+        receipt = self.src / ".git" / "cra-windows-overlay.json"
+        entries = json.loads(receipt.read_text())
+        entries["chrome/service.cc"] = hashlib.sha256(previous_bytes).hexdigest()
+        receipt.write_text(json.dumps(entries))
 
         next_version = want.replace("hosted page", "new hosted page")
         (self.patches / "windows.patch").write_text(diff("chrome/service.cc", SERVICE, next_version))

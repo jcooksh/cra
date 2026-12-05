@@ -47,7 +47,7 @@ diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
        "//chrome/chrome_elf",
        "//chrome/common:buildflags",
 @@ -460,12 +488,17 @@
-+      "//components/download/public/common",
++      "//components/download/public/common:public",
 +      "//components/keep_alive_registry",
        "//components/memory_system",
        "//components/policy:generated",
