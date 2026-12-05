@@ -9,7 +9,7 @@
 #include <exdisp.h>
 #include <wrl.h>
 
-#include <array>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -144,19 +144,25 @@ std::vector<Selection> ExplorerSelections(const std::set<HWND>* existing = nullp
     return selections;
 }
 
-bool Received(const fs::path& receipt, const std::wstring& expected) {
+bool Received(const fs::path& receipt, const std::wstring& expected, std::wofstream& log) {
     const auto deadline = GetTickCount64() + 3500;
     const auto* bytes = reinterpret_cast<const char*>(expected.data());
     const std::string expectedBytes(bytes, expected.size() * sizeof(wchar_t));
+    std::string observed;
     while (GetTickCount64() < deadline) {
         std::ifstream input(receipt, std::ios::binary);
-        const std::string observed{std::istreambuf_iterator<char>(input), {}};
+        observed.assign(std::istreambuf_iterator<char>(input), {});
         if (observed == expectedBytes) {
             input.close();
             fs::remove(receipt);
             return true;
         }
         Sleep(30);
+    }
+    if (!observed.empty() && observed.size() % sizeof(wchar_t) == 0) {
+        std::wstring actual(observed.size() / sizeof(wchar_t), L'\0');
+        memcpy(actual.data(), observed.data(), observed.size());
+        log << L"Fixture argument received: " << actual << std::endl;
     }
     return false;
 }
@@ -174,7 +180,10 @@ int Check(const fs::path& executable, const fs::path& receipt) {
     if (FAILED(CoCreateGuid(&guid))) return 1;
     wchar_t rawID[39];
     StringFromGUID2(guid, rawID, ARRAYSIZE(rawID));
-    const std::wstring token = std::wstring(rawID).substr(1, 36);
+    std::wstring token = std::wstring(rawID).substr(1, 36);
+    std::transform(token.begin(), token.end(), token.begin(), [](wchar_t c) {
+        return static_cast<wchar_t>(towlower(c));
+    });
     const fs::path scratch = receipt.parent_path() / (L"Workspace fixture " + token);
     const fs::path first = scratch / L"First folder";
     const fs::path second = scratch / L"Second folder";
@@ -205,15 +214,18 @@ int Check(const fs::path& executable, const fs::path& receipt) {
         const auto uri = protocol + L"://fixture/selected?value=a%26b";
         const auto response = scratch / L"workspace-opened.txt";
         check(Application(uri) == receiver.wstring(), L"Resolved the native protocol default executable");
-        check(Open(uri) && Received(response, uri), L"Shell handed the original escaped URI to the registered executable");
+        const bool launched = Open(uri);
+        if (!launched) log << L"Shell rejected the fixture protocol launch" << std::endl;
+        check(launched && Received(response, uri, log), L"Shell handed the original escaped URI to the registered executable");
         const auto selfURI = self + L"://fixture/recursion";
         check(Application(selfURI) == executable.wstring() && !Open(selfURI),
               L"Rejected protocol recursion into the running executable");
         const auto embeddedNull = uri + std::wstring(1, L'\0') + L"unused";
-        check(!Open(embeddedNull) && !Open(protocol + L":%00") && !Open(L"relative/file"),
-              L"Refused embedded NUL, escaped NUL and a relative target");
+        check(!Open(embeddedNull) && !Open(protocol + L":%00") && !Open(protocol + L":%22") &&
+              !Open(protocol + L":%0d") && !Open(L"relative/file"),
+              L"Refused malformed targets and escaped controls or quotes");
         check(Application(one.wstring(), true) == receiver.wstring() &&
-              Open(one.wstring(), true) && Received(response, one.wstring()),
+              Open(one.wstring(), true) && Received(response, one.wstring(), log),
               L"Resolved and opened an associated file with spaces, Unicode and punctuation");
 
         std::set<HWND> oldWindows;

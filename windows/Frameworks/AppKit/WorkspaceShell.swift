@@ -1,8 +1,11 @@
 #if os(Windows)
+import Dispatch
 import Foundation
 import WinHost
 
 public extension NSWorkspace {
+    private static let explorerQueue = DispatchQueue(label: "Cra.AppKit.Explorer")
+
     /// Reveals existing filesystem items, grouped by their parent in Explorer.
     func activateFileViewerSelecting(_ fileURLs: [URL]) {
         var offsets: [Int] = []
@@ -14,10 +17,14 @@ public extension NSWorkspace {
             paths.append(0)
         }
         guard !offsets.isEmpty else { return }
-        paths.withUnsafeBufferPointer { storage in
-            guard let first = storage.baseAddress else { return }
-            let entries: [UnsafePointer<UInt16>?] = offsets.map { first.advanced(by: $0) }
-            entries.withUnsafeBufferPointer { craWorkspaceReveal($0.baseAddress, $0.count) }
+        // Explorer can resolve slow or unavailable network folders while
+        // parsing item IDs. Keep that work off the application's UI thread.
+        Self.explorerQueue.async { [paths, offsets] in
+            paths.withUnsafeBufferPointer { storage in
+                guard let first = storage.baseAddress else { return }
+                let entries: [UnsafePointer<UInt16>?] = offsets.map { first.advanced(by: $0) }
+                entries.withUnsafeBufferPointer { craWorkspaceReveal($0.baseAddress, $0.count) }
+            }
         }
     }
 

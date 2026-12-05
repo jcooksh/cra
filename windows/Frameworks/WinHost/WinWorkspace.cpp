@@ -33,6 +33,27 @@ bool ASCIILetter(wchar_t c) {
     return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z');
 }
 
+int HexDigit(wchar_t c) {
+    if (c >= L'0' && c <= L'9') return c - L'0';
+    if (c >= L'a' && c <= L'f') return c - L'a' + 10;
+    if (c >= L'A' && c <= L'F') return c - L'A' + 10;
+    return -1;
+}
+
+bool HasSafeURIEscapes(std::wstring_view url) {
+    size_t offset = url.find(L'%');
+    while (offset != url.npos) {
+        if (offset + 2 >= url.size()) return false;
+        const int high = HexDigit(url[offset + 1]);
+        const int low = HexDigit(url[offset + 2]);
+        if (high < 0 || low < 0) return false;
+        const int value = high * 16 + low;
+        if (value < 0x20 || value == 0x7f || value == '"') return false;
+        offset = url.find(L'%', offset + 3);
+    }
+    return true;
+}
+
 bool AbsoluteFile(std::wstring_view path) {
     if (ContainsControl(path) || path.find_first_of(L"\"<>|?*") != path.npos) return false;
     if (path.substr(0, 2) == L"\\\\") {
@@ -48,7 +69,7 @@ bool AbsoluteFile(std::wstring_view path) {
 
 std::wstring Scheme(std::wstring_view url) {
     if (url.size() < 4 || ContainsControl(url) || url.find_first_of(L"\"\\ ") != url.npos ||
-        url.find(L"%00") != url.npos) return {};
+        !HasSafeURIEscapes(url)) return {};
     const size_t colon = url.find(L':');
     if (colon < 2 || colon == url.npos || colon + 1 == url.size() || !ASCIILetter(url[0])) return {};
     std::wstring scheme(url.substr(0, colon));
