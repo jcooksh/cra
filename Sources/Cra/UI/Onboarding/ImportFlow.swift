@@ -43,14 +43,6 @@ struct ImportOutcome {
     var needsRelaunch: Bool { extensionsImported > 0 || credentialsStaged }
 }
 
-/// A site offered on the pinned tabs step (Dia's PinnedTabButton).
-struct PinCandidate: Identifiable, Hashable {
-    var id: String { host }
-    let host: String
-    let name: String
-    let url: String
-}
-
 @MainActor
 @Observable
 final class ImportFlowModel {
@@ -699,7 +691,7 @@ final class ImportFlowModel {
 /// Dia shows the import as its own 928×544 window with no title bar.
 @MainActor
 final class ImportWindowController: NSWindowController, NSWindowDelegate {
-    static let size = NSSize(width: 928, height: 544)
+    static let size = NSSize(width: 928, height: ImportMetrics.height)
     private let model: ImportFlowModel
     private let onClosed: () -> Void
 

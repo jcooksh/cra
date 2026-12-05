@@ -321,63 +321,11 @@ struct CredentialsResultStep: View {
 struct PinnedTabsStep: View {
     @Bindable var model: ImportFlowModel
     let c: ImportColors
-    private let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            StepHeader(title: "Keep your favorites handy",
-                       subtitle: "Pin the apps you use most so they're always a click away in Cra.", c: c)
-            ScrollView {
-                LazyVGrid(columns: cols, spacing: 10) {
-                    ForEach(model.pinCandidates) { p in
-                        PinCard(candidate: p, icon: model.pinIcons[p.host], on: model.selectedPins.contains(p.host), c: c) {
-                            model.togglePin(p.host)
-                        }
-                    }
-                }
-                .padding(.vertical, 8)
-            }
-            .scrollIndicators(.never)
-            .frame(width: ImportMetrics.columnWidth, height: ImportMetrics.listHeight + 8)
-            .mask(ScrollFade())
-            .offset(y: ImportMetrics.listTop - 8)
-            PrimaryButton(title: model.selectedPins.isEmpty ? "Skip" : "Pin \(model.selectedPins.count)", c: c, enabled: true) {
-                model.continueFromPinnedTabs()
-            }
-            .offset(x: -1, y: ImportMetrics.buttonTop)
-        }
-        .onAppear { model.loadPinCandidates() }
-    }
-}
 
-private struct PinCard: View {
-    let candidate: PinCandidate
-    let icon: NSImage?
-    let on: Bool
-    let c: ImportColors
-    let toggle: () -> Void
-    @State private var hover = false
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        VStack(spacing: 7) {
-            ZStack {
-                if let icon {
-                    Image(nsImage: icon).resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(width: 26, height: 26)
-                } else {
-                    Image(systemName: "globe").font(.system(size: 20)).foregroundStyle(c.body)
-                }
-            }
-            .frame(height: 28)
-            Text(candidate.name).font(.system(size: 11, weight: .medium)).foregroundStyle(c.title).lineLimit(1)
-        }
-        .frame(maxWidth: .infinity).frame(height: 76)
-        .background(shape.fill(on ? c.rowFillHover : (hover ? c.rowFillHover.opacity(0.6) : c.rowFill)))
-        .overlay(shape.strokeBorder(on ? c.cardBorderSelected : c.rowBorder, lineWidth: on ? 1.5 : 0.5))
-        .overlay(alignment: .topTrailing) {
-            if on { Image(systemName: "checkmark.circle.fill").font(.system(size: 14)).foregroundStyle(c.ink.opacity(0.9)).padding(5) }
-        }
-        .contentShape(shape)
-        .onHover { hover = $0 }
-        .onTapGesture { withAnimation(.easeOut(duration: 0.12)) { toggle() } }
+        PinnedTabsPage(candidates: model.pinCandidates, icons: model.pinIcons, selected: model.selectedPins,
+                       c: c, toggle: model.togglePin, onContinue: model.continueFromPinnedTabs)
+            .onAppear { model.loadPinCandidates() }
     }
 }
 

@@ -782,6 +782,15 @@ if ($IncludeTranslatedControls) {
         Write-Host "Built $createProfileProof with the original profile dialogs and SidebarStore."
     }
 
+    $pinnedTabsSources = @('ImportColors', 'ImportControls', 'PinnedTabsPage' |
+        ForEach-Object { Join-Path $repo "Sources/Cra/UI/Onboarding/$_.swift" })
+    $pinnedTabsSource = Join-Path $PSScriptRoot 'Tests/PinnedTabsPage/main.swift'
+    $pinnedTabsProof = Join-Path $appOutput 'CraPinnedTabsPageTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraPinnedTabsPageTests `
+        -o $pinnedTabsProof $pinnedTabsSource @pinnedTabsSources @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $pinnedTabsProof $appOutput
+    Write-Host "Built $pinnedTabsProof from the original onboarding pinned tabs page."
+
     $settingsSearchContent = Join-Path $repo 'Sources/Cra/UI/Settings/SettingsSearchContent.swift'
     $swiftUIGroupTest = Join-Path $PSScriptRoot 'Tests/SwiftUIGroup/main.swift'
     $swiftUIGroupProof = Join-Path $appOutput 'CraSwiftUIGroupTests.exe'
