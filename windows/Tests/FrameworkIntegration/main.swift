@@ -168,6 +168,7 @@ private final class FrameworkChecks {
                 "Windows session idle clock starts without a recorded Cra click")
             MainActor.assumeIsolated {
                 for (passed, message) in checkColorBridge() { check(passed, message) }
+                check(checkAppKitObservation(), "AppKit exposes Swift Observation and tracks selected item changes")
             }
             check(near(colorPixel, 0xf1645d), "original BrandMark color pixels \(String(describing: colorPixel))")
             check(libraryRendered, "all six original library icons paint, clip and composite on the native device context")

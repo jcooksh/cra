@@ -352,7 +352,7 @@ if ($FullCore) { $coreArguments = @('-D', 'CRA_COMPLETE_CORE', $coreLibrary)
     $coreArguments += $displayProjection.Objects
 }
 else { $sources += $foundationSupport }
-$sources += Join-Path $test 'ColorBridgeChecks.swift'
+$sources += (Join-Path $test 'ColorBridgeChecks.swift'), (Join-Path $test 'ObservationChecks.swift')
 $sources += Join-Path $test 'CompressionChecks.swift'
 $sources += Join-Path $test 'LibraryDrawingChecks.swift'
 $sources += Join-Path $test 'main.swift'
