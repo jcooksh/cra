@@ -3,7 +3,7 @@ import Foundation
 import CoreGraphics
 #endif
 
-open class NSView: NSObject {
+open class NSView: NSResponder {
     public struct AutoresizingMask: OptionSet {
         public let rawValue: UInt
         public init(rawValue: UInt) { self.rawValue = rawValue }
@@ -242,6 +242,9 @@ open class NSView: NSObject {
     }
 
     private func notifyWindowWillChange(to window: NSWindow?) {
+        if let oldWindow = self.window, oldWindow !== window {
+            MainActor.assumeIsolated { oldWindow.clearResponder(leaving: self) }
+        }
         viewWillMove(toWindow: window)
         for view in subviews { view.notifyWindowWillChange(to: window) }
     }
@@ -323,6 +326,21 @@ open class NSView: NSObject {
     }
 
     open var mouseDownCanMoveWindow: Bool { false }
+    @MainActor open override var nextResponder: NSResponder? {
+        if let superview { return superview }
+        return window
+    }
+
+    @MainActor open override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        subviews.reversed().contains { !$0.isHidden && $0.performKeyEquivalent(with: event) }
+    }
+
+    @MainActor func appendKeyViews(to views: inout [NSView]) {
+        guard !isHidden else { return }
+        if acceptsFirstResponder { views.append(self) }
+        for view in subviews { view.appendKeyViews(to: &views) }
+    }
+
     open func acceptsFirstMouse(for event: NSEvent?) -> Bool { false }
     open func mouseDown(with event: NSEvent) {}
     open func mouseDragged(with event: NSEvent) {}

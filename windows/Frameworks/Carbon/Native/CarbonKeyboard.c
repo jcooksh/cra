@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "CarbonKeyboard.h"
+#include "../../WinHost/WindowsKeyCodes.h"
 
 #define MAC_COMMAND (1u << 8)
 #define MAC_SHIFT (1u << 9)
@@ -43,19 +44,6 @@ uintptr_t craCarbonCurrentLayout(void) {
     return (uintptr_t)(layout ? layout : GetKeyboardLayout(0));
 }
 
-/* Apple virtual key positions to Windows set-1 physical scan codes. */
-static const UINT scans[128] = {
-    [0]=0x1e,[1]=0x1f,[2]=0x20,[3]=0x21,[4]=0x23,[5]=0x22,[6]=0x2c,[7]=0x2d,
-    [8]=0x2e,[9]=0x2f,[10]=0x56,[11]=0x30,[12]=0x10,[13]=0x11,[14]=0x12,[15]=0x13,
-    [16]=0x15,[17]=0x14,[18]=0x02,[19]=0x03,[20]=0x04,[21]=0x05,[22]=0x07,[23]=0x06,
-    [24]=0x0d,[25]=0x0a,[26]=0x08,[27]=0x0c,[28]=0x09,[29]=0x0b,[30]=0x1b,[31]=0x18,
-    [32]=0x16,[33]=0x1a,[34]=0x17,[35]=0x19,[36]=0x1c,[37]=0x26,[38]=0x24,[39]=0x28,
-    [40]=0x25,[41]=0x27,[42]=0x2b,[43]=0x33,[44]=0x35,[45]=0x31,[46]=0x32,[47]=0x34,
-    [48]=0x0f,[49]=0x39,[50]=0x29,[51]=0x0e,[53]=0x01,[65]=0x53,[67]=0x37,[69]=0x4e,
-    [75]=0xe035,[76]=0xe01c,[78]=0x4a,[81]=0x59,[82]=0x52,[83]=0x4f,[84]=0x50,[85]=0x51,
-    [86]=0x4b,[87]=0x4c,[88]=0x4d,[89]=0x47,[91]=0x48,[92]=0x49,[93]=0x7d,[94]=0x73,[95]=0x7e
-};
-
 static UINT virtualKey(uint32_t code, HKL layout) {
     switch (code) {
         case kVK_Tab: return VK_TAB;
@@ -77,8 +65,8 @@ static UINT virtualKey(uint32_t code, HKL layout) {
         case kVK_F11: return VK_F11;
         case kVK_F12: return VK_F12;
         default:
-            return code < sizeof(scans) / sizeof(scans[0]) && scans[code]
-                ? MapVirtualKeyExW(scans[code], MAPVK_VSC_TO_VK_EX, layout) : 0;
+            return code < sizeof(craWindowsMacKeyScans) / sizeof(craWindowsMacKeyScans[0]) && craWindowsMacKeyScans[code]
+                ? MapVirtualKeyExW(craWindowsMacKeyScans[code], MAPVK_VSC_TO_VK_EX, layout) : 0;
     }
 }
 
@@ -88,8 +76,8 @@ int craCarbonTranslate(uintptr_t layoutHandle, uint16_t code, uint32_t modifiers
     HKL layout = (HKL)layoutHandle;
     const UINT vk = virtualKey(code, layout);
     if (!vk) return 0;
-    const UINT scan = code < sizeof(scans) / sizeof(scans[0]) && scans[code]
-        ? scans[code] : MapVirtualKeyExW(vk, MAPVK_VK_TO_VSC_EX, layout);
+    const UINT scan = code < sizeof(craWindowsMacKeyScans) / sizeof(craWindowsMacKeyScans[0]) && craWindowsMacKeyScans[code]
+        ? craWindowsMacKeyScans[code] : MapVirtualKeyExW(vk, MAPVK_VK_TO_VSC_EX, layout);
     BYTE keys[256] = {0};
     if (modifiers & (MAC_SHIFT >> 8)) keys[VK_SHIFT] = keys[VK_LSHIFT] = 0x80;
     if (code >= 65 && code <= 92) keys[VK_NUMLOCK] = 1;

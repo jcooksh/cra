@@ -94,6 +94,10 @@ public final class PlatformWindow {
         if let host { craWindowHide(host) }
     }
 
+    func focusKeyboard() {
+        if let host { craWindowFocus(host) }
+    }
+
     func setTitle(_ title: String) {
         guard let host else { return }
         (Array(title.utf16) + [0]).withUnsafeBufferPointer { craWindowSetTitle(host, $0.baseAddress) }
@@ -124,13 +128,21 @@ public final class PlatformWindow {
         let modifiers: NSEvent.ModifierFlags = e.shift == 0 ? [] : [.shift]
         var cursor: NSCursor?
         switch e.kind {
-        case CraMenuShortcut:
-            guard let scalar = UnicodeScalar(e.menuKey) else { return 0 }
-            var modifiers: NSEvent.ModifierFlags = .command
-            if e.shift != 0 { modifiers.insert(.shift) }
-            if e.menuAlt != 0 { modifiers.insert(.option) }
+        case CraKeyDown, CraKeyUp, CraFlagsChanged:
+            let type: NSEvent.EventType = e.kind == CraKeyDown ? .keyDown : e.kind == CraKeyUp ? .keyUp : .flagsChanged
+            let event = NSEvent(type: type, window: window, at: .zero,
+                                modifiers: .init(rawValue: UInt(e.keyModifiers)), keyCode: e.keyCode,
+                                characters: e.keyCharacters.map { String(decodingCString: $0, as: UTF16.self) },
+                                charactersIgnoringModifiers: e.keyUnmodified.map { String(decodingCString: $0, as: UTF16.self) },
+                                isARepeat: e.keyRepeat != 0)
             return MainActor.assumeIsolated {
-                applicationMenu?.performKeyEquivalent(String(scalar), modifiers: modifiers) == true ? 1 : 0
+                window.dispatchKeyboard(event) { routed in
+                    guard e.menuKey != 0, let base = UnicodeScalar(e.menuKey) else { return false }
+                    let key = routed === event ? String(base) : routed.charactersIgnoringModifiers
+                    guard let key else { return false }
+                    let modifiers = routed.modifierFlags.intersection([.shift, .control, .option, .command])
+                    return applicationMenu?.performKeyEquivalent(key, modifiers: modifiers) == true
+                } ? 1 : 0
             }
         case CraMenuPopup, CraMenuCommand:
             guard let menu = e.menu else { return 0 }

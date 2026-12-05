@@ -4,7 +4,7 @@ import WinHost
 import CoreGraphics
 #endif
 
-open class NSWindow: NSObject {
+open class NSWindow: NSResponder {
     public static let willCloseNotification = Notification.Name("NSWindowWillCloseNotification")
     public static let didBecomeKeyNotification = Notification.Name("NSWindowDidBecomeKeyNotification")
     public static let didResignKeyNotification = Notification.Name("NSWindowDidResignKeyNotification")
@@ -62,6 +62,8 @@ open class NSWindow: NSObject {
     weak var platformHost: PlatformWindow?
     public var onInvalidate: ((NSRect) -> Void)?
     private var content: NSView?
+    private weak var keyboardView: NSView?
+    private var changingKeyboardView = false
     private weak var pressedView: NSView?
     private var heldCursor: NSCursor?
     private var lastPoint: NSPoint?
@@ -183,6 +185,83 @@ open class NSWindow: NSObject {
         NSRect(origin: convertPoint(fromScreen: rect.origin), size: rect.size)
     }
 
+    @MainActor open var firstResponder: NSResponder? {
+        guard let keyboardView, keyboardView.window === self,
+              !keyboardView.isHiddenOrHasHiddenAncestor else { return self }
+        return keyboardView
+    }
+
+    @MainActor @discardableResult
+    open func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        var view: NSView?
+        if let responder, responder !== self {
+            guard let candidate = responder as? NSView, candidate.window === self,
+                  !candidate.isHiddenOrHasHiddenAncestor, candidate.acceptsFirstResponder else { return false }
+            view = candidate
+        }
+        guard !changingKeyboardView else { return false }
+        if keyboardView !== view {
+            changingKeyboardView = true
+            defer { changingKeyboardView = false }
+            let previous = keyboardView
+            guard previous?.resignFirstResponder() != false else { return false }
+            keyboardView = nil
+            if let view {
+                guard view.window === self, view.becomeFirstResponder(), view.window === self else {
+                    if let previous, previous.window === self, previous.becomeFirstResponder() {
+                        keyboardView = previous
+                    }
+                    return false
+                }
+            }
+            keyboardView = view
+        }
+        if view != nil { platformHost?.focusKeyboard() }
+        return true
+    }
+
+    @MainActor func clearResponder(leaving view: NSView) {
+        guard let focused = keyboardView, focused.isDescendant(of: view) else { return }
+        keyboardView = nil
+        if !changingKeyboardView { _ = focused.resignFirstResponder() }
+    }
+
+    @MainActor open override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard let content, !content.isHidden else { return false }
+        return content.performKeyEquivalent(with: event)
+    }
+
+    @MainActor func dispatchKeyboard(_ incoming: NSEvent, menuEquivalent: (NSEvent) -> Bool) -> Bool {
+        guard let event = NSEvent.filterLocal(incoming) else { return true }
+        guard event.window === self else { return false }
+        switch event.type {
+        case .keyDown:
+            if performKeyEquivalent(with: event) || menuEquivalent(event) { return true }
+            (firstResponder ?? self).keyDown(with: event)
+        case .keyUp: (firstResponder ?? self).keyUp(with: event)
+        case .flagsChanged: (firstResponder ?? self).flagsChanged(with: event)
+        default: break
+        }
+        return false
+    }
+
+    @MainActor open override func keyDown(with event: NSEvent) {
+        let shortcuts = event.modifierFlags.intersection([.command, .control, .option])
+        guard shortcuts.isEmpty else { return super.keyDown(with: event) }
+        if event.keyCode == 53 {
+            (firstResponder ?? self).cancelOperation(self)
+        } else if event.keyCode == 48 {
+            var views: [NSView] = []
+            content?.appendKeyViews(to: &views)
+            if event.modifierFlags.contains(.shift) { views.reverse() }
+            guard !views.isEmpty else { return }
+            let current = views.firstIndex { $0 === keyboardView }
+            _ = makeFirstResponder(views[((current ?? -1) + 1) % views.count])
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
     public func invalidateCursorRects(for view: NSView) {
         view.invalidateCursorGeometry()
     }
@@ -232,6 +311,9 @@ open class NSWindow: NSObject {
             if let hit, isKeyWindow || hit.acceptsFirstMouse(for: event) {
                 pressedView = hit
                 heldCursor = cursor
+                MainActor.assumeIsolated {
+                    if hit.acceptsFirstResponder { _ = makeFirstResponder(hit) }
+                }
                 hit.mouseDown(with: event)
             }
         case .leftMouseDragged:
@@ -246,7 +328,7 @@ open class NSWindow: NSObject {
             hit?.mouseMoved(with: event)
         case .cursorUpdate:
             hit?.cursorUpdate(with: event)
-        case .mouseEntered, .mouseExited, .scrollWheel:
+        case .mouseEntered, .mouseExited, .scrollWheel, .keyDown, .keyUp, .flagsChanged:
             break
         }
         return heldCursor ?? NSCursor.current

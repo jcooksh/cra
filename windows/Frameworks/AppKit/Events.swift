@@ -24,7 +24,8 @@ public enum NSBackingStoreType: UInt { case retained, nonretained, buffered }
 public final class NSEvent {
     public enum EventType: UInt64 {
         case leftMouseDown = 1, leftMouseUp = 2, mouseMoved = 5, leftMouseDragged = 6
-        case mouseEntered = 8, mouseExited = 9, cursorUpdate = 17, scrollWheel = 22
+        case mouseEntered = 8, mouseExited = 9, keyDown = 10, keyUp = 11, flagsChanged = 12
+        case cursorUpdate = 17, scrollWheel = 22
     }
 
     public struct EventTypeMask: OptionSet {
@@ -38,6 +39,9 @@ public final class NSEvent {
         public static let leftMouseDragged = Self(.leftMouseDragged)
         public static let mouseEntered = Self(.mouseEntered)
         public static let mouseExited = Self(.mouseExited)
+        public static let keyDown = Self(.keyDown)
+        public static let keyUp = Self(.keyUp)
+        public static let flagsChanged = Self(.flagsChanged)
         public static let cursorUpdate = Self(.cursorUpdate)
         public static let scrollWheel = Self(.scrollWheel)
     }
@@ -93,6 +97,7 @@ public final class NSEvent {
         public static let control = Self(rawValue: 1 << 18)
         public static let option = Self(rawValue: 1 << 19)
         public static let command = Self(rawValue: 1 << 20)
+        public static let deviceIndependentFlagsMask = Self(rawValue: 0xffff_0000)
     }
 
     public struct Phase: OptionSet {
@@ -113,6 +118,10 @@ public final class NSEvent {
     public let deltaY: CGFloat
     public let clickCount: Int
     public let modifierFlags: ModifierFlags
+    public let keyCode: UInt16
+    public let characters: String?
+    public let charactersIgnoringModifiers: String?
+    public let isARepeat: Bool
     public let timestamp: TimeInterval
     public let hasPreciseScrollingDeltas: Bool
     public let phase: Phase
@@ -122,7 +131,8 @@ public final class NSEvent {
 
     init(type: EventType, window: NSWindow?, at point: NSPoint, delta: NSPoint = .zero,
          clickCount: Int = 1, modifiers: ModifierFlags = [], precise: Bool = false,
-         phase: Phase = [], momentumPhase: Phase = []) {
+         phase: Phase = [], momentumPhase: Phase = [], keyCode: UInt16 = 0,
+         characters: String? = nil, charactersIgnoringModifiers: String? = nil, isARepeat: Bool = false) {
         self.type = type
         self.window = window
         locationInWindow = point
@@ -130,6 +140,10 @@ public final class NSEvent {
         deltaY = delta.y
         self.clickCount = clickCount
         modifierFlags = modifiers
+        self.keyCode = keyCode
+        self.characters = characters
+        self.charactersIgnoringModifiers = charactersIgnoringModifiers
+        self.isARepeat = isARepeat
         timestamp = ProcessInfo.processInfo.systemUptime
         hasPreciseScrollingDeltas = precise
         self.phase = phase

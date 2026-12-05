@@ -13,7 +13,7 @@ enum CraEvent {
     CraGeometry, CraActive, CraPaint, CraPointerMove, CraPointerDown,
     CraPointerUp, CraPointerDouble, CraPointerLeave, CraPointerCancel,
     CraWheel, CraTimer, CraClosed, CraQueryCursor, CraCloseRequested, CraWillClose,
-    CraAppearanceChanged, CraApplicationActivation, CraMenuPopup, CraMenuCommand, CraMenuShortcut
+    CraAppearanceChanged, CraApplicationActivation, CraMenuPopup, CraMenuCommand, CraKeyDown, CraKeyUp, CraFlagsChanged
 };
 
 typedef struct {
@@ -26,8 +26,11 @@ typedef struct {
     void *dc;                   /* Borrowed, valid only for CraPaint. */
     void *menu;                 /* Borrowed HMENU for CraMenuPopup and CraMenuCommand. */
     unsigned menuIndex;
-    uint16_t menuKey;           /* Unshifted character from the current Windows layout. */
-    int menuAlt;
+    uint16_t menuKey;           /* Eligible main menu shortcut, unshifted. */
+    uint16_t keyCode;
+    uint32_t keyModifiers;
+    int keyRepeat;
+    const uint16_t *keyCharacters, *keyUnmodified; /* Borrowed NUL-terminated strings. */
 } CraHostEvent;
 
 enum CraCursor { CraArrow, CraHorizontalResize, CraVerticalResize };
@@ -38,6 +41,7 @@ CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, vo
 void craWindowShow(CraWindow *window, int maximized);
 void craWindowOrderFront(CraWindow *window, int activate);
 void craWindowHide(CraWindow *window);
+void craWindowFocus(CraWindow *window);
 void craWindowSetTitle(CraWindow *window, const uint16_t *title);
 typedef struct { uint32_t width, height; } CraIconSize;
 CraIconSize craApplicationIconSize(int smallIcon);

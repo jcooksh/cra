@@ -131,6 +131,16 @@ open class NSButton: NSControl {
         return NSSize(width: width, height: height)
     }
 
+    @MainActor open override var acceptsFirstResponder: Bool { isEnabled }
+
+    @MainActor open override func keyDown(with event: NSEvent) {
+        guard [36, 49, 76].contains(event.keyCode),
+              event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
+            return super.keyDown(with: event)
+        }
+        if !event.isARepeat { performClick(self) }
+    }
+
     open override func mouseDown(with event: NSEvent) {
         tracking = isEnabled && contains(event)
         pressed = tracking

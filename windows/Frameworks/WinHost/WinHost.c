@@ -7,6 +7,7 @@
 #include <math.h>
 #include <limits.h>
 #include "WinHost.h"
+#include "WindowsKeyCodes.h"
 
 struct CraWindow {
     HWND hwnd;
@@ -207,29 +208,88 @@ static void setCursorKind(int kind) {
     SetCursor(LoadCursorW(NULL, shape));
 }
 
-static int tryMenuShortcut(CraWindow *window, UINT key, LPARAM details) {
-    HWND hwnd = window->hwnd;
-    if (window->creating || window->closing || !GetMenu(hwnd) ||
-        GetForegroundWindow() != hwnd || GetFocus() != hwnd ||
-        !(GetKeyState(VK_CONTROL) & 0x8000) || (GetKeyState(VK_RMENU) & 0x8000) ||
-        (GetKeyState(VK_LWIN) & 0x8000) || (GetKeyState(VK_RWIN) & 0x8000) ||
-        ((uint32_t)details & (1u << 30))) return 0;
+static BOOL keyPressed(UINT key) { return (GetKeyState(key) & 0x8000) != 0; }
 
-    // Resolve the base key using the current layout without changing its
-    // dead-key state. Report Shift and Alt separately from the base key.
-    const BYTE state[256] = {0};
-    WCHAR character[4];
+static uint16_t appKeyCode(UINT key, LPARAM details, HKL layout) {
     UINT scan = ((uint32_t)details >> 16) & 0xff;
-    const UINT preserveKeyboardState = 1u << 2;
-    int length = ToUnicodeEx(key, scan, state, character, ARRAYSIZE(character),
-                             preserveKeyboardState, GetKeyboardLayout(0));
-    if (length != 1 || character[0] < 0x20 || character[0] == 0x7f) return 0;
+    if (scan && ((uint32_t)details & (1u << 24))) scan |= 0xe000;
+    if (!scan) scan = MapVirtualKeyExW(key, MAPVK_VK_TO_VSC_EX, layout);
+    for (uint16_t code = 0; scan && code < ARRAYSIZE(craWindowsMacKeyScans); ++code) {
+        if (craWindowsMacKeyScans[code] == scan) return code;
+    }
+    return UINT16_MAX;
+}
 
+static WCHAR appSpecialCharacter(UINT key) {
+    if (key >= VK_F1 && key <= VK_F24) return (WCHAR)(0xf704 + key - VK_F1);
+    switch (key) {
+    case VK_LEFT: return 0xf702;
+    case VK_RIGHT: return 0xf703;
+    case VK_UP: return 0xf700;
+    case VK_DOWN: return 0xf701;
+    case VK_INSERT: return 0xf727;
+    case VK_DELETE: return 0xf728;
+    case VK_HOME: return 0xf729;
+    case VK_END: return 0xf72b;
+    case VK_PRIOR: return 0xf72c;
+    case VK_NEXT: return 0xf72d;
+    case VK_BACK: return 0x7f;
+    case VK_ESCAPE: return 0x1b;
+    case VK_RETURN: return 0xd;
+    case VK_TAB: return 0x9;
+    default: return 0;
+    }
+}
+
+static void keyText(UINT key, UINT scan, const BYTE *state, HKL layout, WCHAR *text) {
+    const UINT preserveKeyboardState = 1u << 2;
+    const int length = ToUnicodeEx(key, scan, state, text, 7, preserveKeyboardState, layout);
+    text[length > 0 && length <= 7 ? length : 0] = 0;
+}
+
+static int routeWindowKey(CraWindow *window, UINT message, UINT key, LPARAM details) {
+    HWND hwnd = window->hwnd;
+    // Leave input for native edit controls, hosted Chromium, IME and system
+    // shortcuts with their actual receiver.
+    if (window->creating || window->closing || GetForegroundWindow() != hwnd || GetFocus() != hwnd ||
+        key == VK_PACKET || key == VK_PROCESSKEY || keyPressed(VK_LWIN) || keyPressed(VK_RWIN)) return 0;
+    const BOOL control = keyPressed(VK_CONTROL), alt = keyPressed(VK_MENU);
+    const BOOL altGr = control && keyPressed(VK_RMENU);
+    const BOOL modifier = key == VK_SHIFT || key == VK_CONTROL || key == VK_MENU || key == VK_CAPITAL;
+    if (!modifier && (altGr || (alt && !control && (key == VK_F4 || key == VK_SPACE || key == VK_TAB)))) return 0;
+    const BOOL down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+    const BOOL repeated = down && ((uint32_t)details & (1u << 30));
+    if (modifier && repeated) return 0;
+    const HKL layout = GetKeyboardLayout(0);
     CraHostEvent event = {0};
-    event.kind = CraMenuShortcut;
-    event.menuKey = character[0];
-    event.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-    event.menuAlt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+    event.kind = modifier ? CraFlagsChanged : down ? CraKeyDown : CraKeyUp;
+    event.keyCode = appKeyCode(key, details, layout);
+    event.keyRepeat = repeated;
+    if (GetKeyState(VK_CAPITAL) & 1) event.keyModifiers |= 1u << 16;
+    if (keyPressed(VK_SHIFT)) event.keyModifiers |= 1u << 17;
+    if (alt && !altGr) event.keyModifiers |= 1u << 19;
+    if (control && !altGr) event.keyModifiers |= 1u << 20;
+
+    WCHAR text[8] = {0}, unmodified[8] = {0};
+    BYTE state[256] = {0};
+    if (!modifier) {
+        text[0] = unmodified[0] = appSpecialCharacter(key);
+        const UINT scan = ((uint32_t)details >> 16) & 0xff;
+        if (!text[0] && GetKeyboardState(state)) {
+            keyText(key, scan, state, layout, text);
+            state[VK_CONTROL] = state[VK_LCONTROL] = state[VK_RCONTROL] = 0;
+            state[VK_MENU] = state[VK_LMENU] = state[VK_RMENU] = 0;
+            keyText(key, scan, state, layout, unmodified);
+        }
+        if (down && control && !repeated && GetMenu(hwnd)) {
+            const BYTE empty[256] = {0};
+            WCHAR base[8] = {0};
+            keyText(key, scan, empty, layout, base);
+            if (base[0] >= 0x20 && base[0] != 0x7f && !base[1]) event.menuKey = base[0];
+        }
+        event.keyCharacters = (const uint16_t *)text;
+        event.keyUnmodified = (const uint16_t *)unmodified;
+    }
     return window->callback(window, &event, window->context);
 }
 
@@ -265,7 +325,9 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN:
-        if (tryMenuShortcut(w, (UINT)wp, lp)) return 0;
+    case WM_KEYUP:
+    case WM_SYSKEYUP:
+        if (routeWindowKey(w, msg, (UINT)wp, lp)) return 0;
         break;
     case WM_INITMENUPOPUP:
     case WM_MENUCOMMAND: {
@@ -447,6 +509,12 @@ void craWindowOrderFront(CraWindow *w, int activate) {
     CraHostEvent e = eventFor(w->hwnd, CraActive);
     w->callback(w, &e, w->context);
     UpdateWindow(w->hwnd);
+}
+
+void craWindowFocus(CraWindow *window) {
+    if (window && GetActiveWindow() == window->hwnd && GetFocus() != window->hwnd) {
+        SetFocus(window->hwnd);
+    }
 }
 
 void craWindowHide(CraWindow *w) {
