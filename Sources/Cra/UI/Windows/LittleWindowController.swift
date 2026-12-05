@@ -3905,8 +3905,13 @@ final class LittleToolbarView: NSView {
     /// pill's text.
     var debugReadout: String {
         func hex(_ c: Any?) -> String {
+            #if os(Windows)
+            guard let color = c as? CGColor else { return "-" }
+            #else
             guard let c, CFGetTypeID(c as CFTypeRef) == CGColor.typeID else { return "-" }
-            return NSColor(cgColor: c as! CGColor).map { Color(nsColor: $0).hexString } ?? "-"
+            let color = c as! CGColor
+            #endif
+            return NSColor(cgColor: color).map { Color(nsColor: $0).hexString } ?? "-"
         }
         let label = openLabel.attributedStringValue
         let name = label.length > 0 ? label.attribute(.foregroundColor, at: label.length - 1, effectiveRange: nil) as? NSColor : nil

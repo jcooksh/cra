@@ -186,13 +186,8 @@ final class CommandBarView: NSView {
     /// The tint as drawn over the material, "#RRGGBB at <alpha>" in sRGB (#502).
     var debugPanel: String {
         guard let source = tint.layer?.backgroundColor else { return "none" }
-        #if os(Windows)
-        let c = NSColor(cgColor: source)
-        let components = (c.red, c.green, c.blue, c.alpha)
-        #else
         guard let c = NSColor(cgColor: source)?.usingColorSpace(.sRGB) else { return "none" }
         let components = (c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent)
-        #endif
         return String(format: "#%02X%02X%02X at %.2f", Int((components.0 * 255).rounded()),
                       Int((components.1 * 255).rounded()), Int((components.2 * 255).rounded()), components.3)
     }

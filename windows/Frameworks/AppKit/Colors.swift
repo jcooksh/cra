@@ -63,7 +63,68 @@ public struct NSColor: Equatable, Sendable {
     }
 
     public init(white: CGFloat, alpha: CGFloat) { self.init(red: white, green: white, blue: white, alpha: alpha) }
-    public init(cgColor: CGColor) { self.init(red: cgColor.red, green: cgColor.green, blue: cgColor.blue, alpha: cgColor.alpha) }
+
+    public init(hue: CGFloat, saturation: CGFloat, brightness: CGFloat, alpha: CGFloat) {
+        guard (0...1).contains(hue), saturation.isFinite, brightness.isFinite else {
+            self.init(white: 0, alpha: alpha)
+            return
+        }
+        let sector = (hue == 1 ? 0 : hue) * 6
+        let index = Int(sector)
+        let fraction = sector - CGFloat(index)
+        let minimum = brightness * (1 - saturation)
+        let falling = brightness * (1 - saturation * fraction)
+        let rising = brightness * (1 - saturation * (1 - fraction))
+        let components: (CGFloat, CGFloat, CGFloat) = switch index {
+        case 0: (brightness, rising, minimum)
+        case 1: (falling, brightness, minimum)
+        case 2: (minimum, brightness, rising)
+        case 3: (minimum, falling, brightness)
+        case 4: (rising, minimum, brightness)
+        default: (brightness, minimum, falling)
+        }
+        self.init(red: components.0, green: components.1, blue: components.2, alpha: alpha)
+        if !(0...1).contains(saturation) || !(0...1).contains(brightness) {
+            // Preserve the extended source components while the HWND painter uses bounded sRGB.
+            sourceComponents = Components(red: components.0, green: components.1, blue: components.2)
+        }
+    }
+
+    public init?(cgColor: CGColor) {
+        // All current Windows CGColor values are representable as sRGB.
+        self.init(red: cgColor.red, green: cgColor.green, blue: cgColor.blue, alpha: cgColor.alpha)
+    }
+
+    public var hueComponent: CGFloat { hsbComponents.hue }
+    public var saturationComponent: CGFloat { hsbComponents.saturation }
+    public var brightnessComponent: CGFloat { hsbComponents.brightness }
+
+    public func getHue(_ hue: UnsafeMutablePointer<CGFloat>?, saturation: UnsafeMutablePointer<CGFloat>?,
+                       brightness: UnsafeMutablePointer<CGFloat>?, alpha: UnsafeMutablePointer<CGFloat>?) {
+        let color = dynamicColor ?? self
+        let hsb = color.hsbComponents
+        hue?.pointee = hsb.hue
+        saturation?.pointee = hsb.saturation
+        brightness?.pointee = hsb.brightness
+        alpha?.pointee = color.alpha
+    }
+
+    private var hsbComponents: (hue: CGFloat, saturation: CGFloat, brightness: CGFloat) {
+        if let dynamicColor { return dynamicColor.hsbComponents }
+        let components = sourceComponents ?? rgb
+        let (red, green, blue) = (components.red, components.green, components.blue)
+        let brightness = max(red, green, blue)
+        let chroma = brightness - min(red, green, blue)
+        guard chroma > 0, brightness > 0 else { return (0, 0, brightness) }
+
+        let sector: CGFloat
+        if brightness == red { sector = (green - blue) / chroma }
+        else if brightness == green { sector = (blue - red) / chroma + 2 }
+        else { sector = (red - green) / chroma + 4 }
+        let hue = (sector <= 0 ? sector + 6 : sector) / 6
+        return (hue, chroma / brightness, brightness)
+    }
+
     public func setFill() { NSGraphicsContext.current?.cgContext.setFillColor(cgColor) }
     public func setStroke() { NSGraphicsContext.current?.cgContext.setStrokeColor(cgColor) }
     public func set() {

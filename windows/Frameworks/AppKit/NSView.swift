@@ -777,8 +777,8 @@ open class NSView: NSResponder {
                 if visualTransform != nil || layer.usesCustomCornerPath || layer.hasShadow, let drawBacking {
                     drawBacking(self, layer.hasShadow && !clipsToBounds ? clip : intersection, opacity)
                 } else {
-                    drawLayer(NSViewLayerSnapshot(rect: rect, clip: clip, fill: layer.backgroundColor.map(NSColor.init(cgColor:)),
-                                                 border: layer.borderColor.map(NSColor.init(cgColor:)), borderWidth: layer.borderWidth,
+                    drawLayer(NSViewLayerSnapshot(rect: rect, clip: clip, fill: layer.backgroundColor.flatMap(NSColor.init(cgColor:)),
+                                                 border: layer.borderColor.flatMap(NSColor.init(cgColor:)), borderWidth: layer.borderWidth,
                                                  cornerRadius: layer.cornerRadius, opacity: opacity))
                 }
             }
