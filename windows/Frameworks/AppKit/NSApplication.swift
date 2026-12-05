@@ -7,6 +7,10 @@ public protocol NSApplicationDelegate: AnyObject {
     func applicationDidFinishLaunching(_ notification: Notification)
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply
+    func applicationWillBecomeActive(_ notification: Notification)
+    func applicationDidBecomeActive(_ notification: Notification)
+    func applicationWillResignActive(_ notification: Notification)
+    func applicationDidResignActive(_ notification: Notification)
     func applicationWillTerminate(_ notification: Notification)
 }
 
@@ -15,6 +19,10 @@ public extension NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {}
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { .terminateNow }
+    func applicationWillBecomeActive(_ notification: Notification) {}
+    func applicationDidBecomeActive(_ notification: Notification) {}
+    func applicationWillResignActive(_ notification: Notification) {}
+    func applicationDidResignActive(_ notification: Notification) {}
     func applicationWillTerminate(_ notification: Notification) {}
 }
 
@@ -118,6 +126,10 @@ public final class NSApplication: NSObject {
     private var hostedBrowserQuit: (@MainActor () -> Bool)?
     private var launched = false
     private var running = false
+    var hostedWindows: [UnsafeMutableRawPointer: NSWindow] = [:]
+    weak var lastMainWindow: NSWindow?
+    var lastReportedActivation = false
+    var activationCheckPending = false
 
     private override init() { super.init() }
 

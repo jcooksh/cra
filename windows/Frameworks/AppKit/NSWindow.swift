@@ -1,4 +1,5 @@
 import Foundation
+import WinHost
 #if os(macOS)
 import CoreGraphics
 #endif
@@ -72,6 +73,12 @@ open class NSWindow: NSObject {
         frame = contentRect
         self.styleMask = styleMask
         super.init()
+    }
+
+    open var canBecomeMain: Bool { styleMask.contains(.titled) || styleMask.contains(.resizable) }
+
+    open func makeKey() {
+        if let handle = nativeWindowHandle { _ = craActivateApplicationWindow(handle) }
     }
 
     open func makeKeyAndOrderFront(_ sender: Any?) { show(activate: true) }

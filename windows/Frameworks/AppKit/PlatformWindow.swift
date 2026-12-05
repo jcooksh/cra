@@ -51,6 +51,9 @@ public final class PlatformWindow {
         }
         handle = craWindowHandle(host)
         window.displayHandle = handle
+        if let handle {
+            MainActor.assumeIsolated { NSApplication.shared.hostedWindows[handle] = window }
+        }
         window.onInvalidate = { [weak self] _ in self?.invalidate() }
         if let contentFrame {
             craWindowSetContentFrame(host, CraRect(x: Double(contentFrame.origin.x), y: Double(contentFrame.origin.y),
@@ -104,7 +107,16 @@ public final class PlatformWindow {
         let modifiers: NSEvent.ModifierFlags = e.shift == 0 ? [] : [.shift]
         var cursor: NSCursor?
         switch e.kind {
+        case CraApplicationActivation:
+            MainActor.assumeIsolated { NSApplication.shared.checkActivationSoon() }
         case CraGeometry, CraActive:
+            if e.kind == CraActive {
+                MainActor.assumeIsolated {
+                    let app = NSApplication.shared
+                    if handle != nil, e.active != 0, window.canBecomeMain { app.lastMainWindow = window }
+                    app.checkActivationSoon()
+                }
+            }
             scale = CGFloat(e.scale)
             let newSize = CGSize(width: e.width, height: e.height)
             let resized = newSize != size
@@ -161,6 +173,13 @@ public final class PlatformWindow {
         case CraClosed:
             window.resetPointer()
             window.onInvalidate = nil
+            if let handle {
+                MainActor.assumeIsolated {
+                    let app = NSApplication.shared
+                    app.hostedWindows.removeValue(forKey: handle)
+                    app.checkActivationSoon()
+                }
+            }
             handle = nil
             window.displayHandle = nil
             window.platformHost = nil

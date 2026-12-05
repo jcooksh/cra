@@ -117,6 +117,52 @@ void *craSaveDialogOwner(void *requested) {
     return NULL;
 }
 
+static CraWindow *findApplicationWindow(HWND hwnd) {
+    if (!hwnd) return NULL;
+    for (CraWindow *window = windows; window; window = window->next) {
+        if (window->hwnd == hwnd) return window;
+    }
+    return NULL;
+}
+
+struct ApplicationWindowVisit {
+    CraApplicationWindowVisitor visit;
+    void *context;
+};
+
+static BOOL CALLBACK visitApplicationWindow(HWND hwnd, LPARAM parameter) {
+    struct ApplicationWindowVisit *request = (struct ApplicationWindowVisit *)parameter;
+    if (findApplicationWindow(hwnd)) {
+        request->visit(request->context, hwnd, IsWindowVisible(hwnd) && !IsIconic(hwnd));
+    }
+    return TRUE;
+}
+
+void craVisitApplicationWindows(CraApplicationWindowVisitor visit, void *context) {
+    struct ApplicationWindowVisit request = {visit, context};
+    if (visit) EnumWindows(visitApplicationWindow, (LPARAM)&request);
+}
+
+void *craForegroundApplicationWindow(void) {
+    HWND foreground = GetForegroundWindow();
+    if (!foreground || GetActiveWindow() != foreground) return NULL;
+    // Include native dialogs owned by a Cra window, without treating an
+    // unrelated HWND in the process as one of the app's windows.
+    for (HWND hwnd = foreground; hwnd; hwnd = GetWindow(hwnd, GW_OWNER)) {
+        if (findApplicationWindow(hwnd) && IsWindowVisible(hwnd) && !IsIconic(hwnd)) return hwnd;
+    }
+    return NULL;
+}
+
+int craActivateApplicationWindow(void *requested) {
+    HWND hwnd = (HWND)requested;
+    CraWindow *window = findApplicationWindow(hwnd);
+    if (!window || window->closing || !IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd)) return 0;
+    if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+    if (!findApplicationWindow(hwnd)) return 0;
+    return SetForegroundWindow(hwnd);
+}
+
 static CraHostEvent eventFor(HWND hwnd, enum CraEvent kind) {
     CraHostEvent e = {0};
     RECT client;
@@ -175,6 +221,11 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SYSCOLORCHANGE:
     case WM_THEMECHANGED: {
         CraHostEvent e = eventFor(hwnd, CraAppearanceChanged);
+        w->callback(w, &e, w->context);
+        break;
+    }
+    case WM_ACTIVATEAPP: {
+        CraHostEvent e = eventFor(hwnd, CraApplicationActivation);
         w->callback(w, &e, w->context);
         break;
     }

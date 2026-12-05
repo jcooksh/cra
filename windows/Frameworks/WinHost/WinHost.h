@@ -12,7 +12,8 @@ typedef struct { double x, y, width, height; } CraRect;
 enum CraEvent {
     CraGeometry, CraActive, CraPaint, CraPointerMove, CraPointerDown,
     CraPointerUp, CraPointerDouble, CraPointerLeave, CraPointerCancel,
-    CraWheel, CraTimer, CraClosed, CraQueryCursor, CraCloseRequested, CraWillClose, CraAppearanceChanged
+    CraWheel, CraTimer, CraClosed, CraQueryCursor, CraCloseRequested, CraWillClose,
+    CraAppearanceChanged, CraApplicationActivation
 };
 
 typedef struct {
@@ -52,6 +53,11 @@ int craRunEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitObserve
 void craWindowClose(CraWindow *window);
 void craWindowInvalidate(CraWindow *window);
 void *craWindowHandle(CraWindow *window);
+/* Owned WinHost windows only, in the desktop's front-to-back order. */
+typedef void (*CraApplicationWindowVisitor)(void *context, void *hwnd, int visible);
+void craVisitApplicationWindows(CraApplicationWindowVisitor visit, void *context);
+void *craForegroundApplicationWindow(void);
+int craActivateApplicationWindow(void *hwnd);
 int32_t craTrackPopupMenu(void *menu, void *owner, int32_t x, int32_t y);
 enum CraFileDialogMode { CraSaveFile, CraOpenFiles, CraOpenFolders, CraOpenFilesOrFolders };
 typedef struct {
