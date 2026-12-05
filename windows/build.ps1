@@ -208,7 +208,11 @@ if ($application) {
         $coreStatus = $LASTEXITCODE
     }
     Write-Host "Checking the original Cra application ($($app.Count) Swift files)."
-    & $swift @common -I $audit -typecheck -module-name Cra "@$appList"
+    # Swift's primary-file driver stops after the first failed source. The
+    # compatibility audit checks all sources together so later gaps are visible.
+    $typecheckOptions = @()
+    if ($CheckApplication) { $typecheckOptions += '-whole-module-optimization' }
+    & $swift @common -I $audit @typecheckOptions -typecheck -module-name Cra "@$appList"
     $appStatus = $LASTEXITCODE
     if ($coreStatus -ne 0 -or $appStatus -ne 0) {
         throw "Original application check failed (CraCore $coreStatus, Cra $appStatus)."
