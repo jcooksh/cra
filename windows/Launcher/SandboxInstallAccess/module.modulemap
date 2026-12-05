@@ -1,0 +1,4 @@
+module CraSandboxInstallAccess {
+    header "SandboxInstallAccess.h"
+    export *
+}

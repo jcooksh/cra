@@ -32,7 +32,7 @@ $snapshots = @((Join-Path $engine 'v8_context_snapshot.bin'), (Join-Path $engine
 if ((Test-Path -LiteralPath $snapshots -PathType Leaf) -notcontains $true) {
     throw 'The Chromium build is missing its V8 startup data.'
 }
-foreach ($file in 'Cra.exe', 'velopack_libc.dll') {
+foreach ($file in 'Cra.exe', 'velopack_libc.dll', 'staging/CraPrepareSandboxStage.exe') {
     if (!(Test-Path -LiteralPath (Join-Path $launcher $file) -PathType Leaf)) {
         throw "The native Windows launcher is missing $file."
     }
@@ -44,7 +44,7 @@ $repo = Split-Path $PSScriptRoot -Parent
 $swift = Find-CraSwiftCompiler
 $parent = Split-Path $destination -Parent
 $null = New-Item -ItemType Directory -Path $parent -Force
-$stage = Join-Path $parent ('.cra-app-' + [guid]::NewGuid().ToString('N'))
+$stage = Join-Path $parent ('.cra-app-' + [guid]::NewGuid().ToString('D'))
 $null = New-Item -ItemType Directory -Path $stage
 try {
     Get-ChildItem -LiteralPath $launcher -File | Copy-Item -Destination $stage
@@ -89,6 +89,11 @@ try {
 "@
     Set-Content -LiteralPath (Join-Path $stage 'Info.plist') -Value $info -Encoding utf8NoBOM
     Copy-CraSwiftRuntime $swift (Join-Path $stage 'CraApp.dll') $stage
+    $preparation = Start-Process -FilePath (Join-Path $launcher 'staging/CraPrepareSandboxStage.exe') `
+        -ArgumentList ('"{0}"' -f $stage) -NoNewWindow -Wait -PassThru
+    if ($preparation.ExitCode -ne 0) {
+        throw "Could not set Chromium's staged sandbox permissions (Win32 $($preparation.ExitCode))."
+    }
     [IO.Directory]::Move($stage, $destination)
 } finally {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }

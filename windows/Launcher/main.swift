@@ -1,3 +1,4 @@
+import CraSandboxInstallAccess
 import CraUpdateHost
 import Foundation
 import WinSDK
@@ -24,15 +25,14 @@ struct WindowsLauncher {
         }
     }
 
+    private static func containsFile(_ name: String, in directory: URL) -> Bool {
+        var isDirectory = ObjCBool(false)
+        return FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path, isDirectory: &isDirectory)
+            && !isDirectory.boolValue
+    }
+
     private static func launch(arguments: [String]) throws {
         let files = FileManager.default
-        let profile = DataFolderPath.craChromiumDirectory
-        try files.createDirectory(at: profile, withIntermediateDirectories: true)
-        guard let profilePath = realpath(profile.path, nil) else {
-            throw CocoaError(.fileReadUnknown, userInfo: [NSFilePathErrorKey: profile.path])
-        }
-        defer { free(profilePath) }
-
         var module = [WCHAR](repeating: 0, count: 32768)
         let length = GetModuleFileNameW(nil, &module, DWORD(module.count))
         guard length > 0, length < module.count else { throw CocoaError(.fileNoSuchFile) }
@@ -43,6 +43,23 @@ struct WindowsLauncher {
             throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: host.path])
         }
         defer { free(hostPath) }
+
+        // Velopack replaces this directory during upgrades. Establish the same
+        // install-file permissions as Chromium before starting its sandbox.
+        if directory.lastPathComponent.caseInsensitiveCompare("current") == .orderedSame,
+           containsFile("sq.version", in: directory),
+           containsFile("Update.exe", in: directory.deletingLastPathComponent()) {
+            let path = Array(directory.path.utf16) + [0]
+            let error = path.withUnsafeBufferPointer { CraEnsureSandboxInstallAccess($0.baseAddress) }
+            guard error == ERROR_SUCCESS else { throw NSError(domain: "Win32", code: Int(error)) }
+        }
+
+        let profile = DataFolderPath.craChromiumDirectory
+        try files.createDirectory(at: profile, withIntermediateDirectories: true)
+        guard let profilePath = realpath(profile.path, nil) else {
+            throw CocoaError(.fileReadUnknown, userInfo: [NSFilePathErrorKey: profile.path])
+        }
+        defer { free(profilePath) }
 
         // Application arguments stay separate from Chromium's strict native launch switches.
         let projected = try WindowsLaunchArguments.project(arguments)
