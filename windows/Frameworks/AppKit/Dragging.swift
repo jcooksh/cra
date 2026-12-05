@@ -186,14 +186,6 @@ public extension NSView {
 }
 
 public extension NSWindow {
-    var mouseLocationOutsideOfEventStream: NSPoint {
-        var pointer = POINT()
-        guard let handle = nativeWindowHandle, GetCursorPos(&pointer),
-              ScreenToClient(handle.assumingMemoryBound(to: HWND__.self), &pointer) else { return .zero }
-        return NSPoint(x: CGFloat(pointer.x) / backingScaleFactor,
-                       y: frame.height - CGFloat(pointer.y) / backingScaleFactor)
-    }
-
     @MainActor
     static func isDragPointOverApplication(_ point: NSPoint) -> Bool {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return false }
