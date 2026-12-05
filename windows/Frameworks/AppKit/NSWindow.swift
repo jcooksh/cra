@@ -242,6 +242,7 @@ open class NSWindow: NSResponder {
         frame = contentRect
         self.styleMask = styleMask
         super.init()
+        contentView = NSView(frame: NSRect(origin: .zero, size: contentRect.size))
     }
 
     open var canBecomeKey: Bool { styleMask.contains(.titled) || styleMask.contains(.resizable) }
@@ -421,6 +422,7 @@ open class NSWindow: NSResponder {
     @MainActor open var firstResponder: NSResponder? {
         guard let keyboardView, keyboardView.window === self,
               !keyboardView.isHiddenOrHasHiddenAncestor else { return self }
+        if let field = keyboardView as? NSTextField, let editor = field.currentEditor() { return editor }
         return keyboardView
     }
 
@@ -428,7 +430,8 @@ open class NSWindow: NSResponder {
     open func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         var view: NSView?
         if let responder, responder !== self {
-            guard let candidate = responder as? NSView, candidate.window === self,
+            guard let candidate = (responder as? NSTextView)?.field ?? responder as? NSView,
+                  candidate.window === self,
                   !candidate.isHiddenOrHasHiddenAncestor, candidate.acceptsFirstResponder else { return false }
             view = candidate
         }
@@ -449,6 +452,7 @@ open class NSWindow: NSResponder {
             }
             keyboardView = view
         }
+        if let text = view as? NSTextField, text.focusPlatformEditor() { return true }
         if view != nil { platformHost?.focusKeyboard() }
         return true
     }

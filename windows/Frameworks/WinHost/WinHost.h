@@ -156,6 +156,22 @@ void craMediaPlayerPlace(CraMediaPlayer *player, int x, int y, int width, int he
 void craMediaPlayerHide(CraMediaPlayer *player);
 int craMediaPlayerRead(CraMediaPlayer *player, CraMediaPlayerState *state);
 int craMediaPlayerToggle(CraMediaPlayer *player);
+typedef struct CraTextEdit CraTextEdit;
+enum CraTextEditEvent { CraTextChanged, CraTextFocused, CraTextKey };
+/* A native Unicode single-line EDIT on the owning Cra window's UI thread. */
+typedef int (*CraTextEditCallback)(void *context, enum CraTextEditEvent event, unsigned key,
+                                   unsigned modifiers, const uint16_t *text);
+CraTextEdit *craTextEditOpen(void *parent, CraTextEditCallback callback, void *context);
+void craTextEditClose(CraTextEdit *edit);
+void craTextEditPlace(CraTextEdit *edit, int x, int y, int width, int height, CraRect clip);
+int craTextEditFocus(CraTextEdit *edit);
+int craTextEditHasFocus(CraTextEdit *edit);
+void craTextEditResign(CraTextEdit *edit);
+void craTextEditSetText(CraTextEdit *edit, const uint16_t *text);
+void craTextEditSetOptions(CraTextEdit *edit, const uint16_t *placeholder, int fontPixels,
+                           int bordered, int readOnly);
+void craTextEditSelection(CraTextEdit *edit, uint32_t *start, uint32_t *end);
+void craTextEditSetSelection(CraTextEdit *edit, uint32_t start, uint32_t end);
 void craPaintLayer(void *dc, CraRect rect, CraRect clip, double radius,
                    uint32_t fillARGB, uint32_t borderARGB, double borderWidth);
 #ifdef __cplusplus

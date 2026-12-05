@@ -276,7 +276,7 @@ $objects = $nativeSources | ForEach-Object {
 }
 
 $frameworkObjects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'AppKit', 'QuartzCore', 'SwiftUI', 'UniformTypeIdentifiers', 'QuickLookThumbnailing', 'ImageIO' | ForEach-Object { Join-Path $work "$_.obj" })
-$system = @('user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32', 'icu', 'shell32', 'bcrypt', 'runtimeobject', 'advapi32' |
+$system = @('user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32', 'icu', 'shell32', 'bcrypt', 'runtimeobject', 'advapi32', 'comctl32' |
     ForEach-Object { '-Xlinker'; "$_.lib" })
 
 if ($BuildApplication) {
@@ -290,7 +290,7 @@ if ($BuildApplication) {
     & $swift @common -parse-as-library -whole-module-optimization -emit-library -module-name Cra -o $builtDLL `
         "@$appList" $coreLibrary $crypto.Library @frameworkObjects @appFrameworkObjects @objects `
         @securityObjects @appNativeObjects @system `
-        -Xlinker $updateHost.Library -Xlinker winhttp.lib -Xlinker powrprof.lib -Xlinker comctl32.lib `
+        -Xlinker $updateHost.Library -Xlinker winhttp.lib -Xlinker powrprof.lib `
         -Xlinker /EXPORT:CraStartWindowsBrowser
     $exports = & dumpbin.exe /nologo /exports $builtDLL
     if (!($exports -match '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+CraStartWindowsBrowser\s*$')) {
@@ -406,6 +406,15 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $libraryTest $appOutput
     Write-Host "Built $libraryTest with typed display links from the original Cra Library views."
 
+    $findSource = @('FindBarView', 'FindBarPanel', 'OverlayState', 'ClosureButton', 'MaterialCardView' |
+        ForEach-Object { Join-Path $repo "Sources/Cra/UI/$_.swift" })
+    $findSource += Join-Path $PSScriptRoot 'Tests/OriginalFindBar/main.swift'
+    $findProof = Join-Path $appOutput 'CraOriginalFindBarTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraOriginalFindBarTests -o $findProof `
+        @findSource @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $findProof $appOutput
+    Write-Host "Built $findProof from the original Find panel and its native text editor."
+
     $menuCheck = Join-Path $PSScriptRoot 'Tests/MenuInteraction'
     $menuSupport = Join-Path $menuCheck 'Native'
     $menuSupportObject = Join-Path $work 'MenuInteractionSupport.obj'
@@ -421,7 +430,7 @@ if ($IncludeTranslatedControls) {
     $menuTest = Join-Path $appOutput 'CraMenuTests.exe'
     $builtMenuTest = Join-Path $work 'CraMenuTests.exe'
     & $swift @common -I $support -I $menuSupport -whole-module-optimization -emit-executable -module-name CraMenuTests -o $builtMenuTest `
-        @menuSources @objects @frameworkObjects $menuSupportObject @system -Xlinker comctl32.lib
+        @menuSources @objects @frameworkObjects $menuSupportObject @system
     Copy-Item -LiteralPath $builtMenuTest -Destination $menuTest -Force
     Copy-CraSwiftRuntime $swift $menuTest $appOutput
     Write-Host "Built $menuTest from the original Site Control Center and Translate Options menus."

@@ -86,19 +86,37 @@ public final class NSImage {
                 }
             }
             context.drawWindowsBGRA(pixels, width: Int(size.width), height: Int(size.height), in: rect)
-        } else if systemSymbolName == "xmark" {
+        } else if let systemSymbolName {
             let side = min(rect.width, rect.height)
             let arm = side * 0.29
+            func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: rect.midX + x, y: rect.midY + y) }
             let path = CGMutablePath()
-            path.move(to: NSPoint(x: rect.midX - arm, y: rect.midY - arm))
-            path.addLine(to: NSPoint(x: rect.midX + arm, y: rect.midY + arm))
-            path.move(to: NSPoint(x: rect.midX + arm, y: rect.midY - arm))
-            path.addLine(to: NSPoint(x: rect.midX - arm, y: rect.midY + arm))
+            switch systemSymbolName {
+            case "xmark":
+                path.move(to: point(-arm, -arm))
+                path.addLine(to: point(arm, arm))
+                path.move(to: point(arm, -arm))
+                path.addLine(to: point(-arm, arm))
+            case "chevron.up", "chevron.down":
+                let direction: CGFloat = systemSymbolName == "chevron.up" ? 1 : -1
+                path.move(to: point(-arm, -arm * direction / 2))
+                path.addLine(to: point(0, arm * direction / 2))
+                path.addLine(to: point(arm, -arm * direction / 2))
+            case "magnifyingglass":
+                let circle = NSRect(x: rect.midX - side * 0.37, y: rect.midY - side * 0.18,
+                                    width: side * 0.55, height: side * 0.55)
+                path.addEllipse(in: circle)
+                path.move(to: point(side * 0.12, -side * 0.13))
+                path.addLine(to: point(side * 0.36, -side * 0.37))
+            default:
+                return
+            }
             context.saveGState()
             defer { context.restoreGState() }
             context.setStrokeColor((tint ?? .labelColor).cgColor)
-            context.setLineWidth(side * 0.15)
+            context.setLineWidth(side * (boldSymbol ? 0.17 : 0.13))
             context.setLineCap(.round)
+            context.setLineJoin(.round)
             context.addPath(path)
             context.strokePath()
         }
@@ -113,12 +131,35 @@ public final class NSImage {
     }
     #endif
 
-    public init?(systemSymbolName: String, accessibilityDescription: String?) {
-        guard systemSymbolName == "xmark" else { return nil }
+    public struct SymbolConfiguration {
+        let pointSize: CGFloat
+        let weight: NSFont.Weight
+
+        public init(pointSize: CGFloat, weight: NSFont.Weight) {
+            self.pointSize = pointSize
+            self.weight = weight
+        }
+    }
+
+    private var boldSymbol = false
+
+    public func withSymbolConfiguration(_ configuration: SymbolConfiguration) -> NSImage? {
+        guard let systemSymbolName, configuration.pointSize.isFinite && configuration.pointSize > 0 else { return nil }
+        return NSImage(symbolName: systemSymbolName, description: accessibilityDescription,
+                       size: configuration.pointSize, bold: configuration.weight == .semibold)
+    }
+
+    public convenience init?(systemSymbolName: String, accessibilityDescription: String?) {
+        guard ["xmark", "chevron.up", "chevron.down", "magnifyingglass"].contains(systemSymbolName) else { return nil }
+        self.init(symbolName: systemSymbolName, description: accessibilityDescription, size: 12, bold: false)
+    }
+
+    private init(symbolName: String, description: String?, size: CGFloat, bold: Bool) {
         sourceURL = nil
-        self.systemSymbolName = systemSymbolName
-        self.accessibilityDescription = accessibilityDescription
-        size = NSSize(width: 12, height: 12)
+        systemSymbolName = symbolName
+        accessibilityDescription = description
+        self.size = NSSize(width: size, height: size)
+        boldSymbol = bold
         #if os(Windows)
         pixels = nil
         #endif

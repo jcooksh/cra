@@ -3,6 +3,7 @@
 #define _UNICODE
 #include <windows.h>
 #include <windowsx.h>
+#include <commctrl.h>
 #include <oleacc.h>
 #include <dwmapi.h>
 #include <stdlib.h>
@@ -1138,4 +1139,230 @@ int craRunEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitObserve
 int craRunModalEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitObserver observeWait,
                          CraRunLoopContinue shouldContinue) {
     return shouldContinue ? runEventLoop(foundationDeadline, observeWait, shouldContinue) : -1;
+}
+
+struct CraTextEdit {
+    HWND parent, hwnd;
+    HFONT font;
+    int fontPixels;
+    CraTextEditCallback callback;
+    void *context;
+    unsigned notifying;
+    unsigned ignoreChar, typingChar;
+    BOOL composing, changing, closed;
+};
+
+static void disposeTextEdit(CraTextEdit *edit) {
+    if (edit->font) DeleteObject(edit->font);
+    free(edit);
+}
+
+static int notifyTextEdit(CraTextEdit *edit, enum CraTextEditEvent kind, unsigned key,
+                          unsigned modifiers, const uint16_t *text) {
+    if (edit->closed) return 0;
+    edit->notifying++;
+    int handled = edit->callback(edit->context, kind, key, modifiers, text);
+    edit->notifying--;
+    if (edit->closed && !edit->notifying) disposeTextEdit(edit);
+    return handled;
+}
+
+static void reportTextChange(CraTextEdit *edit) {
+    if (edit->changing || edit->composing || edit->closed || !edit->hwnd) return;
+    int length = GetWindowTextLengthW(edit->hwnd);
+    if (length < 0 || length == INT_MAX) return;
+    uint16_t *text = calloc((size_t)length + 1, sizeof(*text));
+    if (!text) return;
+    GetWindowTextW(edit->hwnd, (wchar_t *)text, length + 1);
+    CraHostEvent event = eventFor(edit->parent, CraKeyDown);
+    addInputMetadata(&event);
+    notifyTextEdit(edit, CraTextChanged, edit->typingChar, event.keyModifiers, text);
+    free(text);
+}
+
+static LRESULT CALLBACK textParentProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data) {
+    CraTextEdit *edit = (CraTextEdit *)data;
+    if (message == WM_COMMAND && lp && (HWND)lp == edit->hwnd && HIWORD(wp) == EN_CHANGE) {
+        reportTextChange(edit);
+    } else if (message == WM_NCDESTROY) {
+        edit->parent = NULL;
+        RemoveWindowSubclass(hwnd, textParentProc, id);
+    }
+    return DefSubclassProc(hwnd, message, wp, lp);
+}
+
+static LRESULT CALLBACK textEditProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data) {
+    CraTextEdit *edit = (CraTextEdit *)data;
+    switch (message) {
+    case WM_NCDESTROY:
+        edit->hwnd = NULL;
+        RemoveWindowSubclass(hwnd, textEditProc, id);
+        break;
+    case WM_SETFOCUS: {
+        LRESULT result = DefSubclassProc(hwnd, message, wp, lp);
+        notifyTextEdit(edit, CraTextFocused, 0, 0, NULL);
+        return result;
+    }
+    case WM_IME_STARTCOMPOSITION:
+        edit->composing = TRUE;
+        break;
+    case WM_IME_ENDCOMPOSITION: {
+        // Let the native editor finish updating the committed composition.
+        edit->notifying++;
+        LRESULT result = DefSubclassProc(hwnd, message, wp, lp);
+        edit->composing = FALSE;
+        reportTextChange(edit);
+        edit->notifying--;
+        if (edit->closed && !edit->notifying) disposeTextEdit(edit);
+        return result;
+    }
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN: {
+        if (edit->composing || wp == VK_PROCESSKEY || wp == VK_PACKET ||
+            keyPressed(VK_LWIN) || keyPressed(VK_RWIN) ||
+            (keyPressed(VK_CONTROL) && keyPressed(VK_RMENU))) break;
+        unsigned charCode = 0;
+        switch (wp) {
+        case VK_RETURN: charCode = '\r'; break;
+        case VK_ESCAPE: charCode = 27; break;
+        case VK_TAB: charCode = '\t'; break;
+        case VK_BACK: charCode = '\b'; break;
+        case VK_UP: case VK_DOWN: case VK_RIGHT: case VK_END: break;
+        default:
+            if (!keyPressed(VK_CONTROL) || (wp != 'J' && wp != 'K')) return DefSubclassProc(hwnd, message, wp, lp);
+            charCode = (unsigned)(wp - 'A' + 1);
+            break;
+        }
+        CraHostEvent event = eventFor(edit->parent, CraKeyDown);
+        addInputMetadata(&event);
+        edit->notifying++;
+        int handled = notifyTextEdit(edit, CraTextKey, (unsigned)wp, event.keyModifiers, NULL);
+        if (handled) edit->ignoreChar = charCode;
+        BOOL closed = edit->closed;
+        edit->notifying--;
+        if (closed && !edit->notifying) disposeTextEdit(edit);
+        if (handled || closed) return 0;
+        break;
+    }
+    case WM_CHAR:
+    case WM_SYSCHAR: {
+        if (edit->ignoreChar) {
+            unsigned ignored = edit->ignoreChar;
+            edit->ignoreChar = 0;
+            if (wp == ignored) return 0;
+        }
+        const unsigned previous = edit->typingChar;
+        edit->typingChar = (unsigned)wp;
+        edit->notifying++;
+        LRESULT result = DefSubclassProc(hwnd, message, wp, lp);
+        edit->typingChar = previous;
+        edit->notifying--;
+        if (edit->closed && !edit->notifying) disposeTextEdit(edit);
+        return result;
+    }
+    }
+    return DefSubclassProc(hwnd, message, wp, lp);
+}
+
+CraTextEdit *craTextEditOpen(void *parent, CraTextEditCallback callback, void *context) {
+    if (!parent || !callback || GetWindowThreadProcessId(parent, NULL) != GetCurrentThreadId()) return NULL;
+    CraTextEdit *edit = calloc(1, sizeof(*edit));
+    if (!edit) return NULL;
+    edit->parent = parent;
+    edit->callback = callback;
+    edit->context = context;
+    edit->hwnd = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL,
+                                 0, 0, 0, 0, edit->parent, NULL, GetModuleHandleW(NULL), NULL);
+    if (edit->hwnd && SetWindowSubclass(edit->parent, textParentProc, (UINT_PTR)edit, (DWORD_PTR)edit) &&
+        SetWindowSubclass(edit->hwnd, textEditProc, (UINT_PTR)edit, (DWORD_PTR)edit)) return edit;
+    craTextEditClose(edit);
+    return NULL;
+}
+
+void craTextEditClose(CraTextEdit *edit) {
+    if (!edit || edit->closed) return;
+    edit->closed = TRUE;
+    edit->notifying++;
+    if (edit->parent) RemoveWindowSubclass(edit->parent, textParentProc, (UINT_PTR)edit);
+    if (edit->hwnd) DestroyWindow(edit->hwnd);
+    edit->notifying--;
+    if (!edit->notifying) disposeTextEdit(edit);
+}
+
+void craTextEditPlace(CraTextEdit *edit, int x, int y, int width, int height, CraRect clip) {
+    if (!edit || !edit->hwnd) return;
+    if (width <= 0 || height <= 0 || clip.width <= 0 || clip.height <= 0) {
+        ShowWindow(edit->hwnd, SW_HIDE);
+        return;
+    }
+    HWND hwnd = edit->hwnd;
+    SetWindowPos(hwnd, NULL, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (clip.x <= x && clip.y <= y && clip.x + clip.width >= x + width && clip.y + clip.height >= y + height) {
+        HRGN existing = CreateRectRgn(0, 0, 0, 0);
+        if (existing) {
+            if (GetWindowRgn(hwnd, existing) != ERROR) SetWindowRgn(hwnd, NULL, TRUE);
+            DeleteObject(existing);
+        }
+    } else {
+        RECT desired = { (LONG)clip.x - x, (LONG)clip.y - y,
+                         (LONG)(clip.x + clip.width) - x, (LONG)(clip.y + clip.height) - y };
+        HRGN region = CreateRectRgnIndirect(&desired);
+        if (region && !SetWindowRgn(hwnd, region, TRUE)) DeleteObject(region);
+    }
+    if (!IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+}
+
+int craTextEditFocus(CraTextEdit *edit) {
+    if (!edit || !edit->hwnd || !IsWindowVisible(edit->hwnd) || GetForegroundWindow() != edit->parent) return 0;
+    HWND hwnd = edit->hwnd;
+    if (GetFocus() != hwnd) SetFocus(hwnd);
+    return GetFocus() == hwnd;
+}
+
+int craTextEditHasFocus(CraTextEdit *edit) { return edit && edit->hwnd && GetFocus() == edit->hwnd; }
+
+void craTextEditResign(CraTextEdit *edit) {
+    if (edit && edit->parent && edit->hwnd && GetFocus() == edit->hwnd) SetFocus(edit->parent);
+}
+
+void craTextEditSetText(CraTextEdit *edit, const uint16_t *text) {
+    if (!edit || !edit->hwnd) return;
+    edit->changing = TRUE;
+    SetWindowTextW(edit->hwnd, (const wchar_t *)text);
+    edit->changing = FALSE;
+}
+
+void craTextEditSetOptions(CraTextEdit *edit, const uint16_t *placeholder, int fontPixels,
+                           int bordered, int readOnly) {
+    if (!edit || !edit->hwnd) return;
+    HWND hwnd = edit->hwnd;
+    if (fontPixels != edit->fontPixels) {
+        HFONT font = CreateFontW(-fontPixels, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        if (font) {
+            SendMessageW(hwnd, WM_SETFONT, (WPARAM)font, TRUE);
+            if (edit->font) DeleteObject(edit->font);
+            edit->font = font;
+            edit->fontPixels = fontPixels;
+        }
+    }
+    LONG_PTR current = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    LONG_PTR style = bordered ? current | WS_BORDER : current & ~(LONG_PTR)WS_BORDER;
+    if (style != current) {
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+        SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+    if (!!(style & ES_READONLY) != !!readOnly) SendMessageW(hwnd, EM_SETREADONLY, readOnly != 0, 0);
+    SendMessageW(hwnd, EM_SETCUEBANNER, TRUE, (LPARAM)placeholder);
+    SendMessageW(hwnd, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(0, 0));
+}
+
+void craTextEditSelection(CraTextEdit *edit, uint32_t *start, uint32_t *end) {
+    if (start) *start = 0;
+    if (end) *end = 0;
+    if (edit && edit->hwnd) SendMessageW(edit->hwnd, EM_GETSEL, (WPARAM)start, (LPARAM)end);
+}
+
+void craTextEditSetSelection(CraTextEdit *edit, uint32_t start, uint32_t end) {
+    if (edit && edit->hwnd) SendMessageW(edit->hwnd, EM_SETSEL, start, end);
 }

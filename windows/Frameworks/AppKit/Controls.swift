@@ -3,11 +3,25 @@ import CraControls
 
 /// A Swift action emitted by the compatibility translator. The receiver is
 /// checked against the original declaring type before the method is called.
-public struct Selector {
+public struct Selector: Equatable {
     private let action: (AnyObject, AnyObject?) -> Bool
     let accepts: (AnyObject, AnyObject?) -> Bool
+    private let name: String?
+    private let identity = UUID()
+
+    public init(_ name: String) {
+        self.name = name
+        action = { _, _ in false }
+        accepts = { _, _ in false }
+    }
+
+    public static func == (lhs: Selector, rhs: Selector) -> Bool {
+        if let name = lhs.name { return name == rhs.name }
+        return lhs.identity == rhs.identity
+    }
 
     public init<Target: AnyObject>(_ target: Target.Type, invoke: @escaping (Target) -> Void) {
+        name = nil
         accepts = { object, _ in object is Target }
         action = { object, _ in
             guard let receiver = object as? Target else { return false }
@@ -18,6 +32,7 @@ public struct Selector {
 
     public init<Target: AnyObject, Sender: AnyObject>(_ target: Target.Type, sender: Sender.Type,
                                                     invoke: @escaping (Target, Sender) -> Void) {
+        name = nil
         accepts = { object, sender in object is Target && sender is Sender }
         action = { object, sender in
             guard let receiver = object as? Target, let sender = sender as? Sender else { return false }
@@ -32,6 +47,14 @@ public struct Selector {
 
 public struct NSFont {
     public enum Weight { case regular, semibold }
+    public static func systemFontSize(for size: NSControl.ControlSize) -> CGFloat {
+        switch size {
+        case .mini: return 9
+        case .small: return 11
+        case .regular: return 13
+        case .large: return 15
+        }
+    }
     public let pointSize: CGFloat
     let isBold: Bool
 
@@ -89,12 +112,101 @@ private func measured(_ text: String, using font: NSFont, wrapWidth: CGFloat? = 
 }
 
 open class NSControl: NSView {
+    public enum ControlSize { case mini, small, regular, large }
+    public var controlSize: ControlSize = .regular { didSet { needsDisplay = true } }
+    public func sizeToFit() { setFrameSize(fittingSize) }
     public enum StateValue: Int { case off, on }
 }
 
 open class NSTextField: NSControl {
-    public var stringValue = "" { didSet { needsDisplay = true } }
-    public var font: NSFont? { didSet { needsDisplay = true } }
+    public var stringValue = "" {
+        didSet {
+            guard stringValue != oldValue else { return }
+            needsDisplay = true
+            nativeEditor?.setText(stringValue)
+        }
+    }
+    public var font: NSFont? { didSet { needsDisplay = true; nativeEditor?.updateOptions() } }
+    public var isEditable = false { didSet { refreshNativeEditor() } }
+    public var isSelectable = false { didSet { refreshNativeEditor() } }
+    public var isBordered = true { didSet { nativeEditor?.updateOptions() } }
+    public var isBezeled: Bool {
+        get { isBordered }
+        set { isBordered = newValue }
+    }
+    public var placeholderString: String? { didSet { nativeEditor?.updateOptions() } }
+    public var placeholderAttributedString: NSAttributedString? {
+        didSet { placeholderString = placeholderAttributedString?.string }
+    }
+    public weak var delegate: (any NSTextFieldDelegate)?
+    var nativeEditor: NativeTextFieldEditor?
+    private var presentationObserver: UUID?
+    private weak var presentationWindow: NSWindow?
+    private var requestsNativeFocus = false
+
+    public convenience init(string value: String) {
+        self.init(frame: .zero)
+        stringValue = value
+        isEditable = true
+        isSelectable = true
+    }
+
+    open var intrinsicContentSize: NSSize { fittingSize }
+
+    @MainActor open override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let observer = presentationObserver { presentationWindow?.removePlatformPresentationObserver(observer) }
+        presentationWindow = window
+        presentationObserver = window?.addPlatformPresentationObserver { [weak self] in self?.refreshNativeEditor() }
+        nativeEditor = nil
+        if window == nil { requestsNativeFocus = false }
+        refreshNativeEditor()
+    }
+
+    func refreshNativeEditor() {
+        guard isEditable || isSelectable, let window, let handle = window.nativeWindowHandle else {
+            nativeEditor = nil
+            return
+        }
+        if nativeEditor?.parent != handle {
+            nativeEditor = NativeTextFieldEditor(field: self, parent: handle)
+        }
+        nativeEditor?.place()
+        if requestsNativeFocus && nativeEditor?.focus() == true { requestsNativeFocus = false }
+    }
+
+    @MainActor open override var acceptsFirstResponder: Bool { isEditable || isSelectable }
+
+    @MainActor open override func becomeFirstResponder() -> Bool { acceptsFirstResponder }
+
+    @MainActor open override func resignFirstResponder() -> Bool {
+        requestsNativeFocus = false
+        nativeEditor?.resign()
+        return true
+    }
+
+    @MainActor func focusPlatformEditor() -> Bool {
+        guard acceptsFirstResponder else { return false }
+        requestsNativeFocus = true
+        refreshNativeEditor()
+        return true
+    }
+
+    public func currentEditor() -> NSTextView? {
+        guard let nativeEditor, nativeEditor.hasFocus else { return nil }
+        return nativeEditor.textView
+    }
+
+    @MainActor open override func keyDown(with event: NSEvent) {
+        if let nativeEditor, nativeEditor.dispatch(event: event) { return }
+        super.keyDown(with: event)
+    }
+
+    func applyNativeText(_ value: String) {
+        nativeEditor?.receivingText = true
+        defer { nativeEditor?.receivingText = false }
+        stringValue = value
+    }
     public var textColor: NSColor? { didSet { needsDisplay = true } }
     public var wraps = false { didSet { needsDisplay = true } }
     public var lineBreakMode: NSLineBreakMode = .byClipping { didSet { needsDisplay = true } }
@@ -112,7 +224,9 @@ open class NSTextField: NSControl {
         measured(stringValue, using: resolvedFont, wrapWidth: wraps ? proposedWidth : nil)
     }
 
-    open override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    open override func hitTest(_ point: NSPoint) -> NSView? {
+        isEditable || isSelectable ? super.hitTest(point) : nil
+    }
 }
 
 extension NSTextField: NativeControlDrawing {
@@ -125,7 +239,7 @@ extension NSTextField: NativeControlDrawing {
 open class NSButton: NSControl {
     public enum BezelStyle { case push }
     public enum ImagePosition { case noImage, imageOnly }
-    public enum ButtonType { case momentaryPushIn, `switch` }
+    public enum ButtonType { case momentaryPushIn, momentaryChange, `switch` }
 
     public private(set) var buttonType: ButtonType = .momentaryPushIn
     public var state: StateValue = .off { didSet { needsDisplay = true } }
@@ -141,12 +255,13 @@ open class NSButton: NSControl {
     public weak var target: AnyObject?
     public var action: Selector?
 
-    private let buttonFont = NSFont.systemFont(ofSize: 13)
+    public var font: NSFont? { didSet { needsDisplay = true } }
+    private var buttonFont: NSFont { font ?? .systemFont(ofSize: NSFont.systemFontSize(for: controlSize)) }
     private var tracking = false
     private var pressed = false { didSet { if oldValue != pressed { needsDisplay = true } } }
 
     open override var fittingSize: NSSize {
-        if imagePosition == .imageOnly { return NSSize(width: 24, height: 24) }
+        if imagePosition == .imageOnly { return image?.size ?? .zero }
         let textSize = measured(title, using: buttonFont)
         if buttonType == .switch {
             return NSSize(width: textSize.width + 20, height: max(15, textSize.height))
@@ -154,6 +269,15 @@ open class NSButton: NSControl {
         let width = textSize.width + (isBordered ? 20 : 6)
         let height = textSize.height + (isBordered ? 8 : 2)
         return NSSize(width: width, height: height)
+    }
+
+    @MainActor open override func draw(_ dirtyRect: NSRect) {
+        guard imagePosition == .imageOnly, let image else { return }
+        let size = image.size
+        let x = bounds.midX - size.width / 2
+        let y = bounds.midY - size.height / 2
+        image.draw(in: NSRect(x: x, y: y, width: size.width, height: size.height),
+                   tint: isEnabled ? contentTintColor ?? .labelColor : .secondaryLabelColor)
     }
 
     @MainActor open override var acceptsFirstResponder: Bool { isEnabled }
@@ -219,7 +343,9 @@ public extension NSWindow {
         }
 
         renderControls { view, frame, clip, opacity in
-            guard opacity > 0, let control = view as? any NativeControlDrawing else { return }
+            guard opacity > 0, let control = view as? any NativeControlDrawing,
+                  (view as? NSTextField)?.nativeEditor?.isPlaced != true,
+                  (view as? NSButton)?.imagePosition != .imageOnly else { return }
             let appearance = control.controlAppearance
             let text = Array(appearance.text.utf16) + [0]
             text.withUnsafeBufferPointer {
