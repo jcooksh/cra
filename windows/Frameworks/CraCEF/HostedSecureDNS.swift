@@ -8,6 +8,9 @@ extension CraCEFRuntime {
     private typealias DNSChanged = @convention(c) () -> Void
     private typealias ObserveDNS = @convention(c) (DNSChanged?) -> Void
     private static var secureDNSChanged: (() -> Void)?
+    private static let notifyDNS: DNSChanged = {
+        MainActor.assumeIsolated { CraCEFRuntime.secureDNSChanged?() }
+    }
 
     private static func readDNS(templates: Bool) -> String? {
         guard !NativeHostedPages.stopping, let module = NativeHostedPages.api?.module,
@@ -50,8 +53,7 @@ extension CraCEFRuntime {
     static func observeHostedDNS() {
         guard let module = NativeHostedPages.api?.module,
               let address = GetProcAddress(module, "CraObserveHostedSecureDNS") else { return }
-        let notify: DNSChanged = { MainActor.assumeIsolated { secureDNSChanged?() } }
-        unsafeBitCast(address, to: ObserveDNS.self)(secureDNSChanged != nil && !NativeHostedPages.stopping ? notify : nil)
+        unsafeBitCast(address, to: ObserveDNS.self)(secureDNSChanged != nil && !NativeHostedPages.stopping ? notifyDNS : nil)
     }
 }
 #endif

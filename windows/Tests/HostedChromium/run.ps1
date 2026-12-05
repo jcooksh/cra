@@ -265,6 +265,9 @@ try {
             !(Select-String -LiteralPath (Join-Path $result 'component.log') -Pattern '^PASS Live profile plugin fetch check completed$' -Quiet))) {
         throw 'The live profile plugin fetch did not pass or followed a redirect.'
     }
+    if ($SecureDNS -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -Pattern '^PASS Original Secure DNS setting changed and restored Chromium Local State' -Quiet)) {
+        throw 'The original Secure DNS settings did not pass on the live browser.'
+    }
     Set-Content -LiteralPath (Join-Path $result 'success') -Value 'browser exited normally'
 } catch {
     Add-Content -LiteralPath (Join-Path $result 'supervisor.log') -Value $_.Exception.Message
