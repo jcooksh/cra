@@ -145,6 +145,14 @@ public final class CraBrowser: NSObject {
     public let profilePath: String?
     public let isIncognito: Bool
     public var containerView: NSView { view }
+
+    /// Windows hosts the native viewport directly under the window containing
+    /// this view. There is no separately managed Chrome page window.
+    public var hostWindow: NSWindow? { nil }
+
+    public nonisolated static func isPageContainer(_ view: NSView) -> Bool {
+        view is WindowsPageView
+    }
     public private(set) var currentURL = ""
     public private(set) var currentTitle = ""
     public private(set) var isLoading = false
@@ -476,6 +484,9 @@ public final class CraBrowser: NSObject {
         }
         releaseHistoryBinding = nil
         view.stopViewportUpdates()
+        viewportParent = nil
+        viewportBounds = nil
+        viewportVisible = false
         native.api.release(native.page)
         reportClose()
     }
@@ -663,11 +674,31 @@ public final class CraBrowser: NSObject {
     }
 }
 
-private final class WindowsPageView: NSView {
+final class WindowsPageView: NSView {
     private var pixels: PagePixels?
     @MainActor private var updateViewport: (() -> Void)?
     @MainActor private weak var presentationWindow: NSWindow?
     @MainActor private var presentationObserver: UUID?
+
+    override var isHidden: Bool {
+        didSet { if oldValue != isHidden { updateViewportNow() } }
+    }
+
+    override var frame: NSRect {
+        didSet { if oldValue != frame { updateViewportNow() } }
+    }
+
+    override var bounds: NSRect {
+        didSet { if oldValue != bounds { updateViewportNow() } }
+    }
+
+    override func viewDidMoveToSuperview() {
+        updateViewportNow()
+    }
+
+    private func updateViewportNow() {
+        MainActor.assumeIsolated { updateViewport?() }
+    }
 
     @MainActor
     override func viewDidMoveToWindow() {
@@ -699,7 +730,7 @@ private final class WindowsPageView: NSView {
     }
 
     @MainActor
-    func setPixels(_ frame: PagePixels?) {
+    fileprivate func setPixels(_ frame: PagePixels?) {
         pixels = frame
         needsDisplay = true
     }

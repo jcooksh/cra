@@ -1,5 +1,9 @@
 import AppKit
+#if os(macOS)
 import ObjectiveC
+#elseif os(Windows)
+import CraCEF
+#endif
 
 /// Experimental: Chromium's page view lives in the pane card instead of its own child window,
 /// the way Arc and Dia host pages. One window and one Core Animation tree, so the page moves,
@@ -19,6 +23,27 @@ enum EmbeddedPages {
         return UserDefaults.standard.object(forKey: "embedPages") as? Bool ?? true
     }()
 
+    #if os(Windows)
+    // A hosted WebContents uses a child HWND attached to its container's Cra
+    // window. These hooks apply only to Chromium's separate Cocoa host windows.
+    static func markHost(_ window: NSWindow) {}
+    static func unmarkHost(_ window: NSWindow) {}
+    static func isHost(_ window: NSWindow?) -> Bool { false }
+    static func pageViews(of window: NSWindow) -> [NSView]? { nil }
+
+    static func webContentsView(in root: NSView) -> NSView? {
+        if CraBrowser.isPageContainer(root) { return root }
+        for child in root.subviews {
+            if let page = webContentsView(in: child) { return page }
+        }
+        return nil
+    }
+
+    static func renderView(in root: NSView) -> NSView? { nil }
+    static func chromiumInsets(of view: NSView) -> PageViewInsets? { nil }
+    #endif
+
+    #if os(macOS)
     /// Chrome windows whose page moved out: they must never become key or main, or keys
     /// would go to a window with nothing in it (Chromium activates its window on focus).
     private static let hosts = NSHashTable<NSWindow>.weakObjects()
@@ -62,20 +87,6 @@ enum EmbeddedPages {
         pages.setObject(views as NSArray, forKey: window)
         watch(page, compositor: compositor, host: window)
         return views
-    }
-
-    /// Lays page views out in `bounds` of their superview: the compositor fills it, and the input
-    /// view keeps the place Chromium gave it there (below the debugger infobar, #241). Every frame
-    /// Cra gives a page view goes through here, so any other change of the input view's frame is
-    /// Chromium laying it out. Other views (none embedded) just fill `bounds`.
-    static func place(_ views: [NSView], in bounds: NSRect) {
-        placing += 1
-        defer { placing -= 1 }
-        for v in views {
-            let flipped = v.superview?.isFlipped ?? false
-            let frame = watcher(of: v).map { $0.insets.frame(in: bounds, flipped: flipped) } ?? bounds
-            if v.frame != frame { v.frame = frame }
-        }
     }
 
     /// Chromium's insets for a page's input view, for `cra://debug` and the log.
@@ -142,8 +153,28 @@ enum EmbeddedPages {
             method_setImplementation(method, imp_implementationWithBlock(block))
         }
     }
+    #endif
+
+    /// Lay out the page in the pane. On macOS, the input view keeps the insets
+    /// Chromium supplied for its bars. The Windows container fills the pane.
+    static func place(_ views: [NSView], in bounds: NSRect) {
+        #if os(macOS)
+        placing += 1
+        defer { placing -= 1 }
+        #endif
+        for view in views {
+            #if os(macOS)
+            let flipped = view.superview?.isFlipped ?? false
+            let frame = watcher(of: view).map { $0.insets.frame(in: bounds, flipped: flipped) } ?? bounds
+            #else
+            let frame = bounds
+            #endif
+            if view.frame != frame { view.frame = frame }
+        }
+    }
 }
 
+#if os(macOS)
 /// An embedded page's input view's watch on its own frame (EmbeddedPages.place). Owned by the
 /// view, so it and its observation end with the page.
 private final class PageFrameWatcher: NSObject {
@@ -203,3 +234,4 @@ final class ChromeBarClicks: NSView {
         host.sendEvent(e)
     }
 }
+#endif
