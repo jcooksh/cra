@@ -61,7 +61,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var checkNamedProfile: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_PROFILE_LOAD_CHECK"] == "1" }
     private enum FindStep { case first, next, previous, quote, missing }
     private var findStep = FindStep.first
-    private var findID = UUID()
+    private var findID = Foundation.UUID()
     private var firstMatch = 0
     var deadline = Date().addingTimeInterval(60)
     var transcript: [String] = []
@@ -203,7 +203,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         }
     }
 
-    func browser(_ browser: CraBrowser, didFindMatches count: Int, activeMatch: Int, generation: UUID,
+    func browser(_ browser: CraBrowser, didFindMatches count: Int, activeMatch: Int, generation: Foundation.UUID,
                  quote: Bool, identifier: Int, finalUpdate: Bool) {
         guard phase == .finding, generation == findID, finalUpdate else { return }
         switch findStep {
@@ -219,13 +219,13 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         case .previous:
             guard count == 3, activeMatch == firstMatch else { fail("Find Previous did not return"); return }
             findStep = .quote
-            findID = UUID()
+            findID = Foundation.UUID()
             browser.findText("WindowNeedle", forward: true, matchCase: true, findNext: false, generation: findID, quote: true)
         case .quote:
             guard count == 2, quote else { fail("Ask on Page quote search lost case or session"); return }
             browser.stopFinding(false)
             findStep = .missing
-            findID = UUID()
+            findID = Foundation.UUID()
             browser.findText("CraAbsentNeedle", forward: true, matchCase: true, findNext: false, generation: findID, quote: false)
         case .missing:
             guard count == 0, !quote else { fail("Find returned a stale match"); return }
