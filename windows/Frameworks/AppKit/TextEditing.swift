@@ -232,6 +232,7 @@ final class NativeTextFieldEditor {
             case VK_DOWN: keyCode = 125; characters = nil
             case VK_RIGHT: keyCode = 124; characters = nil
             case VK_END: keyCode = 119; characters = nil
+            case 0x41: keyCode = 0; characters = "a"
             case 0x4a: keyCode = 38; characters = "j"
             case 0x4b: keyCode = 40; characters = "k"
             case 0x59: keyCode = 16; characters = "y"
@@ -261,6 +262,9 @@ final class NativeTextFieldEditor {
             return true
         }
         let shortcut = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if shortcut == .command, event.keyCode == 0, event.charactersIgnoringModifiers?.lowercased() == "a" {
+            return textView.performAction(named: "selectAll:", sender: nil)
+        }
         if !textView.allowsUndo && (shortcut == .command || shortcut == [.command, .shift]) {
             if event.keyCode == 16 || (event.keyCode == 6 && shortcut.contains(.shift)) {
                 field.window?.undoManager?.redo()

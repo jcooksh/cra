@@ -1808,7 +1808,7 @@ static LRESULT CALLBACK textEditProc(HWND hwnd, UINT message, WPARAM wp, LPARAM 
         case VK_BACK: charCode = '\b'; break;
         case VK_UP: case VK_DOWN: case VK_RIGHT: case VK_END: break;
         default:
-            if (!keyPressed(VK_CONTROL) || (wp != 'J' && wp != 'K' && wp != 'Y' && wp != 'Z'))
+            if (!keyPressed(VK_CONTROL) || (wp != 'A' && wp != 'J' && wp != 'K' && wp != 'Y' && wp != 'Z'))
                 return DefSubclassProc(hwnd, message, wp, lp);
             charCode = (unsigned)(wp - 'A' + 1);
             break;
