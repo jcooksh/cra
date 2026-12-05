@@ -700,7 +700,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             return false
         }
 
-        guard let owner = host.handle, let initialDPR = await evaluateNumber("devicePixelRatio"), initialDPR > 0,
+        guard let hostHandle = host.handle, let initialDPR = await evaluateNumber("devicePixelRatio"), initialDPR > 0,
               browser.zoomLevel() == 0, !browser.chromeZoomBubbleShowing() else {
             fail("Chromium has no baseline page zoom state")
             return
@@ -730,7 +730,8 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         resetItem.target = self
         NSApplication.shared.mainMenu = menu
 
-        let ownerAddress = UInt(bitPattern: owner)
+        let ownerAddress = UInt(bitPattern: hostHandle)
+        let owner = hostHandle.assumingMemoryBound(to: HWND__.self)
         browser.setFocused(true)
         guard Self.sendZoomKey(owner: ownerAddress, VK_OEM_PLUS, modifiers: [VK_CONTROL, VK_SHIFT]),
               await waitFor("devicePixelRatio", value: initialDPR * 1.1),
