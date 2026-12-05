@@ -10,6 +10,8 @@ both binaries receive them from the same source commit.
 
 Both builds read the same application and CraCore source trees. On this branch, merging eight upstream commits through `37dd8d5c` brought across the four-pane split grid. The same 35 upstream tests for seven affected features passed on macOS and on a physical Windows desktop. The new power-saving option also added an IOKit dependency. Cra’s original power service now uses Windows AC/DC notifications through a framework adapter. The Windows test observed AC power and an actual system notification. [Split grid](../Packages/CraCore/Sources/CraCore/SplitGridLayout.swift), [original power service](../Sources/Cra/Services/PowerSource.swift)
 
+The next 22 upstream commits, through `407f369c`, added Notify Me and changed how Split View closes an empty pane. All 232 selected upstream test cases passed on both macOS and a physical x64 Windows desktop, including cases for page watches, app links, tab placement and the sidebar model. Notify Me used a Foundation API that the Windows adapter lacked. Adding named relative dates let the original code display “yesterday” and brought all 559 CraCore files through the Windows compiler. The full Windows application still needs the checks described below.
+
 An update that uses an additional macOS API needs a Windows implementation and tests. An installed browser also needs a release built from that revision, a signed package and a successful upgrade from the preceding version. These are separate checks from compiling shared Swift.
 
 ## Build and run the checks
