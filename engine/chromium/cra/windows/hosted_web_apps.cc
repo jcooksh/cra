@@ -1,6 +1,7 @@
 #include "cra/windows/hosted_web_apps.h"
 
 #include "base/base64.h"
+#include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/strings/utf_string_conversions.h"

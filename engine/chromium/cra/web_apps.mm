@@ -2,6 +2,7 @@
 
 #include "cra/web_app_registry.h"
 
+#include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/browser/profiles/profile.h"
