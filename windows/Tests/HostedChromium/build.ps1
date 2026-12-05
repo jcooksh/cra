@@ -56,7 +56,7 @@ $objects = @(foreach ($module in 'CoreFoundation', 'CoreGraphics', 'UniformTypeI
     $obj
 })
 $nativeInputs = @(
-    'WinHost/WinHost.c', 'WinHost/WinSaveDialog.c', 'WinHost/WinDisplayLink.c',
+    'WinHost/WinHost.c', 'WinHost/WinSaveDialog.c', 'WinHost/WinDisplayLink.c', 'WinHost/WinWorkspace.cpp',
     'WinHost/WinAppearance.cpp', 'WinHost/WinHaptics.cpp', 'WinHost/WinPaint.cpp', 'WinHost/WinAccessibility.cpp', 'WinHost/WinDragDrop.cpp', 'SwiftUI/Drawing/CraDrawing.cpp',
     'CoreGraphics/WindowsDrawing/CraGraphics.cpp', 'AppKit/Drawing/ControlDrawing.cpp', 'FoundationSupport/LocaleSupport/LocaleSupport.cpp',
     'UniformTypeIdentifiers/Native/FileAssociations.c', 'Darwin/SocketSupport/Files.c', 'CraCEF/Transport/CraCefTransport.cpp'

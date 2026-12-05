@@ -10,14 +10,24 @@ import CraCEF
 enum AppLinkPrompt {
     /// The app macOS opens `target` with. Scenarios make Cra that app for a scheme (`debugSchemesOwnedByCra`).
     private static func application(toOpen target: URL) -> URL? {
-        if let scheme = target.scheme?.lowercased(), debugSchemesOwnedByCra.contains(scheme) { return Bundle.main.bundleURL }
+        if let scheme = target.scheme?.lowercased(), debugSchemesOwnedByCra.contains(scheme) {
+            #if os(Windows)
+            return Bundle.main.executableURL
+            #else
+            return Bundle.main.bundleURL
+            #endif
+        }
         return NSWorkspace.shared.urlForApplication(toOpen: target)
     }
 
     /// Whether `app` is Cra (this copy, or another one macOS would hand the link to): AppLinks.handsBackToCra.
     private static func isCra(_ app: URL) -> Bool {
+        #if os(Windows)
+        NSWorkspace.shared.isCurrentApplication(at: app)
+        #else
         AppLinks.handsBackToCra(handlerBundleID: Bundle(url: app)?.bundleIdentifier, handlerPath: app.standardizedFileURL.path,
                                 ownBundleID: Bundle.main.bundleIdentifier, ownPath: Bundle.main.bundleURL.standardizedFileURL.path)
+        #endif
     }
 
     /// `cra://debug?appLinkOwnedByCra=<scheme>` (#821): Cra stands as the Mac's app for the scheme, as when it was made

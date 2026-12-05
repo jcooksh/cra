@@ -247,6 +247,7 @@ $nativeSources = @(
     @{ Directory = $native; File = 'WinHost.c'; Standard = '/std:c17' }
     @{ Directory = $native; File = 'WinSaveDialog.c'; Standard = '/std:c17' }
     @{ Directory = $native; File = 'WinDefaultBrowser.c'; Standard = '/std:c17' }
+    @{ Directory = $native; File = 'WinWorkspace.cpp'; Standard = '/std:c++17' }
     @{ Directory = $native; File = 'WinDisplayLink.c'; Standard = '/std:c17' }
     @{ Directory = $native; File = 'WinAppearance.cpp'; Standard = '/std:c++17' }
     @{ Directory = $native; File = 'WinHaptics.cpp'; Standard = '/std:c++17' }

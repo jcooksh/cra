@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include "WinNotifications.h"
+#include "WinWorkspace.h"
 
 #ifdef __cplusplus
 extern "C" {
