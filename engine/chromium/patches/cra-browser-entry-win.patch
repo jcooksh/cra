@@ -1,0 +1,168 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+index 07c36fb..16f9172 100644
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -193,6 +193,8 @@ if (!is_android && !is_mac) {
+
+     if (is_win) {
+       sources += [
++        "//cra/windows/browser_entry_win.cc",
++        "//cra/windows/browser_entry_win.h",
+         "app/chrome_exe.rc",
+         "app/chrome_exe_main_win.cc",
+         "app/delay_load_failure_hook_win.cc",
+diff --git a/chrome/app/chrome_exe_main_win.cc b/chrome/app/chrome_exe_main_win.cc
+index e5881b7..e52f578 100644
+--- a/chrome/app/chrome_exe_main_win.cc
++++ b/chrome/app/chrome_exe_main_win.cc
+@@ -265,16 +265,20 @@ int main() {
+   // If we are already a fiber then continue normal execution.
+ #endif  // defined(ARCH_CPU_32_BITS)
+
+-  // This executable has no Cra callback owner. Reject Cra host launches
+-  // before Crashpad resolves a profile or AttemptFastNotify finds Chrome.
+-  if (install_static::GetCommandLineSwitch(
+-          ::GetCommandLineW(), install_static::kCraHostedBrowserSwitch)) {
++  const auto cra_host_switch = install_static::GetCommandLineSwitch(
++      ::GetCommandLineW(), install_static::kCraHostedBrowserSwitch);
++  const bool cra_hosted_browser = cra_host_switch.has_value();
++  if (cra_hosted_browser && (!cra_host_switch->empty() || !::IsBrowserProcess())) {
+     return CHROME_RESULT_CODE_UNSUPPORTED_PARAM;
+   }
+
+   SetCwdForBrowserProcess();
+   install_static::InitializeFromPrimaryModule();
+-  SignalInitializeCrashReporting();
++  // The Cra loader calls these signals after the loaded DLL approves the
++  // native command line and profile. Stock processes keep their launch order.
++  if (!cra_hosted_browser) {
++    SignalInitializeCrashReporting();
++  }
+   if (IsBrowserProcess())
+     DisableDelayLoadFailureHooksForMainExecutable();
+ #if defined(ARCH_CPU_32_BITS)
+@@ -366,25 +370,27 @@ int main() {
+   const base::TimeTicks exe_entry_point_ticks = base::TimeTicks::Now();
+
+   // Signal Chrome Elf that Chrome has begun to start.
+-  SignalChromeElf();
++  if (!cra_hosted_browser) {
++    SignalChromeElf();
++  }
+
+   // The exit manager is in charge of calling the dtors of singletons.
+   base::AtExitManager exit_manager;
+
+   // If it is the browser process, wait for the parent process to exit
+   // before loading chrome.dll or touching any profile data.
+-  if (process_type.empty() &&
++  if (!cra_hosted_browser && process_type.empty() &&
+       command_line->HasSwitch(switches::kWaitForParentHandle)) {
+     WaitForParentProcess(command_line);
+   }
+
+-  if (AttemptFastNotify(*command_line))
++  if (!cra_hosted_browser && AttemptFastNotify(*command_line))
+     return 0;
+
+   // Load and launch the chrome dll. *Everything* happens inside.
+   VLOG(1) << "About to load main DLL.";
+   MainDllLoader* loader = MakeMainDllLoader();
+-  int rc = loader->Launch(instance, exe_entry_point_ticks);
++  int rc = loader->Launch(instance, exe_entry_point_ticks, cra_hosted_browser);
+   delete loader;
+
+   // Process shutdown is hard and some process types have been crashing during
+diff --git a/chrome/app/main_dll_loader_win.cc b/chrome/app/main_dll_loader_win.cc
+index 460f158..9dd7358 100644
+--- a/chrome/app/main_dll_loader_win.cc
++++ b/chrome/app/main_dll_loader_win.cc
+@@ -26,6 +26,7 @@
+ #include "base/hash/hash.h"
+ #include "base/lazy_instance.h"
+ #include "base/logging.h"
++#include "base/memory/raw_ref.h"
+ #include "base/memory/self_deleting.h"
+ #include "base/path_service.h"
+ #include "base/strings/cstring_view.h"
+@@ -56,6 +57,7 @@
+ #include "components/version_info/channel.h"
+ #include "content/public/app/sandbox_helper_win.h"
+ #include "content/public/common/content_switches.h"
++#include "cra/windows/browser_entry_win.h"
+ #include "sandbox/win/src/sandbox.h"
+
+ namespace {
+@@ -282,7 +284,8 @@ MainDllLoader::~MainDllLoader() = default;
+ // Launching is a matter of loading the right dll and calling the entry point.
+ // Derived classes can add custom code in the OnBeforeLaunch callback.
+ int MainDllLoader::Launch(HINSTANCE instance,
+-                          base::TimeTicks exe_entry_point_ticks) {
++                          base::TimeTicks exe_entry_point_ticks,
++                          bool cra_hosted_browser) {
+   const base::CommandLine& cmd_line = *base::CommandLine::ForCurrentProcess();
+   process_type_ = cmd_line.GetSwitchValueASCII(switches::kProcessType);
+
+@@ -311,9 +314,46 @@ int MainDllLoader::Launch(HINSTANCE instance,
+   if (!dll_)
+     return CHROME_RESULT_CODE_MISSING_DATA;
+
+-  OnBeforeLaunch(process_type_, file);
++  if (!cra_hosted_browser) {
++    OnBeforeLaunch(process_type_, file);
++  }
+   DLL_MAIN chrome_main = reinterpret_cast<DLL_MAIN>(
+       ::GetProcAddress(dll_, module_properties.entrypoint_name.c_str()));
++  if (cra_hosted_browser) {
++    if (!is_browser || !sandbox_info.broker_services) {
++      return CHROME_RESULT_CODE_UNSUPPORTED_PARAM;
++    }
++    base::FilePath exe_directory;
++    if (!chrome_main || !base::PathService::Get(base::DIR_EXE, &exe_directory)) {
++      return CHROME_RESULT_CODE_MISSING_DATA;
++    }
++    const base::FilePath swift_dll = exe_directory.Append(L"CraApp.dll");
++    struct BoundChromeMain {
++      DLL_MAIN main;
++      HINSTANCE instance;
++      raw_ref<sandbox::SandboxInterfaceInfo> sandbox_info;
++      int64_t exe_start;
++      int64_t preread_begin;
++      int64_t preread_end;
++    } entry{chrome_main, instance, raw_ref(sandbox_info),
++            exe_entry_point_ticks.ToInternalValue(),
++            preread_begin_ticks.ToInternalValue(),
++            preread_end_ticks.ToInternalValue()};
++    return cra::RunHostedWindowsBrowser(
++        dll_, swift_dll.value().c_str(),
++        [] {
++          SignalInitializeCrashReporting();
++          SignalChromeElf();
++        },
++        [](void* context) {
++          auto* bound = static_cast<BoundChromeMain*>(context);
++          return bound->main(bound->instance, &bound->sandbox_info.get(),
++                             bound->exe_start, bound->preread_begin,
++                             bound->preread_end);
++        },
++        &entry, {CHROME_RESULT_CODE_UNSUPPORTED_PARAM,
++                 CHROME_RESULT_CODE_MISSING_DATA});
++  }
+   int rc = chrome_main(instance, &sandbox_info,
+                        exe_entry_point_ticks.ToInternalValue(),
+                        preread_begin_ticks.ToInternalValue(),
+diff --git a/chrome/app/main_dll_loader_win.h b/chrome/app/main_dll_loader_win.h
+index a1232b2..6b4a407 100644
+--- a/chrome/app/main_dll_loader_win.h
++++ b/chrome/app/main_dll_loader_win.h
+@@ -29,7 +29,9 @@ class MainDllLoader {
+   // when wWinMain was entered.
+   // The return value is what the main entry point of chrome.dll returns
+   // upon termination.
+-  int Launch(HINSTANCE instance, base::TimeTicks exe_entry_point_ticks);
++  int Launch(HINSTANCE instance,
++             base::TimeTicks exe_entry_point_ticks,
++             bool cra_hosted_browser = false);
+
+  protected:
+   // Called after chrome.dll has been loaded but before the entry point is
