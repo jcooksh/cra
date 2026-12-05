@@ -1,5 +1,5 @@
 import Foundation
-import CoreGraphics
+@_spi(WindowsDrawing) import CoreGraphics
 
 open class CALayer {
     public var actions: [String: any CAAction]?
@@ -423,6 +423,21 @@ public final class CAShapeLayer: CALayer {
     public var lineCap: CGLineCap = .butt { didSet { propertyChanged("lineCap") } }
     public var lineJoin: CGLineJoin = .miter { didSet { propertyChanged("lineJoin") } }
 
+    public var lineDashPattern: [NSNumber]? {
+        didSet { if oldValue != lineDashPattern { propertyChanged("lineDashPattern") } }
+    }
+    public var lineDashPhase: CGFloat = 0 {
+        didSet { if oldValue != lineDashPhase { propertyChanged("lineDashPhase") } }
+    }
+
+    func strokeOutline(_ path: CGPath, tolerance: CGFloat) -> CGPath? {
+        guard let trimmed = path.strokePortion(from: presentationStrokeStart, to: presentationStrokeEnd,
+                                               tolerance: tolerance) else { return nil }
+        guard let lineDashPattern, !lineDashPattern.isEmpty else { return trimmed }
+        return trimmed.dashedStrokePath(pattern: lineDashPattern.map { CGFloat($0.doubleValue) },
+                                        phase: lineDashPhase, tolerance: tolerance)
+    }
+
     private var modelStrokeStart: CGFloat = 0
     private var modelStrokeEnd: CGFloat = 1
     private var startTransition: LayerTransition<CGFloat>?
@@ -480,6 +495,8 @@ public final class CAShapeLayer: CALayer {
         snapshot.lineWidth = lineWidth
         snapshot.lineCap = lineCap
         snapshot.lineJoin = lineJoin
+        snapshot.lineDashPattern = lineDashPattern
+        snapshot.lineDashPhase = lineDashPhase
         snapshot.modelStrokeStart = presentationStrokeStart
         snapshot.modelStrokeEnd = presentationStrokeEnd
         return snapshot

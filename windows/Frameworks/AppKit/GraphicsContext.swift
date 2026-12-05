@@ -206,8 +206,7 @@ public final class NSGraphicsContext {
                 context.setLineJoin(shape.lineJoin)
                 let scale = max(hypot(context.ctm.a, context.ctm.b), hypot(context.ctm.c, context.ctm.d))
                 let tolerance = min(0.04, 0.1 / max(1, scale))
-                if let stroke = path.strokePortion(from: shape.presentationStrokeStart, to: shape.presentationStrokeEnd,
-                                                   tolerance: tolerance) {
+                if let stroke = shape.strokeOutline(path, tolerance: tolerance) {
                     context.addPath(stroke)
                     context.strokePath()
                 }
