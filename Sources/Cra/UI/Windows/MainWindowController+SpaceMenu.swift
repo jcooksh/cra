@@ -156,8 +156,7 @@ extension MainWindowController {
     private var profileSpaces: [Space] { store.orderedSpaces.filter { !store.isIncognito(space: $0.id) } }
 
     private func createProfile(name: String, forSpaces ids: Set<UUID>) {
-        let p = store.createProfile(name: name)
-        for s in profileSpaces where ids.contains(s.id) { store.setProfile(p.id, forSpace: s.id) }
+        store.createProfile(name: name, forSpaces: ids)
     }
     /// Manage Spaces…: the Library on its Spaces page, every space side by side.
     func showManageSpaces() { showLibrary(.spaces) }

@@ -208,7 +208,7 @@ private func tagged<T>(_ value: Any?, _ key: String) -> T? {
 
 // MARK: - Arc
 
-enum ArcImporter {
+extension ArcImporter {
     /// CRA_ARC_DIR points a test instance at a made-up profile (Tests/Fixtures/Arc).
     static let supportDir = ProcessInfo.processInfo.environment["CRA_ARC_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Arc", isDirectory: true)
@@ -217,11 +217,6 @@ enum ArcImporter {
 
     /// Arc's Chromium profiles: Default and "Profile <n>", one per profile a space can be on.
     static var userData: URL { supportDir.appendingPathComponent("User Data", isDirectory: true) }
-
-    /// Arc's View ▸ Show Toolbar (topBarURLEnabled, off by default); nil when Arc never stored it.
-    static var showsToolbar: Bool? {
-        UserDefaults(suiteName: "company.thebrowser.Browser")?.object(forKey: "topBarURLEnabled") as? Bool
-    }
 
     /// Arc's "Show Full URL" on the toolbar address (off by default); nil when Arc never stored it.
     static var showsFullURL: Bool? {

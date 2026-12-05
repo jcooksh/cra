@@ -125,7 +125,7 @@ final class SidebarStore {
     /// Every date the store stamps or compares (AppComposition passes the app's clock).
     @ObservationIgnored let clock: Scheduler
 
-    init(clock: Scheduler? = nil) {
+    init(clock: Scheduler? = nil, arcShowsToolbar: () -> Bool? = { ArcImporter.showsToolbar }) {
         self.clock = clock ?? LiveScheduler.shared
         let doc = profileFiles.sidebar.load(or: SidebarDocument.fresh)
         for var s in doc.spaces {
@@ -145,7 +145,7 @@ final class SidebarStore {
         archiveChanged = false
         prefs = profileFiles.windows.load(or: { WindowPrefs() })
         var loaded = profileFiles.settings.load(or: { AppSettings() })
-        loaded.migrateToolbarDefault(arcShowsToolbar: ArcImporter.showsToolbar)
+        loaded.migrateToolbarDefault(arcShowsToolbar: arcShowsToolbar())
         settings = loaded
         for h in historyFile.load(or: { [] }) { history[h.url] = h }
         ranking = rankingFile.load(or: { RankingData() })
@@ -3495,6 +3495,13 @@ final class SidebarStore {
         profiles.append(p)
         touch()
         return p
+    }
+
+    func createProfile(name: String, forSpaces ids: Set<UUID>) {
+        let profile = createProfile(name: name)
+        for space in orderedSpaces where ids.contains(space.id) && !isIncognito(space: space.id) {
+            setProfile(profile.id, forSpace: space.id)
+        }
     }
 
     /// Renames profile `id`, Default (nil) too, as Arc does (#666). A name of only spaces does nothing.
