@@ -574,11 +574,12 @@ open class NSView: NSResponder {
     }
 
     @_spi(WindowsHosting) public var participatesInHitTesting = true
+    @_spi(WindowsHosting) public var hitTestRegion: ((_ point: CGPoint) -> Bool)?
 
     open func hitTest(_ point: NSPoint) -> NSView? {
         guard participatesInHitTesting, !isHiddenOrHasHiddenAncestor else { return nil }
         let local = convert(point, from: superview)
-        guard bounds.contains(local) else { return nil }
+        guard bounds.contains(local), hitTestRegion?(local) != false else { return nil }
         for child in subviews.reversed() where !child.isHidden {
             if let hit = child.hitTest(local) { return hit }
         }

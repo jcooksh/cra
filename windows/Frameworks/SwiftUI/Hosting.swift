@@ -32,9 +32,14 @@ private final class HostingButton: NSButton, HostingMountContainer {
 
     func unmountHostedChildren() { hostedLabel.unmount() }
 
-    override var fittingSize: NSSize {
-        hostedLabel.isPresent ? hostedLabel.minimumSize(horizontal: true) : super.fittingSize
+    override var fittingSize: NSSize { fittingSize(proposedWidth: nil, proposedHeight: nil) }
+
+    func fittingSize(proposedWidth: CGFloat?, proposedHeight: CGFloat?) -> NSSize {
+        guard hostedLabel.isPresent else { return super.fittingSize }
+        return hostedLabel.minimumSize(horizontal: true, proposedWidth: proposedWidth, proposedHeight: proposedHeight)
     }
+
+    func expands(horizontal: Bool) -> Bool { hostedLabel.expands(horizontal: horizontal) }
 
     override func layout() {
         super.layout()
@@ -332,6 +337,8 @@ private final class HostedMount {
             intrinsic = NSSize(width: max(100, size.width + 12), height: max(24, size.height + 6))
         case (.native, let native as HostingNativeView):
             intrinsic = native.fittingSize(proposal: ProposedViewSize(width: contentWidth, height: contentHeight))
+        case (_, let button as HostingButton):
+            intrinsic = button.fittingSize(proposedWidth: contentWidth, proposedHeight: contentHeight)
         case (_, let text as NSTextField): intrinsic = text.fittingSize(proposedWidth: contentWidth)
         case (_, let stack as HostingStackView):
             intrinsic = stack.fittingSize(proposedWidth: contentWidth, proposedHeight: contentHeight)
@@ -353,6 +360,7 @@ private final class HostedMount {
         if case .spacer = description.content { return true }
         if case .shape = description.content { return true }
         if case .divider = description.content { return horizontal }
+        if let button = view as? HostingButton { return button.expands(horizontal: horizontal) }
         if let overlay = view as? HostingOverlayView { return overlay.expands(horizontal: horizontal) }
         return (view as? HostingStackView)?.expands(horizontal: horizontal) == true
     }
@@ -387,7 +395,7 @@ private final class HostedMount {
             if !expands(horizontal: true) {
                 let width = min(frame.width, size.width)
                 if description.alignment == .top || description.alignment == .bottom { frame.origin.x += (frame.width - width) / 2 }
-                else if description.alignment == .trailing || description.alignment == .bottomTrailing { frame.origin.x += frame.width - width }
+                else if description.alignment == .trailing || description.alignment == .bottomTrailing || description.alignment == .topTrailing { frame.origin.x += frame.width - width }
                 frame.size.width = width
             }
             if !expands(horizontal: false) {
@@ -395,7 +403,7 @@ private final class HostedMount {
                 let remaining = frame.height - height
                 switch description.alignment {
                 case .leading, .trailing: frame.origin.y += remaining / 2
-                case .top, .topLeading: frame.origin.y += remaining
+                case .top, .topLeading, .topTrailing: frame.origin.y += remaining
                 case .center, .bottom, .bottomTrailing: break
                 }
                 frame.size.height = height
@@ -427,7 +435,11 @@ private final class HostedMount {
             let view = self.view as? HostingImageView ?? HostingImageView()
             view.image = image.image
             view.contentTintColor = image.foregroundColor ?? (image.foreground == .secondary ? .secondaryLabelColor : nil)
-            view.imageScaling = image.stretches ? .scaleAxesIndependently : .scaleProportionallyDown
+            switch image.aspectMode {
+            case .fit: view.imageScaling = .scaleProportionallyUpOrDown
+            case .fill: view.imageScaling = .scaleProportionallyToFill
+            case nil: view.imageScaling = image.stretches ? .scaleAxesIndependently : .scaleProportionallyDown
+            }
             switch image.sampling {
             case .none: view.interpolation = .none
             case .low: view.interpolation = .low
@@ -575,6 +587,16 @@ private final class HostedMount {
             mount(nil, in: parent)
         }
         view?.participatesInHitTesting = description?.allowsHitTesting != false
+        if let view, let shape = description?.hitShape {
+            view.hitTestRegion = { [weak view] point in
+                guard let view else { return false }
+                let bounds = view.bounds
+                let local = view.isFlipped ? point : CGPoint(x: point.x, y: bounds.minY + bounds.maxY - point.y)
+                return MainActor.assumeIsolated { shape(bounds).native.contains(local) }
+            }
+        } else {
+            view?.hitTestRegion = nil
+        }
         if let view, let changed = description?.hover {
             if hover == nil {
                 let tracking = HostingHover()
@@ -694,12 +716,12 @@ private final class HostingOverlayView: NSView, HostingMountContainer {
         let y: CGFloat
         switch alignment {
         case .leading, .topLeading: x = bounds.minX
-        case .trailing, .bottomTrailing: x = bounds.maxX - width
+        case .trailing, .bottomTrailing, .topTrailing: x = bounds.maxX - width
         default: x = bounds.midX - width / 2
         }
         switch alignment {
         case .bottom, .bottomTrailing: y = bounds.minY
-        case .top, .topLeading: y = bounds.maxY - height
+        case .top, .topLeading, .topTrailing: y = bounds.maxY - height
         default: y = bounds.midY - height / 2
         }
         overlay.place(in: NSRect(x: x, y: y, width: width, height: height))
@@ -822,7 +844,8 @@ private final class HostingStackView: NSView, HostingMountContainer {
     }
 
     func expands(horizontal: Bool) -> Bool {
-        children.contains { child in
+        if case .grid(let grid) = stack { return horizontal && grid.flexible }
+        return children.contains { child in
             // A spacer only expands along the axis of its own stack.
             (horizontal == stack.horizontal || child.view != nil) && child.expands(horizontal: horizontal)
         }
@@ -838,6 +861,7 @@ private final class HostingStackView: NSView, HostingMountContainer {
 
     func fittingSize(proposedWidth: CGFloat?, proposedHeight: CGFloat? = nil) -> NSSize {
         let visible = visibleChildren
+        if case .grid(let grid) = stack { return gridLayout(grid, children: visible, width: proposedWidth).size }
         let sizes = visible.map { $0.minimumSize(horizontal: stack.horizontal,
                                                  proposedWidth: stack.horizontal ? nil : proposedWidth,
                                                  proposedHeight: stack.horizontal ? proposedHeight : nil) }
@@ -856,6 +880,10 @@ private final class HostingStackView: NSView, HostingMountContainer {
     override func layout() {
         super.layout()
         let visible = visibleChildren
+        if case .grid(let grid) = stack {
+            layoutGrid(grid, children: visible)
+            return
+        }
         if case .overlaid(let alignment) = stack {
             for child in visible {
                 let ideal = child.minimumSize(horizontal: false, proposedWidth: bounds.width, proposedHeight: bounds.height)
@@ -864,13 +892,13 @@ private final class HostingStackView: NSView, HostingMountContainer {
                 let x: CGFloat
                 switch alignment {
                 case .leading, .topLeading: x = bounds.minX
-                case .trailing, .bottomTrailing: x = bounds.maxX - width
+                case .trailing, .bottomTrailing, .topTrailing: x = bounds.maxX - width
                 default: x = bounds.midX - width / 2
                 }
                 let y: CGFloat
                 switch alignment {
                 case .bottom, .bottomTrailing: y = bounds.minY
-                case .top, .topLeading: y = bounds.maxY - height
+                case .top, .topLeading, .topTrailing: y = bounds.maxY - height
                 case .center, .leading, .trailing: y = bounds.midY - height / 2
                 }
                 child.place(in: NSRect(x: x, y: y, width: width, height: height))
@@ -903,6 +931,78 @@ private final class HostingStackView: NSView, HostingMountContainer {
         }
     }
 
+    private struct GridLayout {
+        var columns: [CGFloat] = []
+        var rows: [CGFloat] = []
+        var cells: [NSSize] = []
+        var size = NSSize.zero
+    }
+
+    private func gridLayout(_ grid: HostedGrid, children: [HostedMount], width: CGFloat?) -> GridLayout {
+        let count = grid.columns.count
+        guard count > 0, !children.isEmpty else { return GridLayout() }
+        var intrinsic = Array(repeating: CGFloat.zero, count: count)
+        if width == nil {
+            for (index, child) in children.enumerated() {
+                let column = index % count
+                intrinsic[column] = max(intrinsic[column], child.minimumSize(horizontal: false).width)
+            }
+        }
+        let widths = grid.widths(proposedWidth: width, intrinsic: intrinsic)
+        var rows = Array(repeating: CGFloat.zero, count: (children.count + count - 1) / count)
+        let cells = children.enumerated().map { index, child in
+            let size = child.minimumSize(horizontal: false, proposedWidth: widths[index % count])
+            rows[index / count] = max(rows[index / count], size.height)
+            return size
+        }
+        let size = NSSize(width: widths.reduce(0, +) + grid.gaps.reduce(0, +),
+                          height: rows.reduce(0, +) + CGFloat(rows.count - 1) * grid.spacing)
+        return GridLayout(columns: widths, rows: rows, cells: cells, size: size)
+    }
+
+    private func layoutGrid(_ grid: HostedGrid, children: [HostedMount]) {
+        let layout = gridLayout(grid, children: children, width: bounds.width)
+        guard !layout.columns.isEmpty else { return }
+        let gaps = grid.gaps
+        let origin: CGFloat
+        switch grid.alignment {
+        case .leading: origin = bounds.minX
+        case .center: origin = bounds.midX - layout.size.width / 2
+        case .trailing: origin = bounds.maxX - layout.size.width
+        }
+        var top = bounds.maxY
+        var left = origin
+        for (index, child) in children.enumerated() {
+            let column = index % layout.columns.count
+            let row = index / layout.columns.count
+            let track = layout.columns[column]
+            let rowHeight = layout.rows[row]
+            let size = layout.cells[index]
+            let width = child.expands(horizontal: true) ? track : min(track, size.width)
+            let height = child.expands(horizontal: false) ? rowHeight : size.height
+            let alignment = grid.columns[column].alignment ?? .center
+            let x: CGFloat
+            switch alignment {
+            case .leading, .topLeading: x = left
+            case .trailing, .topTrailing, .bottomTrailing: x = left + track - width
+            default: x = left + (track - width) / 2
+            }
+            let y: CGFloat
+            switch alignment {
+            case .top, .topLeading, .topTrailing: y = top - height
+            case .bottom, .bottomTrailing: y = top - rowHeight
+            default: y = top - (rowHeight + height) / 2
+            }
+            child.place(in: NSRect(x: x, y: y, width: width, height: height))
+            if column == layout.columns.count - 1 {
+                left = origin
+                top -= rowHeight + grid.spacing
+            } else {
+                left += track + gaps[column]
+            }
+        }
+    }
+
     private func crossOrigin(for size: NSSize, child: HostedMount) -> CGFloat {
         switch stack {
         case .horizontal(.top, _): return bounds.maxY - size.height
@@ -912,7 +1012,7 @@ private final class HostingStackView: NSView, HostingMountContainer {
         case .vertical(.leading, _): return bounds.minX
         case .vertical(.center, _): return bounds.midX - size.width / 2
         case .vertical(.trailing, _): return bounds.maxX - size.width
-        case .overlaid: return bounds.minX
+        case .overlaid, .grid: return bounds.minX
         }
     }
 }

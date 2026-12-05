@@ -180,6 +180,8 @@ public struct AnyView: View {
     public var body: Never { fatalError("AnyView is rendered by its host") }
 }
 
+public enum ContentMode { case fit, fill }
+
 public struct Image: View {
     public enum Interpolation: Int32 {
         case none, low, medium, high
@@ -189,6 +191,7 @@ public struct Image: View {
     var foreground: HierarchicalShapeStyle?
     var foregroundColor: NSColor?
     var stretches = false
+    var aspectMode: ContentMode?
     var sampling = Interpolation.medium
 
     public init(nsImage: NSImage) { image = nsImage }
@@ -212,6 +215,15 @@ public struct Image: View {
         copy.stretches = true
         return copy
     }
+
+    public func aspectRatio(contentMode: ContentMode) -> Image {
+        var copy = self
+        copy.aspectMode = contentMode
+        return copy
+    }
+
+    public func scaledToFit() -> Image { aspectRatio(contentMode: .fit) }
+    public func scaledToFill() -> Image { aspectRatio(contentMode: .fill) }
 
     public func interpolation(_ value: Interpolation) -> Image {
         var copy = self
@@ -250,6 +262,7 @@ public struct ModifiedView<Content: View>: View {
         case onSubmit(() -> Void)
         case onHover((Bool) -> Void)
         case allowsHitTesting(Bool)
+        case contentShape(@MainActor (CGRect) -> Path)
         case id(AnyHashable)
         case flexibleFrame(minWidth: CGFloat?, maxWidth: CGFloat?, minHeight: CGFloat?, maxHeight: CGFloat?, alignment: Alignment)
     }
@@ -371,7 +384,7 @@ public enum Edge {
     }
 }
 
-public enum Alignment { case center, leading, trailing, top, topLeading, bottom, bottomTrailing }
+public enum Alignment { case center, leading, trailing, top, topLeading, topTrailing, bottom, bottomTrailing }
 public enum HorizontalAlignment { case leading, center, trailing }
 public enum VerticalAlignment { case top, center, bottom, firstTextBaseline }
 
@@ -877,6 +890,7 @@ struct HostedPresentation {
     var submit: (() -> Void)?
     var hover: ((Bool) -> Void)?
     var allowsHitTesting = true
+    var hitShape: (@MainActor (CGRect) -> Path)?
     var tag: AnyHashable?
     var id: AnyHashable?
     var structuralPath: [HostedPosition] = []
@@ -928,6 +942,7 @@ enum HostedStack {
     case horizontal(VerticalAlignment, CGFloat)
     case vertical(HorizontalAlignment, CGFloat)
     case overlaid(Alignment)
+    case grid(HostedGrid)
 
     var horizontal: Bool {
         if case .horizontal = self { return true }
@@ -938,6 +953,7 @@ enum HostedStack {
         switch self {
         case .horizontal(_, let spacing), .vertical(_, let spacing): return spacing
         case .overlaid: return 0
+        case .grid(let grid): return grid.spacing
         }
     }
 }
@@ -993,6 +1009,13 @@ extension HStack: HostedView {
 extension VStack: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         HostedPresentation(content: .stack(.vertical(alignment, spacing), stackChildren(content, at: identity)))
+    }
+}
+
+extension LazyVGrid: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        let grid = HostedGrid(columns: columns, alignment: alignment, spacing: spacing)
+        return HostedPresentation(content: .stack(.grid(grid), stackChildren(content, at: identity, includingLists: true)))
     }
 }
 
@@ -1233,7 +1256,8 @@ extension Button: HostedView {
         case .text(let text): rendered = .text(text)
         case .image(let image): rendered = .image(image)
         default:
-            return HostedPresentation(content: .button(.content(presentation), checked: nil, action: action))
+            return HostedPresentation(content: .button(.content(presentation), checked: nil, action: action),
+                                      hitShape: presentation.hitShape)
         }
         presentation.content = .button(rendered, checked: nil, action: action)
         return presentation
@@ -1341,6 +1365,8 @@ extension ModifiedView: HostedView {
                 presentation.hover = action
             case .allowsHitTesting(let enabled):
                 presentation.allowsHitTesting = presentation.allowsHitTesting && enabled
+            case .contentShape(let path):
+                presentation.hitShape = path
             case .onSubmit:
                 break
             case .help(let help):

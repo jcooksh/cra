@@ -3,6 +3,7 @@ import Foundation
 
 public enum NSImageScaling: Equatable {
     case scaleProportionallyDown, scaleAxesIndependently, scaleProportionallyUpOrDown, scaleNone
+    @_spi(WindowsHosting) case scaleProportionallyToFill
 }
 
 public enum NSImageAlignment {
@@ -56,8 +57,10 @@ open class NSImageView: NSControl {
             return size
         case .scaleAxesIndependently:
             return bounds.size
-        case .scaleProportionallyDown, .scaleProportionallyUpOrDown:
-            let fit = min(bounds.width / size.width, bounds.height / size.height)
+        case .scaleProportionallyDown, .scaleProportionallyUpOrDown, .scaleProportionallyToFill:
+            let x = bounds.width / size.width
+            let y = bounds.height / size.height
+            let fit = imageScaling == .scaleProportionallyToFill ? max(x, y) : min(x, y)
             let scale = imageScaling == .scaleProportionallyDown ? min(1, fit) : fit
             return NSSize(width: size.width * scale, height: size.height * scale)
         }

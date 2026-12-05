@@ -1,4 +1,8 @@
 public extension View {
+    func contentShape<S: Shape>(_ shape: S) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .contentShape { shape.path(in: $0) })
+    }
+
     func accessibilityValue(_ value: String) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .accessibilityValue(value))
     }
