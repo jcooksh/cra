@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import WinSDK
 
@@ -74,11 +75,7 @@ private func check() throws {
     print(result)
 }
 
-do {
-    if CommandLine.arguments.dropFirst().first?.hasPrefix("--type=") == true {
-        try helper(URL(fileURLWithPath: CommandLine.arguments.last!), renderer: CommandLine.arguments[1] == "--type=renderer")
-    } else { try check() }
-} catch {
+private func fail(_ error: Error) -> Never {
     let failure = "FAIL \(error)\n"
     if let flag = CommandLine.arguments.firstIndex(of: "--result"), flag + 1 < CommandLine.arguments.count {
         try? failure.write(toFile: CommandLine.arguments[flag + 1], atomically: true, encoding: .utf8)
@@ -86,3 +83,37 @@ do {
     print(failure)
     exit(1)
 }
+
+@MainActor
+private final class Checks: NSApplicationDelegate {
+    private let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 640, height: 480),
+                                  styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let title = "Checking Cra's Windows process measurements"
+        let label = NSTextField(labelWithString: title)
+        label.frame = NSRect(x: 30, y: 40, width: 520, height: 30)
+        window.contentView?.addSubview(label)
+        guard PlatformWindow(window: window).open(title: title, maximized: true) else { exit(1) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(400)) {
+            guard let hwnd = self.window.nativeWindowHandle?.assumingMemoryBound(to: HWND__.self),
+                  hwnd == GetForegroundWindow(), IsZoomed(hwnd),
+                  MonitorFromWindow(hwnd, DWORD(MONITOR_DEFAULTTONULL)) ==
+                    MonitorFromPoint(POINT(x: 0, y: 0), DWORD(MONITOR_DEFAULTTOPRIMARY)) else { exit(1) }
+            DispatchQueue.global().async {
+                do { try check(); exit(0) } catch { fail(error) }
+            }
+        }
+    }
+}
+
+do {
+    if CommandLine.arguments.dropFirst().first?.hasPrefix("--type=") == true {
+        try helper(URL(fileURLWithPath: CommandLine.arguments.last!), renderer: CommandLine.arguments[1] == "--type=renderer")
+    } else {
+        MainActor.assumeIsolated {
+            let checks = Checks()
+            NSApplication.shared.delegate = checks
+            NSApplication.shared.run()
+        }
+    }
+} catch { fail(error) }

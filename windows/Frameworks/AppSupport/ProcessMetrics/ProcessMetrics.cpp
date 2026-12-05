@@ -56,10 +56,10 @@ int craReadProcessMetrics(uint32_t pid, CraProcessMetricsReading *reading) {
 
 CraHelperRole craChromiumProcessRole(uint32_t pid, uint64_t expectedCreationTime) {
     // Hold the process handle throughout the lookup so its PID cannot be reused.
-    winrt::handle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)};
+    winrt::handle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid)};
     FILETIME created{}, exited{}, kernel{}, user{};
     if (!process || !GetProcessTimes(process.get(), &created, &exited, &kernel, &user) ||
-        ticks(created) != expectedCreationTime || ticks(exited) != 0) return CraRoleUnknown;
+        ticks(created) != expectedCreationTime || WaitForSingleObject(process.get(), 0) != WAIT_TIMEOUT) return CraRoleUnknown;
     Apartment apartment;
     if (!apartment.available()) return CraRoleUnknown;
     winrt::com_ptr<IWbemLocator> locator;
@@ -71,6 +71,9 @@ CraHelperRole craChromiumProcessRole(uint32_t pid, uint64_t expectedCreationTime
     HRESULT status = space ? locator->ConnectServer(space, nullptr, nullptr, nullptr, 0, nullptr, nullptr, service.put()) : E_OUTOFMEMORY;
     SysFreeString(space);
     if (FAILED(status)) return CraRoleUnknown;
+    if (FAILED(CoSetProxyBlanket(service.get(), RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr,
+                                 RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE)))
+        return CraRoleUnknown;
     wchar_t path[64];
     swprintf_s(path, L"Win32_Process.Handle=\"%u\"", pid);
     BSTR key = SysAllocString(path);
