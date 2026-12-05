@@ -25,6 +25,8 @@ $fileAssociations = Join-Path $frameworks 'UniformTypeIdentifiers/Native'
 $thumbnails = Join-Path $frameworks 'QuickLookThumbnailing/Native'
 $compression = Join-Path $frameworks 'FoundationSupport/Compression'
 $localeSupport = Join-Path $frameworks 'FoundationSupport/LocaleSupport'
+$commonCrypto = Join-Path $frameworks 'CommonCrypto'
+$sqlite = Join-Path $frameworks 'SQLite3'
 $support = Join-Path $test 'Support'
 if ($CheckApplication -and $IncludeTranslatedControls) {
     throw 'The complete original-source audit and translated-control harness are separate builds.'
@@ -49,7 +51,7 @@ $swift = Find-CraSwiftCompiler
 
 $target = 'x86_64-unknown-windows-msvc'
 $common = @('-target', $target, '-swift-version', '5', '-module-cache-path', (Join-Path $work 'module-cache'),
-    '-I', $work, '-I', $native, '-I', $sockets, '-I', $compression, '-I', $localeSupport, '-I', $fileAssociations, '-I', $thumbnails,
+    '-I', $work, '-I', $native, '-I', $sockets, '-I', $compression, '-I', $localeSupport, '-I', $fileAssociations, '-I', $thumbnails, '-I', $commonCrypto, '-I', $sqlite,
     '-I', (Join-Path $drawing 'include'), '-I', (Join-Path $graphicsDrawing 'include'), '-I', (Join-Path $controls 'include'))
 $cl = (Get-Command cl.exe).Source
 & $swift --version
@@ -201,6 +203,7 @@ $nativeSources = @(
     @{ Directory = $fileAssociations; File = 'FileAssociations.c'; Standard = '/std:c17' }
     @{ Directory = $compression; File = 'RawDeflate.c'; Standard = '/std:c17' }
     @{ Directory = $localeSupport; File = 'LocaleSupport.cpp'; Standard = '/std:c++17' }
+    @{ Directory = $commonCrypto; File = 'CommonCrypto.c'; Standard = '/std:c17' }
     @{ Directory = $support; File = 'TestSupport.c'; Standard = '/std:c17' }
 )
 $nativeSources += @('adler32.c', 'crc32.c', 'deflate.c', 'inffast.c', 'inflate.c', 'inftrees.c', 'trees.c', 'zutil.c' |
@@ -250,7 +253,7 @@ $sources += Join-Path $test 'CompressionChecks.swift'
 $sources += Join-Path $test 'LibraryDrawingChecks.swift'
 $sources += Join-Path $test 'main.swift'
 $frameworkObjects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'AppKit', 'QuartzCore', 'SwiftUI', 'UniformTypeIdentifiers', 'QuickLookThumbnailing', 'ImageIO' | ForEach-Object { Join-Path $work "$_.obj" })
-$system = @('user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32', 'icu', 'shell32' |
+$system = @('user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32', 'icu', 'shell32', 'bcrypt' |
     ForEach-Object { '-Xlinker'; "$_.lib" })
 
 $appOutput = Join-Path $output 'app'
