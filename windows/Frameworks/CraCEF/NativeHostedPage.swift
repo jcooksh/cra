@@ -53,6 +53,7 @@ struct NativeHostedPageAPI {
     let navigate: Navigate
     let close: Close
     let closeVideoPictureInPicture: CloseVideoPictureInPicture?
+    let screenshots: NativeHostedScreenshots.API?
     let release: Close
     let observe: Observe
     let setLinkDrop: SetLinkDrop?
@@ -94,6 +95,12 @@ struct NativeHostedPageAPI {
         self.navigate = navigate
         self.close = close
         closeVideoPictureInPicture = resolve("CraCloseHostedVideoPictureInPicture", as: CloseVideoPictureInPicture.self)
+        if let capture = resolve("CraCaptureHostedScreenshot", as: NativeHostedScreenshots.Capture.self),
+           let release = resolve("CraReleaseHostedScreenshot", as: NativeHostedScreenshots.Release.self) {
+            screenshots = NativeHostedScreenshots.API(capture: capture, release: release)
+        } else {
+            screenshots = nil
+        }
         self.release = release
         self.observe = observe
         setLinkDrop = resolve("CraSetHostedPageLinkDropHandler", as: SetLinkDrop.self)

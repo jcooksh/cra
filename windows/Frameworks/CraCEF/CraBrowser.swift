@@ -175,6 +175,7 @@ public final class CraBrowser: NSObject {
     private var lastFinish: (url: String, status: Int)?
     private var native: (api: NativeHostedPageAPI, page: OpaquePointer, token: UInt)?
     private var pendingProfile: UInt?
+    private var pendingScreenshot: UInt?
     private var releaseHistoryBinding: ((Bool) -> Void)?
     private var viewportParent: UnsafeMutableRawPointer?
     private var viewportBounds: NativeViewportBounds?
@@ -250,6 +251,10 @@ public final class CraBrowser: NSObject {
 
     public func sendDevToolsMethod(_ method: String, params: String,
                                    completion: @escaping (String?, String?) -> Void) {
+        if method == "Page.captureScreenshot" {
+            captureScreenshot(params: params, completion: completion)
+            return
+        }
         guard method == "Cra.getHistory" else {
             completion(nil, #"{"code":-32000,"message":"method unavailable in the Windows Chromium bridge"}"#)
             return
@@ -259,6 +264,42 @@ public final class CraBrowser: NSObject {
             return
         }
         completion(history, nil)
+    }
+
+    private func captureScreenshot(params: String, completion: @escaping (String?, String?) -> Void) {
+        guard !isSpare, !isClosed, !NativeHostedPages.stopping, let native, let api = native.api.screenshots else {
+            completion(nil, #"{"code":-32000,"message":"page screenshot is unavailable"}"#)
+            return
+        }
+        guard pendingScreenshot == nil else {
+            completion(nil, #"{"code":-32000,"message":"a page screenshot is already in progress"}"#)
+            return
+        }
+        let pageToken = native.token
+        let navigation = navigationStarts
+        pendingScreenshot = NativeHostedScreenshots.start(on: native.page, params: params, api: api) {
+            [weak self] request, result, error in
+            if self?.pendingScreenshot == request { self?.pendingScreenshot = nil }
+            if let error {
+                completion(nil, error)
+                return
+            }
+            guard let self, let page = self.native, page.token == pageToken,
+                  self.navigationStarts == navigation, page.api.contents(page.page) != nil else {
+                completion(nil, NativeHostedScreenshots.pageChanged)
+                return
+            }
+            completion(result, nil)
+        }
+        if pendingScreenshot == nil {
+            completion(nil, #"{"code":-32000,"message":"Chromium did not accept the screenshot request"}"#)
+        }
+    }
+
+    private func cancelScreenshot() {
+        guard let request = pendingScreenshot else { return }
+        pendingScreenshot = nil
+        NativeHostedScreenshots.cancel(request)
     }
 
     public func exitPictureInPicture() {
@@ -283,8 +324,13 @@ public final class CraBrowser: NSObject {
     }
 
     private func command(_ probeKind: String, action: NativePageAction) {
-        if let native { _ = native.api.navigate(native.page, action.rawValue, nil) }
-        else { send(.init(kind: probeKind)) }
+        if let native {
+            if native.api.navigate(native.page, action.rawValue, nil) != 0, action != .stop {
+                cancelScreenshot()
+            }
+        } else {
+            send(.init(kind: probeKind))
+        }
     }
 
     public func close() {
@@ -371,9 +417,14 @@ public final class CraBrowser: NSObject {
                     self.delegate?.browser(self, didRestoreHistoryEntries: count,
                                            error: count > 0 ? nil : "saved Chromium history is unavailable")
                 }
-                if count > 0 { return }
+                if count > 0 {
+                    cancelScreenshot()
+                    return
+                }
             }
-            _ = url.withCString { native.api.navigate(native.page, NativePageAction.load.rawValue, $0) }
+            if url.withCString({ native.api.navigate(native.page, NativePageAction.load.rawValue, $0) }) != 0 {
+                cancelScreenshot()
+            }
         } else {
             send(.init(kind: "load", url: url))
         }
@@ -404,6 +455,7 @@ public final class CraBrowser: NSObject {
     func stopNativePage() {
         guard let native else { return }
         self.native = nil
+        cancelScreenshot()
         NativeHostedPages.running.removeValue(forKey: native.token)
         native.api.downloads.unwatch(native.token)
         let contents = native.api.contents(native.page)
@@ -441,6 +493,7 @@ public final class CraBrowser: NSObject {
         switch event.kind {
         case .beganNavigation:
             navigationStarts += 1
+            cancelScreenshot()
             lastFinish = nil
             emit("navigate", value: event.url)
         case .beganLoading: emit("loading", loading: true)
