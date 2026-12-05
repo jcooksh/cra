@@ -152,6 +152,11 @@ public final class NSMenu: NSObject {
         return menu.perform(selected, window: view?.window)
     }
 
+    @MainActor public static func popUpContextMenu(_ menu: NSMenu, with event: NSEvent, for view: NSView) {
+        guard let window = event.window, view.window === window else { return }
+        _ = menu.popUp(positioning: nil, at: view.convert(event.locationInWindow, from: nil), in: view)
+    }
+
     @MainActor public func cancelTracking() {
         guard Self.trackingMenu === self else { return }
         _ = EndMenu()

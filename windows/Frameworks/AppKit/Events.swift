@@ -23,9 +23,19 @@ public enum NSBackingStoreType: UInt { case retained, nonretained, buffered }
 
 public final class NSEvent {
     public enum EventType: UInt64 {
-        case leftMouseDown = 1, leftMouseUp = 2, mouseMoved = 5, leftMouseDragged = 6
+        case leftMouseDown = 1, leftMouseUp = 2, rightMouseDown = 3, rightMouseUp = 4
+        case mouseMoved = 5, leftMouseDragged = 6, rightMouseDragged = 7
         case mouseEntered = 8, mouseExited = 9, keyDown = 10, keyUp = 11, flagsChanged = 12
         case cursorUpdate = 17, scrollWheel = 22
+        case otherMouseDown = 25, otherMouseUp = 26, otherMouseDragged = 27
+
+        var inferredButton: Int {
+            switch self {
+            case .rightMouseDown, .rightMouseUp, .rightMouseDragged: 1
+            case .otherMouseDown, .otherMouseUp, .otherMouseDragged: 2
+            default: 0
+            }
+        }
     }
 
     public struct EventTypeMask: OptionSet {
@@ -35,6 +45,12 @@ public final class NSEvent {
         fileprivate init(_ type: EventType) { rawValue = 1 << type.rawValue }
         public static let leftMouseDown = Self(.leftMouseDown)
         public static let leftMouseUp = Self(.leftMouseUp)
+        public static let rightMouseDown = Self(.rightMouseDown)
+        public static let rightMouseUp = Self(.rightMouseUp)
+        public static let rightMouseDragged = Self(.rightMouseDragged)
+        public static let otherMouseDown = Self(.otherMouseDown)
+        public static let otherMouseUp = Self(.otherMouseUp)
+        public static let otherMouseDragged = Self(.otherMouseDragged)
         public static let mouseMoved = Self(.mouseMoved)
         public static let leftMouseDragged = Self(.leftMouseDragged)
         public static let mouseEntered = Self(.mouseEntered)
@@ -122,6 +138,7 @@ public final class NSEvent {
     public let deltaX: CGFloat
     public let deltaY: CGFloat
     public let clickCount: Int
+    public let buttonNumber: Int
     public let modifierFlags: ModifierFlags
     public let keyCode: UInt16
     public let characters: String?
@@ -141,7 +158,7 @@ public final class NSEvent {
          clickCount: Int = 1, modifiers: ModifierFlags = [], precise: Bool = false,
          phase: Phase = [], momentumPhase: Phase = [], keyCode: UInt16 = 0,
          characters: String? = nil, charactersIgnoringModifiers: String? = nil, nativeMenuKey: String? = nil, isARepeat: Bool = false,
-         timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime, eventNumber: Int = 0, pressure: Float = 0) {
+         timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime, eventNumber: Int = 0, pressure: Float = 0, buttonNumber: Int? = nil) {
         self.type = type
         self.window = window
         addressedWindowNumber = window?.windowNumber ?? 0
@@ -149,6 +166,7 @@ public final class NSEvent {
         deltaX = delta.x
         deltaY = delta.y
         self.clickCount = clickCount
+        self.buttonNumber = buttonNumber ?? type.inferredButton
         modifierFlags = modifiers
         self.keyCode = keyCode
         self.characters = characters

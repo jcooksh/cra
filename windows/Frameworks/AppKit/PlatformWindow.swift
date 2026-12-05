@@ -17,6 +17,7 @@ public final class PlatformWindow {
     public var didClose: (() -> Void)?
     public var didScroll: ((NSEvent) -> Void)?
     private var pressed = false
+    private var pressedSecondary: Set<Int> = []
     private var applicationMenu: WindowsApplicationMenu?
 
     public init(window: NSWindow) {
@@ -304,21 +305,47 @@ public final class PlatformWindow {
             window.renderNativeControls(in: dc, windowHeight: size.height, scale: scale)
             didPaint?(dc)
         case CraPointerDown, CraPointerDouble:
-            CGEventSource.recordPrimaryButtonDown()
-            pressed = true
-            cursor = window.dispatchPointer(.leftMouseDown, at: point, clickCount: e.kind == CraPointerDouble ? 2 : 1,
-                                            modifiers: modifiers, timestamp: eventTimestamp(e))
+            let button = Int(e.pointerButton)
+            let type: NSEvent.EventType
+            if button == 0 {
+                CGEventSource.recordPrimaryButtonDown()
+                pressed = true
+                type = .leftMouseDown
+            } else {
+                pressedSecondary.insert(button)
+                type = button == 1 ? .rightMouseDown : .otherMouseDown
+            }
+            cursor = window.dispatchPointer(type, at: point, clickCount: e.kind == CraPointerDouble ? 2 : 1,
+                                            modifiers: modifiers, timestamp: eventTimestamp(e), buttonNumber: button)
         case CraPointerUp:
-            pressed = false
-            cursor = window.dispatchPointer(.leftMouseUp, at: point, modifiers: modifiers, timestamp: eventTimestamp(e))
+            let button = Int(e.pointerButton)
+            let type: NSEvent.EventType
+            if button == 0 {
+                pressed = false
+                type = .leftMouseUp
+            } else {
+                pressedSecondary.remove(button)
+                type = button == 1 ? .rightMouseUp : .otherMouseUp
+            }
+            cursor = window.dispatchPointer(type, at: point, modifiers: modifiers,
+                                            timestamp: eventTimestamp(e), buttonNumber: button)
         case CraPointerMove:
-            cursor = window.dispatchPointer(pressed ? .leftMouseDragged : .mouseMoved, at: point, modifiers: modifiers, timestamp: eventTimestamp(e))
+            let button = Int(e.pointerButton)
+            let type: NSEvent.EventType
+            if pressed { type = .leftMouseDragged }
+            else if pressedSecondary.contains(button) { type = button == 1 ? .rightMouseDragged : .otherMouseDragged }
+            else { type = .mouseMoved }
+            cursor = window.dispatchPointer(type, at: point, modifiers: modifiers,
+                                            timestamp: eventTimestamp(e), buttonNumber: type == .mouseMoved || pressed ? 0 : button)
         case CraPointerLeave:
+            pressedSecondary.removeAll()
             if !pressed {
                 _ = window.dispatchPointer(.mouseExited, at: point, modifiers: modifiers, timestamp: eventTimestamp(e))
             }
         case CraPointerCancel:
+            pressedSecondary.removeAll()
             if pressed { window.resetPointer(); pressed = false }
+            else { window.cancelSecondaryPointer() }
         case CraQueryCursor:
             cursor = window.cursor(at: point)
         case CraWheel:

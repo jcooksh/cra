@@ -177,7 +177,8 @@ public final class NSApplication: NSObject {
         switch event.type {
         case .keyDown, .keyUp, .flagsChanged:
             _ = target.dispatchKeyboard(event) { target.platformHost?.performMenuEquivalent($0) == true }
-        case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .mouseMoved, .mouseExited, .cursorUpdate:
+        case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged,
+             .otherMouseDown, .otherMouseUp, .otherMouseDragged, .mouseMoved, .mouseExited, .cursorUpdate:
             _ = target.dispatchPointer(event)
         case .scrollWheel:
             target.platformHost?.dispatchScroll(event)

@@ -10,17 +10,23 @@ public extension NSEvent {
     @MainActor
     static func mouseEvent(with type: EventType, location: NSPoint, modifierFlags: ModifierFlags,
                            timestamp: TimeInterval, windowNumber: Int, context: NSGraphicsContext?,
-                           eventNumber: Int, clickCount: Int, pressure: Float) -> NSEvent? {
+                           eventNumber: Int, clickCount: Int, pressure: Float, buttonNumber: Int? = nil) -> NSEvent? {
         switch type {
-        case .leftMouseDown, .leftMouseDragged, .leftMouseUp, .mouseMoved:
+        case .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged, .rightMouseUp,
+             .otherMouseDown, .otherMouseDragged, .otherMouseUp, .mouseMoved:
             break
         default:
             return nil
         }
+        if let buttonNumber {
+            let inferred = type.inferredButton
+            guard inferred == 2 ? (2...4).contains(buttonNumber) : inferred == buttonNumber else { return nil }
+        }
         let window = NSApplication.shared.window(withWindowNumber: windowNumber)
         guard windowNumber == 0 || window != nil else { return nil }
         return NSEvent(type: type, window: window, at: location, clickCount: clickCount,
-                       modifiers: modifierFlags, timestamp: timestamp, eventNumber: eventNumber, pressure: pressure)
+                       modifiers: modifierFlags, timestamp: timestamp, eventNumber: eventNumber, pressure: pressure,
+                       buttonNumber: buttonNumber)
     }
 }
 

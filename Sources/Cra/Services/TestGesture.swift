@@ -69,7 +69,7 @@ enum TestGesture {
     static func button(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow) {
         guard let e = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-                                         pressure: type == .leftMouseDown ? 1 : 0) else { return }
+                                         pressure: type == .leftMouseDown || type == .otherMouseDown ? 1 : 0) else { return }
         post(e)
     }
 
@@ -95,6 +95,9 @@ enum TestGesture {
     /// A middle click (button 2) at a point of the window, through the app's event queue: the window's
     /// event monitors and the view under it get it as they get the mouse's.
     static func middleClick(at point: NSPoint, in window: NSWindow) {
+        #if os(Windows)
+        for type in [NSEvent.EventType.otherMouseDown, .otherMouseUp] { button(type, at: point, in: window) }
+        #else
         for type in [NSEvent.EventType.otherMouseDown, .otherMouseUp] {
             guard let cg = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
@@ -110,6 +113,7 @@ enum TestGesture {
             }
             post(e)
         }
+        #endif
     }
 
     /// An other-button release at a point of the window, as the window's event monitors see it

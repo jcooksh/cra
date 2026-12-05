@@ -32,6 +32,7 @@ typedef struct {
     uint16_t keyCode;
     uint32_t keyModifiers;
     int keyRepeat;
+    uint16_t pointerButton;     /* AppKit numbering: left 0, right 1, middle 2, X1 3, X2 4. */
     const uint16_t *keyCharacters, *keyUnmodified; /* Borrowed NUL-terminated strings. */
 } CraHostEvent;
 

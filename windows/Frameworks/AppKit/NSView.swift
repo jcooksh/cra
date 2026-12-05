@@ -359,6 +359,17 @@ open class NSView: NSResponder {
     open func mouseDown(with event: NSEvent) {}
     open func mouseDragged(with event: NSEvent) {}
     open func mouseUp(with event: NSEvent) {}
+    open var menu: NSMenu?
+    @MainActor open func menu(for event: NSEvent) -> NSMenu? { menu }
+    @MainActor open func rightMouseDown(with event: NSEvent) {
+        if let menu = menu(for: event) { NSMenu.popUpContextMenu(menu, with: event, for: self) }
+        else { superview?.rightMouseDown(with: event) }
+    }
+    @MainActor open func rightMouseUp(with event: NSEvent) { superview?.rightMouseUp(with: event) }
+    @MainActor open func rightMouseDragged(with event: NSEvent) { superview?.rightMouseDragged(with: event) }
+    @MainActor open func otherMouseDown(with event: NSEvent) { superview?.otherMouseDown(with: event) }
+    @MainActor open func otherMouseUp(with event: NSEvent) { superview?.otherMouseUp(with: event) }
+    @MainActor open func otherMouseDragged(with event: NSEvent) { superview?.otherMouseDragged(with: event) }
     func cancelPointerTracking() {}
     open func mouseMoved(with event: NSEvent) {}
     open func mouseEntered(with event: NSEvent) {}

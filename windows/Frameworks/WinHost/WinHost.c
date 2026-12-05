@@ -419,14 +419,21 @@ static CraHostEvent eventFor(HWND hwnd, enum CraEvent kind) {
     return e;
 }
 
-static int emitAt(CraWindow *w, enum CraEvent kind, POINT p, double dx, double dy) {
+static int emitAt(CraWindow *w, enum CraEvent kind, POINT p, double dx, double dy, uint16_t button) {
     CraHostEvent e = eventFor(w->hwnd, kind);
     addInputMetadata(&e);
     e.x = p.x / e.scale;
     e.y = e.height - p.y / e.scale;
     e.wheelX = dx;
     e.wheelY = dy;
+    e.pointerButton = button;
     return w->callback(w, &e, w->context);
+}
+
+static void watchPointerLeave(CraWindow *window) {
+    if (window->tracking) return;
+    TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, window->hwnd, 0};
+    window->tracking = TrackMouseEvent(&track);
 }
 
 static void setCursorKind(int kind) {
@@ -558,7 +565,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 const BOOL nonactivating = (w->panelOptions & CraPanelNonactivating) != 0;
                 POINT pointer;
                 if (!GetCursorPos(&pointer) || !ScreenToClient(hwnd, &pointer) ||
-                    !emitAt(w, CraPanelKeyRequest, pointer, 0, 0)) return MA_NOACTIVATE;
+                    !emitAt(w, CraPanelKeyRequest, pointer, 0, 0, 0)) return MA_NOACTIVATE;
                 if (nonactivating && !craActivateApplicationWindow(hwnd)) return MA_NOACTIVATE;
                 return MA_ACTIVATE;
             }
@@ -684,10 +691,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDBLCLK:
     case WM_LBUTTONUP: {
         POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        if (!w->tracking) {
-            TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, hwnd, 0};
-            w->tracking = TrackMouseEvent(&track);
-        }
+        watchPointerLeave(w);
         enum CraEvent k = CraPointerMove;
         if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) {
             SetCapture(hwnd);
@@ -695,9 +699,38 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (msg == WM_LBUTTONUP) {
             k = CraPointerUp;
         }
-        setCursorKind(emitAt(w, k, p, 0, 0));
+        uint16_t button = 0;
+        if (msg == WM_MOUSEMOVE && !(wp & MK_LBUTTON)) {
+            if (wp & MK_RBUTTON) button = 1;
+            else if (wp & MK_MBUTTON) button = 2;
+            else if (wp & MK_XBUTTON1) button = 3;
+            else if (wp & MK_XBUTTON2) button = 4;
+        }
+        setCursorKind(emitAt(w, k, p, 0, 0, button));
         if (msg == WM_LBUTTONUP && GetCapture() == hwnd) ReleaseCapture();
         return 0;
+    }
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONUP:
+    case WM_RBUTTONDBLCLK:
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONUP:
+    case WM_MBUTTONDBLCLK:
+    case WM_XBUTTONDOWN:
+    case WM_XBUTTONUP:
+    case WM_XBUTTONDBLCLK: {
+        const BOOL extra = msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP || msg == WM_XBUTTONDBLCLK;
+        const UINT xButton = extra ? GET_XBUTTON_WPARAM(wp) : 0;
+        if (extra && xButton != XBUTTON1 && xButton != XBUTTON2) break;
+        const BOOL right = msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_RBUTTONDBLCLK;
+        const uint16_t button = extra ? (xButton == XBUTTON1 ? 3 : 4) : (right ? 1 : 2);
+        const BOOL up = msg == WM_RBUTTONUP || msg == WM_MBUTTONUP || msg == WM_XBUTTONUP;
+        const BOOL doubleClick = msg == WM_RBUTTONDBLCLK || msg == WM_MBUTTONDBLCLK || msg == WM_XBUTTONDBLCLK;
+        POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        watchPointerLeave(w);
+        setCursorKind(emitAt(w, up ? CraPointerUp : doubleClick ? CraPointerDouble : CraPointerDown,
+                             p, 0, 0, button));
+        return extra ? TRUE : 0;
     }
     case WM_MOUSEWHEEL:
     case WM_MOUSEHWHEEL: {
@@ -705,7 +738,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         ScreenToClient(hwnd, &p);
         double steps = GET_WHEEL_DELTA_WPARAM(wp) / (double)WHEEL_DELTA;
         emitAt(w, CraWheel, p, msg == WM_MOUSEHWHEEL ? steps : 0,
-               msg == WM_MOUSEWHEEL ? steps : 0);
+               msg == WM_MOUSEWHEEL ? steps : 0, 0);
         return 0;
     }
     case WM_SETCURSOR:
@@ -713,7 +746,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             POINT p;
             GetCursorPos(&p);
             ScreenToClient(hwnd, &p);
-            setCursorKind(emitAt(w, CraQueryCursor, p, 0, 0));
+            setCursorKind(emitAt(w, CraQueryCursor, p, 0, 0, 0));
             return TRUE;
         }
         break;

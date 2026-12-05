@@ -232,6 +232,11 @@ open class NSWindow: NSResponder {
     private weak var keyboardView: NSView?
     private var changingKeyboardView = false
     private weak var pressedView: NSView?
+    private final class SecondaryPress {
+        weak var view: NSView?
+        init(view: NSView) { self.view = view }
+    }
+    private var secondaryPresses: [Int: SecondaryPress] = [:]
     private var heldCursor: NSCursor?
     private var lastPoint: NSPoint?
     private var entered: [NSTrackingArea] = []
@@ -536,11 +541,11 @@ open class NSWindow: NSResponder {
     @MainActor @discardableResult
     public func dispatchPointer(_ type: NSEvent.EventType, at pointInWindow: NSPoint, clickCount: Int = 1,
                                 modifiers: NSEvent.ModifierFlags = [],
-                                timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime) -> NSCursor {
+                                timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime, buttonNumber: Int? = nil) -> NSCursor {
         let previous = lastPoint ?? pointInWindow
         let delta = NSPoint(x: pointInWindow.x - previous.x, y: pointInWindow.y - previous.y)
         let incoming = NSEvent(type: type, window: self, at: pointInWindow, delta: delta,
-                               clickCount: clickCount, modifiers: modifiers, timestamp: timestamp)
+                               clickCount: clickCount, modifiers: modifiers, timestamp: timestamp, buttonNumber: buttonNumber)
         return dispatchPointer(incoming)
     }
 
@@ -559,6 +564,10 @@ open class NSWindow: NSResponder {
             pressedView = nil
             heldCursor = nil
         }
+        if [.rightMouseUp, .otherMouseUp].contains(incoming.type),
+           event?.type != incoming.type || event?.buttonNumber != incoming.buttonNumber {
+            secondaryPresses.removeValue(forKey: incoming.buttonNumber)
+        }
         guard let event else { return heldCursor ?? cursor(at: pointInWindow) }
         return NSApplication.shared.withCurrentEvent(event) { routePointer(event) }
     }
@@ -569,7 +578,8 @@ open class NSWindow: NSResponder {
         let hit = content?.hitTest(point)
         let cursor = cursor(at: point)
         (heldCursor ?? cursor).set()
-        refreshTracking(at: point, modifiers: event.modifierFlags, dragging: event.type == .leftMouseDragged)
+        refreshTracking(at: point, modifiers: event.modifierFlags,
+                        dragging: [.leftMouseDragged, .rightMouseDragged, .otherMouseDragged].contains(event.type))
         switch event.type {
         case .leftMouseDown:
             if let hit, isKeyWindow || self is NSPanel || hit.acceptsFirstMouse(for: event) {
@@ -588,6 +598,22 @@ open class NSWindow: NSResponder {
             heldCursor = nil
             pressed?.mouseUp(with: event)
             self.cursor(at: point).set()
+        case .rightMouseDown, .otherMouseDown:
+            secondaryPresses[event.buttonNumber] = hit.map { SecondaryPress(view: $0) }
+            if event.type == .rightMouseDown { hit?.rightMouseDown(with: event) }
+            else { hit?.otherMouseDown(with: event) }
+        case .rightMouseUp, .otherMouseUp:
+            let press = secondaryPresses.removeValue(forKey: event.buttonNumber)
+            let target = press == nil ? hit : press?.view
+            if let target, target.window === self {
+                if event.type == .rightMouseUp { target.rightMouseUp(with: event) }
+                else { target.otherMouseUp(with: event) }
+            }
+        case .rightMouseDragged, .otherMouseDragged:
+            if let target = secondaryPresses[event.buttonNumber]?.view, target.window === self {
+                if event.type == .rightMouseDragged { target.rightMouseDragged(with: event) }
+                else { target.otherMouseDragged(with: event) }
+            }
         case .mouseMoved:
             hit?.mouseMoved(with: event)
         case .cursorUpdate:
@@ -598,10 +624,13 @@ open class NSWindow: NSResponder {
         return heldCursor ?? NSCursor.current
     }
 
+    func cancelSecondaryPointer() { secondaryPresses.removeAll() }
+
     public func resetPointer() {
         let point = lastPoint ?? .zero
         let pressed = pressedView
         pressedView = nil
+        cancelSecondaryPointer()
         heldCursor = nil
         lastPoint = nil
         let exited = entered
