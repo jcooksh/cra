@@ -213,7 +213,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 note("PASS HTTP 200 and live DOM title arrived from the loopback page")
                 note("PASS Chromium's child HWND is nested at the AppKit viewport on the primary foreground window\n\(child)")
                 #if CRA_VERIFY_HOSTED_PREFERENCES
-                if ProcessInfo.processInfo.environment["CRA_HOSTED_DNS_CHECK"] == "1", !verifySecureDNS() { return }
+                if ProcessInfo.processInfo.environment["CRA_HOSTED_DNS_CHECK"] == "1", !verifySecureDNS() { break }
                 guard verifyProfilePreferences() else { return }
                 #endif
                 if checkPrivacy && privacyStep != "complete" {
