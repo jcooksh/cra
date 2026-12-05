@@ -64,14 +64,14 @@ struct WindowsLaunchAtLogin {
         first.compare(second, options: [.caseInsensitive, .literal], locale: Locale(identifier: "en_US_POSIX")) == .orderedSame
     }
 
-    private static func processExecutable() -> URL? {
+    static func processExecutable() -> URL? {
         var path = [WCHAR](repeating: 0, count: 32768)
         let length = Int(GetModuleFileNameW(nil, &path, DWORD(path.count)))
         guard length > 0, length < path.count else { return nil }
         return URL(fileURLWithPath: String(decoding: path.prefix(length), as: UTF16.self))
     }
 
-    private static func installedCommand(host: URL) -> String? {
+    static func installedLauncher(for host: URL) -> URL? {
         let directory = host.deletingLastPathComponent()
         let root = directory.deletingLastPathComponent()
         let launcher = directory.appendingPathComponent("Cra.exe")
@@ -81,6 +81,11 @@ struct WindowsLaunchAtLogin {
               isFile(directory.appendingPathComponent("sq.version")),
               !FileManager.default.fileExists(atPath: root.appendingPathComponent(".portable").path),
               isFile(host), isFile(launcher) else { return nil }
+        return launcher
+    }
+
+    private static func installedCommand(host: URL) -> String? {
+        guard let launcher = installedLauncher(for: host) else { return nil }
         let path = launcher.path.replacingOccurrences(of: "/", with: "\\")
         let command = "\"\(path)\""
         guard !path.contains("\""), !path.utf16.contains(0), command.utf16.count <= commandLimit else { return nil }

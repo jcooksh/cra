@@ -118,11 +118,13 @@ private struct DefaultBrowserStep: View {
                     RowTitle(title: "Set Cra as default browser",
                              caption: system.isDefaultBrowser ? "Cra already opens your links" : "Open links and web pages in Cra by default", c: c)
                 }
+                #if os(macOS)
                 SelectableRow(c: c, checked: system.isInDock || model.addToDock, disabled: system.isInDock,
                               toggle: { model.addToDock.toggle() }) {
                     RowTitle(title: "Add Cra to Dock",
                              caption: system.isInDock ? "Cra is already in your Dock" : "Quick access to Cra whenever you need it", c: c)
                 }
+                #endif
                 SelectableRow(c: c, checked: model.launchAtLogin, toggle: { model.launchAtLogin.toggle() }) {
                     RowTitle(title: "Open Cra at login", caption: "Automatically open Cra when you sign in", c: c)
                 }

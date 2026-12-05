@@ -229,6 +229,7 @@ $lz4 = Get-CraLZ4Source -IntermediateDirectory $work
 $nativeSources = @(
     @{ Directory = $native; File = 'WinHost.c'; Standard = '/std:c17' }
     @{ Directory = $native; File = 'WinSaveDialog.c'; Standard = '/std:c17' }
+    @{ Directory = $native; File = 'WinDefaultBrowser.c'; Standard = '/std:c17' }
     @{ Directory = $native; File = 'WinDisplayLink.c'; Standard = '/std:c17' }
     @{ Directory = $native; File = 'WinAppearance.cpp'; Standard = '/std:c++17' }
     @{ Directory = $native; File = 'WinPaint.cpp'; Standard = '/std:c++17' }

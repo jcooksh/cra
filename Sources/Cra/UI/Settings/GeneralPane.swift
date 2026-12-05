@@ -64,6 +64,7 @@ struct GeneralPane: View {
                         .disabled(system.isPromptingDefault)
                     }
                 })
+                #if os(macOS)
                 SettingsCardDivider()
                 SettingsPlainRow("Dock",
                                    detail: system.isInDock ? "Cra is in the Dock." : "Keep Cra in the Dock to open it with one click.",
@@ -74,6 +75,7 @@ struct GeneralPane: View {
                         Button("Add to Dock") { if !system.addToDock() { error = "Cra could not be added to the Dock." } }
                     }
                 })
+                #endif
                 SettingsCardDivider()
                 SettingsToggleRow("Open Cra at login",
                                   detail: "Cra opens by itself when you log in to your Mac.",

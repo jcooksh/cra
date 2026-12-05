@@ -20,23 +20,34 @@ final class SystemIntegration {
     private(set) var launchesAtLogin = false
     #if os(Windows)
     private let launchAtLogin = WindowsLaunchAtLogin.installed
+    private let defaultBrowser = WindowsDefaultBrowser.installed
+    private var windowsDefaultBrowserName: String?
     #endif
     /// The system's "change your default web browser" dialog is up.
     private(set) var isPromptingDefault = false
 
     var defaultBrowserName: String? {
-        defaultBrowserURL.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
+        #if os(Windows)
+        if let windowsDefaultBrowserName { return windowsDefaultBrowserName }
+        #endif
+        return defaultBrowserURL.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
     }
 
     private init() {
         refresh()
         // The default browser and login items can change in System Settings while Cra runs.
-        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        _ = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
     }
 
     func refresh() {
+        #if os(Windows)
+        let status = defaultBrowser.status
+        if isDefaultBrowser != status.isCra { isDefaultBrowser = status.isCra }
+        if defaultBrowserURL != status.handler { defaultBrowserURL = status.handler }
+        if windowsDefaultBrowserName != status.name { windowsDefaultBrowserName = status.name }
+        #else
         let handler = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!)
         let isCra = handler.flatMap { Bundle(url: $0)?.bundleIdentifier } == Bundle.main.bundleIdentifier
         if isDefaultBrowser != isCra { isDefaultBrowser = isCra }
@@ -44,6 +55,7 @@ final class SystemIntegration {
         if defaultBrowserURL != other { defaultBrowserURL = other }
         let docked = Dock.contains(bundleID: Bundle.main.bundleIdentifier ?? "", in: Dock.persistentApps())
         if isInDock != docked { isInDock = docked }
+        #endif
         refreshLaunchAtLogin()
     }
 
@@ -56,14 +68,18 @@ final class SystemIntegration {
         if launchesAtLogin != login { launchesAtLogin = login }
     }
 
-    /// Asks macOS to make Cra the default browser; the system shows its own
-    /// confirmation, and declining it leaves the old browser in place.
+    /// Asks the operating system to let the user select Cra as the default browser.
     @discardableResult
     func makeDefaultBrowser() async -> Bool {
         refresh()
         guard !isDefaultBrowser, !isPromptingDefault else { return isDefaultBrowser }
         isPromptingDefault = true
         defer { isPromptingDefault = false }
+        #if os(Windows)
+        do { try defaultBrowser.openSettings() }
+        catch { NSLog("Cra: could not open Default Apps: \(error.localizedDescription)") }
+        // Settings owns consent. Refresh again when Cra regains focus.
+        #else
         let app = Bundle.main.bundleURL
         do {
             // One confirmation covers http, https and HTML files; https is asked
@@ -75,10 +91,12 @@ final class SystemIntegration {
         } catch {
             NSLog("Cra: default browser not changed: \(error.localizedDescription)")
         }
+        #endif
         refresh()
         return isDefaultBrowser
     }
 
+    #if os(macOS)
     /// Puts Cra's tile next to the current default browser's (Dia's DockClient
     /// order: beforeDefaultBrowser / afterDefaultBrowser) and restarts the Dock.
     @discardableResult
@@ -92,6 +110,8 @@ final class SystemIntegration {
         isInDock = true
         return true
     }
+
+    #endif
 
     /// Returns an error message when the system refuses the change.
     @discardableResult
@@ -113,6 +133,7 @@ final class SystemIntegration {
     }
 }
 
+#if os(macOS)
 /// The Dock's `persistent-apps` list (com.apple.dock), read and written the way
 /// `defaults` does; the Dock only picks a change up when it restarts.
 enum Dock {
@@ -158,3 +179,4 @@ enum Dock {
         return true
     }
 }
+#endif

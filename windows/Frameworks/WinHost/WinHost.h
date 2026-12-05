@@ -75,6 +75,10 @@ typedef struct {
 typedef void (*CraFileDialogPath)(void *context, const uint16_t *path, int directory);
 int craRunFileDialog(const CraFileDialog *config, CraFileDialogPath report, void *context);
 void *craSaveDialogOwner(void *requested);
+/* Registers Cra as a candidate. The system user alone changes defaults. */
+int32_t craRegisterDefaultBrowserCandidate(const uint16_t *executable);
+int craReadWebAssociation(int https, int friendlyName, uint16_t *buffer, uint32_t capacity);
+int craOpenDefaultBrowserSettings(void);
 void craWindowSetTimer(CraWindow *window, unsigned milliseconds);
 void craWindowStopTimer(CraWindow *window);
 typedef struct CraDisplayLink CraDisplayLink;

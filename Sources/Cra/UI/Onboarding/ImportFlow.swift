@@ -139,7 +139,11 @@ final class ImportFlowModel {
     static var offersDefaultBrowserStep: Bool {
         let s = SystemIntegration.shared
         s.refresh()
+        #if os(Windows)
+        return !s.isDefaultBrowser
+        #else
         return !(s.isDefaultBrowser && s.isInDock)
+        #endif
     }
 
     init(store: SidebarStore, favicons: FaviconCache, firstRun: Bool, onClose: @escaping () -> Void,
@@ -151,7 +155,11 @@ final class ImportFlowModel {
         self.onFinish = onFinish
         step = firstRun ? .cover : .source
         setAsDefault = !system.isDefaultBrowser
+        #if os(Windows)
+        addToDock = false
+        #else
         addToDock = !system.isInDock
+        #endif
         launchAtLogin = system.launchesAtLogin
     }
 
@@ -179,7 +187,9 @@ final class ImportFlowModel {
                 applyingSystemOptions = true
                 systemError = nil
                 if setAsDefault && !system.isDefaultBrowser { await system.makeDefaultBrowser() }
+                #if os(macOS)
                 if addToDock && !system.isInDock && !system.addToDock() { systemError = "Cra could not be added to the Dock." }
+                #endif
                 if launchAtLogin != system.launchesAtLogin, let err = system.setLaunchAtLogin(launchAtLogin) { systemError = err }
                 applyingSystemOptions = false
                 // A refusal is worth reading before the step goes away.
