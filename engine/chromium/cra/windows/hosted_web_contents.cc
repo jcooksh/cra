@@ -1063,7 +1063,9 @@ bool cra::AdoptHostedTab(content::WebContents& page,
     return false;
   }
   const auto folder = original->GetPath().BaseName().value();
-  if (LoadedHostedProfile(folder.c_str()) != original) {
+  // Only the omitted request selects Default; explicit names are validated
+  // by the named-profile path. Keep the original folder for the Swift caller.
+  if (LoadedHostedProfile(folder == L"Default" ? nullptr : folder.c_str()) != original) {
     return false;
   }
   if (!page.GetUserData(views::CraHostedPageKey())) {
