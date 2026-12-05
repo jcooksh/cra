@@ -1,8 +1,12 @@
 #ifndef CRA_WINDOWS_ENGINE_STARTUP_WIN_H_
 #define CRA_WINDOWS_ENGINE_STARTUP_WIN_H_
 
+// The browser host starts with --cra-hosted-browser and --user-data-dir=<path>
+// in its native Windows command line, using a canonical, existing directory
+// dedicated to Cra. Pass browser URLs and app options to the app separately.
 // Resolve CraConfigureEngineLifecycle from chrome.dll and call it before the
-// native ChromeMain. It returns 1 on registration and 0 for missing callbacks
+// native ChromeMain, then enter with Chromium's native sandbox broker.
+// Registration returns 1 on success and 0 for missing callbacks
 // or if registration or startup has already happened. The caller retains
 // context until ChromeMain returns. Callbacks run once on the browser UI
 // thread if startup and shutdown reach their respective browser phases.
@@ -12,10 +16,31 @@ typedef int(__cdecl* CraConfigureEngineLifecycleFn)(
     CraEngineLifecycleCallback ready,
     CraEngineLifecycleCallback shutdown);
 
+// A Swift host resolves CraConfigureEngineLifecycleWithDispatch and registers
+// instead of calling CraConfigureEngineLifecycle. Call on the thread owning
+// Swift's main queue, which also enters ChromeMain. Pass the event returned by
+// _dispatch_get_main_queue_handle_4CF and _dispatch_main_queue_callback_4CF.
+// Keep libdispatch and its event alive until ChromeMain returns. Chrome waits
+// on its own duplicate. The host must not also run a main-queue wait loop.
+typedef void(__cdecl* CraEngineDispatchCallback)(void* message);
+typedef int(__cdecl* CraConfigureEngineLifecycleWithDispatchFn)(
+    void* context,
+    CraEngineLifecycleCallback ready,
+    CraEngineLifecycleCallback shutdown,
+    void* main_queue_event,
+    CraEngineDispatchCallback drain_main_queue);
+
 #ifdef __cplusplus
+namespace base {
+class CommandLine;
+}
+
 namespace cra {
 
-void SealWindowsEngineLifecycle();
+// Seal registration and validate the loaded browser's profile before Chrome
+// starts. Unconfigured Chrome and its child processes keep their startup.
+bool PrepareWindowsEngineStartup(base::CommandLine& command_line,
+                                 bool has_sandbox_broker);
 
 }  // namespace cra
 #endif

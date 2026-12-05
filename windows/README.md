@@ -73,14 +73,16 @@ The build requires CMake 3.21 or newer and verifies the download against the pin
 
 ## Engine and installation
 
-Apply the Windows hosted-page patch after verifying the pinned Chromium 159 checkout. Pass the Chromium `src` directory to the patch command. Run with `--dry-run` first to see the paths it would change.
+Apply the Windows engine patch series after verifying the pinned Chromium 159 checkout. Pass the Chromium `src` directory to the patch command. Run with `--dry-run` first to see the paths it would change.
 
 ```powershell
 python engine/chromium/apply-patches.py <chromium-src> --windows --dry-run
 python engine/chromium/apply-patches.py <chromium-src> --windows
 ```
 
-The Windows series adds markers for externally hosted WebContents and hidden page-host windows. Chromium Views uses those markers to keep Chrome's hidden windows from attaching a hosted page or resetting its canvas color. The Windows DLL also registers Cra’s ready and shutdown callbacks with Chromium’s browser lifecycle. The Windows launcher still needs to register those callbacks, and the page bridge still needs to own profiles and host the pages.
+The Windows series adds markers for externally hosted WebContents and hidden page-host windows. Chromium Views uses those markers to keep Chrome's hidden windows from attaching a hosted page or resetting its canvas color. The Windows DLL also registers Cra’s ready and shutdown callbacks with Chromium’s browser lifecycle. A Cra browser host must start with `--cra-hosted-browser --user-data-dir=<path>` in its native command line, register callbacks on the loaded DLL, and enter `ChromeMain` with Chromium’s sandbox broker. The directory must already exist and use its canonical absolute path. The engine rejects a directory that overlaps Chrome’s stock profile, a profile-directory registry override, and additional Chrome options or positional URLs. The registered browser skips first-run, default-browser and startup-window UI. A Swift host registers through `CraConfigureEngineLifecycleWithDispatch` on the thread that owns its main queue and enters `ChromeMain`. Chromium then waits on the Swift main-queue event and drains it on that same UI thread. The host keeps libdispatch loaded through `ChromeMain` and leaves the event wait to Chromium.
+
+This contract needs the corresponding patched EXE, DLL and chrome_elf. The stock EXE rejects the Cra host switch before it can probe Chrome’s singleton or initialize Crashpad with the wrong profile. The Cra launcher still needs to own the browser entry, and the page bridge needs to create and host pages.
 
 The sandboxed CEF test uses Chromium 156 to exercise original page scheduling, navigation, script execution, title and HTTP status delivery, rendered pixels and browser closure in an isolated profile. Cra’s default Chromium 159 needs its patched Windows engine, including its profile and WebContents bridge. The matching upstream assets contain macOS frameworks. Protected-media playback also depends on Apple’s platform FairPlay service. [Page lifecycle build](build-cef-page-probe.ps1), [engine assets](https://github.com/VictorKildahl/cra/releases/tag/engine-159.0.8154.74-11), [protected media](../docs/protected-media.md)
 

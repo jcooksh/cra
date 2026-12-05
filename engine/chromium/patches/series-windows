@@ -1,3 +1,4 @@
 # Chromium hooks for pages hosted outside Chrome BrowserView and native startup.
 cra-hosted-pages.patch
 cra-engine-startup-win.patch
+cra-engine-profile-win.patch

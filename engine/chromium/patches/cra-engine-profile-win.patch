@@ -1,0 +1,156 @@
+diff --git a/chrome/app/chrome_exe_main_win.cc b/chrome/app/chrome_exe_main_win.cc
+--- a/chrome/app/chrome_exe_main_win.cc
++++ b/chrome/app/chrome_exe_main_win.cc
+@@ -44,6 +44,7 @@
+ #include "chrome/browser/win/chrome_process_finder.h"
+ #include "chrome/chrome_elf/chrome_elf_main.h"
+ #include "chrome/common/chrome_paths_internal.h"
++#include "chrome/common/chrome_result_codes.h"
+ #include "chrome/common/chrome_switches.h"
+ #include "chrome/install_static/initialize_from_primary_module.h"
+ #include "chrome/install_static/install_util.h"
+@@ -264,6 +265,13 @@
+   // If we are already a fiber then continue normal execution.
+ #endif  // defined(ARCH_CPU_32_BITS)
+
++  // This executable has no Cra callback owner. Reject Cra host launches
++  // before Crashpad resolves a profile or AttemptFastNotify finds Chrome.
++  if (install_static::GetCommandLineSwitch(
++          ::GetCommandLineW(), install_static::kCraHostedBrowserSwitch)) {
++    return CHROME_RESULT_CODE_UNSUPPORTED_PARAM;
++  }
++
+   SetCwdForBrowserProcess();
+   install_static::InitializeFromPrimaryModule();
+   SignalInitializeCrashReporting();
+diff --git a/chrome/app/chrome_main.cc b/chrome/app/chrome_main.cc
+--- a/chrome/app/chrome_main.cc
++++ b/chrome/app/chrome_main.cc
+@@ -57,6 +57,7 @@
+ #include "chrome/install_static/initialize_from_primary_module.h"
+ #include "chrome/install_static/install_details.h"
+ #include "cra/windows/engine_startup_win.h"
++#include "sandbox/win/src/sandbox_types.h"
+
+ #define DLLEXPORT __declspec(dllexport)
+ #endif  // BUILDFLAG(IS_WIN)
+@@ -116,7 +117,6 @@
+ #endif
+
+ #if BUILDFLAG(IS_WIN)
+-  cra::SealWindowsEngineLifecycle();
+   install_static::InitializeFromPrimaryModule();
+ #if !defined(COMPONENT_BUILD) && DCHECK_IS_ON()
+   // Patch the main EXE on non-component builds when DCHECKs are enabled.
+@@ -174,6 +174,13 @@
+   }
+
+ #if BUILDFLAG(IS_WIN)
++  if (!cra::PrepareWindowsEngineStartup(
++          *command_line, sandbox_info && sandbox_info->broker_services)) {
++    return CHROME_RESULT_CODE_UNSUPPORTED_PARAM;
++  }
++#endif
++
++#if BUILDFLAG(IS_WIN)
+   if (command_line->HasSwitch(::switches::kRaiseTimerFrequency)) {
+     // Raise the timer interrupt frequency and leave it raised.
+     timeBeginPeriod(1);
+diff --git a/chrome/chrome_elf/chrome_elf_main.cc b/chrome/chrome_elf/chrome_elf_main.cc
+--- a/chrome/chrome_elf/chrome_elf_main.cc
++++ b/chrome/chrome_elf/chrome_elf_main.cc
+@@ -42,8 +42,9 @@
+   std::wstring user_data_dir_str, invalid_user_data_dir_str;
+   bool ret = install_static::GetUserDataDirectory(
+       &user_data_dir_str, &invalid_user_data_dir_str, policy_set);
+-  assert(ret);
+-  install_static::IgnoreUnused(ret);
++  if (!ret) {
++    return false;
++  }
+   // SAFETY: This function is exported via a C interface and cannot use spans
+   // or std::wstring in its signature. The callers (e.g.
+   // chrome_main_delegate.cc) pass pre-allocated arrays and their correct
+diff --git a/chrome/install_static/install_util.h b/chrome/install_static/install_util.h
+--- a/chrome/install_static/install_util.h
++++ b/chrome/install_static/install_util.h
+@@ -47,6 +47,7 @@
+ extern const wchar_t kFallbackHandler[];
+ extern const wchar_t kProcessType[];
+ extern const wchar_t kUserDataDirSwitch[];
++inline constexpr wchar_t kCraHostedBrowserSwitch[] = L"cra-hosted-browser";
+ extern const wchar_t kUtilityProcess[];
+
+ // Used for suppressing warnings.
+diff --git a/chrome/install_static/user_data_dir.cc b/chrome/install_static/user_data_dir.cc
+--- a/chrome/install_static/user_data_dir.cc
++++ b/chrome/install_static/user_data_dir.cc
+@@ -8,6 +8,7 @@
+
+ #include <assert.h>
+ #include <stdlib.h>
++#include <wchar.h>
+
+ #include <optional>
+
+@@ -123,6 +124,28 @@
+
+   bool set_by_policy =
+       GetUserDataDirFromRegistryPolicyIfSet(mode, &user_data_dir);
++
++  if (GetCommandLineSwitch(command_line, kCraHostedBrowserSwitch)) {
++    // The loaded Cra browser validates an existing canonical directory. Do
++    // not redirect it through policy or create/fall back to Chrome's profile.
++    if (set_by_policy || user_data_dir.empty()) {
++      return false;
++    }
++    const std::wstring canonical = MakeAbsoluteFilePath(user_data_dir);
++    if (canonical.empty() || _wcsicmp(canonical.c_str(), user_data_dir.c_str())) {
++      return false;
++    }
++    const DWORD attributes = ::GetFileAttributesW(canonical.c_str());
++    if (attributes == INVALID_FILE_ATTRIBUTES ||
++        !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
++      return false;
++    }
++    *result = canonical;
++    if (policy_set) {
++      *policy_set = false;
++    }
++    return true;
++  }
+
+   // Headless Chrome instances are expected to run in parallel with the headful
+   // Chrome and other headless Chrome instances. In order to do so, headless
+@@ -181,6 +204,9 @@
+     }
+     assert(!g_user_data_dir->empty());
+   }
++  if (g_user_data_dir->empty()) {
++    return false;
++  }
+   *user_data_dir = *g_user_data_dir;
+   if (invalid_user_data_dir)
+     *invalid_user_data_dir = *g_invalid_user_data_dir;
+diff --git a/chrome/install_static/user_data_dir_win_unittest.cc b/chrome/install_static/user_data_dir_win_unittest.cc
+--- a/chrome/install_static/user_data_dir_win_unittest.cc
++++ b/chrome/install_static/user_data_dir_win_unittest.cc
+@@ -75,6 +75,18 @@
+   EXPECT_FALSE(policy_set);
+ }
+
++TEST(UserDataDir, CraHostDoesNotFallBackToDefault) {
++  std::wstring result, invalid;
++  bool policy_set = false;
++  EXPECT_FALSE(GetUserDataDirectoryImpl(
++      L"m.exe --cra-hosted-browser", kFakeInstallConstants, &result, &invalid,
++      &policy_set));
++  EXPECT_FALSE(GetUserDataDirectoryImpl(
++      L"m.exe --cra-hosted-browser --user-data-dir=relative", kFakeInstallConstants,
++      &result, &invalid, &policy_set));
++  EXPECT_TRUE(result.empty());
++}
++
+ TEST(UserDataDir, RegistrySettingsInHKLMOverrides) {
+   std::wstring result, invalid;
+   bool policy_set = false;
