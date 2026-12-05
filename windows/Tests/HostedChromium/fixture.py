@@ -24,6 +24,31 @@ def app_icon(size):
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path in ("/video-pip", "/video-pip?optout"):
+            query = "?optout" if self.path.endswith("?optout") else ""
+            self.reply_html(f"""<!doctype html><title>Video loading</title>
+<iframe src="/video-pip-frame{query}" width="470" height="285"></iframe>""".encode())
+            return
+        if self.path in ("/video-pip-frame", "/video-pip-frame?optout"):
+            self.reply_html(b"""<!doctype html><video muted autoplay width="432" height="243"></video><script>
+const video = document.querySelector('video');
+video.disablePictureInPicture = location.search === '?optout';
+const canvas = document.createElement('canvas');
+canvas.width = 432;
+canvas.height = 243;
+const brush = canvas.getContext('2d');
+let alternate = false;
+setInterval(() => {
+  alternate = !alternate;
+  brush.fillStyle = alternate ? '#1B8360' : '#1B8560';
+  brush.fillRect(0, 0, canvas.width, canvas.height);
+}, 60);
+video.addEventListener('playing', () => { parent.document.title = 'Cra embedded video ready'; }, {once: true});
+video.addEventListener('enterpictureinpicture', () => { parent.document.title = 'Cra embedded video in PiP'; });
+video.addEventListener('leavepictureinpicture', () => { parent.document.title = 'Cra embedded video left PiP'; });
+video.srcObject = canvas.captureStream(15);
+</script>""")
+            return
         if self.path == "/popup-source":
             self.reply_html(b"<!doctype html><title>Cra popup source</title><h1>Popup permission fixture</h1>")
             return

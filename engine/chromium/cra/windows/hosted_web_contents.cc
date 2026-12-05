@@ -22,6 +22,8 @@
 #include "base/strings/string_view_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "base/time/time.h"
+#include "base/values.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/cra_engine_hooks.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
@@ -43,6 +45,7 @@
 #include "chrome/browser/ui/unload_controller.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/common/chrome_constants.h"
+#include "chrome/common/chrome_isolated_world_ids.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/context_menu_params.h"
 #include "content/public/browser/cra_approved_link_drop.h"
@@ -59,6 +62,7 @@
 #include "content/public/browser/video_picture_in_picture_window_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "cra/chrome_command.h"
 #include "cra/hosted_browser.h"
 #include "cra/history_search.h"
@@ -91,6 +95,7 @@
 #include "ui/views/controls/webview/cra_hosted_page.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+#include "url/url_constants.h"
 
 struct CraWindowsPage final : public content::WebContentsObserver,
                               public find_in_page::FindResultObserver,
@@ -109,6 +114,8 @@ struct CraWindowsPage final : public content::WebContentsObserver,
   void ReportExclusiveAccess(int notice, bool force_update);
   void ReportDevTools(bool opened);
   void ReportBlockedPopups();
+  void RequestVideoPictureInPicture(bool automatic);
+  void CancelVideoPictureInPictureRequest() { ++picture_in_picture_request_; }
   void OnFindResultAvailable(content::WebContents* page) override;
   void OnFindTabHelperDestroyed(find_in_page::FindTabHelper* helper) override;
   cra::PageFindSession find_session;
@@ -159,6 +166,14 @@ struct CraWindowsPage final : public content::WebContentsObserver,
   void Notify(CraPageEvent kind, const GURL* target = nullptr, int status = 0);
   void Deliver(Event event);
   void NotifyVideoPictureInPicture();
+  bool CanRequestVideoPictureInPicture(bool automatic) const;
+  void LookForVideoPictureInPicture(content::RenderFrameHost& frame,
+                                   bool primary, bool automatic,
+                                   uint64_t request, base::TimeTicks deadline);
+  void DidLookForVideoPictureInPicture(content::WeakDocumentPtr document,
+                                       bool primary, bool automatic,
+                                       uint64_t request, base::TimeTicks deadline,
+                                       base::Value found);
   void NotifyMediaCapture(content::WebContents* page);
   void ReportBackgroundColor();
   void ApplyPageCanvas(content::RenderWidgetHostView* view) const;
@@ -169,10 +184,11 @@ struct CraWindowsPage final : public content::WebContentsObserver,
   bool announced_fullscreen_ = false;
   bool announced_devtools_ = false;
   std::optional<SkColor> page_canvas_;
-  std::optional<int64_t> background_navigation_;
+  std::optional<int64_t> pending_primary_navigation_;
   uint64_t background_epoch_ = 0;
 
   std::set<content::MediaPlayerId> sounding_;
+  uint64_t picture_in_picture_request_ = 0;
   CraPageVideoPictureInPictureState picture_in_picture_ =
       CraVideoPictureInPictureClosed;
   raw_ptr<void> context_ = nullptr;
@@ -184,6 +200,37 @@ struct CraWindowsPage final : public content::WebContentsObserver,
 };
 
 namespace {
+
+bool CanTargetVideoPictureInPicture(content::RenderFrameHost& frame) {
+  const auto& origin = frame.GetLastCommittedOrigin();
+  return frame.IsActive() && frame.IsRenderFrameLive() &&
+         !frame.IsNestedWithinFencedFrame() &&
+         (origin.scheme() == url::kHttpScheme || origin.scheme() == url::kHttpsScheme ||
+          origin.scheme() == url::kFileScheme);
+}
+
+// The video selection in CraCore's PictureInPictureRequest: prefer playing,
+// then larger videos. The isolated world protects the look from page overrides.
+std::u16string VideoPictureInPictureScript(bool automatic, bool request) {
+  std::u16string script = uR"JS(((automatic, request) => {
+    if (!document.pictureInPictureEnabled || document.pictureInPictureElement) return false;
+    const area = video => {
+      const rect = video.getBoundingClientRect();
+      return rect.width * rect.height;
+    };
+    const video = [...document.querySelectorAll('video')]
+      .filter(video => !video.disablePictureInPicture && video.readyState >= 1)
+      .filter(video => !automatic || (!video.paused && !video.ended && !video.muted &&
+                      video.volume > 0 && video.videoWidth > 0 && area(video) >= 20000))
+      .sort((a, b) => Number(a.paused) - Number(b.paused) || area(b) - area(a))[0];
+    if (!video) return false;
+    if (request) video.requestPictureInPicture().catch(() => {});
+    return true;
+  })()JS";
+  script += automatic ? u"true," : u"false,";
+  script += request ? u"true)" : u"false)";
+  return script;
+}
 
 const void* HostedPageHandleKey() {
   static const char key = 0;
@@ -509,7 +556,7 @@ void CraWindowsPage::OnBackgroundColorChanged() {
 }
 
 void CraWindowsPage::ReportBackgroundColor() {
-  if (agent || background_navigation_ || !contents || contents->IsBeingDestroyed()) {
+  if (agent || pending_primary_navigation_ || !contents || contents->IsBeingDestroyed()) {
     return;
   }
   // GetBackgroundColor reads the primary Page's renderer metadata. The widget
@@ -527,8 +574,9 @@ void CraWindowsPage::ReportBlockedPopups() {
 
 void CraWindowsPage::DidStartNavigation(content::NavigationHandle* handle) {
   if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument()) {
-    background_navigation_ = handle->GetNavigationId();
+    pending_primary_navigation_ = handle->GetNavigationId();
     ++background_epoch_;
+    CancelVideoPictureInPictureRequest();
     Notify(CraPageNavigationStarted, &handle->GetURL());
     if (!agent) {
       Notify(CraPageBackgroundColorChanged, nullptr, -1);
@@ -547,8 +595,8 @@ void CraWindowsPage::DidFinishNavigation(content::NavigationHandle* handle) {
   if (error != net::OK && error != net::ERR_ABORTED) {
     Notify(CraPageLoadFailed, &handle->GetURL(), error);
   }
-  if (!handle->IsSameDocument() && background_navigation_ == handle->GetNavigationId()) {
-    background_navigation_.reset();
+  if (!handle->IsSameDocument() && pending_primary_navigation_ == handle->GetNavigationId()) {
+    pending_primary_navigation_.reset();
     ReportBackgroundColor();
   }
 }
@@ -601,6 +649,71 @@ void CraWindowsPage::MediaStoppedPlaying(const MediaPlayerInfo&,
   NotifyVideoPictureInPicture();
   if (sounding_.erase(id) && sounding_.empty()) {
     Notify(CraPageSoundPlayingChanged, nullptr, 0);
+  }
+}
+
+bool CraWindowsPage::CanRequestVideoPictureInPicture(bool automatic) const {
+  return !agent && contents && !contents->IsBeingDestroyed() &&
+         !pending_primary_navigation_ && !contents->GetController().GetPendingEntry() &&
+         !browser_shutdown::IsTryingToQuit() && !browser_shutdown::HasShutdownStarted() &&
+         (!automatic || (contents->IsCurrentlyAudible() && !contents->IsAudioMuted()));
+}
+
+void CraWindowsPage::RequestVideoPictureInPicture(bool automatic) {
+  CancelVideoPictureInPictureRequest();
+  if (!CanRequestVideoPictureInPicture(automatic)) {
+    return;
+  }
+  if (contents->HasPictureInPictureVideo()) {
+    if (!automatic) {
+      CraCloseHostedVideoPictureInPicture(this, 0);
+    }
+    return;
+  }
+  auto* primary = contents->GetPrimaryMainFrame();
+  if (primary && CanTargetVideoPictureInPicture(*primary)) {
+    LookForVideoPictureInPicture(*primary, true, automatic,
+                                picture_in_picture_request_,
+                                base::TimeTicks::Now() + base::Seconds(1));
+  }
+}
+
+void CraWindowsPage::LookForVideoPictureInPicture(content::RenderFrameHost& frame,
+                                                   bool primary, bool automatic,
+                                                   uint64_t request,
+                                                   base::TimeTicks deadline) {
+  frame.ExecuteJavaScriptInIsolatedWorld(
+      VideoPictureInPictureScript(automatic, false),
+      base::BindOnce(&CraWindowsPage::DidLookForVideoPictureInPicture,
+                     weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                     primary, automatic, request, deadline),
+      ISOLATED_WORLD_ID_CHROME_INTERNAL);
+}
+
+void CraWindowsPage::DidLookForVideoPictureInPicture(
+    content::WeakDocumentPtr document, bool primary, bool automatic,
+    uint64_t request, base::TimeTicks deadline, base::Value found) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  if (request != picture_in_picture_request_ || base::TimeTicks::Now() > deadline ||
+      !CanRequestVideoPictureInPicture(automatic) ||
+      contents->HasPictureInPictureVideo() || !frame ||
+      !CanTargetVideoPictureInPicture(*frame)) {
+    return;
+  }
+  if (found.GetIfBool().value_or(false)) {
+    // Run the request with a gesture in only the eligible document.
+    CancelVideoPictureInPictureRequest();
+    frame->ExecuteJavaScriptWithUserGestureForTests(
+        VideoPictureInPictureScript(automatic, true), base::NullCallback(),
+        ISOLATED_WORLD_ID_CHROME_INTERNAL);
+    return;
+  }
+  if (primary && frame == contents->GetPrimaryMainFrame()) {
+    frame->ForEachRenderFrameHost([&](content::RenderFrameHost* child) {
+      if (child != frame && CanTargetVideoPictureInPicture(*child)) {
+        LookForVideoPictureInPicture(*child, false, automatic, request, deadline);
+      }
+    });
   }
 }
 
@@ -1571,14 +1684,24 @@ void __cdecl CraCloseHostedWebContents(CraWindowsPage* page) {
   }
 }
 
+void __cdecl CraRequestHostedVideoPictureInPicture(CraWindowsPage* page,
+                                                   int automatic) {
+  if (CraGetHostedWebContents(page)) {
+    page->RequestVideoPictureInPicture(automatic != 0);
+  }
+}
+
 void __cdecl CraCloseHostedVideoPictureInPicture(CraWindowsPage* page,
                                                  int pause_video) {
   auto* contents =
       static_cast<content::WebContents*>(CraGetHostedWebContents(page));
   if (!contents || contents->IsBeingDestroyed() ||
       browser_shutdown::IsTryingToQuit() ||
-      browser_shutdown::HasShutdownStarted() ||
-      !contents->HasPictureInPictureVideo()) {
+      browser_shutdown::HasShutdownStarted()) {
+    return;
+  }
+  page->CancelVideoPictureInPictureRequest();
+  if (!contents->HasPictureInPictureVideo()) {
     return;
   }
   auto* controller = content::PictureInPictureWindowController::

@@ -41,7 +41,7 @@ struct NativeHostedPageAPI {
     typealias VisitBlockedPopups = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?, BlockedPopupVisit) -> Int32
     typealias ProbeBackgroundColor = @convention(c) (OpaquePointer?, Int32) -> Void
     typealias Close = @convention(c) (OpaquePointer?) -> Void
-    typealias CloseVideoPictureInPicture = @convention(c) (OpaquePointer?, Int32) -> Void
+    typealias VideoPictureInPicture = @convention(c) (OpaquePointer?, Int32) -> Void
     typealias Observer = @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?, Int32, Int32, Int32) -> Void
     typealias Observe = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?, Observer?) -> Int32
     typealias LinkDrop = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, UnsafePointer<CChar>?, Float, Float) -> Int32
@@ -78,7 +78,8 @@ struct NativeHostedPageAPI {
     let stopFind: StopFind?
     let navigate: Navigate
     let close: Close
-    let closeVideoPictureInPicture: CloseVideoPictureInPicture?
+    let closeVideoPictureInPicture: VideoPictureInPicture?
+    let requestVideoPictureInPicture: VideoPictureInPicture?
     let setAudioMuted: SetAudioMuted?
     let audioMuted: AudioStatus?
     let isCapturingUserMedia: AudioStatus?
@@ -153,7 +154,8 @@ struct NativeHostedPageAPI {
         stopFind = resolve("CraStopHostedFind", as: StopFind.self)
         self.navigate = navigate
         self.close = close
-        closeVideoPictureInPicture = resolve("CraCloseHostedVideoPictureInPicture", as: CloseVideoPictureInPicture.self)
+        closeVideoPictureInPicture = resolve("CraCloseHostedVideoPictureInPicture", as: VideoPictureInPicture.self)
+        requestVideoPictureInPicture = resolve("CraRequestHostedVideoPictureInPicture", as: VideoPictureInPicture.self)
         setAudioMuted = resolve("CraSetHostedAudioMuted", as: SetAudioMuted.self)
         audioMuted = resolve("CraHostedAudioMuted", as: AudioStatus.self)
         isCapturingUserMedia = resolve("CraHostedIsCapturingUserMedia", as: AudioStatus.self)

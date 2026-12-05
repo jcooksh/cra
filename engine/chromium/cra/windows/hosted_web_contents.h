@@ -268,6 +268,12 @@ __declspec(dllexport) int __cdecl CraSetHostedPageLinkDropHandler(
 // Requests a normal Chromium tab close, including any beforeunload prompt.
 __declspec(dllexport) void __cdecl CraCloseHostedWebContents(CraWindowsPage* page);
 
+// Requests video Picture in Picture for the current live document. Automatic
+// requests require audible, playing video. Call on Chromium's UI thread.
+__declspec(dllexport) void __cdecl CraRequestHostedVideoPictureInPicture(
+    CraWindowsPage* page,
+    int automatic);
+
 // Ends this page's existing video Picture in Picture session. Document Picture
 // in Picture is not affected. Call on Chromium's UI thread.
 __declspec(dllexport) void __cdecl CraCloseHostedVideoPictureInPicture(

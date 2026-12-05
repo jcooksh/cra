@@ -50,7 +50,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
-    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, pageBackground, blockedPopups, editing, commands, pageScript, zoom, printing, devTools, browserDiagnostics, mediaSession, windowlessWatch, adoption, relaunch, updating, quitting }
+    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, pageBackground, blockedPopups, videoPictureInPicture, editing, commands, pageScript, zoom, printing, devTools, browserDiagnostics, mediaSession, windowlessWatch, adoption, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -116,6 +116,9 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
     private var scriptChangedWrongDocument = false
     private var reportedUserMedia = false
     private var appearanceVerified = false
+    #if !CRA_INSTALLED_UPGRADE
+    private var videoPictureInPictureVerified = false
+    #endif
     #if !CRA_INSTALLED_UPGRADE
     private var blockedPopupsVerified = false
     private var popupProof: HostedPopupSiteProof?
@@ -402,7 +405,7 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
                 phase = .quitting
                 quit()
             }
-        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .pageBackground, .blockedPopups, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .printing, .devTools, .browserDiagnostics, .mediaSession, .windowlessWatch, .adoption, .updating, .quitting: break
+        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .pageBackground, .blockedPopups, .videoPictureInPicture, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .printing, .devTools, .browserDiagnostics, .mediaSession, .windowlessWatch, .adoption, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
@@ -514,6 +517,21 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
                 }
                 popupProof = nil
                 blockedPopupsVerified = true
+                completeChecks()
+            }
+            return
+        }
+        #endif
+        #if !CRA_INSTALLED_UPGRADE
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_VIDEO_PIP_CHECK"] == "1",
+           !videoPictureInPictureVerified, let browser {
+            phase = .videoPictureInPicture
+            Task {
+                if let failure = await HostedVideoPictureInPictureProof.run(browser: browser, first: first, note: note) {
+                    fail(failure)
+                    return
+                }
+                videoPictureInPictureVerified = true
                 completeChecks()
             }
             return

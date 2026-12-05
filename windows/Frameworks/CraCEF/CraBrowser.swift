@@ -688,6 +688,11 @@ public final class CraBrowser: NSObject {
         NativeHostedScreenshots.cancel(request)
     }
 
+    public func requestPictureInPicture(automatic: Bool) {
+        guard !isWindowless, !isSpare, !isClosed, !closing, let native else { return }
+        native.api.requestVideoPictureInPicture?(native.page, automatic ? 1 : 0)
+    }
+
     public func exitPictureInPicture() {
         if let native { native.api.closeVideoPictureInPicture?(native.page, 0) }
     }

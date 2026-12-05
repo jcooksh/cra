@@ -1879,6 +1879,10 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     private func requestPictureInPicture(_ id: UUID, automatic: Bool) {
         guard let rt = runtimes[id] else { return }
         let browser = rt.browser
+        #if os(Windows)
+        if automatic { rt.askedPictureInPictureOnLeave = true }
+        browser.requestPictureInPicture(automatic: automatic)
+        #else
         let webKit = PageEngines.engine(of: browser) == .webKit
         if automatic, !webKit { rt.askedPictureInPictureOnLeave = true }
         func evaluate(_ request: Bool, then: @escaping (String?) -> Void) {
@@ -1905,6 +1909,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             guard PictureInPictureRequest.step(after: .init(look)) == .request else { return finish(look) }
             evaluate(true, then: finish)
         }
+        #endif
     }
 
     /// The Mac woke (#275): Chromium's audio service can end in the night without telling a tab

@@ -26,6 +26,7 @@ param(
     [switch] $Appearance,
     [switch] $PageBackground,
     [switch] $BlockedPopups,
+    [switch] $VideoPictureInPicture,
     [switch] $Editing,
     [switch] $Commands,
     [switch] $PageScript,
@@ -71,6 +72,7 @@ if (!$OnDesktop) {
     if ($Appearance) { $args += ' -Appearance' }
     if ($PageBackground) { $args += ' -PageBackground' }
     if ($BlockedPopups) { $args += ' -BlockedPopups' }
+    if ($VideoPictureInPicture) { $args += ' -VideoPictureInPicture' }
     if ($Editing) { $args += ' -Editing' }
     if ($Commands) { $args += ' -Commands' }
     if ($PageScript) { $args += ' -PageScript' }
@@ -304,6 +306,7 @@ try {
     if ($Appearance) { $env:CRA_HOSTED_APPEARANCE_CHECK = '1' }
     if ($PageBackground) { $env:CRA_HOSTED_PAGE_BACKGROUND_CHECK = '1' }
     if ($BlockedPopups) { $env:CRA_HOSTED_BLOCKED_POPUPS_CHECK = '1' }
+    if ($VideoPictureInPicture) { $env:CRA_HOSTED_VIDEO_PIP_CHECK = '1' }
     if ($Editing) { $env:CRA_HOSTED_EDIT_CHECK = '1' }
     if ($Commands) { $env:CRA_HOSTED_COMMAND_CHECK = '1' }
     if ($PageScript) { $env:CRA_HOSTED_PAGE_SCRIPT_CHECK = '1' }
@@ -502,6 +505,9 @@ try {
     }
     if ($Translation -and (!$translationMenuInvoked -or !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Native Chromium Translate context command' -Quiet))) {
         throw 'The owned Chromium translation menu selection did not reach the original delegate.'
+    }
+    if ($VideoPictureInPicture -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS The original video Picture in Picture action' -Quiet)) {
+        throw 'The live video Picture in Picture check did not pass.'
     }
     if ($BlockedPopups -and ((Test-Path -LiteralPath (Join-Path $result 'blocked-popup.requested')) -or
         !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Chromium reported its blocked popup' -Quiet))) {
