@@ -4,7 +4,7 @@ import CraCEF
 import Sparkle
 #endif
 
-func runCraApplication(arguments: [String] = CommandLine.arguments) {
+func runCraApplication(arguments: [String] = CommandLine.arguments, launchURLs: [URL] = []) {
     #if os(macOS)
     if arguments.dropFirst().first == ChromiumFilterLists.origin { ChromiumFilterLists.watch() }
     #endif
@@ -33,6 +33,10 @@ func runCraApplication(arguments: [String] = CommandLine.arguments) {
         let app = CraApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
+        if !launchURLs.isEmpty {
+            // Queue before bootstrap so the original launch-mode decision sees the links.
+            delegate.application(app, open: launchURLs)
+        }
         Perf.phase("storeLoaded")
 
         // The newest copy of Cra runs: an older install opens a newer one, and an older

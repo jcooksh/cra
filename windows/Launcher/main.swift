@@ -45,8 +45,8 @@ struct WindowsLauncher {
         defer { free(hostPath) }
 
         // Application arguments stay separate from Chromium's strict native launch switches.
-        let projected = String(decoding: try JSONEncoder().encode(arguments), as: UTF8.self)
-        let projectedName = Array("CRA_WINDOWS_APP_ARGUMENTS".utf16) + [0]
+        let projected = try WindowsLaunchArguments.project(arguments)
+        let projectedName = Array(WindowsLaunchArguments.environmentKey.utf16) + [0]
         let projectedValue = Array(projected.utf16) + [0]
         guard projectedName.withUnsafeBufferPointer({ name in
             projectedValue.withUnsafeBufferPointer { SetEnvironmentVariableW(name.baseAddress, $0.baseAddress) }
