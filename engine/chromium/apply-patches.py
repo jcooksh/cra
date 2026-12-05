@@ -93,6 +93,8 @@ WINDOWS_SOURCES = {
     "chrome/browser/win/cra_hosted_relaunch.h": "hooks/cra_hosted_relaunch.h",
     "cra/CraContentBlocker.h": "../../Sources/CraCEF/CraContentBlocker.h",
     "cra/content_blocking.h": "cra/content_blocking.h",
+    "cra/chrome_command.cc": "cra/chrome_command.cc",
+    "cra/chrome_command.h": "cra/chrome_command.h",
     "cra/engine_lifecycle.cc": "cra/engine_lifecycle.cc",
     "cra/engine_lifecycle.h": "cra/engine_lifecycle.h",
     "cra/hosted_browser.cc": "cra/hosted_browser.cc",

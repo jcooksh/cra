@@ -54,6 +54,7 @@
 #include "content/public/browser/video_picture_in_picture_window_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "cra/chrome_command.h"
 #include "cra/hosted_browser.h"
 #include "cra/history_search.h"
 #include "cra/CraContentBlocker.h"
@@ -1002,6 +1003,30 @@ void* __cdecl CraGetHostedWebContents(CraWindowsPage* page) {
   return page && content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)
              ? page->contents.get()
              : nullptr;
+}
+
+int __cdecl CraRunHostedChromeCommand(CraWindowsPage* page, const char* name,
+                                     size_t name_length) {
+  auto* contents =
+      static_cast<content::WebContents*>(CraGetHostedWebContents(page));
+  if (!contents || !name) {
+    return 0;
+  }
+  auto* host =
+      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
+  if (!host || !cra::IsHostedBrowser(*host) || host->IsDeleteScheduled()) {
+    return 0;
+  }
+  auto* tabs = host->GetTabStripModel();
+  const int index = tabs->GetIndexOfWebContents(contents);
+  if (index == TabStripModel::kNoTab) {
+    return 0;
+  }
+  return cra::RunChromeCommand(*host, std::string_view(name, name_length), [&] {
+    if (tabs->active_index() != index) {
+      tabs->ActivateTabAt(index);
+    }
+  });
 }
 
 int __cdecl CraFindHostedText(CraWindowsPage* page, const uint16_t* text,

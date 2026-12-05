@@ -1,0 +1,167 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -429,6 +429,8 @@
+     defines = []
+
+     sources = [
++      "//cra/chrome_command.cc",
++      "//cra/chrome_command.h",
+       "//cra/engine_lifecycle.cc",
+       "//cra/engine_lifecycle.h",
+       "//cra/history_search.cc",
+@@ -493,6 +495,7 @@
+       "//chrome/browser/profiles:profile_util",
+       "//chrome/browser/themes",
+       "//chrome/browser/translate",
++      "//chrome/browser/ui:browser_commands",
+       "//chrome/browser/ui:browser_tabstrip",
+       "//chrome/browser/ui:unload_controller",
+       "//chrome/browser/ui/browser_window",
+diff --git a/chrome/browser/ui/views/media_router/BUILD.gn b/chrome/browser/ui/views/media_router/BUILD.gn
+--- a/chrome/browser/ui/views/media_router/BUILD.gn
++++ b/chrome/browser/ui/views/media_router/BUILD.gn
+@@ -111,6 +111,9 @@
+   if (is_mac) {
+     deps += [ "//chrome/browser:global_keyboard_shortcuts_mac" ]
+   }
++  if (is_win) {
++    deps += [ "//ui/views/controls/webview" ]
++  }
+ }
+
+ source_set("unit_tests") {
+diff --git a/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc b/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc
+--- a/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc
++++ b/chrome/browser/ui/views/media_router/media_router_dialog_controller_views.cc
+@@ -34,6 +34,11 @@
+ #include "ui/display/types/display_constants.h"
+ #include "ui/views/bubble/bubble_anchor.h"
+
++#if BUILDFLAG(IS_WIN)
++#include "ui/views/controls/webview/cra_hosted_page.h"
++#include "ui/views/widget/widget.h"
++#endif
++
+ using content::WebContents;
+
+ namespace media_router {
+@@ -121,6 +126,25 @@
+   }
+   browser = browser_after_drop;
+   fullscreen_blocker_ = std::move(*blocker);
++
++#if BUILDFLAG(IS_WIN)
++  if (initiator()->GetUserData(views::CraHostedPageKey())) {
++    auto* viewport = views::Widget::GetTopLevelWidgetForNativeView(
++        initiator()->GetNativeView());
++    if (!viewport || !viewport->IsVisible()) {
++      Reset();
++      return;
++    }
++    // Anchor the real Cast dialog to Cra's visible page viewport. Chrome's
++    // backing BrowserView is hidden. The same fullscreen blocker applies.
++    gfx::Rect anchor_bounds = viewport->GetWindowBoundsInScreen();
++    anchor_bounds.set_height(0);
++    cast_dialog_coordinator_.ShowDialogCentered(
++        anchor_bounds, ui_.get(), profile, dialog_creation_time,
++        activation_location, std::move(callback), viewport->GetNativeView());
++    return;
++  }
++#endif
+
+   BrowserView* browser_view =
+       browser ? BrowserView::GetBrowserViewForBrowser(browser) : nullptr;
+diff --git a/chrome/browser/ui/views/media_router/cast_dialog_coordinator.h b/chrome/browser/ui/views/media_router/cast_dialog_coordinator.h
+--- a/chrome/browser/ui/views/media_router/cast_dialog_coordinator.h
++++ b/chrome/browser/ui/views/media_router/cast_dialog_coordinator.h
+@@ -10,6 +10,7 @@
+ #include "base/time/time.h"
+ #include "chrome/browser/ui/views/toolbar/pinned_toolbar_actions.h"
+ #include "components/media_router/browser/media_router_metrics.h"
++#include "ui/gfx/native_ui_types.h"
+ #include "ui/views/bubble/bubble_anchor.h"
+ #include "ui/views/bubble/bubble_border.h"
+ #include "ui/views/view_tracker.h"
+@@ -87,7 +88,8 @@
+       Profile* profile,
+       const base::Time& start_time,
+       MediaRouterDialogActivationLocation activation_location,
+-      AfterShownCallback after_shown_callback);
++      AfterShownCallback after_shown_callback,
++      gfx::NativeView parent = gfx::NativeView());
+
+   // No-op if the dialog is currently not shown.
+   void Hide();
+@@ -111,7 +113,9 @@
+             const base::Time& start_time,
+             MediaRouterDialogActivationLocation activation_location,
+             actions::ActionItem* action_item,
+-            AfterShownCallback after_shown_callback);
++            AfterShownCallback after_shown_callback,
++            gfx::NativeView parent = gfx::NativeView(),
++            const gfx::Rect* anchor_bounds = nullptr);
+
+   // Once the anchor for ShowDialogWithToolbarAction() becomes visible, this
+   // method is called to actually show the dialog anchored to `anchor`.
+diff --git a/chrome/browser/ui/views/media_router/cast_dialog_coordinator.cc b/chrome/browser/ui/views/media_router/cast_dialog_coordinator.cc
+--- a/chrome/browser/ui/views/media_router/cast_dialog_coordinator.cc
++++ b/chrome/browser/ui/views/media_router/cast_dialog_coordinator.cc
+@@ -99,11 +99,11 @@
+     Profile* profile,
+     const base::Time& start_time,
+     MediaRouterDialogActivationLocation activation_location,
+-    AfterShownCallback after_shown_callback) {
++    AfterShownCallback after_shown_callback,
++    gfx::NativeView parent) {
+   Show(views::BubbleAnchor(), views::BubbleBorder::TOP_CENTER, controller,
+        profile, start_time, activation_location, nullptr,
+-       std::move(after_shown_callback));
+-  GetCastDialogView()->SetAnchorRect(bounds);
++       std::move(after_shown_callback), parent, &bounds);
+ }
+
+ void CastDialogCoordinator::Hide() {
+@@ -127,7 +127,9 @@
+     const base::Time& start_time,
+     MediaRouterDialogActivationLocation activation_location,
+     actions::ActionItem* action_item,
+-    AfterShownCallback after_shown_callback) {
++    AfterShownCallback after_shown_callback,
++    gfx::NativeView parent,
++    const gfx::Rect* anchor_bounds) {
+   CHECK(!start_time.is_null(), base::NotFatalUntil::M162);
+   // Hide the previous dialog instance if it exists, since there can only be one
+   // instance at a time.
+@@ -135,6 +137,12 @@
+   auto cast_dialog_view = std::make_unique<CastDialogView>(
+       anchor, anchor_position, controller, profile, start_time,
+       activation_location, action_item);
++  if (parent) {
++    cast_dialog_view->set_parent_window(parent);
++  }
++  if (anchor_bounds) {
++    cast_dialog_view->SetAnchorRect(*anchor_bounds);
++  }
+   cast_dialog_view_tracker_.SetView(cast_dialog_view.get());
+   views::Widget* widget = views::BubbleDialogDelegateView::CreateBubble(
+       std::move(cast_dialog_view));
+diff --git a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
+--- a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
++++ b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
+@@ -308,11 +308,12 @@
+     parent_hwnd = params.context->GetHost()->GetAcceleratedWidget();
+   }
+
+-  // The page's Aura parent is a Cra viewport (WS_CHILD). Menus and
+-  // window-modal dialogs need the containing top-level Cra HWND as their
+-  // Win32 owner for stacking. Their Aura parent remains the viewport.
++  // The page's Aura parent is a Cra viewport (WS_CHILD). Menus, bubbles
++  // and window-modal dialogs need the containing top-level Cra HWND as
++  // their Win32 owner for stacking. Their Aura parent remains the viewport.
+   if (parent_hwnd && params.parent && !params.child &&
+       (params.type == Widget::InitParams::TYPE_MENU ||
++       params.type == Widget::InitParams::TYPE_BUBBLE ||
+        GetWidget()->widget_delegate()->GetModalType() ==
+            ui::mojom::ModalType::kWindow)) {
+     auto* parent_host =

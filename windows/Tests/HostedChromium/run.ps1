@@ -22,6 +22,7 @@ param(
     [switch] $History,
     [switch] $Appearance,
     [switch] $Editing,
+    [switch] $Commands,
     [switch] $Translation,
     [switch] $OnDesktop
 )
@@ -54,6 +55,7 @@ if (!$OnDesktop) {
     if ($LinkMenu) { $args += ' -LinkMenu' }
     if ($Appearance) { $args += ' -Appearance' }
     if ($Editing) { $args += ' -Editing' }
+    if ($Commands) { $args += ' -Commands' }
     if ($TabMenu) { $args += ' -TabMenu' }
     if ($History) { $args += ' -History' }
     if ($Translation) { $args += ' -Translation' }
@@ -107,6 +109,9 @@ public static class CraRendererSandbox {
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window, int command);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
 
@@ -125,6 +130,29 @@ public static class CraRendererSandbox {
                     return caption.ToString();
             }
             return "Cra showed a startup error dialog.";
+        }
+        return null;
+    }
+
+    public static string VerifyBrowserCommand(uint id, string command) {
+        var window = IntPtr.Zero;
+        while ((window = FindWindowEx(IntPtr.Zero, window, "Chrome_WidgetWin_1", null)) != IntPtr.Zero) {
+            GetWindowThreadProcessId(window, out uint pid);
+            if (pid != id || !IsWindowVisible(window)) continue;
+            var caption = new StringBuilder(256);
+            GetWindowText(window, caption, caption.Capacity);
+            string title = caption.ToString();
+            if (command == "task-manager") {
+                if (title != "Task Manager" && title != "Task Manager - Chromium") continue;
+            } else if (command == "cast") {
+                if (title != "Cast" && title != "Cast tab") continue;
+                var owner = GetWindow(window, 4); // GW_OWNER
+                var fixture = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "CraFrameworkWindow", "Cra hosted Chromium component verification");
+                if (owner == IntPtr.Zero || owner != fixture) continue;
+            } else {
+                return null;
+            }
+            if (PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero)) return title; // WM_CLOSE
         }
         return null;
     }
@@ -221,6 +249,7 @@ try {
     if ($LinkMenu) { $env:CRA_HOSTED_LINK_MENU_CHECK = '1' }
     if ($Appearance) { $env:CRA_HOSTED_APPEARANCE_CHECK = '1' }
     if ($Editing) { $env:CRA_HOSTED_EDIT_CHECK = '1' }
+    if ($Commands) { $env:CRA_HOSTED_COMMAND_CHECK = '1' }
     if ($TabMenu) { $env:CRA_HOSTED_TAB_MENU_CHECK = '1' }
     if ($History) { $env:CRA_HOSTED_HISTORY_CHECK = '1' }
     if ($Translation) {
@@ -241,6 +270,7 @@ try {
     $linkMenuInvoked = $false
     $tabMenuInvocations = 0
     $translationMenuInvoked = $false
+    $confirmedCommands = @{}
     while ((Get-Date) -lt $deadline) {
         if (!$browser) {
             $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($launcher.Id) AND Name = 'CraHost.exe'"
@@ -289,6 +319,18 @@ try {
                 -BrowserPid $browser.Id *> (Join-Path $result 'menu-automation.log')
             $linkMenuInvoked = $true
         }
+        if ($Commands -and $browser -and !$browser.HasExited) {
+            foreach ($command in 'task-manager', 'cast') {
+                if (!$confirmedCommands.ContainsKey($command) -and (Test-Path -LiteralPath (Join-Path $result "$command.request"))) {
+                    $title = [CraRendererSandbox]::VerifyBrowserCommand([uint32]$browser.Id, $command)
+                    if ($title) {
+                        $confirmedCommands[$command] = $title
+                        Add-Content -LiteralPath (Join-Path $result 'supervisor.log') -Value "PASS Visible Chromium window for $command ($title)"
+                        Set-Content -LiteralPath (Join-Path $result "$command.pass") -Value $title -Encoding ascii -NoNewline
+                    }
+                }
+            }
+        }
         if ($TabMenu -and $browser -and !$browser.HasExited -and $tabMenuInvocations -lt 2) {
             $request = Join-Path $result "tab-menu-$tabMenuInvocations.request"
             if (Test-Path -LiteralPath $request) {
@@ -329,6 +371,9 @@ try {
     }
     if ($LinkMenu -and (!$linkMenuInvoked -or !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Native Chromium Little Window context action' -Quiet))) {
         throw 'The owned Chromium menu selection did not reach the original delegate.'
+    }
+    if ($Commands -and $confirmedCommands.Count -ne 2) {
+        throw 'The original actions must open both visible Chromium command windows.'
     }
     if ($Editing -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Original edit actions reached' -Quiet)) {
         throw 'The responder-chain edit commands did not pass on the visible browser and text field.'

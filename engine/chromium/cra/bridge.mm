@@ -64,6 +64,7 @@
 #include "components/custom_handlers/protocol_handler_registry.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/grit/generated_resources.h"
+#include "cra/chrome_command.h"
 #include "cra/page_menu_labels.h"
 #include "cra/protocol_handler_sites.h"
 #include "components/renderer_context_menu/render_view_context_menu_base.h"
@@ -3819,17 +3820,9 @@ static TabSharingInfoBarDelegate* ShareInsteadBar(content::WebContents* contents
 }
 // One of Chrome's commands by its IDC name, run for this page by its Browser (Chrome's active tab follows it).
 - (BOOL)runChromeCommand:(NSString*)name {
-  static NSDictionary<NSString*, NSNumber*>* const commands = @{
-    @"IDC_TASK_MANAGER" : @(IDC_TASK_MANAGER),
-    @"IDC_ROUTE_MEDIA" : @(IDC_ROUTE_MEDIA),
-  };
-  NSNumber* command = commands[name];
   PageHost* host = _contents ? HostOf(_contents) : nullptr;
-  if (!command || !host || !chrome::IsCommandEnabled(host->browser(), command.intValue)) {
-    return NO;
-  }
-  [self makeChromeActiveTab];
-  return chrome::ExecuteCommand(host->browser(), command.intValue);
+  return host && cra::RunChromeCommand(*host->browser(), base::SysNSStringToUTF8(name),
+                                       [&] { [self makeChromeActiveTab]; });
 }
 // An extension's command from its shortcut (#701): what Chrome's ExtensionKeybindingRegistry::CommandExecuted does
 // for a named command (DispatchCommandEvent there), with this page as the active tab.

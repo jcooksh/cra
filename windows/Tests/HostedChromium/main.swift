@@ -50,7 +50,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, translation, appearance, editing, relaunch, updating, quitting }
+    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, translation, appearance, editing, commands, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -92,6 +92,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var tabMenuCount = 0
     private var tabMenuShowing = false
     private var editingVerified = false
+    private var commandsVerified = false
     private var appearanceVerified = false
     private var changedAppearance: [Int] = []
     private var checkAppearance: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_APPEARANCE_CHECK"] == "1" }
@@ -325,12 +326,17 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 phase = .quitting
                 quit()
             }
-        case .finding, .screenshot, .fetching, .appearance, .editing, .history, .updating, .quitting: break
+        case .finding, .screenshot, .fetching, .appearance, .editing, .history, .commands, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
 
     private func completeChecks() {
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_COMMAND_CHECK"] == "1", !commandsVerified, let browser {
+            phase = .commands
+            Task { await verifyChromeCommands(browser) }
+            return
+        }
         if ProcessInfo.processInfo.environment["CRA_HOSTED_EDIT_CHECK"] == "1", !editingVerified, let browser {
             phase = .editing
             Task { await verifyEditing(browser) }
@@ -548,6 +554,33 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         up.mi.dwFlags = DWORD(right ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP)
         var inputs = [motion, down, up]
         return SendInput(UINT(inputs.count), &inputs, Int32(MemoryLayout<INPUT>.size)) == inputs.count
+    }
+
+    private func verifyChromeCommands(_ browser: CraBrowser) async {
+        guard !browser.runChromeCommand("IDC_NEW_WINDOW"),
+              !browser.runChromeCommand("IDC_ROUTE_MEDIA\0") else {
+            fail("A Chrome command outside the exact allowlist was accepted")
+            return
+        }
+        note("PASS The original browser command API rejected unlisted and embedded-NUL names")
+        for (key, command) in [("task-manager", "IDC_TASK_MANAGER"), ("cast", "IDC_ROUTE_MEDIA")] {
+            guard browser.runChromeCommand(command) else {
+                fail("Chromium rejected \(command)")
+                return
+            }
+            write("accepted", to: "\(key).request")
+            let expires = Date().addingTimeInterval(9)
+            while !FileManager.default.fileExists(atPath: root.appendingPathComponent("\(key).pass").path) {
+                guard Date() < expires, !failed else {
+                    fail("No visible Chromium window confirmed \(command)")
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        note("PASS The original browser command API opened native Chromium Task Manager and Cast windows")
+        commandsVerified = true
+        completeChecks()
     }
 
     private func showLinkMenu(_ browser: CraBrowser) {

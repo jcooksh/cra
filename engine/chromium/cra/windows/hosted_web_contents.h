@@ -89,6 +89,10 @@ __declspec(dllexport) CraWindowsPage* __cdecl CraCreateHostedWebContents(
 // page. This returns NULL if it has closed, including during engine shutdown.
 __declspec(dllexport) void* __cdecl CraGetHostedWebContents(CraWindowsPage* page);
 
+// Runs a supported Chrome command for this live page on the browser UI thread.
+__declspec(dllexport) int __cdecl CraRunHostedChromeCommand(
+    CraWindowsPage* page, const char* name, size_t name_length);
+
 // Search an attached page with Chrome's FindTabHelper. The UUID and text are
 // borrowed during this call, and the result UUID during the reply.
 typedef void(__cdecl* CraHostedFindResult)(void* context, const char* generation,

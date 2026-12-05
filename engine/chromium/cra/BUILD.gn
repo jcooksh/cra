@@ -8,6 +8,8 @@ source_set("core") {
     "bridge.h",
     "bridge.mm",
     "content_blocking.h",
+    "chrome_command.cc",
+    "chrome_command.h",
     "downloads.h",
     "downloads.mm",
     "extension_install_prompt.h",
@@ -47,6 +49,7 @@ source_set("core") {
   frameworks = [ "Cocoa.framework" ]
   deps = [
     "//base",
+    "//chrome/app:command_ids",
     "//chrome/browser",
     "//chrome/browser:main_extra_parts",
     "//chrome/browser/prefs:util",

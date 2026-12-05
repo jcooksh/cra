@@ -304,6 +304,11 @@ public final class CraBrowser: NSObject {
     public func reloadIgnoringCache() { command("reloadIgnoringCache", action: .reloadIgnoringCache) }
     public func stopLoading() { command("stop", action: .stop) }
 
+    public func runChromeCommand(_ name: String) -> Bool {
+        guard !closing, !isClosed, !isSpare, let native, let run = native.api.runChromeCommand else { return false }
+        return name.withCString { run(native.page, $0, name.utf8.count) != 0 }
+    }
+
     public func findText(_ text: String, forward: Bool, matchCase: Bool, findNext: Bool, generation: UUID, quote: Bool) {
         guard !closing, !isClosed, !isSpare, let native, let find = native.api.find,
               native.api.stopFind != nil else { return }

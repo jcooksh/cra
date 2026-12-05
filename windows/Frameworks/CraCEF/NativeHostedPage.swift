@@ -27,6 +27,7 @@ struct NativeHostedPageAPI {
     typealias FindReply = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Int32, Int32, Int32, Int32, Int32) -> Void
     typealias Find = @convention(c) (OpaquePointer?, UnsafePointer<UInt16>?, Int, Int32, Int32, UnsafePointer<CChar>?, Int32, UnsafeMutableRawPointer?, FindReply?) -> Int32
     typealias StopFind = @convention(c) (OpaquePointer?, Int32) -> Void
+    typealias RunChromeCommand = @convention(c) (OpaquePointer?, UnsafePointer<CChar>?, Int) -> Int32
     typealias Contents = @convention(c) (OpaquePointer?) -> UnsafeMutableRawPointer?
     typealias Navigate = @convention(c) (OpaquePointer?, Int32, UnsafePointer<CChar>?) -> Int32
     typealias Close = @convention(c) (OpaquePointer?) -> Void
@@ -73,6 +74,7 @@ struct NativeHostedPageAPI {
     let resize: Resize
     let show: Show
     let edit: Show?
+    let runChromeCommand: RunChromeCommand?
     let focus: Show
     let detach: Detach
     let exitFullscreen: Detach?
@@ -136,6 +138,7 @@ struct NativeHostedPageAPI {
         self.resize = resize
         self.show = show
         edit = resolve("CraRunFocusedPageEdit", as: Show.self)
+        runChromeCommand = resolve("CraRunHostedChromeCommand", as: RunChromeCommand.self)
         self.focus = focus
         self.detach = detach
         exitFullscreen = resolve("CraExitWindowsViewportFullscreen", as: Detach.self)
