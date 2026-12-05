@@ -1,5 +1,8 @@
 import AppKit
 import QuartzCore
+#if os(Windows)
+import Darwin
+#endif
 
 /// Testing aids. With CRA_HITCH_LOG=<path> set, every main-thread stall of 8 ms or
 /// more is appended to that file, with the actions that ran through CRA_COMMAND_FILE
@@ -12,14 +15,18 @@ enum HitchMonitor {
     /// CRA_TEST_BACKGROUND=1: a test instance measured behind other apps. Scripted commands
     /// don't bring it to the front, and App Nap doesn't slow it down.
     static let background = ProcessInfo.processInfo.environment["CRA_TEST_BACKGROUND"] == "1"
+    #if os(macOS)
     nonisolated(unsafe) private static var activity: NSObjectProtocol?
+    #endif
 
     static func startIfRequested() {
+        #if os(macOS)
         if background {
             activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical, .idleSystemSleepDisabled],
                                                              reason: "Background test instance")
             reportWindowsVisible()
         }
+        #endif
         guard let path = ProcessInfo.processInfo.environment["CRA_HITCH_LOG"], !path.isEmpty else { return }
         FileManager.default.createFile(atPath: path, contents: nil)
         handle = FileHandle(forWritingAtPath: path)
@@ -40,6 +47,7 @@ enum HitchMonitor {
         thread.start()
     }
 
+    #if os(macOS)
     private typealias OcclusionIMP = @convention(c) (AnyObject, Selector) -> UInt
 
     /// A test instance sits behind the user's windows, or on a display showing another Space, where
@@ -57,6 +65,7 @@ enum HitchMonitor {
         }
         method_setImplementation(method, imp_implementationWithBlock(block))
     }
+    #endif
 
     /// Also a breadcrumb for the performance recorder: what Cra did before a stall.
     static func mark(_ label: String) {

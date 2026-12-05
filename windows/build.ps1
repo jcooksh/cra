@@ -71,6 +71,7 @@ Build-Framework 'CoreFoundation'
 Build-Framework 'CoreGraphics'
 Build-Framework 'Darwin'
 Build-Framework 'AppKit'
+Build-Framework 'QuartzCore'
 Build-Framework 'QuickLookThumbnailing'
 Build-Framework 'ImageIO'
 Build-Framework 'SwiftUI'
@@ -248,7 +249,7 @@ else { $sources += $foundationSupport }
 $sources += Join-Path $test 'CompressionChecks.swift'
 $sources += Join-Path $test 'LibraryDrawingChecks.swift'
 $sources += Join-Path $test 'main.swift'
-$frameworkObjects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'AppKit', 'SwiftUI', 'UniformTypeIdentifiers', 'QuickLookThumbnailing', 'ImageIO' | ForEach-Object { Join-Path $work "$_.obj" })
+$frameworkObjects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'AppKit', 'QuartzCore', 'SwiftUI', 'UniformTypeIdentifiers', 'QuickLookThumbnailing', 'ImageIO' | ForEach-Object { Join-Path $work "$_.obj" })
 $system = @('user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32', 'icu', 'shell32' |
     ForEach-Object { '-Xlinker'; "$_.lib" })
 
