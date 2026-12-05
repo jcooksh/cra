@@ -40,6 +40,10 @@ public protocol CraBrowserDelegate: AnyObject {
 }
 
 public extension CraBrowserDelegate {
+    // These observers are @optional in the original CraCEF header.
+    func browser(_ browser: CraBrowser, didChangeCommittedLoad committed: Bool) {}
+    func browser(_ browser: CraBrowser, didFailLoadingURL url: String, errorCode: Int) {}
+
     func browser(_ browser: CraBrowser, popupHostForURL url: String, inBackground background: Bool) -> CraBrowser? { nil }
 
     func browser(_ browser: CraBrowser, didChangeFullscreen fullscreen: Bool) {}
