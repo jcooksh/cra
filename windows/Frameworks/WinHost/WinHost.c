@@ -27,16 +27,16 @@ static const wchar_t className[] = L"CraFrameworkWindow";
 static const UINT_PTR timerID = 1;
 enum { closeFromApp = WM_APP + 1 };
 
-static void setWindowIcons(HWND hwnd, HICON large, HICON small) {
-    SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)large);
-    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)small);
+static void setWindowIcons(HWND hwnd, HICON largeIcon, HICON smallIcon) {
+    SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)largeIcon);
+    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)smallIcon);
 }
 
-CraIconSize craApplicationIconSize(int small) {
+CraIconSize craApplicationIconSize(int smallIcon) {
     UINT dpi = GetDpiForSystem();
     return (CraIconSize){
-        (uint32_t)GetSystemMetricsForDpi(small ? SM_CXSMICON : SM_CXICON, dpi),
-        (uint32_t)GetSystemMetricsForDpi(small ? SM_CYSMICON : SM_CYICON, dpi)
+        (uint32_t)GetSystemMetricsForDpi(smallIcon ? SM_CXSMICON : SM_CXICON, dpi),
+        (uint32_t)GetSystemMetricsForDpi(smallIcon ? SM_CYSMICON : SM_CYICON, dpi)
     };
 }
 
@@ -86,10 +86,10 @@ void *craCreateWindowIcon(const uint8_t *pixels, uint32_t width, uint32_t height
 
 void craDestroyWindowIcon(void *icon) { if (icon) DestroyIcon((HICON)icon); }
 
-void craSetApplicationIcons(void *large, void *small) {
+void craSetApplicationIcons(void *largeIcon, void *smallIcon) {
     HICON previousLarge = applicationLargeIcon, previousSmall = applicationSmallIcon;
-    applicationLargeIcon = (HICON)large;
-    applicationSmallIcon = (HICON)small;
+    applicationLargeIcon = (HICON)largeIcon;
+    applicationSmallIcon = (HICON)smallIcon;
     for (CraWindow *window = windows; window; window = window->next) {
         setWindowIcons(window->hwnd, applicationLargeIcon, applicationSmallIcon);
     }
