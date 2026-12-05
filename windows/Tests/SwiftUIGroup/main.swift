@@ -50,6 +50,20 @@ private struct Probe: NSViewRepresentable {
     }
 }
 
+private struct MemberStyle: ViewModifier {
+    @State private var width: CGFloat
+    @Environment(\.isEnabled) private var enabled
+
+    init(width: CGFloat) {
+        _width = State(initialValue: width)
+    }
+
+    func body(content: Content) -> some View {
+        content.frame(width: width, height: 32)
+            .background(enabled ? Color.white : Color(red: 1, green: 0, blue: 0), in: Rectangle())
+    }
+}
+
 private struct GroupScreen: View {
     let model: Model
 
@@ -69,8 +83,7 @@ private struct GroupScreen: View {
                     }
                 }
                 .onAppear { model.appearances += 1 }
-                .frame(width: 48, height: 32)
-                .background(Color(red: 1, green: 0, blue: 0))
+                .modifier(MemberStyle(width: model.leading ? 48 : 90))
                 .disabled(model.disabled)
                 Probe(name: "after", model: model).frame(width: 20, height: 14)
             }
@@ -137,7 +150,11 @@ private final class Checks: NSObject, NSApplicationDelegate {
     }
 
     private func changed() {
-        expect(row(["before", "alternate", "middle", "right", "after"]), "Leading and trailing branches add members without extra stack containers")
+        expect(row(["before", "alternate", "middle", "right", "after"]),
+               "New branches retain the width seeded by the custom modifier and preserve stack spacing")
+        #if os(Windows)
+        expect(!redBackground(for: "middle"), "The custom modifier reads the updated environment and changes its painted fill")
+        #endif
         expect(middle === model.available["middle"] && tail === model.available["after"] &&
                original?.window == nil && model.available["alternate"] !== original &&
                model.available["alternate"]?.enabled == true && model.available["right"]?.enabled == true &&
@@ -191,7 +208,7 @@ private final class Checks: NSObject, NSApplicationDelegate {
 
     private func finish() {
         #if os(Windows)
-        let count = 9
+        let count = 10
         #else
         let count = 5
         #endif

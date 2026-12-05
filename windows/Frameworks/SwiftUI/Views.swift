@@ -9,6 +9,36 @@ public protocol View {
     @ViewBuilder var body: Body { get }
 }
 
+@preconcurrency @MainActor
+public protocol ViewModifier {
+    associatedtype Body: View
+    typealias Content = ViewModifierContent<Self>
+    @ViewBuilder func body(content: Content) -> Body
+}
+
+public struct ViewModifierContent<Modifier: ViewModifier>: View {
+    fileprivate let resolve: (HostedIdentity) -> HostedPresentation?
+    public var body: Never { fatalError("ViewModifier content is rendered by the host") }
+}
+
+private struct AppliedViewModifier<Modifier: ViewModifier>: View, HostedView {
+    let modifier: Modifier
+    let content: Modifier.Content
+
+    var body: Never { fatalError("ViewModifier is rendered by the host") }
+
+    func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        identity.bindProperties(of: modifier)
+        return modifier.body(content: content).hostedPresentation(at: identity.child())
+    }
+}
+
+extension View {
+    public func modifier<M: ViewModifier>(_ modifier: M) -> some View {
+        AppliedViewModifier(modifier: modifier, content: .init(resolve: hostedPresentation(at:)))
+    }
+}
+
 @resultBuilder
 public enum ViewBuilder {
     public static func buildBlock<Content: View>(_ content: Content) -> Content { content }
@@ -108,6 +138,10 @@ public extension View {
 
     func background<Background: View>(@ViewBuilder content: () -> Background) -> BackgroundView<Self, Background> {
         background(content())
+    }
+
+    func background<Bounds: Shape>(_ color: Color, in shape: Bounds) -> BackgroundView<Self, ShapePaint<Bounds>> {
+        background(shape.fill(color))
     }
 
     func clipShape<Bounds: Shape>(_ bounds: Bounds) -> ClippedShapeView<Self, Bounds> {
@@ -663,6 +697,17 @@ struct HostedIdentity {
     var scrollIndicatorVisibility = ScrollIndicatorVisibility.automatic
     var font: Font?
 
+    func bindProperties<T>(of value: T) {
+        let view = ObjectIdentifier(T.self)
+        for (index, field) in Mirror(reflecting: value).children.enumerated() {
+            (field.value as? any HostedEnvironmentProperty)?.bind(to: environment)
+            if let state, let property = field.value as? any HostedStateProperty {
+                let key = HostingStateContext.Key(path: path, view: view, field: index)
+                property.bind(to: state, key: key)
+            }
+        }
+    }
+
     func child(_ position: HostedPosition = .ordinal(0)) -> Self {
         var copy = self
         copy.path.append(position)
@@ -717,6 +762,7 @@ public struct State<Value> {
     private let storage: Storage
 
     public init(wrappedValue: Value) { storage = Storage(wrappedValue) }
+    public init(initialValue: Value) { self.init(wrappedValue: initialValue) }
 
     public var wrappedValue: Value {
         get { storage.slot.value }
@@ -829,6 +875,10 @@ enum HostedStack {
 
 private protocol HostedView {
     func presentation(at identity: HostedIdentity) -> HostedPresentation?
+}
+
+extension ViewModifierContent: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? { resolve(identity) }
 }
 
 extension EmptyView: HostedView {
@@ -1235,14 +1285,7 @@ extension ModifiedView: HostedView {
 extension View {
     func hostedPresentation(at identity: HostedIdentity = HostedIdentity(state: nil)) -> HostedPresentation? {
         if let leaf = self as? any HostedView { return leaf.presentation(at: identity) }
-        let view = ObjectIdentifier(Self.self)
-        for (index, field) in Mirror(reflecting: self).children.enumerated() {
-            (field.value as? any HostedEnvironmentProperty)?.bind(to: identity.environment)
-            if let state = identity.state, let property = field.value as? any HostedStateProperty {
-                let key = HostingStateContext.Key(path: identity.path, view: view, field: index)
-                property.bind(to: state, key: key)
-            }
-        }
+        identity.bindProperties(of: self)
         if let native = self as? any NSViewRepresentable { return native.hostedNativeView(at: identity) }
         guard Body.self != Never.self else { return nil }
         return body.hostedPresentation(at: identity.child())

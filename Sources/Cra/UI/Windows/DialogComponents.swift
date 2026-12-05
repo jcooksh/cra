@@ -9,9 +9,16 @@ enum DialogTheme {
     static let body = Color(DialogPalette.dark.body)
 }
 
+private enum DialogPaletteKey: EnvironmentKey {
+    static let defaultValue = DialogPalette.dark
+}
+
 extension EnvironmentValues {
     /// The colours a dialog's card and buttons draw in: Arc's dark sheet unless the dialog sets the light one (#990).
-    @Entry var dialogPalette = DialogPalette.dark
+    var dialogPalette: DialogPalette {
+        get { self[DialogPaletteKey.self] }
+        set { self[DialogPaletteKey.self] = newValue }
+    }
 }
 
 /// The card a dialog draws on. The sheet it sits in already has macOS's 1 pt light edge, as Arc's does,

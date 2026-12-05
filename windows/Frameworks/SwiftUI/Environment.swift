@@ -14,7 +14,7 @@ public protocol EnvironmentKey {
 }
 
 public struct EnvironmentValues {
-    public internal(set) var colorScheme = ColorScheme.light
+    public var colorScheme = ColorScheme.light
     public internal(set) var isEnabled = true
     public internal(set) var dismiss = DismissAction(dismiss: {})
     var objects: [ObjectIdentifier: AnyObject] = [:]
