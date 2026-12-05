@@ -35,6 +35,7 @@ source_set("core") {
     "permission_prompt.mm",
     "preference_json.h",
     "profile_privacy.h",
+    "protocol_handler_sites.h",
     "profile_prefs.h",
     "profile_prefs.mm",
     "spike_checks.h",

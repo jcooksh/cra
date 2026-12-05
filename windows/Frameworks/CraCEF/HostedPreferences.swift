@@ -16,6 +16,37 @@ extension CraCEFRuntime {
         return (Array(leaf.utf16) + [0]).withUnsafeBufferPointer { perform(api.module, $0.baseAddress) }
     }
 
+    public static var supportsLinkHandlers: Bool {
+        guard !NativeHostedPages.stopping, let module = NativeHostedPages.api?.module else { return false }
+        return GetProcAddress(module, "CraVisitHostedLinkHandlers") != nil
+            && GetProcAddress(module, "CraRemoveHostedLinkHandler") != nil
+    }
+
+    public static func linkHandlers(forProfile path: String?) -> [[String: Any]] {
+        typealias Visit = @convention(c) (UnsafePointer<UInt16>?, UnsafeMutableRawPointer?, VisitPreference) -> Void
+        return withPreferenceProfile(path, fallback: []) { module, folder in
+            guard let address = GetProcAddress(module, "CraVisitHostedLinkHandlers") else { return [] }
+            var rows: [[String: Any]] = []
+            withUnsafeMutablePointer(to: &rows) { output in
+                unsafeBitCast(address, to: Visit.self)(folder, output) { context, bytes, count in
+                    guard let context, let bytes, count > 0 else { return }
+                    context.assumingMemoryBound(to: [[String: Any]].self).pointee =
+                        (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: count))) as? [[String: Any]] ?? []
+                }
+            }
+            return rows
+        }
+    }
+
+    public static func removeLinkHandler(_ scheme: String, url: String, blocked: Bool, profilePath path: String?) -> Bool {
+        guard !scheme.isEmpty, !url.isEmpty, !scheme.utf8.contains(0), !url.utf8.contains(0) else { return false }
+        typealias Remove = @convention(c) (UnsafePointer<UInt16>?, UnsafePointer<CChar>, UnsafePointer<CChar>, Int32) -> Int32
+        return withPreferenceProfile(path, fallback: false) { module, folder in
+            guard let address = GetProcAddress(module, "CraRemoveHostedLinkHandler") else { return false }
+            return unsafeBitCast(address, to: Remove.self)(folder, scheme, url, blocked ? 1 : 0) != 0
+        }
+    }
+
     private typealias HistoryCompletion = ([[String: Any]]) -> Void
     private typealias SearchHistory = @convention(c) (UnsafePointer<UInt16>?, UnsafePointer<CChar>, Int32,
                                                       UnsafeMutableRawPointer?, VisitPreference) -> Void

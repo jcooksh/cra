@@ -65,6 +65,7 @@
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/grit/generated_resources.h"
 #include "cra/page_menu_labels.h"
+#include "cra/protocol_handler_sites.h"
 #include "components/renderer_context_menu/render_view_context_menu_base.h"
 #include "content/public/browser/context_menu_params.h"
 #include "third_party/blink/public/mojom/context_menu/context_menu.mojom.h"
@@ -5077,55 +5078,20 @@ views::View* PageHostBrowserView(BrowserWindowInterface* browser) {
 }
 + (NSArray<NSDictionary<NSString*, id>*>*)linkHandlersForProfile:(NSString*)profilePath {
   NSMutableArray* rows = [NSMutableArray array];
-  Profile* profile = [self loadedProfile:profilePath];
-  custom_handlers::ProtocolHandlerRegistry* registry =
-      profile ? ProtocolHandlerRegistryFactory::GetForBrowserContext(profile) : nullptr;
-  if (!registry) {
-    return rows;
-  }
-  auto row = [&](const custom_handlers::ProtocolHandler& handler, bool blocked) {
+  cra::VisitProtocolHandlerSites([self loadedProfile:profilePath], [&](const auto& handler, bool is_default, bool blocked) {
     [rows addObject:@{
       @"scheme" : NS(handler.protocol()),
       @"url" : NS(handler.url().spec()),
       @"host" : NS(std::string(handler.url().host())),
-      @"isDefault" : @(!blocked && registry->IsDefault(handler)),
+      @"isDefault" : @(is_default),
       @"blocked" : @(blocked),
     }];
-  };
-  std::vector<std::string> schemes;
-  registry->GetRegisteredProtocols(&schemes);
-  std::sort(schemes.begin(), schemes.end());
-  for (const std::string& scheme : schemes) {
-    for (const custom_handlers::ProtocolHandler& handler : registry->GetHandlersFor(scheme)) {
-      row(handler, false);
-    }
-  }
-  for (const custom_handlers::ProtocolHandler& handler : registry->GetIgnoredHandlers()) {
-    row(handler, true);
-  }
+  });
   return rows;
 }
 + (BOOL)removeLinkHandler:(NSString*)scheme url:(NSString*)url blocked:(BOOL)blocked profilePath:(NSString*)profilePath {
-  Profile* profile = [self loadedProfile:profilePath];
-  custom_handlers::ProtocolHandlerRegistry* registry =
-      profile ? ProtocolHandlerRegistryFactory::GetForBrowserContext(profile) : nullptr;
-  if (!registry || !scheme.length || !url.length) {
-    return NO;
-  }
-  custom_handlers::ProtocolHandler handler =
-      custom_handlers::ProtocolHandler::CreateProtocolHandler(base::SysNSStringToUTF8(scheme), GURL(base::SysNSStringToUTF8(url)));
-  if (blocked) {
-    if (!registry->IsIgnored(handler)) {
-      return NO;
-    }
-    registry->RemoveIgnoredHandler(handler);
-    return YES;
-  }
-  if (!registry->IsRegistered(handler)) {
-    return NO;
-  }
-  registry->RemoveHandler(handler);
-  return YES;
+  return cra::RemoveProtocolHandlerSite([self loadedProfile:profilePath], base::SysNSStringToUTF8(scheme),
+                                        base::SysNSStringToUTF8(url), blocked);
 }
 + (NSArray<NSDictionary<NSString*, id>*>*)installedAppsForProfile:(NSString*)profilePath {
   Profile* profile = (!g_ready || g_quitting)

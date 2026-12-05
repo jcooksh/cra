@@ -57,6 +57,7 @@
 #include "base/json/json_writer.h"
 #include "cra/preference_json.h"
 #include "cra/profile_privacy.h"
+#include "cra/protocol_handler_sites.h"
 #include "cra/secure_dns.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "cra/page_find.h"
@@ -856,6 +857,28 @@ int __cdecl CraHostedSecureDNSManaged() {
 int __cdecl CraSetHostedSecureDNS(const char* mode, const char* templates) {
   return mode && templates && HostedProfileManager() && g_browser_process->local_state() &&
          cra::WriteSecureDNS(*g_browser_process->local_state(), mode, templates);
+}
+
+void __cdecl CraVisitHostedLinkHandlers(const wchar_t* folder, void* context, CraHostedPreferenceVisit reply) {
+  if (!reply) {
+    return;
+  }
+  base::ListValue rows;
+  cra::VisitProtocolHandlerSites(LoadedHostedProfile(folder), [&](const auto& handler, bool is_default, bool blocked) {
+    base::DictValue row;
+    row.Set("scheme", handler.protocol());
+    row.Set("url", handler.url().spec());
+    row.Set("host", std::string(handler.url().host()));
+    row.Set("isDefault", is_default);
+    row.Set("blocked", blocked);
+    rows.Append(std::move(row));
+  });
+  auto json = base::WriteJson(rows).value_or("[]");
+  reply(context, json.data(), json.size());
+}
+
+int __cdecl CraRemoveHostedLinkHandler(const wchar_t* folder, const char* scheme, const char* url, int blocked) {
+  return scheme && url && cra::RemoveProtocolHandlerSite(LoadedHostedProfile(folder), scheme, url, blocked != 0);
 }
 
 void __cdecl CraSearchHostedHistory(const wchar_t* folder, const char* text,
