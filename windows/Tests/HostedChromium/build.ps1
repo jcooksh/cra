@@ -12,6 +12,7 @@ param(
     [string] $SourceRoot = (Join-Path $PSScriptRoot '../../..'),
     [string] $VelopackArchive,
     [ValidatePattern('^[0-9a-f]{40}$')][string] $SourceCommit,
+    [string] $TranslatorExecutable,
     [switch] $CheckPreferences
 )
 
@@ -42,7 +43,7 @@ $native = Join-Path $frameworks 'WinHost'
 $drawing = Join-Path $frameworks 'SwiftUI/Drawing'
 $flags = @('-target', 'x86_64-unknown-windows-msvc', '-swift-version', '5', '-module-cache-path', (Join-Path $work 'module-cache'), '-I', $work)
 foreach ($include in 'WinHost', 'Darwin/SocketSupport', 'SwiftUI/Drawing/include', 'CoreGraphics/WindowsDrawing/include',
-         'AppKit/Drawing/include', 'UniformTypeIdentifiers/Native', 'CraCEF/Transport/include', 'CraCEF/HostedStartup') {
+         'AppKit/Drawing/include', 'FoundationSupport/LocaleSupport', 'UniformTypeIdentifiers/Native', 'CraCEF/Transport/include', 'CraCEF/HostedStartup') {
     $flags += '-I', (Join-Path $frameworks $include)
 }
 $objects = @(foreach ($module in 'CoreFoundation', 'CoreGraphics', 'UniformTypeIdentifiers', 'AppKit', 'CraCEF') {
@@ -56,7 +57,7 @@ $objects = @(foreach ($module in 'CoreFoundation', 'CoreGraphics', 'UniformTypeI
 $nativeInputs = @(
     'WinHost/WinHost.c', 'WinHost/WinSaveDialog.c', 'WinHost/WinDisplayLink.c',
     'WinHost/WinAppearance.cpp', 'WinHost/WinPaint.cpp', 'SwiftUI/Drawing/CraDrawing.cpp',
-    'CoreGraphics/WindowsDrawing/CraGraphics.cpp', 'AppKit/Drawing/ControlDrawing.cpp',
+    'CoreGraphics/WindowsDrawing/CraGraphics.cpp', 'AppKit/Drawing/ControlDrawing.cpp', 'FoundationSupport/LocaleSupport/LocaleSupport.cpp',
     'UniformTypeIdentifiers/Native/FileAssociations.c', 'Darwin/SocketSupport/Files.c', 'CraCEF/Transport/CraCefTransport.cpp'
 )
 if (Test-Path -LiteralPath (Join-Path $native 'WinDefaultBrowser.c')) { $nativeInputs += 'WinHost/WinDefaultBrowser.c' }
@@ -67,10 +68,15 @@ $objects += @(foreach ($inputFile in $nativeInputs) {
     & cl.exe /nologo /c /MD /O2 /utf-8 @language "/I$native" "/I$drawing/include" "/Fo$obj" (Join-Path $frameworks $inputFile) | Out-Host
     $obj
 })
-$inputs = @((Join-Path $PSScriptRoot 'main.swift'))
+if (!$TranslatorExecutable) {
+    $TranslatorExecutable = Build-CraTranslator $swift (Join-Path $source 'windows/Translator') (Join-Path $work 'translator-build')
+}
+$locale = Join-Path $work 'ChromiumLocale.windows.swift'
+& $TranslatorExecutable (Join-Path $source 'Packages/CraCore/Sources/CraCore/ChromiumLocale.swift') $locale
+$inputs = @((Join-Path $PSScriptRoot 'main.swift'), $locale)
 $inputs += 'Sources/Cra/App/WindowsBrowserEntry.swift', 'Sources/Cra/App/WindowsLaunchArguments.swift',
     'Sources/Cra/Services/ChromiumQuitCancel.swift', 'Packages/CraCore/Sources/CraCore/DataFolderPath.swift',
-    'Sources/Cra/App/EngineFramework.swift', 'Packages/CraCore/Sources/CraCore/ChromiumLocale.swift',
+    'Sources/Cra/App/EngineFramework.swift', 'windows/Frameworks/FoundationSupport/Compatibility.swift',
     'Packages/CraCore/Sources/CraCore/EngineVersion.swift', 'windows/Frameworks/Darwin/Files.swift' | ForEach-Object { Join-Path $source $_ }
 $pointer = Join-Path $source 'Sources/Cra/App/WindowsHostedPointer.swift'
 if (Test-Path -LiteralPath $pointer) { $inputs += $pointer }
@@ -79,7 +85,7 @@ if ($CheckPreferences) {
     $inputs += Join-Path $source 'Packages/CraCore/Sources/CraCore/SpellCheck.swift'
 }
 $libs = 'user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32', 'shell32',
-    'bcrypt', 'runtimeobject', 'advapi32', 'comctl32' | ForEach-Object { '-Xlinker'; "$_.lib" }
+    'icu', 'bcrypt', 'runtimeobject', 'advapi32', 'comctl32' | ForEach-Object { '-Xlinker'; "$_.lib" }
 $app = (New-Item -ItemType Directory -Path (Join-Path $work 'component')).FullName
 $dll = Join-Path $app 'CraApp.dll'
 & $swift @flags -parse-as-library -whole-module-optimization -emit-library -module-name CraHostedChromiumComponent -o $dll `

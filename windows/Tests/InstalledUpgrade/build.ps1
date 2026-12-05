@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][string] $DotnetExecutable,
     [Parameter(Mandatory)][string] $VelopackAssembly,
     [string] $VelopackArchive,
+    [string] $TranslatorExecutable,
     [string] $SourceRoot = (Join-Path $PSScriptRoot '../../..')
 )
 
@@ -27,7 +28,7 @@ $env:DOTNET_ROOT=Split-Path $dotnet -Parent
 if ((& $dotnet $vpk --help | Out-String) -notmatch 'Velopack CLI 1\.2\.161\b') { throw 'The production component uses Velopack CLI 1.2.161.' }
 
 $cached=Join-Path $root 'browser-build'
-& (Join-Path $base 'build.ps1') -SourceRoot $source -OutputDirectory $cached -VelopackArchive $VelopackArchive
+& (Join-Path $base 'build.ps1') -SourceRoot $source -OutputDirectory $cached -VelopackArchive $VelopackArchive -TranslatorExecutable $TranslatorExecutable
 . (Join-Path $windows 'SwiftToolchain.ps1')
 . (Join-Path $windows 'NativeUpdateHost.ps1')
 . (Join-Path $windows 'UpdateConfiguration.ps1')
@@ -49,7 +50,7 @@ try {
     $configuration=Join-Path $work 'WindowsUpdateBuildConfiguration.swift'
     Write-CraUpdateConfiguration -Path $configuration -ReleaseBaseURL "https://127.0.0.1:$port/" -ReleasePackageID $packageID -ReleasePublicKey $public
     $flags=@('-target','x86_64-unknown-windows-msvc','-swift-version','5','-module-cache-path',(Join-Path $work 'module-cache'),'-I',$cached,'-I',$work,'-I',$update.Include)
-    foreach ($name in 'WinHost','Darwin/SocketSupport','SwiftUI/Drawing/include','CoreGraphics/WindowsDrawing/include','AppKit/Drawing/include','UniformTypeIdentifiers/Native','CraCEF/Transport/include','CraCEF/HostedStartup') {
+    foreach ($name in 'WinHost','Darwin/SocketSupport','SwiftUI/Drawing/include','CoreGraphics/WindowsDrawing/include','AppKit/Drawing/include','FoundationSupport/LocaleSupport','UniformTypeIdentifiers/Native','CraCEF/Transport/include','CraCEF/HostedStartup') {
         $flags+= '-I',(Join-Path $frameworks $name)
     }
     $sparkleSources=@(Get-ChildItem -LiteralPath (Join-Path $frameworks 'Sparkle') -File -Filter '*.swift' | ForEach-Object FullName)
@@ -57,13 +58,14 @@ try {
     & $swift @flags -parse-as-library -static -whole-module-optimization -emit-object -emit-module -module-name Sparkle `
         -emit-module-path (Join-Path $work 'Sparkle.swiftmodule') -o $sparkle @sparkleSources $configuration
 
-    $inputs='windows/Tests/HostedChromium/main.swift','Sources/Cra/App/EngineFramework.swift','Packages/CraCore/Sources/CraCore/ChromiumLocale.swift',
+    $inputs='windows/Tests/HostedChromium/main.swift','Sources/Cra/App/EngineFramework.swift','windows/Frameworks/FoundationSupport/Compatibility.swift',
         'Packages/CraCore/Sources/CraCore/EngineVersion.swift','Sources/Cra/App/WindowsBrowserEntry.swift','Sources/Cra/App/WindowsLaunchArguments.swift','Sources/Cra/App/WindowsHostedPointer.swift',
         'Sources/Cra/Services/ChromiumQuitCancel.swift','Packages/CraCore/Sources/CraCore/DataFolderPath.swift','windows/Frameworks/Darwin/Files.swift' |
         ForEach-Object { Join-Path $source $_ }
+    $inputs+=Join-Path $cached 'ChromiumLocale.windows.swift'
     $projected=@(Get-ChildItem -LiteralPath $fixture -Filter '*.swift' -File | ForEach-Object FullName)
     $objects=@(Get-ChildItem -LiteralPath $cached -Filter '*.obj' -File | ForEach-Object FullName)
-    $libs='user32','gdi32','gdiplus','windowscodecs','msimg32','ole32','uuid','ntdll','ws2_32','shell32','bcrypt','runtimeobject','advapi32','comctl32','winhttp' |
+    $libs='user32','gdi32','gdiplus','windowscodecs','msimg32','ole32','uuid','ntdll','ws2_32','shell32','icu','bcrypt','runtimeobject','advapi32','comctl32','winhttp' |
         ForEach-Object { '-Xlinker'; "$_.lib" }
     $component=(New-Item -ItemType Directory -Path (Join-Path $work 'component')).FullName
     $dll=Join-Path $component 'CraApp.dll'
