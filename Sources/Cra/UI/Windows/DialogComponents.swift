@@ -1,5 +1,9 @@
 import AppKit
+#if os(Windows)
+@_spi(WindowsHosting) import SwiftUI
+#else
 import SwiftUI
+#endif
 
 /// Arc's dialog card (measured against Arc 1.172.1's Quit and Delete Space sheets, 7 Nov 2026: #161C2F).
 /// The profile dialogs and Edit Pinned URL still draw on it in both appearances; AppDialog's sheets take
@@ -212,6 +216,11 @@ final class DialogPanel: NSPanel {
         let host = NSHostingView(rootView: content)
         contentView = host
         setContentSize(host.fittingSize)
+        #if os(Windows)
+        host.onFittingSizeChange = { [weak self] size in
+            self?.setContentSize(size)
+        }
+        #endif
         owner = parent
         if let parent {
             parentObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: parent, queue: .main) { [weak self] _ in

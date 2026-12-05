@@ -751,6 +751,20 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $editPinnedProof $appOutput
     Write-Host "Built $editPinnedProof with the original Edit Pinned URL dialog."
 
+    if ($FullCore) {
+        $createProfileSources = @('App/CraCoreExports', 'UI/Colors', 'UI/SpacePalette', 'UI/SpaceBackgroundGradient', 'UI/Tuning',
+            'UI/Windows/DialogClick', 'UI/Windows/DialogComponents', 'UI/Windows/DialogExplanation', 'UI/Windows/NewProfileDialog',
+            'UI/Windows/ProfileSpacesStep', 'Perf/Perf', 'Services/SidebarStore', 'Services/SidebarIntegrity', 'Services/Persistence',
+            'Services/Import/ArcImporterPreferences', 'Services/Import/SQLiteSnapshot', 'Services/CraLog', 'Services/Scheduler' |
+            ForEach-Object { Join-Path $repo "Sources/Cra/$_.swift" })
+        $createProfileSource = Join-Path $PSScriptRoot 'Tests/CreateProfile/main.swift'
+        $createProfileProof = Join-Path $appOutput 'CraCreateProfileTests.exe'
+        & $swift @common -whole-module-optimization -emit-executable -module-name CraCreateProfileTests `
+            -o $createProfileProof $createProfileSource @createProfileSources @coreArguments @objects @frameworkObjects @system
+        Copy-CraSwiftRuntime $swift $createProfileProof $appOutput
+        Write-Host "Built $createProfileProof with the original profile dialogs and SidebarStore."
+    }
+
     $settingsSearchContent = Join-Path $repo 'Sources/Cra/UI/Settings/SettingsSearchContent.swift'
     $swiftUIGroupTest = Join-Path $PSScriptRoot 'Tests/SwiftUIGroup/main.swift'
     $swiftUIGroupProof = Join-Path $appOutput 'CraSwiftUIGroupTests.exe'
