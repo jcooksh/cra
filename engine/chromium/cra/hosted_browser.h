@@ -10,6 +10,10 @@ namespace cra {
 BrowserWindowInterface* CreateHostedBrowser(Profile& profile);
 bool IsHostedBrowser(const BrowserWindowInterface& browser);
 
+// Close Cra's private hosts when its last incognito window closes. Chromium
+// owns their off-the-record profiles and releases them after the last host.
+void EndHostedIncognitoSession();
+
 }  // namespace cra
 
 #endif  // CRA_HOSTED_BROWSER_H_

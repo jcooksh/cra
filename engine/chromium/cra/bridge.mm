@@ -4650,11 +4650,7 @@ class RendererReuseOnExit : public content::RenderProcessHostObserver {
 // The last incognito window closed: the off-the-record profile's Browser closes, so Chrome destroys the profile
 // and the next incognito page starts a fresh one.
 + (void)endIncognitoSession {
-  for (auto& [profile, host] : Hosts()) {
-    if (profile->IsOffTheRecord() && host->browser()) {
-      host->browser()->GetWindow()->Close();
-    }
-  }
+  cra::EndHostedIncognitoSession();
 }
 + (void)setRelaunchHandler:(void (^)(NSArray<NSString*>*))handler {
   g_relaunch_handler = [handler copy];

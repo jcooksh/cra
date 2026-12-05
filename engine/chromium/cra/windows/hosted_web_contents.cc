@@ -1290,6 +1290,13 @@ int __cdecl CraSetHostedPageLinkDropHandler(CraWindowsPage* page,
   return 1;
 }
 
+void __cdecl CraEndHostedIncognitoSession() {
+  if (content::BrowserThread::CurrentlyOn(content::BrowserThread::UI) &&
+      cra::g_extra_parts_factory && !browser_shutdown::HasShutdownStarted()) {
+    cra::EndHostedIncognitoSession();
+  }
+}
+
 void __cdecl CraCloseHostedWebContents(CraWindowsPage* page) {
   auto* contents = static_cast<content::WebContents*>(CraGetHostedWebContents(page));
   if (!contents) {

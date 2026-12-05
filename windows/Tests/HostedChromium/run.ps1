@@ -25,6 +25,7 @@ param(
     [switch] $Editing,
     [switch] $Commands,
     [switch] $PageScript,
+    [switch] $IncognitoSession,
     [switch] $Translation,
     [switch] $OnDesktop
 )
@@ -59,6 +60,7 @@ if (!$OnDesktop) {
     if ($Editing) { $args += ' -Editing' }
     if ($Commands) { $args += ' -Commands' }
     if ($PageScript) { $args += ' -PageScript' }
+    if ($IncognitoSession) { $args += ' -IncognitoSession' }
     if ($TabMenu) { $args += ' -TabMenu' }
     if ($History) { $args += ' -History' }
     if ($WebsiteRules) { $args += ' -WebsiteRules' }
@@ -262,6 +264,7 @@ try {
     if ($Editing) { $env:CRA_HOSTED_EDIT_CHECK = '1' }
     if ($Commands) { $env:CRA_HOSTED_COMMAND_CHECK = '1' }
     if ($PageScript) { $env:CRA_HOSTED_PAGE_SCRIPT_CHECK = '1' }
+    if ($IncognitoSession) { $env:CRA_HOSTED_INCOGNITO_SESSION_CHECK = '1' }
     if ($TabMenu) { $env:CRA_HOSTED_TAB_MENU_CHECK = '1' }
     if ($History) { $env:CRA_HOSTED_HISTORY_CHECK = '1' }
     if ($WebsiteRules) { $env:CRA_HOSTED_WEBSITE_RULES_CHECK = '1' }
@@ -395,6 +398,9 @@ try {
     }
     if ($LinkMenu -and (!$linkMenuInvoked -or !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Native Chromium Little Window context action' -Quiet))) {
         throw 'The owned Chromium menu selection did not reach the original delegate.'
+    }
+    if ($IncognitoSession -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Private pages shared session storage' -Quiet)) {
+        throw 'Private profile session lifetime verification failed.'
     }
     if ($PageScript -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Original page JavaScript' -Quiet)) {
         throw 'The hosted main-world script and capture-state checks did not pass.'

@@ -28,6 +28,10 @@ extension CraCEFRuntime {
         CraWindowsBrowserHost.chromeModule.flatMap(hostedChromiumVersion) ?? testedEngineVersion ?? ""
     }
 
+    public static func endIncognitoSession() {
+        NativeHostedPages.api?.endIncognitoSession?()
+    }
+
     public static func hasHostedMediaPlayback() -> Bool {
         guard let engine = CraWindowsBrowserHost.chromeModule,
               let symbol = GetProcAddress(engine, "CraHostedMediaIsPlaying") else { return true }

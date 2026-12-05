@@ -50,7 +50,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, translation, appearance, editing, commands, pageScript, relaunch, updating, quitting }
+    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, translation, appearance, editing, commands, pageScript, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -94,6 +94,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var tabMenuShowing = false
     private var editingVerified = false
     private var commandsVerified = false
+    private var incognitoSessionVerified = false
     private var pageScriptVerified = false
     private var scriptChangedWrongDocument = false
     private var reportedUserMedia = false
@@ -330,12 +331,17 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 phase = .quitting
                 quit()
             }
-        case .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .commands, .pageScript, .updating, .quitting: break
+        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .commands, .pageScript, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
 
     private func completeChecks() {
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_INCOGNITO_SESSION_CHECK"] == "1", !incognitoSessionVerified, let browser {
+            phase = .incognitoSession
+            Task { await verifyIncognitoSession(regular: browser) }
+            return
+        }
         if ProcessInfo.processInfo.environment["CRA_HOSTED_PAGE_SCRIPT_CHECK"] == "1", !pageScriptVerified, let browser {
             phase = .pageScript
             Task { await verifyPageScript(browser) }
@@ -568,6 +574,66 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         up.mi.dwFlags = DWORD(right ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP)
         var inputs = [motion, down, up]
         return SendInput(UINT(inputs.count), &inputs, Int32(MemoryLayout<INPUT>.size)) == inputs.count
+    }
+
+    private func verifyIncognitoSession(regular: CraBrowser) async {
+        func wait(until predicate: () -> Bool) async -> Bool {
+            let limit = Date().addingTimeInterval(6)
+            while !failed && Date() < limit {
+                if predicate() { return true }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            return false
+        }
+        func privatePage() -> CraBrowser {
+            let page = CraBrowser(frame: regular.containerView.bounds, url: first.absoluteString,
+                                  delegate: self, incognito: true, profilePath: nil)
+            regular.containerView.superview?.addSubview(page.containerView)
+            return page
+        }
+        // Each result carries a new title so a previous query cannot satisfy it.
+        func cookie(_ page: CraBrowser, write value: String? = nil, expect: String, step: Int) async -> Bool {
+            guard await wait(until: { page.hasCommittedLoad && !page.isLoading && page.currentURL == first.absoluteString }) else { return false }
+            let assign = value.map { "document.cookie = 'cra_private_check=\($0); path=/';" } ?? ""
+            page.executeJavaScript("""
+                \(assign)
+                document.title = 'Private check \(step) ' +
+                    (document.cookie.split('; ').find(v => v.startsWith('cra_private_check=')) || 'absent');
+                """)
+            return await wait { page.currentTitle == "Private check \(step) \(expect)" }
+        }
+
+        let firstPrivate = privatePage()
+        let secondPrivate = privatePage()
+        defer {
+            firstPrivate.containerView.removeFromSuperview()
+            secondPrivate.containerView.removeFromSuperview()
+        }
+        guard await cookie(regular, write: "regular", expect: "cra_private_check=regular", step: 1),
+              await cookie(firstPrivate, expect: "absent", step: 2),
+              await cookie(firstPrivate, write: "private", expect: "cra_private_check=private", step: 3),
+              await cookie(secondPrivate, expect: "cra_private_check=private", step: 4) else {
+            fail("Cookie isolation or sharing between active incognito pages failed")
+            return
+        }
+        firstPrivate.close()
+        guard await wait(until: { firstPrivate.isClosed }),
+              await cookie(secondPrivate, expect: "cra_private_check=private", step: 5) else {
+            fail("Closing one private page ended another private page's session")
+            return
+        }
+        CraCEFRuntime.endIncognitoSession()
+        guard await wait(until: { secondPrivate.isClosed }) else { fail("Ending incognito left its page alive"); return }
+        let nextPrivate = privatePage()
+        defer { nextPrivate.close(); nextPrivate.containerView.removeFromSuperview() }
+        guard await cookie(nextPrivate, expect: "absent", step: 6),
+              await cookie(regular, expect: "cra_private_check=regular", step: 7) else {
+            fail("Ending incognito retained private cookies or changed regular cookies")
+            return
+        }
+        incognitoSessionVerified = true
+        note("PASS Private pages shared session storage until the last incognito window ended it, and the regular cookie survived")
+        completeChecks()
     }
 
     private func verifyPageScript(_ browser: CraBrowser) async {

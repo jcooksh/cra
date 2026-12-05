@@ -103,6 +103,8 @@ __declspec(dllexport) CraWindowsPage* __cdecl CraCreateHostedWebContents(
     const wchar_t* profile_folder,
     int off_the_record);
 
+__declspec(dllexport) void __cdecl CraEndHostedIncognitoSession(void);
+
 // A borrowed WebContents for immediate UI-thread use. The tab strip owns the
 // page. This returns NULL if it has closed, including during engine shutdown.
 __declspec(dllexport) void* __cdecl CraGetHostedWebContents(CraWindowsPage* page);

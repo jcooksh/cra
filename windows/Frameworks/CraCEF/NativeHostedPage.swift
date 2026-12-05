@@ -54,6 +54,7 @@ struct NativeHostedPageAPI {
     let root: URL
     let downloads: NativeHostedDownloads
     let create: Create
+    let endIncognitoSession: (@convention(c) () -> Void)?
     let ensureProfile: NativeProfileLoads.Ensure
     let releaseProfile: NativeProfileLoads.Release
     let contents: Contents
@@ -110,6 +111,7 @@ struct NativeHostedPageAPI {
         self.downloads = downloads
         self.root = URL(fileURLWithPath: profileRoot, isDirectory: true).standardizedFileURL
         self.create = create
+        endIncognitoSession = resolve("CraEndHostedIncognitoSession", as: (@convention(c) () -> Void).self)
         self.ensureProfile = ensureProfile
         self.releaseProfile = releaseProfile
         self.contents = contents
@@ -153,6 +155,7 @@ struct NativeHostedPageAPI {
     }
 
     func createPage(profileFolder: String?, incognito: Bool) -> OpaquePointer? {
+        guard !incognito || endIncognitoSession != nil else { return nil }
         guard let profileFolder else { return create(nil, incognito ? 1 : 0) }
         return (Array(profileFolder.utf16) + [0]).withUnsafeBufferPointer {
             create($0.baseAddress, incognito ? 1 : 0)
