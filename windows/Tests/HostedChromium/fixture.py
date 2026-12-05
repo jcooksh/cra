@@ -21,6 +21,15 @@ def app_icon(size):
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/devtools-target.js":
+            self.reply(200, b"document.title = 'Cra mapped script ready';\n//# sourceMappingURL=/devtools-target.js.map\n",
+                       "text/javascript")
+            return
+        if self.path == "/devtools-target.js.map":
+            source_map = {"version": 3, "sources": ["devtools-source.ts"], "names": [], "mappings": "AAAA",
+                          "sourcesContent": ["document.title = 'Cra mapped script ready';"]}
+            self.reply(200, json.dumps(source_map).encode(), "application/json")
+            return
         if self.path == "/pwa/start":
             self.reply_html(b"""<!doctype html><title>Cra Loopback PWA</title>
 <link rel="manifest" href="/pwa/manifest.json">

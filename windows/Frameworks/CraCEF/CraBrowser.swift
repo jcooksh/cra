@@ -34,6 +34,8 @@ public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didChangeAudible audible: Bool)
     func browser(_ browser: CraBrowser, didChangeSoundPlaying playing: Bool)
     func browser(_ browser: CraBrowser, didChangeMediaCapture capturing: Bool)
+    func browserDidOpenUndockedDevTools(_ browser: CraBrowser)
+    func browserDidCloseDevTools(_ browser: CraBrowser)
     func browser(_ browser: CraBrowser, didChangePictureInPicture active: Bool)
     func browser(_ browser: CraBrowser, didChangePictureInPicturePlayback playing: Bool)
     func browser(_ browser: CraBrowser, acceptsDroppedLink url: String, title: String, at point: NSPoint) -> Bool
@@ -57,6 +59,8 @@ public extension CraBrowserDelegate {
     func browser(_ browser: CraBrowser, didChangeAudible audible: Bool) {}
     func browser(_ browser: CraBrowser, didChangeSoundPlaying playing: Bool) {}
     func browser(_ browser: CraBrowser, didChangeMediaCapture capturing: Bool) {}
+    func browserDidOpenUndockedDevTools(_ browser: CraBrowser) {}
+    func browserDidCloseDevTools(_ browser: CraBrowser) {}
     func browser(_ browser: CraBrowser, didChangePictureInPicture active: Bool) {}
     func browser(_ browser: CraBrowser, didChangePictureInPicturePlayback playing: Bool) {}
     func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo) {}
@@ -208,6 +212,19 @@ public final class CraBrowser: NSObject {
     /// Media-session control events are independent of native tab audibility.
     public var reportsMediaSession: Bool { false }
 
+    public var devToolsAction: String?
+    public var hasDevTools: Bool {
+        guard let native else { return false }
+        return native.api.devTools?(native.page, NativeDevToolsOperation.query.rawValue, nil) == 1
+    }
+
+    /// The Windows frontend belongs to a native Chromium window outside AppKit.
+    public var devToolsWindow: NSWindow? { nil }
+
+    private enum NativeDevToolsOperation: Int32 { case query, show, close, apply }
+    private var askedForDevTools = false
+    private var reportedDevToolsOpen = false
+
     public var isCapturingMedia: Bool {
         guard let native else { return false }
         return native.api.isCapturingUserMedia?(native.page) == 1
@@ -329,6 +346,39 @@ public final class CraBrowser: NSObject {
     public func reload() { command("reload", action: .reload) }
     public func reloadIgnoringCache() { command("reloadIgnoringCache", action: .reloadIgnoringCache) }
     public func stopLoading() { command("stop", action: .stop) }
+
+    public func showDevTools() {
+        guard !closing, !isClosed, !isSpare, !NativeHostedPages.stopping else { return }
+        askedForDevTools = true
+        if !runDevTools(.show) { reportDevTools(opened: false) }
+    }
+
+    public func closeDevTools() {
+        if !runDevTools(.close) { reportDevTools(opened: false) }
+    }
+
+    public func applyDevToolsAction() {
+        _ = runDevTools(.apply)
+    }
+
+    private func runDevTools(_ operation: NativeDevToolsOperation) -> Bool {
+        guard let native, let run = native.api.devTools else { return false }
+        let action = devToolsAction ?? ""
+        if operation != .close { devToolsAction = nil }
+        return action.withCString { run(native.page, operation.rawValue, $0) == 1 }
+    }
+
+    private func reportDevTools(opened: Bool) {
+        if opened {
+            guard !reportedDevToolsOpen, !isClosed, !closing else { return }
+            reportedDevToolsOpen = true
+            delegate?.browserDidOpenUndockedDevTools(self)
+        } else if reportedDevToolsOpen || askedForDevTools {
+            reportedDevToolsOpen = false
+            askedForDevTools = false
+            delegate?.browserDidCloseDevTools(self)
+        }
+    }
 
     public func executeJavaScript(_ script: String) {
         executeJavaScript(script, inDevTools: false)
@@ -802,6 +852,8 @@ public final class CraBrowser: NSObject {
                 isAudible = audible
                 delegate?.browser(self, didChangeAudible: audible)
             }
+        case .devToolsChanged:
+            reportDevTools(opened: event.status != 0)
         case .mediaCaptureChanged:
             delegate?.browser(self, didChangeMediaCapture: event.status != 0)
         case .soundPlayingChanged:

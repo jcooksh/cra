@@ -28,6 +28,7 @@ param(
     [switch] $PageScript,
     [switch] $Zoom,
     [switch] $Print,
+    [switch] $DevTools,
     [switch] $IncognitoSession,
     [switch] $Translation,
     [switch] $Adoption,
@@ -66,6 +67,7 @@ if (!$OnDesktop) {
     if ($PageScript) { $args += ' -PageScript' }
     if ($Zoom) { $args += ' -Zoom' }
     if ($Print) { $args += ' -Print' }
+    if ($DevTools) { $args += ' -DevTools' }
     if ($IncognitoSession) { $args += ' -IncognitoSession' }
     if ($TabMenu) { $args += ' -TabMenu' }
     if ($History) { $args += ' -History' }
@@ -292,6 +294,7 @@ try {
     if ($PageScript) { $env:CRA_HOSTED_PAGE_SCRIPT_CHECK = '1' }
     if ($Zoom) { $env:CRA_HOSTED_ZOOM_CHECK = '1' }
     if ($Print) { $env:CRA_HOSTED_PRINT_CHECK = '1' }
+    if ($DevTools) { $env:CRA_HOSTED_DEVTOOLS_CHECK = '1' }
     if ($IncognitoSession) { $env:CRA_HOSTED_INCOGNITO_SESSION_CHECK = '1' }
     if ($TabMenu) { $env:CRA_HOSTED_TAB_MENU_CHECK = '1' }
     if ($History) { $env:CRA_HOSTED_HISTORY_CHECK = '1' }
@@ -457,6 +460,9 @@ try {
     }
     if ($IncognitoSession -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Private pages shared session storage' -Quiet)) {
         throw 'Private profile session lifetime verification failed.'
+    }
+    if ($DevTools -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Native bundled DevTools' -Quiet)) {
+        throw 'The selected pages did not open, inspect and close their bundled DevTools and source maps.'
     }
     if ($Print -and ($cancelledPrintPrompts.Count -ne 2 -or !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Original Print opened' -Quiet))) {
         throw 'Both selected documents must open and cancel their owned system print dialog.'

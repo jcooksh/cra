@@ -112,6 +112,13 @@ __declspec(dllexport) void* __cdecl CraGetHostedWebContents(CraWindowsPage* page
 // Observes Chromium's camera and microphone indicator without requesting access.
 __declspec(dllexport) int __cdecl CraHostedIsCapturingUserMedia(CraWindowsPage* page);
 
+enum CraHostedDevToolsOperation {
+  CraDevToolsQuery, CraDevToolsShow, CraDevToolsClose, CraDevToolsApply
+};
+// Runs only against the live inspected page. No remote debugging transport.
+__declspec(dllexport) int __cdecl CraRunHostedDevTools(
+    CraWindowsPage* page, int operation, const char* action);
+
 // Runs a supported Chrome command for this live page on the browser UI thread.
 __declspec(dllexport) int __cdecl CraRunHostedChromeCommand(
     CraWindowsPage* page, const char* name, size_t name_length);
@@ -174,6 +181,7 @@ enum CraPageEvent {
   CraPageFullscreenChanged = 14,
   CraPageNewTabRequested = 15,  // status = open in background
   CraPageMediaCaptureChanged = 16,  // status = capturing camera or microphone
+  CraPageDevToolsChanged = 17,      // status = visible undocked frontend
 };
 
 enum CraHostedLinkWindow {

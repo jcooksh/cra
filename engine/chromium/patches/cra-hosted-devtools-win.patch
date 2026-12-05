@@ -1,0 +1,56 @@
+diff --git a/chrome/browser/devtools/BUILD.gn b/chrome/browser/devtools/BUILD.gn
+--- a/chrome/browser/devtools/BUILD.gn
++++ b/chrome/browser/devtools/BUILD.gn
+@@ -242,6 +242,7 @@
+       "//chrome/browser:browser_features",
+       "//chrome/browser:browser_process",
+       "//chrome/browser:flags",
++      "//chrome/browser:primitives",
+       "//chrome/browser/profiles:profile",
+       "//chrome/browser/profiles:profile_util",
+       "//chrome/browser/signin",
+diff --git a/chrome/browser/devtools/devtools_window.cc b/chrome/browser/devtools/devtools_window.cc
+--- a/chrome/browser/devtools/devtools_window.cc
++++ b/chrome/browser/devtools/devtools_window.cc
+@@ -3,6 +3,8 @@
+ // found in the LICENSE file.
+
+ #include "chrome/browser/devtools/devtools_window.h"
++
++#include "chrome/browser/cra_engine_hooks.h"
+
+ #include <algorithm>
+ #include <memory>
+@@ -598,6 +600,9 @@
+   auto it = std::ranges::find(instances, this);
+   CHECK(it != instances.end());
+   instances.erase(it);
++  if (cra::g_hosted_devtools_state && GetInspectedWebContents()) {
++    cra::g_hosted_devtools_state(GetInspectedWebContents(), false);
++  }
+
+   if (!close_callback_.is_null()) {
+     std::move(close_callback_).Run();
+@@ -1193,6 +1198,9 @@
+   if (should_show_window) {
+     browser_->GetWindow()->Show();
+     main_web_contents_->SetInitialFocus();
++    if (cra::g_hosted_devtools_state && browser_->GetWindow()->IsVisible()) {
++      cra::g_hosted_devtools_state(GetInspectedWebContents(), true);
++    }
+   }
+   if (toolbox_web_contents_) {
+     UpdateBrowserWindow();
+@@ -1494,6 +1502,12 @@
+   }
+ #endif  // !BUILDFLAG(IS_ANDROID)
+
++  // The backing BrowserView of a Cra page has no visible place to dock.
++  if (inspected_web_contents && cra::g_hosted_devtools_state &&
++      cra::g_hosted_devtools_state(inspected_web_contents, std::nullopt)) {
++    can_dock = false;
++  }
++
+   // Create WebContents with devtools.
+   GURL url(GetDevToolsURL(profile, frontend_type, frontend_url, can_dock, panel,
+                           has_other_clients, browser_connection));

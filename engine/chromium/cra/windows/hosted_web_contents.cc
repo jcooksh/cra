@@ -24,6 +24,7 @@
 #include "base/task/thread_pool.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/cra_engine_hooks.h"
+#include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
@@ -66,6 +67,7 @@
 #include "cra/protocol_handler_sites.h"
 #include "cra/secure_dns.h"
 #include "components/prefs/pref_change_registrar.h"
+#include "cra/page_devtools.h"
 #include "cra/page_find.h"
 #include "cra/page_menu_labels.h"
 #include "components/find_in_page/find_result_observer.h"
@@ -76,6 +78,7 @@
 #include "net/base/net_errors.h"
 #include "net/cert/x509_util.h"
 #include "ui/menus/simple_menu_model.h"
+#include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/views/controls/webview/cra_hosted_page.h"
@@ -95,6 +98,7 @@ struct CraWindowsPage final : public content::WebContentsObserver,
   void RequestNewTab(const GURL& url, bool background) { Notify(CraPageNewTabRequested, &url, background); }
   void RequestLinkWindow(const GURL& url, CraHostedLinkWindow kind);
   void ReportExclusiveAccess(int notice, bool force_update);
+  void ReportDevTools(bool opened);
   void OnFindResultAvailable(content::WebContents* page) override;
   void OnFindTabHelperDestroyed(find_in_page::FindTabHelper* helper) override;
   cra::PageFindSession find_session;
@@ -142,6 +146,7 @@ struct CraWindowsPage final : public content::WebContentsObserver,
 
   int exclusive_access_notice_ = EXCLUSIVE_ACCESS_BUBBLE_TYPE_NONE;
   bool announced_fullscreen_ = false;
+  bool announced_devtools_ = false;
 
   std::set<content::MediaPlayerId> sounding_;
   CraPageVideoPictureInPictureState picture_in_picture_ =
@@ -262,6 +267,18 @@ bool RunHostedPageMenuCommand(content::WebContents* contents,
   return true;
 }
 
+bool ObserveHostedDevTools(content::WebContents* contents,
+                           std::optional<bool> opened) {
+  auto* page = FindHostedPage(contents);
+  if (!page) {
+    return false;
+  }
+  if (opened) {
+    page->ReportDevTools(*opened);
+  }
+  return true;
+}
+
 bool ObserveHostedExclusiveAccess(content::WebContents* contents,
                                   int notice,
                                   bool force_update) {
@@ -281,6 +298,7 @@ void cra::InstallWindowsHostedExclusiveAccessHook() {
 void cra::InstallWindowsHostedPageMenuHooks() {
   g_page_menu_built = &BuildHostedLinkMenu;
   g_page_menu_command = &RunHostedPageMenuCommand;
+  g_hosted_devtools_state = &ObserveHostedDevTools;
 }
 
 CraWindowsPage::CraWindowsPage(content::WebContents* page)
@@ -324,6 +342,13 @@ void CraWindowsPage::RequestLinkWindow(const GURL& url, CraHostedLinkWindow kind
 void CraWindowsPage::ReportExclusiveAccess(int notice, bool force_update) {
   exclusive_access_notice_ = notice;
   NotifyExclusiveAccess(force_update);
+}
+
+void CraWindowsPage::ReportDevTools(bool opened) {
+  if (!opened || announced_devtools_ != opened) {
+    announced_devtools_ = opened;
+    Notify(CraPageDevToolsChanged, nullptr, opened);
+  }
 }
 
 void CraWindowsPage::DidToggleFullscreenModeForTab(bool, bool) {
@@ -1124,6 +1149,34 @@ void* __cdecl CraGetHostedWebContents(CraWindowsPage* page) {
   return page && content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)
              ? page->contents.get()
              : nullptr;
+}
+
+int __cdecl CraRunHostedDevTools(CraWindowsPage* page, int operation,
+                                const char* action) {
+  auto* contents = static_cast<content::WebContents*>(CraGetHostedWebContents(page));
+  if (!contents || contents->IsBeingDestroyed()) {
+    return 0;
+  }
+  auto* tools = DevToolsWindow::GetInstanceForInspectedWebContents(contents);
+  if (operation == CraDevToolsQuery) {
+    return tools != nullptr;
+  }
+  if (operation == CraDevToolsClose) {
+    if (tools) {
+      static_cast<DevToolsUIBindings::Delegate*>(tools)->CloseWindow();
+    }
+    return tools != nullptr;
+  }
+  if (operation == CraDevToolsShow || (operation == CraDevToolsApply && tools)) {
+    auto* frame = contents->GetPrimaryMainFrame();
+    if (frame && frame->IsActive() && frame->IsRenderFrameLive()) {
+      DevToolsWindow::OpenDevToolsWindow(
+          contents, cra::PageDevToolsAction(action ? action : ""),
+          DevToolsOpenedByAction::kUnknown);
+      return DevToolsWindow::GetInstanceForInspectedWebContents(contents) != nullptr;
+    }
+  }
+  return 0;
 }
 
 int __cdecl CraHostedIsCapturingUserMedia(CraWindowsPage* page) {

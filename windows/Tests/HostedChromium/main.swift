@@ -50,7 +50,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, editing, commands, pageScript, zoom, printing, adoption, relaunch, updating, quitting }
+    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, editing, commands, pageScript, zoom, printing, devTools, adoption, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -97,6 +97,9 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var commandsVerified = false
     private var zoomVerified = false
     private var printingVerified = false
+    private var devToolsVerified = false
+    private var devToolsOpened: Set<ObjectIdentifier> = []
+    private var devToolsClosed: Set<ObjectIdentifier> = []
     private var zoomLabels: [String] = []
     private var incognitoSessionVerified = false
     private var pageScriptVerified = false
@@ -360,12 +363,17 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 phase = .quitting
                 quit()
             }
-        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .printing, .adoption, .updating, .quitting: break
+        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .printing, .devTools, .adoption, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
 
     private func completeChecks() {
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_DEVTOOLS_CHECK"] == "1", !devToolsVerified, let browser {
+            phase = .devTools
+            Task { await verifyDevTools(browser) }
+            return
+        }
         if ProcessInfo.processInfo.environment["CRA_HOSTED_PRINT_CHECK"] == "1", !printingVerified, let browser {
             phase = .printing
             Task { await verifyPrinting(browser) }
@@ -719,6 +727,98 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         guard inMenu(), sendZoomKey(owner: address, VK_DOWN) else { return false }
         try? await Task.sleep(for: .milliseconds(120))
         return sendZoomKey(owner: address, VK_RETURN)
+    }
+
+    private func verifyDevTools(_ regular: CraBrowser) async {
+        func wait(until predicate: () -> Bool) async -> Bool {
+            let end = Date().addingTimeInterval(10)
+            while !failed && Date() < end {
+                if predicate() { return true }
+                try? await Task.sleep(for: .milliseconds(75))
+            }
+            return false
+        }
+
+        func nativeInspectorIsForeground() -> Bool {
+            guard let window = GetForegroundWindow() else { return false }
+            var process: DWORD = 0
+            GetWindowThreadProcessId(window, &process)
+            guard process == GetCurrentProcessId(), IsWindowVisible(window) else { return false }
+            var title = [WCHAR](repeating: 0, count: 256)
+            guard GetWindowTextW(window, &title, Int32(title.count)) > 0 else { return false }
+            return String(decodingCString: title, as: UTF16.self).hasPrefix("DevTools")
+        }
+
+        func verify(_ page: CraBrowser, expectedPath: String) async -> Bool {
+            let identity = ObjectIdentifier(page)
+            guard !page.hasDevTools else { return false }
+            let scriptURL = first.deletingLastPathComponent().appendingPathComponent("devtools-target.js")
+            page.executeJavaScript("""
+                const script = document.createElement('script');
+                script.src = '\(scriptURL.absoluteString)';
+                document.head.appendChild(script);
+                """)
+            guard await wait(until: { page.currentTitle == "Cra mapped script ready" }) else { return false }
+            page.devToolsAction = "console"
+            page.showDevTools()
+            guard await wait(until: {
+                page.hasDevTools && devToolsOpened.contains(identity) && nativeInspectorIsForeground()
+            }) else { return false }
+            page.executeJavaScript("""
+                (async () => {
+                    if (location.protocol !== 'devtools:' || !location.pathname.startsWith('/bundled/') ||
+                        new URLSearchParams(location.search).get('panel') !== 'console') return;
+                    const sdk = await import('./core/sdk/sdk.js');
+                    const target = sdk.TargetManager.TargetManager.instance().primaryPageTarget();
+                    const debuggerModel = target?.model(sdk.DebuggerModel.DebuggerModel);
+                    if (!debuggerModel) return;
+                    for (let attempt = 0; attempt < 40; attempt++) {
+                        const script = debuggerModel.scriptsForSourceURL('\(scriptURL.absoluteString)')[0];
+                        const map = script && await debuggerModel.sourceMapManager().sourceMapForClientPromise(script);
+                        if (map?.sourceURLs().some(url => url.endsWith('/devtools-source.ts'))) {
+                            const context = target.model(sdk.RuntimeModel.RuntimeModel)?.defaultExecutionContext();
+                            await context?.evaluate({
+                                expression: "if (location.pathname === '\(expectedPath)') document.title = 'Cra inspected \(expectedPath)'",
+                                silent: true, returnByValue: true,
+                            }, false, false);
+                            return;
+                        }
+                        await new Promise(resolve => setTimeout(resolve, 75));
+                    }
+                })();
+                """, inDevTools: true)
+            guard await wait(until: { page.currentTitle == "Cra inspected \(expectedPath)" }) else { return false }
+            page.closeDevTools()
+            return await wait { !page.hasDevTools && devToolsClosed.contains(identity) }
+        }
+
+        guard await verify(regular, expectedPath: "/first") else {
+            fail("The regular window did not open, target, and close its bundled DevTools frontend")
+            return
+        }
+        let little = NSWindow(contentRect: CGRect(x: 130, y: 130, width: 540, height: 420),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        let littleHost = PlatformWindow(window: little)
+        let holder = NSView(frame: CGRect(x: 0, y: 0, width: 540, height: 420))
+        little.contentView = holder
+        let privatePage = CraBrowser(frame: holder.bounds, url: second.absoluteString, delegate: self,
+                                     incognito: true, profilePath: nil)
+        holder.addSubview(privatePage.containerView)
+        privatePage.containerView.autoresizingMask = [.width, .height]
+        defer {
+            privatePage.close()
+            littleHost.close()
+        }
+        guard littleHost.open(title: "Cra hosted DevTools little window"),
+              await wait(until: { privatePage.currentTitle == "Cra DOM second" }),
+              await verify(privatePage, expectedPath: "/second"),
+              regular.currentTitle == "Cra inspected /first" else {
+            fail("The private little window did not use its own page's bundled DevTools frontend and source map")
+            return
+        }
+        note("PASS Native bundled DevTools opened, inspected the selected regular and private pages, resolved their source maps, and closed")
+        devToolsVerified = true
+        completeChecks()
     }
 
     private func verifyPrinting(_ regular: CraBrowser) async {
@@ -1649,6 +1749,14 @@ private final class HostedChromiumTest: CraBrowserDelegate {
 
     func browser(_ browser: CraBrowser, didFailLoadingURL url: String, errorCode: Int) {
         if url == first.absoluteString || url == second.absoluteString { fail("Loopback page failed to load (\(errorCode))") }
+    }
+
+    func browserDidOpenUndockedDevTools(_ browser: CraBrowser) {
+        if phase == .devTools { devToolsOpened.insert(ObjectIdentifier(browser)) }
+    }
+
+    func browserDidCloseDevTools(_ browser: CraBrowser) {
+        if phase == .devTools { devToolsClosed.insert(ObjectIdentifier(browser)) }
     }
 
     func browser(_ browser: CraBrowser, didChangeMediaCapture capturing: Bool) {

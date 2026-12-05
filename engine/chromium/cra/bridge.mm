@@ -25,6 +25,7 @@
 #include "cra/history.h"
 #include "cra/web_apps.h"
 #include "cra/managed_extensions.h"
+#include "cra/page_devtools.h"
 #include "cra/page_find.h"
 #include "cra/page_history.h"
 #include "cra/page_protocol.h"
@@ -3605,16 +3606,7 @@ static TabSharingInfoBarDelegate* ShareInsteadBar(content::WebContents* contents
 - (DevToolsToggleAction)toggleAction {
   NSString* action = self.devToolsAction;
   self.devToolsAction = nil;
-  if ([action isEqualToString:@"console"]) {
-    return DevToolsToggleAction::ShowConsolePanel();
-  }
-  if ([action isEqualToString:@"elements"]) {
-    return DevToolsToggleAction::ShowElementsPanel();
-  }
-  if ([action isEqualToString:@"inspect"]) {
-    return DevToolsToggleAction::Inspect();
-  }
-  return DevToolsToggleAction::Show();
+  return cra::PageDevToolsAction(base::SysNSStringToUTF8(action));
 }
 
 - (void)showDevTools {

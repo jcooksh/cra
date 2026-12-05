@@ -10,7 +10,7 @@ enum NativePageAction: Int32 {
 struct NativeHostedPageEvent: Sendable {
     enum Kind: Int32, Sendable {
         case beganNavigation = 1, beganLoading, committed, changedTitle, stoppedLoading, finished, failed, closed
-        case videoPictureInPictureChanged, audibleChanged, soundPlayingChanged, linkWindowRequested, exclusiveAccessChanged, fullscreenChanged, newTabRequested, mediaCaptureChanged
+        case videoPictureInPictureChanged, audibleChanged, soundPlayingChanged, linkWindowRequested, exclusiveAccessChanged, fullscreenChanged, newTabRequested, mediaCaptureChanged, devToolsChanged
     }
 
     let kind: Kind
@@ -27,6 +27,7 @@ struct NativeHostedPageAPI {
     typealias FindReply = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Int32, Int32, Int32, Int32, Int32) -> Void
     typealias Find = @convention(c) (OpaquePointer?, UnsafePointer<UInt16>?, Int, Int32, Int32, UnsafePointer<CChar>?, Int32, UnsafeMutableRawPointer?, FindReply?) -> Int32
     typealias StopFind = @convention(c) (OpaquePointer?, Int32) -> Void
+    typealias DevTools = @convention(c) (OpaquePointer?, Int32, UnsafePointer<CChar>?) -> Int32
     typealias ExecuteJavaScript = @convention(c) (OpaquePointer?, UnsafePointer<CChar>?, Int, Int32) -> Int32
     typealias RunChromeCommand = @convention(c) (OpaquePointer?, UnsafePointer<CChar>?, Int) -> Int32
     typealias Contents = @convention(c) (OpaquePointer?) -> UnsafeMutableRawPointer?
@@ -76,6 +77,7 @@ struct NativeHostedPageAPI {
     let chromeZoomBubbleShowing: AudioStatus?
     let setPageScale: SetPageScale?
     let executeJavaScript: ExecuteJavaScript?
+    let devTools: DevTools?
     let soundUncontrollable: AudioStatus?
     let screenshots: NativeHostedScreenshots.API?
     let evaluation: NativeHostedEvaluation.API?
@@ -138,6 +140,7 @@ struct NativeHostedPageAPI {
         chromeZoomBubbleShowing = resolve("CraHostedChromeZoomBubbleShowing", as: AudioStatus.self)
         setPageScale = resolve("CraSetHostedPageScale", as: SetPageScale.self)
         executeJavaScript = resolve("CraExecuteHostedPageJavaScript", as: ExecuteJavaScript.self)
+        devTools = resolve("CraRunHostedDevTools", as: DevTools.self)
         soundUncontrollable = resolve("CraHostedSoundUncontrollable", as: AudioStatus.self)
         if let capture = resolve("CraCaptureHostedScreenshot", as: NativeHostedScreenshots.Capture.self),
            let release = resolve("CraReleaseHostedScreenshot", as: NativeHostedScreenshots.Release.self) {

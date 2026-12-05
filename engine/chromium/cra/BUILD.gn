@@ -27,6 +27,7 @@ source_set("core") {
     "engine_lifecycle.cc",
     "engine_lifecycle.h",
     "engine_main.mm",
+    "page_devtools.h",
     "page_find.h",
     "page_menu_labels.h",
     "page_history.cc",

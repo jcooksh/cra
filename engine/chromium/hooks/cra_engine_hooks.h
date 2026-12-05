@@ -84,6 +84,11 @@ using KeyEventHook = int (*)(content::WebContents* contents,
                              bool unhandled);
 inline KeyEventHook g_key_event = nullptr;
 
+// Only Windows hosted browser pages use the bundled, undocked frontend.
+// A missing state queries membership without emitting an event.
+using HostedDevToolsState = bool (*)(content::WebContents*, std::optional<bool>);
+inline HostedDevToolsState g_hosted_devtools_state = nullptr;
+
 // Where a download is saved: Cra's app decides (its save panel, or its Downloads folder) instead of Chrome's
 // save panel, for every download (Cra sets download.prompt_for_download). `done` gets the path, or nothing to
 // cancel (patches/cra-downloads.patch).

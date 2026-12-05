@@ -42,3 +42,4 @@ cra-page-zoom-win.patch
 cra-installed-web-apps-win.patch
 cra-hosted-zoom-keys-win.patch
 cra-hosted-print-win.patch
+cra-hosted-devtools-win.patch

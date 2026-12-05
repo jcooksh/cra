@@ -99,6 +99,7 @@ WINDOWS_SOURCES = {
     "cra/engine_lifecycle.h": "cra/engine_lifecycle.h",
     "cra/hosted_browser.cc": "cra/hosted_browser.cc",
     "cra/hosted_browser.h": "cra/hosted_browser.h",
+    "cra/page_devtools.h": "cra/page_devtools.h",
     "cra/page_find.h": "cra/page_find.h",
     "cra/history_search.cc": "cra/history_search.cc",
     "cra/history_search.h": "cra/history_search.h",

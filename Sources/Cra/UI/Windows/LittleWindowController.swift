@@ -3006,6 +3006,17 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         syncDevToolsWindow()
     }
 
+    #if os(Windows)
+    func browserDidOpenUndockedDevTools(_ browser: CraBrowser) {
+        guard browser === self.browser else { return }
+        devToolsDocked = false
+        devTools.didOpen()
+        take(devToolsCalls.frontendShowsPanel(first: true))
+        syncFloatingBar()
+        layoutPageWindows()
+    }
+    #endif
+
     func browserDidCloseDevTools(_ browser: CraBrowser) {
         guard browser === self.browser else { return }
         clearDevTools()

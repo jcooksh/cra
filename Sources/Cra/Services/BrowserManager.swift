@@ -3051,6 +3051,16 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         delegate?.browserManagerDevToolsChanged()
     }
 
+    #if os(Windows)
+    func browserDidOpenUndockedDevTools(_ browser: CraBrowser) {
+        guard let id = tabID(of: browser), let rt = runtimes[id] else { return }
+        devToolsDockedState[id] = false
+        rt.devTools.didOpen()
+        take(rt.devToolsCalls.frontendShowsPanel(first: true), on: rt)
+        delegate?.browserManagerDevToolsChanged()
+    }
+    #endif
+
     func browserDidCloseDevTools(_ browser: CraBrowser) {
         guard let id = tabID(of: browser) else { return }
         devToolsViews[id] = nil
