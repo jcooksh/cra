@@ -70,8 +70,8 @@ public final class NSGraphicsContext {
             MainActor.assumeIsolated {
                 withCurrent(ctx) {
                     if let layer = view.layer, !layer.isHidden {
-                        paintGradient(layer, in: view.bounds, flipped: view.isFlipped, opacity: opacity, context: ctx)
-                        paintBitmap(layer, in: view.bounds, flipped: view.isFlipped, opacity: opacity, context: ctx)
+                        paintGradient(layer, in: view.drawnBounds, flipped: view.isFlipped, opacity: opacity, context: ctx)
+                        paintBitmap(layer, in: view.drawnBounds, flipped: view.isFlipped, opacity: opacity, context: ctx)
                     }
                     if opacity < 1 {
                         ctx.setAlpha(opacity)
@@ -93,14 +93,14 @@ public final class NSGraphicsContext {
             context.setAlpha(opacity)
             if let color = layer.backgroundColor {
                 context.setFillColor(color)
-                if let path = layer.cornerPath(in: view.bounds) {
+                if let path = layer.cornerPath(in: view.drawnBounds) {
                     context.addPath(path)
                     context.fillPath()
                 } else {
-                    context.fill(view.bounds)
+                    context.fill(view.drawnBounds)
                 }
             }
-            paintBorder(layer, bounds: view.bounds, context: context)
+            paintBorder(layer, bounds: view.drawnBounds, context: context)
         }
     }
 
@@ -110,12 +110,12 @@ public final class NSGraphicsContext {
         guard let transform = deviceTransform(of: view, windowHeight: windowHeight, scale: scale) else { return }
         WindowsCoreGraphics.draw(in: dc, clip: clip, transform: transform) { context in
             if let owner = view.layer, owner.masksToBounds {
-                if let rounded = owner.cornerPath(in: view.bounds) { context.clip(to: rounded) }
-                else { context.clip(to: view.bounds) }
+                if let rounded = owner.cornerPath(in: view.drawnBounds) { context.clip(to: rounded) }
+                else { context.clip(to: view.drawnBounds) }
             }
             if let owner = view.layer {
                 // Backing-layer children share the NSView's coordinate space, including its bounds origin.
-                guard let placement = owner.sublayerPlacement(in: view.bounds.size,
+                guard let placement = owner.sublayerPlacement(in: view.drawnBounds.size,
                                                                transform: owner.presentationSublayerTransform) else { return }
                 context.concatenate(placement)
             }
@@ -318,8 +318,8 @@ public final class NSGraphicsContext {
     static func pushBoundsClip(_ view: NSView, in dc: UnsafeMutableRawPointer, windowHeight: CGFloat, scale: CGFloat,
                                composited: Bool = true) -> Int32? {
         guard let transform = deviceTransform(of: view, windowHeight: windowHeight, scale: scale, composited: composited) else { return nil }
-        let rounded = view.layer.flatMap { $0.masksToBounds ? $0.cornerPath(in: view.bounds) : nil }
-        let path = rounded ?? CGPath(rect: view.bounds, transform: nil)
+        let rounded = view.layer.flatMap { $0.masksToBounds ? $0.cornerPath(in: view.drawnBounds) : nil }
+        let path = rounded ?? CGPath(rect: view.drawnBounds, transform: nil)
         guard let region = graphicsRegion(path, transform: transform, fillRule: .winding) else { return nil }
         return pushRegion(region, in: dc)
     }
@@ -348,12 +348,7 @@ public final class NSGraphicsContext {
     private static func deviceTransform(of view: NSView, windowHeight: CGFloat, scale: CGFloat,
                                         composited: Bool = true) -> CGAffineTransform? {
         let device = CGAffineTransform(a: scale, b: 0, c: 0, d: -scale, tx: 0, ty: windowHeight * scale)
-        if composited { return view.backingGeometry()?.transform.concatenating(device) }
-        let origin = view.convert(.zero as CGPoint, to: nil)
-        let x = view.convert(CGPoint(x: 1, y: 0), to: nil)
-        let y = view.convert(CGPoint(x: 0, y: 1), to: nil)
-        return CGAffineTransform(a: x.x - origin.x, b: x.y - origin.y, c: y.x - origin.x, d: y.y - origin.y,
-                                 tx: origin.x, ty: origin.y).concatenating(device)
+        return view.backingGeometry(includesLayerTransforms: composited)?.transform.concatenating(device)
     }
     #endif
 }

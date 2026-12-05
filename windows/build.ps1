@@ -617,6 +617,14 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $transactionProof $appOutput
     Write-Host "Built $transactionProof from the original page reveal motion."
 
+    $splitDropRegion = Join-Path $repo 'Sources/Cra/UI/SplitView/SplitDropRegionView.swift'
+    $viewFrameTest = Join-Path $PSScriptRoot 'Tests/ViewFrameAnimation/main.swift'
+    $viewFrameProof = Join-Path $appOutput 'CraViewFrameAnimationTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraViewFrameAnimationTests `
+        -o $viewFrameProof $splitDropRegion $viewFrameTest @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $viewFrameProof $appOutput
+    Write-Host "Built $viewFrameProof from the original split drop region."
+
     $coverSource = Join-Path $repo 'Sources/Cra/UI/Sidebar/NowPlayingCoverView.swift'
     $bitmapTest = Join-Path $PSScriptRoot 'Tests/LayerBitmap/main.swift'
     $bitmapProof = Join-Path $appOutput 'CraLayerBitmapTests.exe'

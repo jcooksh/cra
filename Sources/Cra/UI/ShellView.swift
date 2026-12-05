@@ -132,7 +132,7 @@ final class ShellView: NSView {
     /// would land, and the others make room for it, until the drag leaves or ends.
     private(set) var dropPreview: SplitDropProposal.Insert?
     static let dropRegionID = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
-    let dropRegion = SplitDropRegionView()
+    let dropRegion = SplitDropRegionView(frame: .zero, cornerRadius: CraMetrics.contentCornerRadius)
     /// The pane a drop would replace: Arc rings it as it rings the focused pane.
     var dropReplaceID: UUID? { didSet { if dropReplaceID != oldValue { updateFocusRings() } } }
     /// Panes without a page (Arc's tinted "Search or Enter URL…" pane).
@@ -811,12 +811,7 @@ final class ShellView: NSView {
             ctx.timingFunction = SplitPaneLayout.Constants.transitionTiming
             ctx.allowsImplicitAnimation = true
             for c in paneCards { if let f = target.frames[c.tabID] { c.animator().frame = f } }
-            if let f = target.frames[Self.dropRegionID] {
-                dropRegion.animator().frame = f
-                dropRegion.animator().alphaValue = 1
-            } else {
-                dropRegion.animator().alphaValue = 0
-            }
+            dropRegion.animateLayout(to: target.frames[Self.dropRegionID])
         } completionHandler: { [weak self] in
             guard let self else { return }
             if self.dropPreview == nil { self.dropRegion.removeFromSuperview() }

@@ -4,9 +4,10 @@ import AppKit
 /// pane): a card with nothing in it, the window's backdrop showing through.
 final class SplitDropRegionView: NSView {
     var isDark = false { didSet { if isDark != oldValue { refresh() } } }
-    var cornerRadius: CGFloat = CraMetrics.contentCornerRadius { didSet { layer?.cornerRadius = cornerRadius } }
+    var cornerRadius: CGFloat { didSet { layer?.cornerRadius = cornerRadius } }
 
-    override init(frame: NSRect) {
+    init(frame: NSRect, cornerRadius: CGFloat) {
+        self.cornerRadius = cornerRadius
         super.init(frame: frame)
         wantsLayer = true
         layer?.cornerCurve = .continuous
@@ -19,6 +20,11 @@ final class SplitDropRegionView: NSView {
 
     /// It never takes a click or a drop itself: the drag stays with the panes under it.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func animateLayout(to frame: NSRect?) {
+        if let frame { animator().frame = frame }
+        animator().alphaValue = frame == nil ? 0 : 1
+    }
 
     private func refresh() {
         layer?.backgroundColor = NSColor(white: isDark ? 1 : 0, alpha: isDark ? 0.04 : 0.03).cgColor

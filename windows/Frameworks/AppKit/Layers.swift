@@ -252,13 +252,21 @@ open class CALayer {
     }
 
     public func presentation() -> CALayer? {
-        guard frameTransition != nil || opacityTransition != nil || !animations.isEmpty else { return nil }
+        let viewFrame = presentedViewFrame?()
+        let viewOpacity = presentedViewOpacity?()
+        guard viewFrame != nil || viewOpacity != nil || frameTransition != nil ||
+              opacityTransition != nil || !animations.isEmpty else { return nil }
         let layer = CALayer()
         let geometry = presentationGeometry()
         layer.modelBounds = geometry.bounds
         layer.modelPosition = geometry.position
+        if let viewFrame {
+            layer.modelBounds.size = viewFrame.size
+            layer.modelPosition = CGPoint(x: viewFrame.minX + viewFrame.width * anchorPoint.x,
+                                          y: viewFrame.minY + viewFrame.height * anchorPoint.y)
+        }
         layer.anchorPoint = anchorPoint
-        layer.modelOpacity = presentationOpacity
+        layer.modelOpacity = presentationOpacity * (viewOpacity ?? 1)
         layer.transform = presentationTransform
         layer.sublayerTransform = presentationSublayerTransform
         return layer
@@ -283,6 +291,8 @@ open class CALayer {
     }
 
     var changed: (() -> Void)?
+    var presentedViewFrame: (() -> CGRect?)?
+    var presentedViewOpacity: (() -> Float?)?
 
     public init() {}
 
@@ -350,20 +360,40 @@ public final class NSAnimationContext {
     private static let threadKey = "Cra.AppKit.animation"
     public var duration: TimeInterval = 0.25
     public var timingFunction: CAMediaTimingFunction?
+    public var allowsImplicitAnimation = false
+    private var usingAnimator = false
 
     static var active: NSAnimationContext? {
         Thread.current.threadDictionary[threadKey] as? NSAnimationContext
     }
 
-    public static func runAnimationGroup(_ changes: (NSAnimationContext) -> Void) {
+    public static func runAnimationGroup(_ changes: (NSAnimationContext) -> Void, completionHandler: (() -> Void)? = nil) {
         let previous = active
         let context = NSAnimationContext()
-        Thread.current.threadDictionary[threadKey] = context
-        defer {
-            if let previous { Thread.current.threadDictionary[threadKey] = previous }
-            else { Thread.current.threadDictionary.removeObject(forKey: threadKey) }
+        if let previous {
+            context.duration = previous.duration
+            context.timingFunction = previous.timingFunction
+            context.allowsImplicitAnimation = previous.allowsImplicitAnimation
         }
+        Thread.current.threadDictionary[threadKey] = context
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock(completionHandler)
         changes(context)
+        if let previous { Thread.current.threadDictionary[threadKey] = previous }
+        else { Thread.current.threadDictionary.removeObject(forKey: threadKey) }
+        CATransaction.commit()
+    }
+
+    func changesAreAnimated(in view: NSView) -> Bool {
+        usingAnimator || (allowsImplicitAnimation && view.layer != nil)
+    }
+
+    func goThroughAnimator(_ change: () -> Void) {
+        let previous = usingAnimator
+        usingAnimator = true
+        defer { usingAnimator = previous }
+        change()
     }
 }
 
@@ -371,11 +401,25 @@ public final class NSViewAnimator {
     private weak var view: NSView?
     init(_ view: NSView) { self.view = view }
 
+    public var frame: NSRect {
+        get { view?.frame ?? .zero }
+        set {
+            guard let view else { return }
+            animate { view.frame = newValue }
+        }
+    }
+
     public var alphaValue: CGFloat {
         get { view?.alphaValue ?? 0 }
         set {
-            let context = NSAnimationContext.active
-            view?.setAlpha(newValue, duration: context?.duration ?? 0, timing: context?.timingFunction)
+            guard let view else { return }
+            animate { view.alphaValue = newValue }
         }
     }
+
+    private func animate(_ change: () -> Void) {
+        if let context = NSAnimationContext.active { context.goThroughAnimator(change) }
+        else { NSAnimationContext.runAnimationGroup { $0.goThroughAnimator(change) } }
+    }
+
 }

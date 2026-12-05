@@ -838,8 +838,7 @@ open class NSWindow: NSResponder {
         }
     }
 
-    /// The painter receives back-to-front layers in logical window coordinates. An unfinished fade
-    /// asks the host to invalidate again so native paint messages continue the animation.
+    /// The painter receives back-to-front layers in logical window coordinates.
     public func renderLayers(_ draw: (NSViewLayerSnapshot) -> Void) {
         render(draw)
     }
@@ -888,10 +887,8 @@ open class NSWindow: NSResponder {
         content.layoutSubtreeIfNeeded()
         updatePlatformPresentation()
         let clip = frame.isEmpty ? content.convert(content.bounds, to: nil) : NSRect(origin: .zero, size: frame.size)
-        if content.render(at: ProcessInfo.processInfo.systemUptime, clip: clip, opacity: 1, drawLayer: draw, drawBacking: backing,
-                          drawControl: controls, drawView: views, drawMaterial: materials,
-                          drawSublayer: sublayers, pushLayerMask: pushMask, pushBoundsClip: pushBounds, popLayerMask: popMask) {
-            invalidateContents(clip)
-        }
+        content.render(clip: clip, opacity: 1, drawLayer: draw, drawBacking: backing,
+                       drawControl: controls, drawView: views, drawMaterial: materials,
+                       drawSublayer: sublayers, pushLayerMask: pushMask, pushBoundsClip: pushBounds, popLayerMask: popMask)
     }
 }

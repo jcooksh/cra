@@ -109,11 +109,13 @@ public final class CATransaction {
     }
 
     static func animate<Value>(from: Value, to: Value, interpolate: @escaping (Value, Value, CGFloat) -> Value,
+                               viewContext: NSAnimationContext? = nil,
                                redraw: @escaping () -> Void) -> LayerTransition<Value>? {
-        guard let scope = current, Thread.isMainThread, !scope.disablesActions, scope.duration > 0 else { return nil }
-        let timing = scope.timing ?? CAMediaTimingFunction(name: .default)
+        guard let scope = current, Thread.isMainThread, viewContext != nil || !scope.disablesActions else { return nil }
+        let duration = viewContext?.duration ?? scope.duration
+        guard duration.isFinite, duration > 0 else { return nil }
+        let timing = viewContext?.timingFunction ?? scope.timing ?? CAMediaTimingFunction(name: .default)
         let transition = LayerTransition(value: from, groups: completionGroups(for: scope))
-        let duration = scope.duration
         scope.batch.starts.append { [weak transition] in
             guard let transition else { return }
             MainActor.assumeIsolated {
@@ -132,6 +134,7 @@ public final class CATransaction {
 final class LayerTransition<Value> {
     var value: Value
     var timer: WindowAnimation?
+    private(set) var isFinished = false
     private var groups: [DispatchGroup]
 
     init(value: Value, groups: [DispatchGroup]) {
@@ -141,6 +144,7 @@ final class LayerTransition<Value> {
     }
 
     func finish() {
+        isFinished = true
         timer = nil
         for group in groups { group.leave() }
         groups.removeAll()

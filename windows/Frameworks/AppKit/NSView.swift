@@ -159,6 +159,10 @@ open class NSView: NSResponder {
     public var layer: CALayer? {
         didSet {
             oldValue?.changed = nil
+            oldValue?.presentedViewFrame = nil
+            oldValue?.presentedViewOpacity = nil
+            layer?.presentedViewOpacity = { [weak self] in self?.alphaTransition.map { Float($0.value) } }
+            layer?.presentedViewFrame = { [weak self] in self?.frameTransition?.value }
             layer?.changed = { [weak self] in
                 if let self { self.setNeedsDisplay(self.bounds) }
             }
@@ -168,18 +172,10 @@ open class NSView: NSResponder {
     }
     public var alphaValue: CGFloat {
         get { alpha }
-        set { setAlpha(newValue, duration: 0) }
-    }
-
-    private struct Fade {
-        let from: CGFloat
-        let began: TimeInterval
-        let duration: TimeInterval
-        let timing: CAMediaTimingFunction?
+        set { setAlpha(newValue) }
     }
 
     private var alpha: CGFloat = 1
-    private var fade: Fade?
     private var dirty = true
     private var cursorRectsDirty = true
     private var trackingAreasDirty = true
@@ -212,20 +208,22 @@ open class NSView: NSResponder {
             setFrameOrigin(newValue.origin)
             setFrameSize(newValue.size)
             settingFrame = nested
-            if old != frameRect { frameChanged() }
+            if old != frameRect { frameChanged(from: old) }
         }
     }
 
     open func setFrameOrigin(_ newOrigin: NSPoint) {
         guard frameRect.origin != newOrigin else { return }
+        let old = frameRect
         let oldArea = convert(boundsRect, to: nil)
         frameRect.origin = newOrigin
         geometryChanged(oldArea: oldArea)
-        frameChanged()
+        frameChanged(from: old)
     }
 
     open func setFrameSize(_ newSize: NSSize) {
-        let oldSize = frameRect.size
+        let old = frameRect
+        let oldSize = old.size
         guard oldSize != newSize else { return }
         let oldBounds = boundsRect
         let oldArea = convert(oldBounds, to: nil)
@@ -237,11 +235,12 @@ open class NSView: NSResponder {
         needsLayout = true
         layer?.frame = bounds
         geometryChanged(oldArea: oldArea)
-        frameChanged()
+        frameChanged(from: old)
     }
 
-    private func frameChanged() {
+    private func frameChanged(from old: NSRect) {
         guard !settingFrame else { return }
+        prepareFrameTransition(from: old, to: frameRect)
         if postsFrameChangedNotifications {
             NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self)
         }
@@ -503,32 +502,41 @@ open class NSView: NSResponder {
                        y: boundsRect.minY + dy / scaleY)
     }
 
-    /// An AppKit-owned backing layer changes pixels without moving the NSView's layout or input coordinates.
-    func backingGeometry() -> (transform: CGAffineTransform, hasTransform: Bool)? {
+    private var drawnFrame: NSRect { frameTransition?.value ?? frameRect }
+
+    var drawnBounds: NSRect {
+        guard frameTransition != nil else { return boundsRect }
+        let frame = drawnFrame
+        return NSRect(origin: boundsRect.origin, size: NSSize(width: frame.width / scaleX, height: frame.height / scaleY))
+    }
+
+    /// Presentation geometry affects painting while AppKit lays out and dispatches input in model coordinates.
+    func backingGeometry(includesLayerTransforms: Bool = true) -> (transform: CGAffineTransform, hasTransform: Bool)? {
         let parent: (CGAffineTransform, Bool)
         if let superview {
-            guard let geometry = superview.backingGeometry() else { return nil }
+            guard let geometry = superview.backingGeometry(includesLayerTransforms: includesLayerTransforms) else { return nil }
             parent = (geometry.transform, geometry.hasTransform)
         } else {
             parent = (.identity, false)
         }
-        let layerTransform = layer?.presentationTransform ?? CATransform3DIdentity
+        let layerTransform = includesLayerTransforms ? layer?.presentationTransform ?? CATransform3DIdentity : CATransform3DIdentity
         let changed = !CATransform3DIsIdentity(layerTransform)
+        let frame = drawnFrame
         let y = changesOrientation ? -scaleY : scaleY
         let layout = CGAffineTransform(a: scaleX, b: 0, c: 0, d: y,
-                                       tx: frameRect.minX - boundsRect.minX * scaleX,
-                                       ty: (changesOrientation ? frameRect.maxY : frameRect.minY) - boundsRect.minY * y)
+                                       tx: frame.minX - boundsRect.minX * scaleX,
+                                       ty: (changesOrientation ? frame.maxY : frame.minY) - boundsRect.minY * y)
         var transform = layout
         if changed, let layer {
             guard let affine = layerTransform.planarAffine, affine.a * affine.d - affine.b * affine.c != 0 else { return nil }
             // The backing layer is placed in its parent's coordinates, even when its view draws flipped.
-            let x = frameRect.minX + frameRect.width * layer.anchorPoint.x
-            let y = frameRect.minY + frameRect.height * layer.anchorPoint.y
+            let x = frame.minX + frame.width * layer.anchorPoint.x
+            let y = frame.minY + frame.height * layer.anchorPoint.y
             transform = layout.concatenating(CGAffineTransform(translationX: -x, y: -y))
                 .concatenating(affine)
                 .concatenating(CGAffineTransform(translationX: x, y: y))
         }
-        return (transform.concatenating(parent.0), changed || parent.1)
+        return (transform.concatenating(parent.0), changed || frame != frameRect || parent.1)
     }
 
     open func hitTest(_ point: NSPoint) -> NSView? {
@@ -635,27 +643,50 @@ open class NSView: NSResponder {
 
     public func animator() -> NSViewAnimator { NSViewAnimator(self) }
 
-    func setAlpha(_ value: CGFloat, duration: TimeInterval, timing: CAMediaTimingFunction? = nil) {
+    private var frameTransition: LayerTransition<NSRect>?
+    private var alphaTransition: LayerTransition<CGFloat>?
+
+    private func prepareFrameTransition(from old: NSRect, to target: NSRect) {
+        let from = frameTransition?.value ?? old
+        guard let context = NSAnimationContext.active, context.changesAreAnimated(in: self),
+              window?.isVisible == true, from != target else {
+            frameTransition = nil
+            return
+        }
+        frameTransition = CATransaction.animate(from: from, to: target, interpolate: Self.interpolateFrame,
+                                                 viewContext: context, redraw: { [weak self] in self?.invalidateViewAnimation() })
+    }
+
+    private static func interpolateFrame(_ from: NSRect, _ to: NSRect, _ progress: CGFloat) -> NSRect {
+        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * progress }
+        return NSRect(x: mix(from.minX, to.minX), y: mix(from.minY, to.minY),
+                      width: mix(from.width, to.width), height: mix(from.height, to.height))
+    }
+
+    private func invalidateViewAnimation() {
+        if frameTransition?.isFinished == true { frameTransition = nil }
+        if alphaTransition?.isFinished == true { alphaTransition = nil }
+        if let window {
+            window.invalidateContents(window.contentView?.bounds ?? frameRect)
+        }
+    }
+
+    private func setAlpha(_ value: CGFloat) {
         let next = value.isFinite ? min(1, max(0, value)) : 0
-        guard next != alpha || (duration <= 0 && fade != nil) else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        let from = presentationAlpha(at: now)
+        let animation = NSAnimationContext.active.flatMap { $0.changesAreAnimated(in: self) ? $0 : nil }
+        guard next != alpha else { return }
+        let from = alphaTransition?.value ?? alpha
         alpha = next
-        fade = duration.isFinite && duration > 0 && from != next ? Fade(from: from, began: now, duration: duration, timing: timing) : nil
+        alphaTransition = animation.flatMap { context in
+            guard window?.isVisible == true, from != next else { return nil }
+            return CATransaction.animate(from: from, to: next,
+                                         interpolate: { $0 + ($1 - $0) * $2 }, viewContext: context,
+                                         redraw: { [weak self] in self?.invalidateViewAnimation() })
+        }
         setNeedsDisplay(bounds)
     }
 
-    private func presentationAlpha(at now: TimeInterval) -> CGFloat {
-        guard let fade else { return alpha }
-        let progress = max(0, (now - fade.began) / fade.duration)
-        guard progress < 1 else {
-            self.fade = nil
-            return alpha
-        }
-        return fade.from + (alpha - fade.from) * CGFloat(fade.timing?.progress(at: progress) ?? progress)
-    }
-
-    func render(at now: TimeInterval, clip: NSRect, opacity: CGFloat,
+    func render(clip: NSRect, opacity: CGFloat,
                 drawLayer: (NSViewLayerSnapshot) -> Void,
                 drawBacking: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                 drawControl: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
@@ -664,23 +695,25 @@ open class NSView: NSResponder {
                 drawSublayer: ((NSView, CALayer, NSRect, CGFloat) -> Void)? = nil,
                 pushLayerMask: ((NSView, CALayer) -> Int32?)? = nil,
                 pushBoundsClip: ((NSView) -> Int32?)? = nil,
-                popLayerMask: ((Int32) -> Void)? = nil) -> Bool {
-        guard !isHidden, !clip.isEmpty else { return false }
-        let opacity = opacity * presentationAlpha(at: now) * CGFloat(layer?.presentationOpacity ?? 1)
-        let geometry = drawBacking == nil ? nil : backingGeometry()
-        if drawBacking != nil && geometry == nil { return false }
+                popLayerMask: ((Int32) -> Void)? = nil) {
+        guard !isHidden, !clip.isEmpty else { return }
+        let opacity = opacity * (alphaTransition?.value ?? alpha) * CGFloat(layer?.presentationOpacity ?? 1)
+        let usesPresentation = drawBacking != nil || drawControl != nil
+        let geometry = usesPresentation ? backingGeometry(includesLayerTransforms: drawBacking != nil) : nil
+        if usesPresentation && geometry == nil { return }
         let visualTransform = geometry?.hasTransform == true ? geometry?.transform : nil
         func visualRect(_ rect: NSRect) -> NSRect {
             visualTransform.map { rect.applying($0) } ?? convert(rect, to: nil)
         }
-        let rect = visualRect(bounds)
+        let layoutBounds = usesPresentation ? drawnBounds : bounds
+        let rect = visualRect(layoutBounds)
         let intersection = rect.intersection(clip)
         let layer = self.layer
         func sublayerClip(_ sublayer: CALayer) -> CGRect {
             guard sublayer is CAGradientLayer, layer?.masksToBounds != true, !clipsToBounds else { return intersection }
             // The capture bubble's radial glows deliberately extend beyond its NSView.
             let rect = sublayer.presentationFrame
-            if let layer, let transform = layer.sublayerPlacement(in: bounds.size, transform: layer.presentationSublayerTransform) {
+            if let layer, let transform = layer.sublayerPlacement(in: layoutBounds.size, transform: layer.presentationSublayerTransform) {
                 return clip.intersection(visualRect(rect.applying(transform)))
             }
             return clip.intersection(visualRect(rect))
@@ -689,17 +722,16 @@ open class NSView: NSResponder {
         let clipsRoundedCorners = layer?.masksToBounds == true && layer?.roundsCorners == true
         if clipsRoundedCorners || (visualTransform != nil && (clipsToBounds || layer?.masksToBounds == true)),
            let pushBoundsClip {
-            guard let state = pushBoundsClip(self) else { return false }
+            guard let state = pushBoundsClip(self) else { return }
             boundsClip = state
         }
         defer { if let boundsClip { popLayerMask?(boundsClip) } }
         var maskState: Int32?
         if let mask = layer?.mask, let pushLayerMask {
-            guard let state = pushLayerMask(self, mask) else { return false }
+            guard let state = pushLayerMask(self, mask) else { return }
             maskState = state
         }
         defer { if let maskState { popLayerMask?(maskState) } }
-        var animating = fade != nil
         if !intersection.isEmpty, opacity > 0 {
             drawMaterial?(self, rect, intersection, opacity)
             if let layer, layer.backgroundColor != nil || layer.borderColor != nil {
@@ -722,15 +754,14 @@ open class NSView: NSResponder {
         let childClip = clipsToBounds || layer?.masksToBounds == true ? intersection : clip
         if opacity > 0 {
             for child in subviews {
-                if child.render(at: now, clip: childClip, opacity: opacity, drawLayer: drawLayer, drawBacking: drawBacking,
-                                drawControl: drawControl, drawView: drawView, drawMaterial: drawMaterial,
-                                drawSublayer: drawSublayer, pushLayerMask: pushLayerMask,
-                                pushBoundsClip: pushBoundsClip, popLayerMask: popLayerMask) { animating = true }
+                child.render(clip: childClip, opacity: opacity, drawLayer: drawLayer, drawBacking: drawBacking,
+                             drawControl: drawControl, drawView: drawView, drawMaterial: drawMaterial,
+                             drawSublayer: drawSublayer, pushLayerMask: pushLayerMask,
+                             pushBoundsClip: pushBoundsClip, popLayerMask: popLayerMask)
             }
             for sublayer in layer?.orderedSublayers ?? [] where sublayer.zPosition >= 0 {
                 drawSublayer?(self, sublayer, sublayerClip(sublayer), opacity)
             }
         }
-        return animating
     }
 }
