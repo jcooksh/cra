@@ -1,6 +1,12 @@
+#if os(Windows)
+@_spi(WindowsDrawing) import AppKit
+@_spi(WindowsDrawing) import CoreGraphics
+import WinSDK
+#else
 import AppKit
 import AudioToolbox
 import CoreImage
+#endif
 import CraCEF
 import QuartzCore
 import os
@@ -188,14 +194,43 @@ struct CapturePixels: @unchecked Sendable {
 
     nonisolated static func make(_ shot: String?) -> CapturePixels? {
         guard let shot, let o = try? JSONSerialization.jsonObject(with: Data(shot.utf8)) as? [String: Any],
-              let b64 = o["data"] as? String, let png = Data(base64Encoded: b64),
-              let source = CGImageSourceCreateWithData(png as CFData, nil),
+              let b64 = o["data"] as? String, let png = Data(base64Encoded: b64) else { return nil }
+        #if os(Windows)
+        guard let decoded = NSImage(data: png)?.windowsBitmap else { return nil }
+        let image = CGImage(width: decoded.width, height: decoded.height, alphaInfo: .noneSkipFirst,
+                            windowsBGRA: decoded.windowsBGRA)
+        #else
+        guard let source = CGImageSourceCreateWithData(png as CFData, nil),
               let decoded = CGImageSourceCreateImageAtIndex(source, 0, nil),
               let image = drawable(decoded)
         else { return nil }
+        #endif
         return CapturePixels(image: image, grey: dimmed(image))
     }
 
+    private static let queue = DispatchQueue(label: "app.cra.capture-pixels", qos: .userInitiated)
+
+    #if os(Windows)
+    nonisolated private static func dimmed(_ image: CGImage) -> CGImage? {
+        var pixels = image.windowsBGRA
+        guard !pixels.isEmpty, pixels.count.isMultiple(of: 4) else { return nil }
+        let dim = CaptureStyle.dim
+        pixels.withUnsafeMutableBytes { bitmap in
+            let bytes = bitmap.bindMemory(to: UInt8.self)
+            for offset in stride(from: 0, to: bytes.count, by: 4) {
+                let luma = (0.114 * CGFloat(bytes[offset]) +
+                            0.587 * CGFloat(bytes[offset + 1]) +
+                            0.299 * CGFloat(bytes[offset + 2])) * dim
+                let shade = UInt8(luma.rounded())
+                bytes[offset] = shade
+                bytes[offset + 1] = shade
+                bytes[offset + 2] = shade
+                bytes[offset + 3] = 255
+            }
+        }
+        return CGImage(width: image.width, height: image.height, alphaInfo: .noneSkipFirst, windowsBGRA: pixels)
+    }
+    #else
     /// The image in the layout Core Animation draws from (32-bit BGRX). A PNG decodes lazily and as RGBX, so its layer
     /// decoded and converted all 3.6 million pixels on the main thread at its first commit, 14–37 ms. No alpha: a
     /// screenshot has none, and the capture's PNG stays as it was.
@@ -210,7 +245,6 @@ struct CapturePixels: @unchecked Sendable {
         return context.makeImage()
     }
 
-    private static let queue = DispatchQueue(label: "app.cra.capture-pixels", qos: .userInitiated)
     // No working colour space: the matrix applies to the stored values, as Arc's does. One context for every capture.
     private static let context = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
 
@@ -229,6 +263,7 @@ struct CapturePixels: @unchecked Sendable {
         return context.createCGImage(out, from: CGRect(x: 0, y: 0, width: image.width, height: image.height),
                                      format: .BGRA8, colorSpace: image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!)
     }
+    #endif
 }
 
 // MARK: - The page, the lens and the pointer
@@ -1347,16 +1382,23 @@ enum CaptureCursors {
 /// system sound plays in the sound server, so the main thread never waits for an output device.
 @MainActor
 enum CaptureSound {
+    #if !os(Windows)
     private static let id: SystemSoundID? = {
         var id: SystemSoundID = 0
         let url = URL(fileURLWithPath: "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif")
         return AudioServicesCreateSystemSoundID(url as CFURL, &id) == noErr ? id : nil
     }()
+    #endif
 
     /// Settings ▸ Advanced "Play Cra sound effects" (Arc's "Play Arc sound effects").
     static var enabled = true
 
     static func play() {
-        if enabled, let id { AudioServicesPlaySystemSound(id) }
+        guard enabled else { return }
+        #if os(Windows)
+        _ = MessageBeep(UINT(MB_OK))
+        #else
+        if let id { AudioServicesPlaySystemSound(id) }
+        #endif
     }
 }

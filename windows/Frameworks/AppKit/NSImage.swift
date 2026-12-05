@@ -1,5 +1,6 @@
 import Foundation
 #if os(Windows)
+@_spi(WindowsDrawing) import CoreGraphics
 import CraDrawing
 #endif
 
@@ -40,6 +41,12 @@ public final class NSImage {
         }
         guard decoded != 0 else { return nil }
         self.init(bitmap: bitmap)
+    }
+
+    @_spi(WindowsDrawing) public var windowsBitmap: CGImage? {
+        guard let pixels else { return nil }
+        return CGImage(width: Int(size.width), height: Int(size.height), alphaInfo: .premultipliedFirst,
+                       windowsBGRA: pixels)
     }
 
     public func gaussianBlurredImage(width: UInt32, sigma: Float) -> NSImage? {

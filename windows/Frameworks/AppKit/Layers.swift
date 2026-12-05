@@ -15,6 +15,10 @@ public struct NSColor: Equatable, Sendable {
         self.alpha = Self.unit(alpha)
     }
 
+    public init(srgbRed: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
+        self.init(red: srgbRed, green: green, blue: blue, alpha: alpha)
+    }
+
     public init(white: CGFloat, alpha: CGFloat) { self.init(red: white, green: white, blue: white, alpha: alpha) }
     public init(cgColor: CGColor) { self.init(red: cgColor.red, green: cgColor.green, blue: cgColor.blue, alpha: cgColor.alpha) }
     public var cgColor: CGColor { CGColor(red: red, green: green, blue: blue, alpha: alpha) }
