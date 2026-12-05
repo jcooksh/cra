@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 
+@MainActor
 private final class TrackingEventRecorder: NSResponder {
     var events: [NSEvent] = []
     override func mouseEntered(with event: NSEvent) { events.append(event) }

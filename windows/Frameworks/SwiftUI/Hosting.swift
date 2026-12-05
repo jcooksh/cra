@@ -817,7 +817,7 @@ open class NSHostingView<Content: View>: NSView {
         clipsToBounds = true
         appearanceObserver = NotificationCenter.default.addObserver(forName: NSApplication.appearanceDidChangeNotification,
                                                                     object: nil, queue: .main) { [weak self] _ in
-            self?.render()
+            MainActor.assumeIsolated { self?.render() }
         }
         render()
         frame.size = fittingSize
