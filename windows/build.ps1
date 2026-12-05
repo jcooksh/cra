@@ -168,7 +168,7 @@ if ($application) {
             } else {
                 $adaptation = if ($file -eq (Join-Path $repo 'Sources/Cra/App/NewestCopy.swift')) {
                     '--adapt-newest-copy-signing'
-                } elseif (Select-String -LiteralPath $file -Pattern '#\s*selector\b|^\s*import\s+(Carbon\.HIToolbox|IOKit\.ps)\s*$' -Quiet) {
+                } elseif (Select-String -LiteralPath $file -Pattern '#\s*selector\b|\bbrowser\s*\?|^\s*import\s+(Carbon\.HIToolbox|IOKit\.ps)\s*$' -Quiet) {
                     '--prepare-application'
                 }
                 if ($adaptation) {

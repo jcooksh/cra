@@ -155,6 +155,23 @@ private final class CompatibilityEdits: SyntaxVisitor {
     }
 
     override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+        // The Windows CraCEF protocol supplies Swift defaults for these optional
+        // Objective-C requirements. The delegate itself is still weak and optional.
+        if prepareApplication, let optional = node.calledExpression.as(OptionalChainingExprSyntax.self),
+           let member = optional.expression.as(MemberAccessExprSyntax.self),
+           member.declName.baseName.text == "browser",
+           let receiver = member.base?.as(OptionalChainingExprSyntax.self)?.expression,
+           ["delegate", "self.delegate"].contains(receiver.trimmedDescription),
+           node.arguments.first?.expression.trimmedDescription == "self",
+           let owner = ancestor(ClassDeclSyntax.self, from: Syntax(node)),
+           owner.inheritanceClause?.inheritedTypes.first?.type.trimmedDescription == "CraBrowser" {
+            switch node.arguments.map({ $0.label?.text }) {
+            case [nil, "didChangeCommittedLoad"], [nil, "didReportBackgroundColor"],
+                 [nil, "handsOffNavigationToURL", "method"]:
+                edits.append(Edit(optional.questionMark, ""))
+            default: break
+            }
+        }
         if let call = node.calledExpression.as(MemberAccessExprSyntax.self),
            let base = call.base, let function = ancestor(FunctionDeclSyntax.self, from: Syntax(node)),
            let owner = ancestor(EnumDeclSyntax.self, from: Syntax(function)) {

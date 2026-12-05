@@ -135,6 +135,27 @@ def main():
         assert translate(executable, source, output) == source
         assert output.stat().st_mtime_ns == before
 
+        source.write_text("""
+final class CanvasPage: CraBrowser {
+    func report() {
+        self.delegate?.browser?(self, didChangeCommittedLoad: true)
+        delegate?.browser?(self, handsOffNavigationToURL: url, method: "GET")
+        delegate?.browser?(self, didReportBackgroundColor: "clear")
+        other?.browser?(self, didChangeCommittedLoad: true)
+    }
+}
+final class Unrelated {
+    func report() { delegate?.browser?(self, didReportBackgroundColor: "clear") }
+}
+""", encoding="utf-8")
+        assert translate(executable, source, output) == output
+        adapted = output.read_text(encoding="utf-8")
+        assert "self.delegate?.browser(self, didChangeCommittedLoad:" in adapted
+        assert "delegate?.browser(self, handsOffNavigationToURL:" in adapted
+        assert 'delegate?.browser(self, didReportBackgroundColor: "clear")' in adapted
+        assert "other?.browser?(self, didChangeCommittedLoad:" in adapted
+        assert 'func report() { delegate?.browser?(self, didReportBackgroundColor:' in adapted
+
 
 if __name__ == "__main__":
     main()

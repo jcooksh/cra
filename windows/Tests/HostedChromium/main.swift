@@ -246,6 +246,16 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
                 return
             }
             note("PASS Original engine selection resolved the loaded Chromium DLL, installed locales and About version")
+            let nativePageBase = CraBrowser()
+            guard CraCEFRuntime.liveBrowserCount() == 0 else {
+                fail("Constructing a native page base counted a Chromium browser")
+                return
+            }
+            nativePageBase.close()
+            guard nativePageBase.isClosed, CraCEFRuntime.liveBrowserCount() == 0 else {
+                fail("Closing a native page base changed Chromium's quit accounting")
+                return
+            }
             guard CraCEFRuntime.chromiumVersion() == version, let engine = CraWindowsBrowserHost.chromeModule,
                   CraCEFRuntime.configureNativePages(chromeModule: engine, profileRoot: cache.path) else {
                 fail("The pinned Chromium version or its required hosted exports did not match")

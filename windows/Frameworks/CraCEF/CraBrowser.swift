@@ -20,6 +20,8 @@ public enum CraMediaSessionState: Int {
 public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didChangeTitle title: String)
     func browser(_ browser: CraBrowser, didReportBackgroundColor hex: String)
+    func browser(_ browser: CraBrowser, didReportThemeColor hex: String)
+    func browser(_ browser: CraBrowser, handsOffNavigationToURL url: String, method: String) -> Bool
     func browser(_ browser: CraBrowser, didChangeBlockedPopups ids: [NSNumber], urls: [String])
     func browser(_ browser: CraBrowser, didChangeURL url: String)
     func browser(_ browser: CraBrowser, didChangeLoading loading: Bool, canGoBack: Bool, canGoForward: Bool)
@@ -52,6 +54,8 @@ public protocol CraBrowserDelegate: AnyObject {
 public extension CraBrowserDelegate {
     // These observers are @optional in the original CraCEF header.
     func browser(_ browser: CraBrowser, didReportBackgroundColor hex: String) {}
+    func browser(_ browser: CraBrowser, didReportThemeColor hex: String) {}
+    func browser(_ browser: CraBrowser, handsOffNavigationToURL url: String, method: String) -> Bool { false }
     func browser(_ browser: CraBrowser, didChangeBlockedPopups ids: [NSNumber], urls: [String]) {}
     func browser(_ browser: CraBrowser, didChangeCommittedLoad committed: Bool) {}
     func browser(_ browser: CraBrowser, didFailLoadingURL url: String, errorCode: Int) {}
@@ -195,37 +199,37 @@ extension CraCEFRuntime {
 }
 
 @MainActor
-public final class CraBrowser: NSObject {
+open class CraBrowser: NSObject {
     // The macOS bridge counts the original CraBrowser lifetime, including
     // spares and popup owners waiting for their WebContents to attach.
     fileprivate static var openCount = 0
     public weak var delegate: CraBrowserDelegate?
     public let profilePath: String?
     public let isIncognito: Bool
-    public var containerView: NSView { view }
+    open var containerView: NSView { view }
 
     /// Windows hosts the native viewport directly under the window containing
     /// this view. There is no separately managed Chrome page window.
-    public var hostWindow: NSWindow? { nil }
+    open var hostWindow: NSWindow? { nil }
 
     public nonisolated static func isPageContainer(_ view: NSView) -> Bool {
         view is WindowsPageView
     }
-    public private(set) var currentURL = ""
-    public private(set) var currentTitle = ""
-    public private(set) var isLoading = false
-    public private(set) var hasCommittedLoad = false
+    open private(set) var currentURL = ""
+    open private(set) var currentTitle = ""
+    open private(set) var isLoading = false
+    open private(set) var hasCommittedLoad = false
     public private(set) var navigatingURL: String?
     public private(set) var navigationStarts = 0
-    public private(set) var canGoBack = false
-    public private(set) var canGoForward = false
-    public private(set) var isCreated = false
+    open private(set) var canGoBack = false
+    open private(set) var canGoForward = false
+    open private(set) var isCreated = false
     public private(set) var isAudible = false
     /// Media-session control events are independent of native tab audibility.
     public private(set) var reportsMediaSession = false
 
     public var devToolsAction: String?
-    public var hasDevTools: Bool {
+    open var hasDevTools: Bool {
         guard let native else { return false }
         return native.api.devTools?(native.page, NativeDevToolsOperation.query.rawValue, nil) == 1
     }
@@ -249,15 +253,16 @@ public final class CraBrowser: NSObject {
     public var isInPictureInPicture: Bool { videoPictureInPicture != .closed }
     public var isPictureInPicturePlaying: Bool { videoPictureInPicture == .playing }
     private var videoPictureInPicture = NativeVideoPictureInPictureState.closed
-    public private(set) var isClosed = false
-    public private(set) var isSpare: Bool
+    open private(set) var isClosed = false
+    public private(set) var isSpare = false
     public private(set) var testedEngineVersion: String?
     public private(set) var testedNativeClose = false
     public var hasExitedProbeProcess: Bool { transport == nil }
     public var userInfo: Any?
 
-    private let view: WindowsPageView
-    private let isWindowless: Bool
+    private lazy var view = WindowsPageView(frame: .zero)
+    private var isWindowless = false
+    private var countsAsHostedBrowser = false
     public private(set) var closedByPage = false
     public var devToolsEventHandler: ((String, String) -> Void)?
     private var nextWindowlessCommand: Int32 = 0
@@ -292,37 +297,69 @@ public final class CraBrowser: NSObject {
         let visible: Bool
     }
 
-    public convenience init(spareWithFrame frame: NSRect, profilePath: String?) {
-        self.init(frame: frame, url: nil, delegate: nil, incognito: false, profilePath: profilePath, spare: true)
+    /// Native pages such as Easels own their own view and never enter Chromium's browser count.
+    public override init() {
+        profilePath = nil
+        isIncognito = false
+        super.init()
     }
 
-    public convenience init(agentURL: String, profilePath: String?) {
-        self.init(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), url: agentURL,
-                  delegate: nil, incognito: false, profilePath: profilePath, spare: false, windowless: true)
+    public init(spareWithFrame frame: NSRect, profilePath: String?) {
+        self.profilePath = profilePath
+        isIncognito = false
+        super.init()
+        configurePage(frame: frame, url: nil, delegate: nil, spare: true)
     }
 
-    public convenience init(frame: NSRect, url: String?, delegate: CraBrowserDelegate?) {
-        self.init(frame: frame, url: url, delegate: delegate, incognito: false, profilePath: nil, spare: false)
+    public init(agentURL: String, profilePath: String?) {
+        self.profilePath = profilePath
+        isIncognito = false
+        super.init()
+        configurePage(frame: NSRect(x: 0, y: 0, width: 1280, height: 800), url: agentURL,
+                      delegate: nil, windowless: true)
     }
 
-    public convenience init(frame: NSRect, url: String?, delegate: CraBrowserDelegate?, incognito: Bool,
-                            profilePath: String?, history: [String: Any]? = nil) {
-        self.init(frame: frame, url: url, delegate: delegate, incognito: incognito,
-                  profilePath: profilePath, spare: false, history: history)
+    // The Objective-C bridge exposes each of these initializers as overridable.
+    public init(frame: NSRect, url: String?, delegate: CraBrowserDelegate?) {
+        profilePath = nil
+        isIncognito = false
+        super.init()
+        configurePage(frame: frame, url: url, delegate: delegate)
     }
 
-    private init(frame: NSRect, url: String?, delegate: CraBrowserDelegate?, incognito: Bool,
-                 profilePath: String?, spare: Bool, history: [String: Any]? = nil, windowless: Bool = false) {
-        view = WindowsPageView(frame: frame)
+    public init(frame: NSRect, url: String?, delegate: CraBrowserDelegate?, incognito: Bool) {
+        profilePath = nil
+        isIncognito = incognito
+        super.init()
+        configurePage(frame: frame, url: url, delegate: delegate)
+    }
+
+    public init(frame: NSRect, url: String?, delegate: CraBrowserDelegate?, incognito: Bool, profilePath: String?) {
+        self.profilePath = profilePath
+        isIncognito = incognito
+        super.init()
+        configurePage(frame: frame, url: url, delegate: delegate)
+    }
+
+    public init(frame: NSRect, url: String?, delegate: CraBrowserDelegate?, incognito: Bool,
+                profilePath: String?, history: [String: Any]?) {
+        self.profilePath = profilePath
+        isIncognito = incognito
+        super.init()
+        configurePage(frame: frame, url: url, delegate: delegate, history: history)
+    }
+
+    private func configurePage(frame: NSRect, url: String?, delegate: CraBrowserDelegate?,
+                               history: [String: Any]? = nil, spare: Bool = false,
+                               windowless: Bool = false) {
+        view.frame = frame
         isWindowless = windowless
         self.delegate = delegate
-        self.profilePath = profilePath
-        self.isIncognito = incognito
         requestedURL = url
-        pendingHistory = SavedNativePageHistory(history, incognito: incognito)
+        pendingHistory = SavedNativePageHistory(history, incognito: isIncognito)
         isSpare = spare
-        super.init()
-        Self.openCount += 1
+        countsAsHostedBrowser = true
+        CraBrowser.openCount += 1
         if spare || url != nil {
             start()
             if isCreated && !isSpare { navigate() }
@@ -367,12 +404,12 @@ public final class CraBrowser: NSObject {
         _ = native.api.popupSetting?(native.page, allowed ? 1 : 0)
     }
 
-    public func probeBackgroundColor() {
+    open func probeBackgroundColor() {
         guard !isWindowless, !isClosed, !closing, let native else { return }
         native.api.probeBackgroundColor?(native.page, Self.pageCanvasIsDark ? 1 : 0)
     }
 
-    public func loadURL(_ url: String) {
+    open func loadURL(_ url: String) {
         requestNavigation(url, restoring: nil)
     }
 
@@ -396,11 +433,11 @@ public final class CraBrowser: NSObject {
         NativeHostedAppInstalls.finish(module: native.api.module, page: native.page, name: name, completion: completion)
     }
 
-    public func goBack() { command("back", action: .back) }
-    public func goForward() { command("forward", action: .forward) }
-    public func reload() { command("reload", action: .reload) }
-    public func reloadIgnoringCache() { command("reloadIgnoringCache", action: .reloadIgnoringCache) }
-    public func stopLoading() { command("stop", action: .stop) }
+    open func goBack() { command("back", action: .back) }
+    open func goForward() { command("forward", action: .forward) }
+    open func reload() { command("reload", action: .reload) }
+    open func reloadIgnoringCache() { command("reloadIgnoringCache", action: .reloadIgnoringCache) }
+    open func stopLoading() { command("stop", action: .stop) }
 
     public func showDevTools() {
         guard !closing, !isClosed, !isSpare, !NativeHostedPages.stopping else { return }
@@ -435,7 +472,7 @@ public final class CraBrowser: NSObject {
         }
     }
 
-    public func executeJavaScript(_ script: String) {
+    open func executeJavaScript(_ script: String) {
         executeJavaScript(script, inDevTools: false)
     }
 
@@ -450,18 +487,18 @@ public final class CraBrowser: NSObject {
         return name.withCString { run(native.page, $0, name.utf8.count) != 0 }
     }
 
-    public func print() {
+    open func print() {
         guard !closing, !isClosed, !isSpare, !NativeHostedPages.stopping,
               let native else { return }
         _ = native.api.printPage?(native.page)
     }
 
-    public func zoomLevel() -> Double {
+    open func zoomLevel() -> Double {
         guard let native else { return 0 }
         return native.api.zoomLevel?(native.page) ?? 0
     }
 
-    public func setZoomLevel(_ level: Double) {
+    open func setZoomLevel(_ level: Double) {
         guard !closing, !isClosed, !isSpare, let native else { return }
         native.api.setZoomLevel?(native.page, level)
     }
@@ -499,7 +536,7 @@ public final class CraBrowser: NSObject {
         }
     }
 
-    public func setFocused(_ focused: Bool) {
+    open func setFocused(_ focused: Bool) {
         guard !isClosed, !closing, viewportVisible, let native,
               let contents = native.api.contents(native.page) else { return }
         _ = native.api.focus(contents, focused ? 1 : 0)
@@ -523,12 +560,12 @@ public final class CraBrowser: NSObject {
         _ = native.api.exitFullscreen?(contents)
     }
 
-    public func sslStatus() -> CraSSLStatus? {
+    open func sslStatus() -> CraSSLStatus? {
         guard !isClosed, let native else { return nil }
         return native.api.sslStatus(of: native.page)
     }
 
-    public func sendDevToolsMethod(_ method: String, params: String,
+    open func sendDevToolsMethod(_ method: String, params: String,
                                    completion: @escaping (String?, String?) -> Void) {
         if isWindowless {
             sendWindowlessProtocol(method, params: params, completion: completion)
@@ -651,7 +688,7 @@ public final class CraBrowser: NSObject {
         }
     }
 
-    public func evaluate(inIsolatedWorld world: String, params: String,
+    open func evaluate(inIsolatedWorld world: String, params: String,
                          completion: @escaping (String?, String?) -> Void) {
         evaluate(inIsolatedWorld: world, params: params, ifCurrent: { true }, completion: completion)
     }
@@ -729,7 +766,10 @@ public final class CraBrowser: NSObject {
         }
     }
 
-    public func close() {
+    /// The hosted viewport already follows moves and resizes through its NSView.
+    open func notifyMoveOrResizeStarted() {}
+
+    open func close() {
         guard !closing, !isClosed else { return }
         if let pendingProfile {
             self.pendingProfile = nil
@@ -1155,7 +1195,7 @@ public final class CraBrowser: NSObject {
     private func reportClose() {
         guard !isClosed else { return }
         isClosed = true
-        Self.openCount -= 1
+        if countsAsHostedBrowser { CraBrowser.openCount -= 1 }
         updateVideoPictureInPicture(.closed)
         view.setPixels(nil)
         delegate?.browserDidClose(self)
