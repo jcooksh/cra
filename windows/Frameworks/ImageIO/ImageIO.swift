@@ -7,37 +7,82 @@ public let kCGImageSourceThumbnailMaxPixelSize = "kCGImageSourceThumbnailMaxPixe
 public let kCGImageSourceCreateThumbnailWithTransform = "kCGImageSourceCreateThumbnailWithTransform"
 public let kCGImageDestinationLossyCompressionQuality = "kCGImageDestinationLossyCompressionQuality"
 
-public final class CGImageSource {
-    fileprivate let path: [UInt16]
+public typealias CFData = NSData
+public typealias CFDictionary = [String: Any]
+public typealias CFString = String
+public typealias CFURL = URL
+public let kCGImageSourceShouldCacheImmediately = "kCGImageSourceShouldCacheImmediately"
+public let kCGImagePropertyPixelWidth = "kCGImagePropertyPixelWidth"
+public let kCGImagePropertyPixelHeight = "kCGImagePropertyPixelHeight"
 
-    fileprivate init(path: [UInt16]) {
-        self.path = path
+public final class CGImageSource {
+    fileprivate enum Input {
+        case file([UInt16])
+        case bytes(Data)
+
+        func withInput<T>(_ body: (CraWICInput) -> T) -> T {
+            switch self {
+            case .file(let path):
+                return path.withUnsafeBufferPointer { body(CraWICInput(path: $0.baseAddress, bytes: nil, byteCount: 0)) }
+            case .bytes(let data):
+                return data.withUnsafeBytes {
+                    body(CraWICInput(path: nil, bytes: $0.bindMemory(to: UInt8.self).baseAddress, byteCount: UInt32($0.count)))
+                }
+            }
+        }
+    }
+
+    fileprivate let input: Input
+    fileprivate let count: Int
+
+    fileprivate init(_ input: Input) {
+        self.input = input
+        count = Int(input.withInput(craWICFrameCount))
+    }
+
+    fileprivate func image(at index: Int, maxSide: UInt32, oriented: Bool) -> CGImage? {
+        guard (0..<count).contains(index) else { return nil }
+        var bitmap = CraImagePixels()
+        var hasAlpha: Int32 = 0
+        guard input.withInput({ craDecodeWICFrame($0, UInt32(index), maxSide, oriented ? 1 : 0, &bitmap, &hasAlpha) }) != 0,
+              let pixels = bitmap.pixels else { return nil }
+        let width = Int(bitmap.width), height = Int(bitmap.height)
+        let data = Data(bytesNoCopy: pixels, count: width * height * 4,
+                        deallocator: .custom { buffer, _ in craFreeImageBuffer(buffer) })
+        return CGImage(width: width, height: height, alphaInfo: hasAlpha != 0 ? .premultipliedFirst : .noneSkipFirst,
+                       windowsBGRA: data)
     }
 }
 
-public func CGImageSourceCreateWithURL(_ url: URL, _ options: [String: Any]?) -> CGImageSource? {
-    guard url.isFileURL, !url.path.utf16.contains(0) else { return nil }
-    let path = Array(url.path.utf16) + [0]
-    return craIsWICImageFile(path) != 0 ? CGImageSource(path: path) : nil
+public func CGImageSourceCreateWithData(_ data: CFData, _ options: CFDictionary?) -> CGImageSource? {
+    guard UInt32(exactly: data.length) != nil else { return nil }
+    return CGImageSource(.bytes(data as Data))
 }
 
-public func CGImageSourceCreateThumbnailAtIndex(_ source: CGImageSource, _ index: Int,
-                                                _ options: [String: Any]?) -> CGImage? {
-    // The current image consumers request a thumbnail generated from the full frame.
+public func CGImageSourceCreateWithURL(_ url: URL, _ options: CFDictionary?) -> CGImageSource? {
+    guard url.isFileURL, !url.path.utf16.contains(0) else { return nil }
+    let source = CGImageSource(.file(Array(url.path.utf16) + [0]))
+    return source.count > 0 ? source : nil
+}
+
+public func CGImageSourceGetCount(_ source: CGImageSource) -> Int { source.count }
+
+public func CGImageSourceCopyPropertiesAtIndex(_ source: CGImageSource, _ index: Int, _ options: CFDictionary?) -> CFDictionary? {
+    guard (0..<source.count).contains(index) else { return nil }
+    var width: UInt32 = 0, height: UInt32 = 0
+    guard source.input.withInput({ craWICFrameSize($0, UInt32(index), &width, &height) }) != 0 else { return nil }
+    return [kCGImagePropertyPixelWidth: Int(width), kCGImagePropertyPixelHeight: Int(height)]
+}
+
+public func CGImageSourceCreateImageAtIndex(_ source: CGImageSource, _ index: Int, _ options: CFDictionary?) -> CGImage? {
+    source.image(at: index, maxSide: 0, oriented: false)
+}
+
+public func CGImageSourceCreateThumbnailAtIndex(_ source: CGImageSource, _ index: Int, _ options: CFDictionary?) -> CGImage? {
     guard options?[kCGImageSourceCreateThumbnailFromImageAlways] as? Bool == true,
-          let frame = UInt32(exactly: index),
           let maxPixels = options?[kCGImageSourceThumbnailMaxPixelSize] as? Int, maxPixels > 0 else { return nil }
-    let side = UInt32(clamping: maxPixels)
-    let oriented = options?[kCGImageSourceCreateThumbnailWithTransform] as? Bool == true
-    var bitmap = CraImagePixels()
-    var hasAlpha: Int32 = 0
-    guard craDecodeWICThumbnail(source.path, frame, side, oriented ? 1 : 0, &bitmap, &hasAlpha) != 0,
-          let pointer = bitmap.pixels else { return nil }
-    let width = Int(bitmap.width), height = Int(bitmap.height)
-    let data = Data(bytesNoCopy: pointer, count: width * height * 4,
-                    deallocator: .custom { buffer, _ in craFreeImageBuffer(buffer) })
-    return CGImage(width: width, height: height, alphaInfo: hasAlpha != 0 ? .premultipliedFirst : .noneSkipFirst,
-                   windowsBGRA: data)
+    return source.image(at: index, maxSide: UInt32(clamping: maxPixels),
+                        oriented: options?[kCGImageSourceCreateThumbnailWithTransform] as? Bool == true)
 }
 
 public final class CGImageDestination {

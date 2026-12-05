@@ -1,3 +1,4 @@
+import ImageIO
 #if os(Windows)
 @_spi(WindowsDrawing) import AppKit
 @_spi(WindowsDrawing) import CoreGraphics

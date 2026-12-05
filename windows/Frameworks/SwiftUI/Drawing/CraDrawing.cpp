@@ -57,6 +57,17 @@ ComPtr<IWICBitmapDecoder> fileDecoder(IWICImagingFactory *factory, const uint16_
     return decoder;
 }
 
+ComPtr<IWICBitmapDecoder> imageDecoder(IWICImagingFactory *factory, CraWICInput input) {
+    if (input.path) return fileDecoder(factory, input.path);
+    if (!input.bytes || !input.byteCount) return nullptr;
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapDecoder> decoder;
+    if (FAILED(factory->CreateStream(&stream)) ||
+        FAILED(stream->InitializeFromMemory(const_cast<BYTE *>(input.bytes), input.byteCount)) ||
+        FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder))) return nullptr;
+    return decoder;
+}
+
 ComPtr<IWICFormatConverter> convert(IWICImagingFactory *factory, IWICBitmapSource *source, REFWICPixelFormatGUID format) {
     ComPtr<IWICFormatConverter> converter;
     if (FAILED(factory->CreateFormatConverter(&converter)) ||
@@ -300,12 +311,8 @@ int32_t craDecodeImageData(const uint8_t *bytes, uint32_t size, CraImagePixels *
     if (!apartment) return 0;
     auto factory = imagingFactory();
     if (!factory) return 0;
-    ComPtr<IWICStream> stream;
-    ComPtr<IWICBitmapDecoder> decoder;
-    if (FAILED(factory->CreateStream(&stream)) ||
-        FAILED(stream->InitializeFromMemory(const_cast<BYTE *>(bytes), size)) ||
-        FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder))) return 0;
-    return decode(factory.Get(), decoder.Get(), *output);
+    auto decoder = imageDecoder(factory.Get(), {nullptr, bytes, size});
+    return decoder && decode(factory.Get(), decoder.Get(), *output);
 }
 
 int32_t craCopyWindowsBitmap(void *bitmap, int32_t hasAlpha, uint32_t maxWidth, uint32_t maxHeight,
@@ -324,31 +331,42 @@ int32_t craCopyWindowsBitmap(void *bitmap, int32_t hasAlpha, uint32_t maxWidth, 
     return fitted && copyPixels(factory.Get(), fitted.Get(), *output);
 }
 
-int32_t craIsWICImageFile(const uint16_t *path) {
-    if (!path) return 0;
+uint32_t craWICFrameCount(CraWICInput input) {
     Apartment apartment;
     if (!apartment) return 0;
     auto factory = imagingFactory();
     if (!factory) return 0;
-    auto decoder = fileDecoder(factory.Get(), path);
+    auto decoder = imageDecoder(factory.Get(), input);
     UINT count = 0;
-    return decoder && SUCCEEDED(decoder->GetFrameCount(&count)) && count > 0;
+    return decoder && SUCCEEDED(decoder->GetFrameCount(&count)) ? count : 0;
 }
 
-int32_t craDecodeWICThumbnail(const uint16_t *path, uint32_t index, uint32_t side, int32_t oriented,
-                              CraImagePixels *output, int32_t *hasAlpha) {
-    if (!path || !side || !output || !hasAlpha) return 0;
+int32_t craWICFrameSize(CraWICInput input, uint32_t index, uint32_t *width, uint32_t *height) {
+    if (!width || !height) return 0;
+    Apartment apartment;
+    if (!apartment) return 0;
+    auto factory = imagingFactory();
+    if (!factory) return 0;
+    auto decoder = imageDecoder(factory.Get(), input);
+    ComPtr<IWICBitmapFrameDecode> frame;
+    return decoder && SUCCEEDED(decoder->GetFrame(index, &frame)) && SUCCEEDED(frame->GetSize(width, height));
+}
+
+int32_t craDecodeWICFrame(CraWICInput input, uint32_t index, uint32_t side, int32_t oriented,
+                          CraImagePixels *output, int32_t *hasAlpha) {
+    if (!output || !hasAlpha) return 0;
     *output = {};
     *hasAlpha = 0;
     Apartment apartment;
     if (!apartment) return 0;
     auto factory = imagingFactory();
     if (!factory) return 0;
-    auto decoder = fileDecoder(factory.Get(), path);
+    auto decoder = imageDecoder(factory.Get(), input);
     ComPtr<IWICBitmapFrameDecode> frame;
     if (!decoder || FAILED(decoder->GetFrame(index, &frame))) return 0;
     const auto transform = oriented ? exifTransform(frame.Get()) : WICBitmapTransformRotate0;
-    auto source = fitBitmap(factory.Get(), frame.Get(), side, side);
+    ComPtr<IWICBitmapSource> source = frame;
+    if (side) source = fitBitmap(factory.Get(), source.Get(), side, side);
     if (!source) return 0;
 
     if (transform != WICBitmapTransformRotate0) {

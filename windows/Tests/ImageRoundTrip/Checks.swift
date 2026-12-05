@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import ImageIO
 
 @MainActor
 enum ImageRoundTripChecks {
@@ -29,7 +30,7 @@ enum ImageRoundTripChecks {
     struct Result {
         var checks: [String]
         var displayed: NSImage?
-        var passed: Bool { checks.count == 7 && checks.allSatisfy { $0.hasPrefix("PASS ") } }
+        var passed: Bool { checks.count == 10 && checks.allSatisfy { $0.hasPrefix("PASS ") } }
     }
 
     static func exercise() -> Result {
@@ -73,6 +74,31 @@ enum ImageRoundTripChecks {
         check(decoded?.width == width && decoded?.height == height && isNear(pixel(decoded, x: 8, y: 1), green) &&
               isNear(pixel(decoded, x: 2, y: 6), blue),
               "the original favicon and snapshot PNG encoding pattern preserves alpha and row order")
+
+        let pngSource = png.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+        let decodedFrame = pngSource.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+        let crop = decodedFrame?.cropping(to: CGRect(x: -1.25, y: 0.5, width: 3.75, height: 1.75))
+        let low = decodedFrame?.cropping(to: CGRect(x: 1, y: 5, width: 3, height: 2))
+        check(crop?.width == 3 && crop?.height == 3 && isNear(pixel(crop, x: 5, y: 3), red) &&
+              isNear(pixel(low, x: 5, y: 3), blue) &&
+              decodedFrame?.cropping(to: CGRect(x: 99, y: 99, width: 4, height: 4)) == nil,
+              "Page screenshots crop integral top-down pixels and clip to the image edge")
+
+        // Two 3x2 GIF frames, red then blue. Exercise indexed metadata and decoding independently.
+        let gif = Data(base64Encoded: "R0lGODlhAwACAIEAAP8AAAAAAAAAAAAAACH5BAAFAAAALAAAAAADAAIAAAgGAAEIHBgQACH5BAEFAAEALAAAAAADAAIAgQAA/wAAAAAAAAAAAAgGAAEIHBgQADs=")!
+        let frames = CGImageSourceCreateWithData(gif as CFData, nil)
+        let metadata = frames.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 1, nil) } as? [CFString: Any]
+        let second = frames.flatMap { CGImageSourceCreateImageAtIndex($0, 1, nil) }
+        check(frames.map(CGImageSourceGetCount) == 2 && metadata?[kCGImagePropertyPixelWidth] as? Int == 3 &&
+              metadata?[kCGImagePropertyPixelHeight] as? Int == 2 && isNear(pixel(second, x: 4, y: 4), [0, 0, 255, 255]),
+              "The same encoded data exposes frame count, per-frame dimensions, and the requested frame (\(pixel(second, x: 4, y: 4)))")
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 2]
+        let thumbnail = frames.flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options as CFDictionary) }
+        let invalid = CGImageSourceCreateWithData(Data([1, 2, 3]) as CFData, nil)
+        check(thumbnail?.width == 2 && thumbnail?.height == 1 && isNear(pixel(thumbnail, x: 4, y: 4), [255, 0, 0, 255]) &&
+              frames.flatMap({ CGImageSourceCreateImageAtIndex($0, 2, nil) }) == nil &&
+              invalid.map(CGImageSourceGetCount) == 0 && invalid.flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) }) == nil,
+              "Bounded in-memory thumbnail preserves the selected frame and rejects invalid input (\(thumbnail?.width ?? 0)x\(thumbnail?.height ?? 0), \(pixel(thumbnail, x: 4, y: 4)))")
 
         let before = imageRep.cgImage
         if let editor = NSGraphicsContext(bitmapImageRep: imageRep)?.cgContext {

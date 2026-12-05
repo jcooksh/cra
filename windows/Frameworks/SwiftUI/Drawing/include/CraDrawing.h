@@ -35,9 +35,17 @@ int32_t craCreateBlurredImage(const uint8_t *pixels, uint32_t width, uint32_t he
                               uint32_t targetWidth, float sigma, CraImagePixels *output);
 int32_t craEncodeImagePNG(const uint8_t *rgba, uint32_t width, uint32_t height, uint32_t stride,
                           uint8_t **bytes, uint32_t *size);
-int32_t craIsWICImageFile(const uint16_t *path);
-int32_t craDecodeWICThumbnail(const uint16_t *path, uint32_t index, uint32_t side, int32_t oriented,
-                              CraImagePixels *output, int32_t *hasAlpha);
+/* Path or in-memory bytes, borrowed only for the duration of a WIC call. */
+typedef struct CraWICInput {
+    const uint16_t *path;
+    const uint8_t *bytes;
+    uint32_t byteCount;
+} CraWICInput;
+
+uint32_t craWICFrameCount(CraWICInput input);
+int32_t craWICFrameSize(CraWICInput input, uint32_t index, uint32_t *width, uint32_t *height);
+int32_t craDecodeWICFrame(CraWICInput input, uint32_t index, uint32_t maxSide, int32_t oriented,
+                          CraImagePixels *output, int32_t *hasAlpha);
 int32_t craEncodeImageBGRA(const uint8_t *pixels, uint32_t width, uint32_t height, int32_t jpeg,
                            float quality, uint8_t **bytes, uint32_t *size);
 void craFreeImageBuffer(void *buffer);
