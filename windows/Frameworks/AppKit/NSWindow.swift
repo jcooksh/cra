@@ -522,7 +522,10 @@ open class NSWindow: NSResponder {
         guard !changingKeyboardView else { return false }
         if keyboardView !== view {
             changingKeyboardView = true
-            defer { changingKeyboardView = false }
+            defer {
+                changingKeyboardView = false
+                platformHost?.invalidateAccessibility()
+            }
             let previous = keyboardView
             guard previous?.resignFirstResponder() != false else { return false }
             keyboardView = nil
@@ -545,6 +548,7 @@ open class NSWindow: NSResponder {
         guard let focused = keyboardView, focused.isDescendant(of: view) else { return }
         keyboardView = nil
         if !changingKeyboardView { _ = focused.resignFirstResponder() }
+        platformHost?.invalidateAccessibility()
     }
 
     @MainActor open override func performKeyEquivalent(with event: NSEvent) -> Bool {

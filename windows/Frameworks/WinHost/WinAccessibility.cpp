@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <oleacc.h>
+#include <oleidl.h>
 #include <oleauto.h>
 
 #include <algorithm>
@@ -158,15 +159,20 @@ HRESULT AccessibleTypeInfo(ITypeInfo **info) {
     return status;
 }
 
-class Accessible final : public IAccessible {
+class Accessible final : public IAccessible, public IOleWindow {
 public:
     Accessible(std::shared_ptr<Host> host, long id) : host_(std::move(host)), id_(id) {}
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override {
         if (!out) return E_POINTER;
         *out = nullptr;
-        if (iid != IID_IUnknown && iid != IID_IDispatch && iid != IID_IAccessible) return E_NOINTERFACE;
-        *out = static_cast<IAccessible *>(this);
+        if (iid == IID_IUnknown || iid == IID_IDispatch || iid == IID_IAccessible) {
+            *out = static_cast<IAccessible *>(this);
+        } else if (iid == IID_IOleWindow) {
+            *out = static_cast<IOleWindow *>(this);
+        } else {
+            return E_NOINTERFACE;
+        }
         AddRef();
         return S_OK;
     }
@@ -176,6 +182,12 @@ public:
         if (!remaining) delete this;
         return remaining;
     }
+    HRESULT STDMETHODCALLTYPE GetWindow(HWND *out) override {
+        if (!out) return E_POINTER;
+        *out = host_->window;
+        return Ready() ? S_OK : CO_E_OBJNOTCONNECTED;
+    }
+    HRESULT STDMETHODCALLTYPE ContextSensitiveHelp(BOOL) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE GetTypeInfoCount(UINT *out) override {
         if (!out) return E_POINTER;
         *out = 1;
@@ -435,7 +447,7 @@ LRESULT CALLBACK AccessibilityProc(HWND window, UINT message, WPARAM wparam, LPA
             host->observed = true;
             auto *accessible = new (std::nothrow) Accessible(host, id);
             if (!accessible) return 0;
-            auto result = LresultFromObject(IID_IAccessible, wparam, accessible);
+            auto result = LresultFromObject(IID_IAccessible, wparam, static_cast<IAccessible *>(accessible));
             accessible->Release();
             return result;
         }

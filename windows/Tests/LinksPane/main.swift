@@ -46,13 +46,19 @@ private final class LinksChecks: NSApplicationDelegate {
     private var lines: [String] = []
     private var observedTooltip: HWND? = nil
     private var previousPointer: POINT? = nil
+    private var accessibilityClient: Process?
 
     private var hwnd: HWND? { window.nativeWindowHandle?.assumingMemoryBound(to: HWND__.self) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         window.contentViewController = NSHostingController(rootView: LinksPane().environment(settings))
+        let accessibility = CommandLine.arguments.contains("--accessibility")
+        if accessibility { window.title = "Cra Links accessibility fixture" }
         window.makeKeyAndOrderFront(nil)
-        later(.milliseconds(500)) { self.testHelp() }
+        later(.milliseconds(500)) {
+            if accessibility { self.testAccessibility() }
+            else { self.testHelp() }
+        }
     }
 
     private func later(_ delay: DispatchTimeInterval = .milliseconds(200), _ body: @escaping @MainActor @Sendable () -> Void) {
@@ -90,6 +96,36 @@ private final class LinksChecks: NSApplicationDelegate {
                               UInt32(UInt16(truncatingIfNeeded: point.y)) << 16)
         _ = SendMessageW(owner, UINT(WM_LBUTTONDOWN), WPARAM(MK_LBUTTON), position)
         _ = SendMessageW(owner, UINT(WM_LBUTTONUP), 0, position)
+    }
+
+    private func testAccessibility() {
+        let client = Process()
+        client.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+            .appendingPathComponent("CraLinksAccessibilityClient.exe")
+        client.arguments = [String(GetCurrentProcessId())]
+        let report = Pipe()
+        client.standardOutput = report
+        client.terminationHandler = { [weak self] child in
+            let log = String(decoding: report.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            Task { @MainActor in
+                guard let self else { return }
+                self.accessibilityClient = nil
+                self.lines += log.split(separator: "\n").map(String.init)
+                self.assert(child.terminationStatus == 0, "the separate Windows accessibility client exited successfully")
+                self.assert(!self.settings.settings.openLinksInForeground && !self.settings.savedSettings().openLinksInForeground,
+                            "assistive interaction updates and persists the original New tabs preference")
+                self.assert(self.settings.settings.linkRoutes.count == 1 && self.window.attachedSheet == nil,
+                            "assistive interaction creates a real route and dismisses its sheet")
+                self.finish()
+            }
+        }
+        do {
+            accessibilityClient = client
+            try client.run()
+        } catch {
+            assert(false, "could not launch the separate Windows accessibility client: \(error)")
+            finish()
+        }
     }
 
     private func testHelp() {

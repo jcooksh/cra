@@ -451,6 +451,11 @@ if ($IncludeTranslatedControls) {
         Copy-CraSwiftRuntime $swift $airTrafficProof $appOutput
         Write-Host "Built $airTrafficProof from the original Links control and Air Traffic Control sheet."
 
+        $accessibilityClient = Join-Path $appOutput 'CraLinksAccessibilityClient.exe'
+        $accessibilitySource = Join-Path $PSScriptRoot 'Tests/LinksPane/AccessibilityClient.cpp'
+        $accessibilityObject = Join-Path $work 'AccessibilityClient.obj'
+        & $cl /nologo /MD /EHsc /std:c++17 /utf-8 "/Fo$accessibilityObject" "/Fe$accessibilityClient" `
+            $accessibilitySource user32.lib uuid.lib /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup
         $linksPaneSources = @('App/CraCoreExports', 'App/KeyBindings', 'Services/Persistence', 'Services/CraLog', 'Services/InstalledApps',
             'Perf/Perf', 'UI/Colors', 'UI/SpaceMenuTitle', 'UI/Settings/LinksPane', 'UI/Settings/LinksHero',
             'UI/Settings/SettingsScallopedBand', 'UI/Settings/SettingsKit', 'UI/Settings/AirTrafficControlView',

@@ -332,6 +332,7 @@ public final class PlatformWindow {
             size = contentFrame.size
             window.updatePlatformGeometry(contentFrameInScreen: contentFrame, backingScaleFactor: scale)
             window.updatePlatformState(isVisible: e.visible != 0, isKeyWindow: e.active != 0)
+            invalidateAccessibility()
             if resized { didResize?(size) }
         #if os(Windows)
         case CraAppearanceChanged:

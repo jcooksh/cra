@@ -68,7 +68,8 @@ final class WindowsAccessibility {
         content.layoutSubtreeIfNeeded()
         current.removeAll(keepingCapacity: true)
         references = references.filter { $0.value.view != nil }
-        let focused = window.isKeyWindow ? window.firstResponder : nil
+        let responder = window.isKeyWindow ? window.firstResponder : nil
+        let focused = (responder as? NSTextView)?.field ?? responder as? NSView
         let scale = window.backingScaleFactor
         walk(content, parent: 0)
 
@@ -120,7 +121,9 @@ final class WindowsAccessibility {
         }
 
         func pixels(_ points: CGFloat) -> Int32 {
-            Int32(clamping: Int64((points * scale).rounded()))
+            let value = (points * scale).rounded()
+            guard value.isFinite else { return 0 }
+            return Int32(min(CGFloat(Int32.max / 2), max(CGFloat(Int32.min / 2), value)))
         }
     }
 
