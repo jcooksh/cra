@@ -137,7 +137,7 @@ private final class CompatibilityEdits: SyntaxVisitor {
         guard node.macroName.text == "selector" else { return .visitChildren }
         if prepareApplication, let name = comparedTextCommand(node) {
             edits.append(Edit(node, "AppKit.Selector(\"\(name)\")"))
-        } else if let match = matchApplicationAction(node), prepareApplication || match.attribute != nil {
+        } else if let match = matchApplicationAction(node) ?? matchNotificationAction(node), prepareApplication || match.attribute != nil {
             if let attribute = match.attribute {
                 usedAttributes.insert(attribute.positionAfterSkippingLeadingTrivia.utf8Offset)
             }
@@ -149,7 +149,7 @@ private final class CompatibilityEdits: SyntaxVisitor {
             usedAttributes.insert(display.attribute.positionAfterSkippingLeadingTrivia.utf8Offset)
             edits.append(Edit(node, display.replacement))
         } else if !prepareApplication {
-            report(node, "Unsupported selector. Expected a typed NSButton or NSMenuItem action, or an NSView display link")
+            report(node, "Unsupported selector. Expected a typed AppKit action, a NotificationCenter observer or an NSView display link")
         }
         return .skipChildren
     }

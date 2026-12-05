@@ -25,9 +25,9 @@ final class NowPlayingFillView: NSView {
     private var capture: CALayer?
     private var tint: CALayer?
     private var captureUnavailable = false
-    /// The window's full screen, from its will-enter and will-exit notifications as ShellView's windowFullscreen,
-    /// so the card swaps its ground with the sidebar's rather than after the animation.
-    private var fullScreen = false
+    private lazy var notifications = NowPlayingFillNotifications(displayChange: ReduceTransparency.changed) { [weak self] in
+        self?.refresh()
+    }
     /// In the auto-hiding sidebar's panel, which draws its own material (#1114).
     private var floating = false
     private var material: NSVisualEffectView?
@@ -42,8 +42,6 @@ final class NowPlayingFillView: NSView {
         overlay.autoresizingMask = [.width, .height]
         overlay.isHidden = true
         addSubview(overlay)
-        NotificationCenter.default.addObserver(self, selector: #selector(reduceTransparencyChanged),
-                                               name: ReduceTransparency.changed, object: nil)
         refresh()
     }
 
@@ -54,27 +52,10 @@ final class NowPlayingFillView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        let center = NotificationCenter.default
-        for name in [NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification,
-                     NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
-            center.removeObserver(self, name: name, object: nil)
-        }
-        if let window {
-            center.addObserver(self, selector: #selector(willEnterFullScreen), name: NSWindow.willEnterFullScreenNotification, object: window)
-            center.addObserver(self, selector: #selector(willExitFullScreen), name: NSWindow.willExitFullScreenNotification, object: window)
-            // A full screen the window gave up without the will-exit (a failed transition) still ends here.
-            center.addObserver(self, selector: #selector(fullScreenSettled), name: NSWindow.didEnterFullScreenNotification, object: window)
-            center.addObserver(self, selector: #selector(fullScreenSettled), name: NSWindow.didExitFullScreenNotification, object: window)
-        }
-        fullScreen = window?.styleMask.contains(.fullScreen) ?? false
+        notifications.bound(to: window)
         floating = window is FloatingSidebarPanel
         refresh()
     }
-
-    @objc private func willEnterFullScreen() { fullScreen = true; refresh() }
-    @objc private func willExitFullScreen() { fullScreen = false; refresh() }
-    @objc private func fullScreenSettled() { fullScreen = window?.styleMask.contains(.fullScreen) ?? false; refresh() }
-    @objc private func reduceTransparencyChanged() { refresh() }
 
     /// The capture and the tint, made once the card is first glass. False where the capture can't be made.
     private func makeGround() -> Bool {
@@ -129,7 +110,7 @@ final class NowPlayingFillView: NSView {
         // The sidebar is glass only where it has its capture (ShellView.usesBackdropLayer), so the card asks the same.
         // The floating panel's material needs none.
         let captureAvailable = wantsGlass && !floating && makeGround()
-        ground = NowPlayingTint.glassGround(glass: wantsGlass, fullScreen: fullScreen, reduceTransparency: reduce,
+        ground = NowPlayingTint.glassGround(glass: wantsGlass, fullScreen: notifications.fullScreen, reduceTransparency: reduce,
                                             captureAvailable: captureAvailable, tintAvailable: tint != nil,
                                             floating: floating)
         if ground == .floatingMaterial {

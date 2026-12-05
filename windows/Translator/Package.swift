@@ -15,7 +15,7 @@ let package = Package(
             ],
             path: ".",
             exclude: ["Package.swift", "Tests"],
-            sources: ["main.swift", "DisplayLink.swift", "ApplicationActions.swift"]
+            sources: ["main.swift", "DisplayLink.swift", "ApplicationActions.swift", "NotificationActions.swift"]
         )
     ],
     swiftLanguageModes: [.v5]

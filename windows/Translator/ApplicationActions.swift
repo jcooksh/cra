@@ -199,7 +199,7 @@ private func hasShadowingParameter(_ name: String, from node: Syntax) -> Bool {
     return parameters.contains { ($0.secondName ?? $0.firstName).text == name }
 }
 
-private func enclosing<T: SyntaxProtocol>(_ type: T.Type, from node: Syntax) -> T? {
+func enclosing<T: SyntaxProtocol>(_ type: T.Type, from node: Syntax) -> T? {
     var current = node.parent
     while let ancestor = current {
         if let match = ancestor.as(type) { return match }

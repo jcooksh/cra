@@ -454,6 +454,18 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $shadowProof $appOutput
     Write-Host "Built $shadowProof for native window shadows and input haptics."
 
+    $notificationFolder = Join-Path $work 'NotificationSelectors'
+    $null = New-Item -ItemType Directory -Path $notificationFolder -Force
+    $notificationTest = Join-Path $notificationFolder 'main.swift'
+    $nowPlayingObserver = Join-Path $notificationFolder 'NowPlayingFillNotifications.windows.swift'
+    & $translator --prepare-application (Join-Path $PSScriptRoot 'Tests/NotificationSelectors/main.swift') $notificationTest
+    & $translator --prepare-application (Join-Path $repo 'Sources/Cra/UI/Sidebar/NowPlayingFillNotifications.swift') $nowPlayingObserver
+    $notificationProof = Join-Path $appOutput 'CraNotificationSelectorsTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraNotificationSelectorsTests `
+        -o $notificationProof $notificationTest $nowPlayingObserver @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $notificationProof $appOutput
+    Write-Host "Built $notificationProof with the original Now Playing fill observers."
+
     $menuCheck = Join-Path $PSScriptRoot 'Tests/MenuInteraction'
     $menuSupport = Join-Path $menuCheck 'Native'
     $menuSupportObject = Join-Path $work 'MenuInteractionSupport.obj'

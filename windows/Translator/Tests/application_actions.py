@@ -58,6 +58,20 @@ final class MenuTarget: NSObject {
         NSApp.sendAction(#selector(NSResponder.insertNewline(_:)), to: nil, from: self)
     }
 
+    @objc private func changed(_ note: Notification) { print(note.name) }
+    @objc private func refresh() {}
+    @objc private func untouchedNotification() {}
+    func register(_ alternate: NSObject?) {
+        let center = Foundation.NotificationCenter.default
+        if alternate != nil {
+            center.addObserver(self, selector: #selector(refresh), name: nil, object: alternate)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(MenuTarget.changed(_:)), name: nil, object: nil)
+        if let center = alternate {
+            center.addObserver(self, selector: #selector(untouchedNotification), name: nil, object: nil)
+        }
+    }
+
     @objc private func unsupported(_ sender: NSMenuItem) {}
     func observe(button: NSButton) {
         button.target = self
@@ -99,6 +113,13 @@ def main():
         assert "@objc private func leave()" not in translated
         assert "#selector(cocoaOnly)" in translated
         assert "@objc private func cocoaOnly" in translated
+        assert "AppKit.Selector(MenuTarget.self) { target in target.refresh() }" in translated
+        assert "sender: Foundation.NSNotification.self" in translated
+        assert ".changed(note as Foundation.Notification)" in translated
+        assert "@objc private func changed" not in translated
+        assert "@objc private func refresh" not in translated
+        assert "#selector(untouchedNotification)" in translated
+        assert "@objc private func untouchedNotification" in translated
         assert "#selector(unsupported(_:))" in translated
         assert "@objc private func unsupported" in translated
         original_method_line = next(i for i, line in enumerate(APP_SOURCE.splitlines()) if "private func press" in line)
