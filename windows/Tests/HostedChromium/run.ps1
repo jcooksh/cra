@@ -19,6 +19,7 @@ param(
     [switch] $Fullscreen,
     [switch] $LinkMenu,
     [switch] $TabMenu,
+    [switch] $History,
     [switch] $Appearance,
     [switch] $Editing,
     [switch] $Translation,
@@ -54,6 +55,7 @@ if (!$OnDesktop) {
     if ($Appearance) { $args += ' -Appearance' }
     if ($Editing) { $args += ' -Editing' }
     if ($TabMenu) { $args += ' -TabMenu' }
+    if ($History) { $args += ' -History' }
     if ($Translation) { $args += ' -Translation' }
     if ($ProfileLoads -and !$Privacy) { $args += ' -ProfileLoads' }
     $action = New-ScheduledTaskAction -Execute $pwsh -Argument $args -WorkingDirectory $app
@@ -202,7 +204,7 @@ try {
     }
     $profile = Join-Path $result 'profile'
     if (Test-Path -LiteralPath $profile) { throw 'The component requires a fresh isolated profile.' }
-    if ($ProfileLoads -or $Privacy -or $PluginFetch -or $Appearance -or $Translation) {
+    if ($ProfileLoads -or $Privacy -or $PluginFetch -or $Appearance -or $Translation -or $History) {
         $cache = Join-Path $profile 'Chromium'
         $named = Join-Path $cache 'Profile 1'
         $null = New-Item -ItemType Directory -Path $named -Force
@@ -220,6 +222,7 @@ try {
     if ($Appearance) { $env:CRA_HOSTED_APPEARANCE_CHECK = '1' }
     if ($Editing) { $env:CRA_HOSTED_EDIT_CHECK = '1' }
     if ($TabMenu) { $env:CRA_HOSTED_TAB_MENU_CHECK = '1' }
+    if ($History) { $env:CRA_HOSTED_HISTORY_CHECK = '1' }
     if ($Translation) {
         $env:CRA_HOSTED_TRANSLATION_CHECK = '1'
         # Chromium suppresses the menu without a configured key. This fixture
@@ -317,6 +320,9 @@ try {
     }
     if ($Fullscreen -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Original tab-leave exitFullscreen restored' -Quiet)) {
         throw 'The browser did not report an actual HTML fullscreen entry and native tab-leave exit.'
+    }
+    if ($History -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Shared command bar history query' -Quiet)) {
+        throw 'Live history search and deletion did not pass on both isolated profiles.'
     }
     if ($TabMenu -and ($tabMenuInvocations -ne 2 -or !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Original LinkMenu received' -Quiet))) {
         throw 'Both foreground and background choices must reach the original tab delegate.'

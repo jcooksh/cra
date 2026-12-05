@@ -47,7 +47,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, translation, appearance, editing, relaunch, updating, quitting }
+    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, translation, appearance, editing, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -85,6 +85,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var fullscreenVerified = false
     private var linkMenuStarted = false
     private var linkMenuVerified = false
+    private var historyVerified = false
     private var tabMenuCount = 0
     private var tabMenuShowing = false
     private var editingVerified = false
@@ -321,7 +322,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 phase = .quitting
                 quit()
             }
-        case .finding, .screenshot, .fetching, .appearance, .editing, .updating, .quitting: break
+        case .finding, .screenshot, .fetching, .appearance, .editing, .history, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
@@ -349,6 +350,11 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         phase = .updating
         upgrade?.activate(note: note, quit: finishUpgrade, fail: fail)
         #else
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_HISTORY_CHECK"] == "1", !historyVerified {
+            phase = .history
+            Task { await verifyHistory() }
+            return
+        }
         if ProcessInfo.processInfo.environment["CRA_HOSTED_TAB_MENU_CHECK"] == "1", tabMenuCount < 2 {
             phase = .tabMenu
             return
@@ -548,6 +554,49 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     }
 
     #if !CRA_INSTALLED_UPGRADE
+    private func verifyHistory() async {
+        func search(_ path: String?, limit: Int = 20) async -> [[String: Any]] {
+            await withCheckedContinuation { continuation in
+                CraCEFRuntime.searchHistory("127", profilePath: path, maxCount: limit) { rows in
+                    continuation.resume(returning: rows)
+                }
+            }
+        }
+        func urls(_ rows: [[String: Any]]) -> Set<String> {
+            Set(rows.compactMap { $0["url"] as? String })
+        }
+        var rows: [[String: Any]] = []
+        for _ in 0..<30 {
+            rows = await search(nil)
+            if urls(rows).isSuperset(of: [first.absoluteString, second.absoluteString]) { break }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        let named = DataFolderPath.craChromiumDirectory.appendingPathComponent("Profile 1").path
+        let missing = DataFolderPath.craChromiumDirectory.appendingPathComponent("Missing").path
+        guard urls(rows).isSuperset(of: [first.absoluteString, second.absoluteString]),
+              rows.allSatisfy({ ($0["lastVisit"] as? Double ?? 0) > 0 && ($0["visitCount"] as? Int ?? 0) > 0 &&
+                                $0["typedCount"] is Int && $0["title"] is String }),
+              await search(nil, limit: 1).count == 1, await search(named).isEmpty,
+              !CraCEFRuntime.deleteHistoryURL(second.absoluteString, profilePath: missing),
+              !CraCEFRuntime.deleteHistoryURL("not a URL", profilePath: nil),
+              CraCEFRuntime.loadState(ofProfile: missing) == 0 else {
+            fail("Profile history search lost rows, fields, limit or profile isolation: \(urls(rows))")
+            return
+        }
+        guard CraCEFRuntime.deleteHistoryURL(second.absoluteString, profilePath: nil) else {
+            fail("Chromium refused deletion from the active profile")
+            return
+        }
+        let remaining = urls(await search(nil))
+        guard remaining.contains(first.absoluteString), !remaining.contains(second.absoluteString) else {
+            fail("Deletion failed to remove only the selected history row")
+            return
+        }
+        historyVerified = true
+        note("PASS Shared command bar history query found both visits, honored profile and limit, and deleted just the selected URL")
+        completeChecks()
+    }
+
     private func showTabMenu() {
         guard !tabMenuShowing else { return }
         guard let newTab = CraCEFRuntime.chromiumString(.openLinkInNewTab),
