@@ -42,6 +42,17 @@ public final class NSImage {
         self.init(bitmap: bitmap)
     }
 
+    public func gaussianBlurredImage(width: UInt32, sigma: Float) -> NSImage? {
+        guard let pixels else { return nil }
+        var bitmap = CraImagePixels()
+        let rendered = pixels.withUnsafeBytes { bytes in
+            craCreateBlurredImage(bytes.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                                  UInt32(size.width), UInt32(size.height), width, sigma, &bitmap)
+        }
+        guard rendered != 0 else { return nil }
+        return NSImage(bitmap: bitmap)
+    }
+
     public func draw(in rect: NSRect) {
         guard let pixels, let context = NSGraphicsContext.current else { return }
         context.cgContext.drawWindowsBGRA(pixels, width: Int(size.width), height: Int(size.height), in: rect)

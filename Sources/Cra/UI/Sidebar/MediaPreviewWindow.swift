@@ -1,6 +1,10 @@
-import AVKit
 import AppKit
+#if os(macOS)
+import AVKit
 import CoreImage
+#elseif os(Windows)
+import WinHost
+#endif
 
 /// Arc's preview for a picture or video picked in Library ▸ Media (MediaPreviewWindow, Arc 1.172.1;
 /// CraCore MediaPreview has the measurements): a panel over the dimmed window that grows out of the
@@ -29,6 +33,7 @@ final class MediaPreviewController {
     func close() { overlay?.close(animated: true) }
 }
 
+@MainActor
 private final class MediaPreviewOverlay: NSWindow {
     private weak var hostWindow: NSWindow?
     private var files: [MediaLibrary.File]
@@ -205,6 +210,9 @@ private final class MediaPreviewOverlay: NSWindow {
         case 123: step(-1)
         case 124: step(1)
         case 49 where !panel.isVideo: close(animated: true)
+        #if os(Windows)
+        case 49: return panel.toggleVideoPlayback()
+        #endif
         default: return false
         }
         return true
@@ -226,6 +234,7 @@ private final class OverlayRoot: NSView {
     }
 }
 
+@MainActor
 private final class MediaPreviewPanel: NSView {
     var onClose: () -> Void = {}
     var onStep: (Int) -> Void = { _ in }
@@ -233,8 +242,12 @@ private final class MediaPreviewPanel: NSView {
     var onMenu: (NSPoint) -> Void = { _ in }
     private(set) var isVideo = false
 
+    #if os(Windows)
+    private let backdrop = WindowsMediaPreviewBackdrop()
+    #else
     private let backdrop = CALayer()
     private let wash = CALayer()
+    #endif
     private let header = NSView()
     private let closeButton = HeaderButton(symbol: "xmark", label: "Close")
     private let backButton = HeaderButton(symbol: "chevron.left", label: "Previous")
@@ -244,7 +257,12 @@ private final class MediaPreviewPanel: NSView {
     private let moreButton = HeaderButton(symbol: "ellipsis", label: "More", filled: true)
     private let openButton = HeaderButton(symbol: "arrow.up.right", label: "Open in Preview", title: "Open in Preview", filled: true)
     private let picture = NSImageView()
+    #if os(Windows)
+    private var player: WindowsMediaPreviewPlayer?
+    private var previewPath: String?
+    #else
     private var player: AVPlayerView?
+    #endif
     private var mediaSize = NSSize(width: 4, height: 3)
 
     override init(frame: NSRect) {
@@ -254,10 +272,14 @@ private final class MediaPreviewPanel: NSView {
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
         layer?.backgroundColor = NSColor(white: 0.82, alpha: 1).cgColor
+        #if os(Windows)
+        addSubview(backdrop)
+        #else
         backdrop.contentsGravity = .resizeAspectFill
         layer?.addSublayer(backdrop)
         wash.backgroundColor = NSColor.white.withAlphaComponent(0.28).cgColor
         layer?.addSublayer(wash)
+        #endif
         header.wantsLayer = true
         header.layer?.backgroundColor = NSColor(red: 0.18, green: 0.22, blue: 0.26, alpha: 0.42).cgColor
         addSubview(header)
@@ -290,12 +312,37 @@ private final class MediaPreviewPanel: NSView {
         backButton.isEnabled = canBack
         forwardButton.isEnabled = canForward
         let url = URL(fileURLWithPath: file.path)
+        #if os(Windows)
+        previewPath = file.path
+        #endif
         let app = NSWorkspace.shared.urlForApplication(toOpen: url).map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") } ?? "Preview"
         openButton.setTitle("Open in \(app)")
         stop()
         let ext = url.pathExtension.lowercased()
         isVideo = ["mov", "mp4", "m4v"].contains(ext)
         if isVideo {
+            picture.isHidden = true
+            mediaSize = NSSize(width: 16, height: 9)
+            #if os(Windows)
+            let v = WindowsMediaPreviewPlayer(url: url)
+            v.onVideoSize = { [weak self] size in
+                self?.mediaSize = size
+                self?.needsLayout = true
+            }
+            v.onFailure = { [weak self, weak v] in
+                guard let self, let v, self.player === v else { return }
+                self.stop()
+                self.picture.isHidden = false
+            }
+            player = v
+            addSubview(v)
+            picture.image = nil
+            setBackdrop(nil)
+            MediaScanner.shared.thumbnail(file, size: 400) { [weak self] img in
+                guard let self, self.previewPath == file.path else { return }
+                self.showVideoThumbnail(img)
+            }.map(showVideoThumbnail)
+            #else
             let asset = AVURLAsset(url: url)
             let v = AVPlayerView()
             v.controlsStyle = .floating
@@ -305,8 +352,6 @@ private final class MediaPreviewPanel: NSView {
             v.layer?.masksToBounds = true
             addSubview(v)
             player = v
-            picture.isHidden = true
-            mediaSize = NSSize(width: 16, height: 9)
             Task { @MainActor [weak self] in
                 guard let track = try? await asset.loadTracks(withMediaType: .video).first,
                       let size = try? await track.load(.naturalSize), let t = try? await track.load(.preferredTransform) else { return }
@@ -316,34 +361,56 @@ private final class MediaPreviewPanel: NSView {
             }
             v.player?.play()
             MediaScanner.shared.thumbnail(file, size: 400) { [weak self] img in self?.setBackdrop(img) }.map(setBackdrop)
+            #endif
         } else {
             picture.isHidden = false
             let image = NSImage(contentsOf: url)
             picture.image = image
+            #if os(Windows)
+            mediaSize = image?.size ?? NSSize(width: 4, height: 3)
+            #else
             if let rep = image?.representations.first, rep.pixelsWide > 0 {
                 mediaSize = NSSize(width: rep.pixelsWide, height: rep.pixelsHigh)
             } else {
                 mediaSize = image?.size ?? NSSize(width: 4, height: 3)
             }
+            #endif
             setBackdrop(image)
         }
         needsLayout = true
     }
 
     func stop() {
+        #if os(Windows)
+        player?.stop()
+        #else
         player?.player?.pause()
+        #endif
         player?.removeFromSuperview()
         player = nil
     }
 
+    #if os(Windows)
+    private func showVideoThumbnail(_ image: NSImage?) {
+        picture.image = image
+        setBackdrop(image)
+    }
+
+    func toggleVideoPlayback() -> Bool { player?.togglePlayback() ?? false }
+    #endif
+
     /// The panel's backdrop: the picture itself, blurred and lightened.
     private func setBackdrop(_ image: NSImage?) {
+        #if os(Windows)
+        backdrop.setSource(image)
+        #else
         guard let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { backdrop.contents = nil; return }
         let ci = CIImage(cgImage: cg)
         let small = ci.transformed(by: CGAffineTransform(scaleX: 256 / max(ci.extent.width, 1), y: 256 / max(ci.extent.width, 1)))
         let blurred = small.clampedToExtent().applyingGaussianBlur(sigma: 24).cropped(to: small.extent)
         let ctx = CIContext()
         backdrop.contents = ctx.createCGImage(blurred, from: small.extent)
+        #endif
     }
 
     /// The picture's frame in the overlay's coordinates.
@@ -354,11 +421,15 @@ private final class MediaPreviewPanel: NSView {
 
     override func layout() {
         super.layout()
+        #if os(Windows)
+        backdrop.frame = bounds
+        #else
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         backdrop.frame = bounds
         wash.frame = bounds
         CATransaction.commit()
+        #endif
         let h = MediaPreview.headerHeight
         header.frame = NSRect(x: 0, y: bounds.height - h, width: bounds.width, height: h)
         // Arc: ✕ 24 pt in, ‹ at 60, › at 92 (centres); the name 112 pt in; ⋯ and the button 7 pt from the right.
@@ -377,6 +448,144 @@ private final class MediaPreviewPanel: NSView {
         player?.frame = m
     }
 }
+
+#if os(Windows)
+@MainActor
+private final class WindowsMediaPreviewPlayer: NSView {
+    var onVideoSize: (NSSize) -> Void = { _ in }
+    var onFailure: () -> Void = {}
+    private let url: URL
+    private var native: OpaquePointer?
+    private var nativeParent: UnsafeMutableRawPointer?
+    private var timer: Timer?
+    private var size = NSSize.zero
+    private weak var presentationWindow: NSWindow?
+    private var presentationObserver: UUID?
+
+    init(url: URL) {
+        self.url = url
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToWindow() {
+        disconnect()
+        if let window {
+            presentationWindow = window
+            presentationObserver = window.addPlatformPresentationObserver { [weak self] in self?.placePlayer() }
+        }
+        placePlayer()
+    }
+
+    override nonisolated func layout() {
+        super.layout()
+        MainActor.assumeIsolated { placePlayer() }
+    }
+
+    override nonisolated func mouseDown(with event: NSEvent) {
+        MainActor.assumeIsolated { _ = togglePlayback() }
+    }
+
+    func togglePlayback() -> Bool {
+        guard let native else { return false }
+        return craMediaPlayerToggle(native) != 0
+    }
+
+    func stop() { disconnect() }
+
+    private func disconnect() {
+        if let presentationObserver { presentationWindow?.removePlatformPresentationObserver(presentationObserver) }
+        presentationWindow = nil
+        presentationObserver = nil
+        closeNativePlayer()
+    }
+
+    private func closeNativePlayer() {
+        timer?.invalidate()
+        timer = nil
+        if let native { craMediaPlayerClose(native) }
+        native = nil
+        nativeParent = nil
+    }
+
+    deinit {
+        timer?.invalidate()
+        if let native { craMediaPlayerClose(native) }
+    }
+
+    private func placePlayer() {
+        let parent = window?.nativeWindowHandle
+        if let nativeParent, nativeParent != parent { closeNativePlayer() }
+        guard let window, let parent, window.isVisible,
+              visibleRect == bounds, !bounds.isEmpty else {
+            if let native { craMediaPlayerHide(native) }
+            return
+        }
+        if native == nil {
+            let encoded = Array(url.absoluteString.utf16) + [0]
+            guard url.isFileURL, let opened = craMediaPlayerOpen(parent, encoded) else {
+                DispatchQueue.main.async { [weak self] in self?.onFailure() }
+                return
+            }
+            native = opened
+            nativeParent = parent
+            let updates = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.readVideoSize() }
+            }
+            timer = updates
+            RunLoop.main.add(updates, forMode: .common)
+        }
+        guard let native else { return }
+        let rect = convert(bounds, to: nil)
+        let scale = window.backingScaleFactor
+        let left = (rect.minX * scale).rounded()
+        let top = ((window.frame.height - rect.maxY) * scale).rounded()
+        let right = (rect.maxX * scale).rounded()
+        let bottom = ((window.frame.height - rect.minY) * scale).rounded()
+        guard let x = Int32(exactly: left), let y = Int32(exactly: top),
+              let width = Int32(exactly: right - left), let height = Int32(exactly: bottom - top) else { return }
+        craMediaPlayerPlace(native, x, y, width, height)
+    }
+
+    private func readVideoSize() {
+        guard let native else { return }
+        var state = CraMediaPlayerState()
+        guard craMediaPlayerRead(native, &state) != 0 else { return }
+        if state.failed != 0 { onFailure(); return }
+        let measured = NSSize(width: Int(state.width), height: Int(state.height))
+        if state.width > 0, state.height > 0, measured != size {
+            size = measured
+            onVideoSize(measured)
+        }
+    }
+}
+
+private final class WindowsMediaPreviewBackdrop: NSView {
+    private var image: NSImage?
+
+    func setSource(_ source: NSImage?) {
+        image = source?.gaussianBlurredImage(width: 256, sigma: 24)
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let radius = MediaPreview.cornerRadius
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.clip(to: CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        if let image {
+            let scale = max(bounds.width / image.size.width, bounds.height / image.size.height)
+            let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+            image.draw(in: NSRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                                  width: size.width, height: size.height))
+        }
+        context.setFillColor(NSColor.white.withAlphaComponent(0.28).cgColor)
+        context.fill(bounds)
+    }
+}
+#endif
 
 /// A header control: a glyph (✕ ‹ › ⋯) or a filled button with a title and a trailing glyph.
 private final class HeaderButton: NSView {

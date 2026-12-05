@@ -30,6 +30,9 @@ int32_t craDecodeImageData(const uint8_t *bytes, uint32_t size, CraImagePixels *
 /* Copies a borrowed HBITMAP, fitting it without enlargement or cropping. */
 int32_t craCopyWindowsBitmap(void *bitmap, int32_t hasAlpha, uint32_t maxWidth, uint32_t maxHeight,
                              CraImagePixels *output);
+/* Resamples and blurs premultiplied BGRA, keeping the source aspect ratio. */
+int32_t craCreateBlurredImage(const uint8_t *pixels, uint32_t width, uint32_t height,
+                              uint32_t targetWidth, float sigma, CraImagePixels *output);
 int32_t craEncodeImagePNG(const uint8_t *rgba, uint32_t width, uint32_t height, uint32_t stride,
                           uint8_t **bytes, uint32_t *size);
 int32_t craIsWICImageFile(const uint16_t *path);

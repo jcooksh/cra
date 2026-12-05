@@ -7,6 +7,7 @@
 #include <ocidl.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -99,6 +100,24 @@ ComPtr<IWICBitmapSource> fitBitmap(IWICImagingFactory *factory, IWICBitmapSource
     if (FAILED(factory->CreateBitmapScaler(&scaled)) ||
         FAILED(scaled->Initialize(source, fittedWidth, fittedHeight, WICBitmapInterpolationModeFant))) return nullptr;
     return scaled;
+}
+
+// Each pass filters rows and transposes them so both axes use contiguous input.
+void blurRows(const float *input, float *output, int width, int height,
+              const std::vector<float> &kernel) {
+    const int radius = static_cast<int>(kernel.size() / 2);
+    for (int y = 0; y < height; ++y) {
+        const float *row = input + y * width * 4;
+        for (int x = 0; x < width; ++x) {
+            float sum[4]{};
+            for (int offset = -radius; offset <= radius; ++offset) {
+                const float factor = kernel[offset + radius];
+                const float *pixel = row + std::clamp(x + offset, 0, width - 1) * 4;
+                for (int channel = 0; channel < 4; ++channel) sum[channel] += pixel[channel] * factor;
+            }
+            std::copy_n(sum, 4, output + (x * height + y) * 4);
+        }
+    }
 }
 
 bool alphaChannel(IWICImagingFactory *factory, IWICBitmapFrameDecode *frame) {
@@ -360,6 +379,51 @@ int32_t craDecodeWICThumbnail(const uint16_t *path, uint32_t index, uint32_t sid
     }
     if (!copyPixels(factory.Get(), source.Get(), *output)) return 0;
     *hasAlpha = alphaChannel(factory.Get(), frame.Get());
+    return 1;
+}
+
+int32_t craCreateBlurredImage(const uint8_t *pixels, uint32_t width, uint32_t height,
+                              uint32_t targetWidth, float sigma, CraImagePixels *output) {
+    if (!output) return 0;
+    *output = {};
+    if (!pixels || !bitmapSize(width, height) || !targetWidth || targetWidth > 256 ||
+        !(sigma > 0 && sigma <= 64)) return 0;
+    const double scale = std::min(double(targetWidth) / width, 512.0 / height);
+    const UINT smallWidth = std::max(1u, static_cast<UINT>(std::lround(width * scale)));
+    const UINT smallHeight = std::max(1u, static_cast<UINT>(std::lround(height * scale)));
+    Apartment apartment;
+    if (!apartment) return 0;
+    auto factory = imagingFactory();
+    if (!factory) return 0;
+    ComPtr<IWICBitmap> bitmap;
+    ComPtr<IWICBitmapScaler> scaled;
+    const auto interpolation = scale < 1 ? WICBitmapInterpolationModeFant : WICBitmapInterpolationModeCubic;
+    if (FAILED(factory->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppPBGRA,
+                                               width * 4, width * height * 4, const_cast<BYTE *>(pixels), &bitmap)) ||
+        FAILED(factory->CreateBitmapScaler(&scaled)) ||
+        FAILED(scaled->Initialize(bitmap.Get(), smallWidth, smallHeight, interpolation))) return 0;
+    CraImagePixels image{};
+    if (!copyPixels(factory.Get(), scaled.Get(), image)) return 0;
+    ImageBuffer result(image.pixels, CoTaskMemFree);
+
+    const float effectiveSigma = sigma * static_cast<float>(smallWidth) / static_cast<float>(targetWidth);
+    const int radius = static_cast<int>(std::ceil(3 * effectiveSigma));
+    std::vector<float> kernel(radius * 2 + 1);
+    float total = 0;
+    for (int x = -radius; x <= radius; ++x) {
+        const float position = static_cast<float>(x) / effectiveSigma;
+        const float weight = std::exp(-0.5f * position * position);
+        kernel[x + radius] = weight;
+        total += weight;
+    }
+    for (auto &weight : kernel) weight /= total;
+    const size_t count = smallWidth * smallHeight * 4;
+    std::vector<float> samples(result.get(), result.get() + count);
+    std::vector<float> transposed(count);
+    blurRows(samples.data(), transposed.data(), smallWidth, smallHeight, kernel);
+    blurRows(transposed.data(), samples.data(), smallHeight, smallWidth, kernel);
+    for (size_t i = 0; i < count; ++i) result.get()[i] = static_cast<BYTE>(std::lround(samples[i]));
+    *output = {result.release(), smallWidth, smallHeight};
     return 1;
 }
 

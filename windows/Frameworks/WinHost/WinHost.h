@@ -87,6 +87,19 @@ CraDisplayLink *craDisplayLinkStart(void *window, CraDisplayCallback callback,
 void craDisplayLinkStop(CraDisplayLink *link);
 int craDisplayLinkDispatch(void *window, uintptr_t timer);
 void craDisplayLinkStopWindow(void *window);
+/* Media Foundation video hosted by a child of a Cra window, on its UI thread. */
+typedef struct CraMediaPlayer CraMediaPlayer;
+typedef struct {
+    uint32_t width, height;
+    double position, duration;
+    int playing, failed;
+} CraMediaPlayerState;
+CraMediaPlayer *craMediaPlayerOpen(void *parent, const uint16_t *fileURL);
+void craMediaPlayerClose(CraMediaPlayer *player);
+void craMediaPlayerPlace(CraMediaPlayer *player, int x, int y, int width, int height);
+void craMediaPlayerHide(CraMediaPlayer *player);
+int craMediaPlayerRead(CraMediaPlayer *player, CraMediaPlayerState *state);
+int craMediaPlayerToggle(CraMediaPlayer *player);
 void craPaintLayer(void *dc, CraRect rect, CraRect clip, double radius,
                    uint32_t fillARGB, uint32_t borderARGB, double borderWidth);
 #ifdef __cplusplus
