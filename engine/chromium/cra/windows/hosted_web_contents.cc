@@ -1,5 +1,6 @@
 #include "cra/windows/hosted_web_contents.h"
 
+#include "cra/windows/hosted_document_start_win.h"
 #include <memory>
 #include <optional>
 #include <string>
@@ -399,6 +400,7 @@ CraWindowsPage* __cdecl CraCreateHostedWebContents(const wchar_t* profile_folder
   params.initially_hidden = true;
   auto page = content::WebContents::Create(params);
   page->SetUserData(views::CraHostedPageKey(), std::make_unique<base::SupportsUserData::Data>());
+  cra::InstallHostedDocumentStart(*page);
   auto handle = std::make_unique<CraWindowsPage>(page.get());
   host->GetTabStripModel()->AppendWebContents(std::move(page), /*foreground=*/false);
   return handle->contents ? handle.release() : nullptr;

@@ -1,0 +1,211 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+index 8280012..29365be 100644
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -440,6 +440,8 @@ if (is_win) {
+       "//cra/windows/extension_startup_win.h",
+       "//cra/windows/history_swipe_win.cc",
+       "//cra/windows/history_swipe_win.h",
++      "//cra/windows/hosted_document_start_win.cc",
++      "//cra/windows/hosted_document_start_win.h",
+       "//cra/windows/hosted_downloads.cc",
+       "//cra/windows/hosted_downloads.h",
+       "//cra/windows/hosted_page_history.cc",
+diff --git a/third_party/blink/renderer/core/inspector/inspector_injected_script_manager.cc b/third_party/blink/renderer/core/inspector/inspector_injected_script_manager.cc
+index ccc8df7..e77d73a 100644
+--- a/third_party/blink/renderer/core/inspector/inspector_injected_script_manager.cc
++++ b/third_party/blink/renderer/core/inspector/inspector_injected_script_manager.cc
+@@ -6,10 +6,12 @@
+
+ #include "third_party/blink/renderer/bindings/core/v8/script_controller.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
++#include "third_party/blink/renderer/core/dom/document.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
+ #include "third_party/blink/renderer/core/inspector/inspected_frames.h"
+ #include "third_party/blink/renderer/core/inspector/v8_inspector_string.h"
++#include "third_party/blink/renderer/core/page/frame_tree.h"
+ #include "third_party/blink/renderer/platform/bindings/dom_wrapper_world.h"
+ #include "third_party/blink/renderer/platform/bindings/script_state.h"
+ #include "third_party/blink/renderer/platform/weborigin/security_origin.h"
+@@ -20,6 +22,36 @@
+
+ namespace blink {
+
++namespace {
++
++bool EligibleForCraDocumentStart(LocalFrame& frame) {
++  if (frame.IsInFencedFrameTree() || !frame.GetDocument() ||
++      frame.GetDocument()->IsPrerendering()) {
++    return false;
++  }
++  const auto* origin = frame.DomWindow()->GetSecurityOrigin();
++  if (origin->IsOpaque()) {
++    return false;
++  }
++  // Keep the script in the primary HTTP(S) document and its same-origin
++  // descendants. Inherited blank documents and remote frames aren't eligible.
++  for (auto* ancestor = static_cast<Frame*>(&frame); ancestor;
++       ancestor = ancestor->Tree().Parent()) {
++    auto* local = DynamicTo<LocalFrame>(ancestor);
++    if (!local || !local->GetDocument() ||
++        !local->GetDocument()->Url().ProtocolIsInHttpFamily() ||
++        !origin->IsSameOriginWith(local->DomWindow()->GetSecurityOrigin())) {
++      return false;
++    }
++    if (ancestor->IsOutermostMainFrame()) {
++      return true;
++    }
++  }
++  return false;
++}
++
++}  // namespace
++
+ InspectorInjectedScriptManager::InspectorInjectedScriptManager(
+     InspectedFrames* inspected_frames)
+     : inspected_frames_(inspected_frames) {}
+@@ -81,9 +113,19 @@ void InspectorInjectedScriptManager::EvaluateScriptOnNewDocument(
+   }
+   // Obtaining the script state below may run script that ends up mutating
+   // `scripts_`, so copy the entry while the iterator is still valid.
+-  const String world_name = it->value->world_name;
++  String world_name = it->value->world_name;
+   const String source = it->value->source;
+-  const bool include_command_line_api = it->value->include_command_line_api;
++  // Cra's private Page client uses this marker to request stricter isolation.
++  // The inspected page never acquires a universal-access isolated world.
++  const bool cra_document_start = world_name == "cra:hosted-web-document";
++  if (cra_document_start) {
++    if (!EligibleForCraDocumentStart(frame)) {
++      return;
++    }
++    world_name = "cra";
++  }
++  const bool include_command_line_api =
++      !cra_document_start && it->value->include_command_line_api;
+
+   auto* window = frame.DomWindow();
+   v8::HandleScope handle_scope(window->GetIsolate());
+@@ -92,7 +134,7 @@ void InspectorInjectedScriptManager::EvaluateScriptOnNewDocument(
+   if (world_name.empty()) {
+     script_state = ToScriptStateForMainWorld(window->GetFrame());
+   } else if (DOMWrapperWorld* world = EnsureDOMWrapperWorld(
+-                 &frame, world_name, true /* grant_universal_access */)) {
++                 &frame, world_name, !cra_document_start)) {
+     script_state =
+         ToScriptState(window->GetFrame(),
+                       *DOMWrapperWorld::EnsureIsolatedWorld(
+diff --git a/third_party/blink/web_tests/http/tests/inspector-protocol/page/cra-hosted-document-start-expected.txt b/third_party/blink/web_tests/http/tests/inspector-protocol/page/cra-hosted-document-start-expected.txt
+new file mode 100644
+index 0000000..56b25af
+--- /dev/null
++++ b/third_party/blink/web_tests/http/tests/inspector-protocol/page/cra-hosted-document-start-expected.txt
+@@ -0,0 +1,9 @@
++Cra document-start script is early and confined to its web origin
++registered: true
++main before site JS: true
++isolated from site JS: true
++same-origin child: true
++cross-origin child: false
++cross-origin access: blocked
++same Cra world: true
++data document skipped: true
+diff --git a/third_party/blink/web_tests/http/tests/inspector-protocol/page/cra-hosted-document-start.js b/third_party/blink/web_tests/http/tests/inspector-protocol/page/cra-hosted-document-start.js
+new file mode 100644
+index 0000000..06073c0
+--- /dev/null
++++ b/third_party/blink/web_tests/http/tests/inspector-protocol/page/cra-hosted-document-start.js
+@@ -0,0 +1,60 @@
++(async function(/** @type {import('test_runner').TestRunner} */ testRunner) {
++  const {session, dp} = await testRunner.startBlank(
++      'Cra document-start script is early and confined to its web origin');
++  await dp.Page.enable();
++  const added = await dp.Page.addScriptToEvaluateOnNewDocument({
++    worldName: 'cra:hosted-web-document',
++    source: `
++      globalThis.craDocumentStart = true;
++      document.addEventListener('installed', () => {
++        document.documentElement.dataset.install = 'yes';
++      });
++      document.addEventListener('checkOrigin', () => {
++        const crossOrigin = document.getElementById('crossOrigin');
++        document.documentElement.dataset.crossRead =
++            crossOrigin.contentDocument ? 'allowed' : 'blocked';
++      });
++    `,
++  });
++  testRunner.log('registered: ' + Boolean(added.result?.identifier));
++  const path = '/inspector-protocol/resources/cra-hosted-document-start.html';
++  const ready = dp.Page.onceLoadEventFired();
++  await dp.Page.navigate({url: 'http://127.0.0.1:8000' + path});
++  await ready;
++
++  testRunner.log('main before site JS: ' + await session.evaluate('initial'));
++  testRunner.log('isolated from site JS: ' + await session.evaluate(
++      'typeof globalThis.craDocumentStart === "undefined"'));
++  testRunner.log('same-origin child: ' + await session.evaluate(
++      'document.getElementById("sameOrigin").contentWindow.initial'));
++  const child = await dp.Runtime.evaluate({
++    expression: 'readCrossOriginChild()',
++    awaitPromise: true,
++    returnByValue: true,
++  });
++  testRunner.log('cross-origin child: ' + child.result.result.value);
++  testRunner.log('cross-origin access: ' + await session.evaluate(`
++      document.dispatchEvent(new Event('checkOrigin'));
++      document.documentElement.dataset.crossRead;
++  `));
++
++  const tree = (await dp.Page.getFrameTree()).result.frameTree;
++  const world = await dp.Page.createIsolatedWorld({
++    frameId: tree.frame.id,
++    worldName: 'cra',
++  });
++  const value = await dp.Runtime.evaluate({
++    expression: 'globalThis.craDocumentStart',
++    contextId: world.result.executionContextId,
++    returnByValue: true,
++  });
++  testRunner.log('same Cra world: ' + value.result.result.value);
++
++  const incompatible = dp.Page.onceLoadEventFired();
++  await dp.Page.navigate({url: 'data:text/html,' + encodeURIComponent(
++      '<script>document.dispatchEvent(new Event("installed"));</script>')});
++  await incompatible;
++  testRunner.log('data document skipped: ' + await session.evaluate(
++      'document.documentElement.dataset.install === undefined'));
++  testRunner.completeTest();
++})
+diff --git a/third_party/blink/web_tests/http/tests/inspector-protocol/resources/cra-hosted-document-start.html b/third_party/blink/web_tests/http/tests/inspector-protocol/resources/cra-hosted-document-start.html
+new file mode 100644
+index 0000000..aa48b75
+--- /dev/null
++++ b/third_party/blink/web_tests/http/tests/inspector-protocol/resources/cra-hosted-document-start.html
+@@ -0,0 +1,26 @@
++<!doctype html>
++<meta charset="utf-8">
++<script>
++  document.dispatchEvent(new Event('installed'));
++  window.initial = document.documentElement.dataset.install === 'yes';
++  if (parent !== window) {
++    parent.postMessage(window.initial, '*');
++  } else {
++    const received = new Promise(resolve => addEventListener('message', event => {
++      if (event.source === document.getElementById('crossOrigin')?.contentWindow)
++        resolve(event.data);
++    }));
++    window.readCrossOriginChild = () => received;
++    addEventListener('DOMContentLoaded', () => {
++      const sameOrigin = document.getElementById('sameOrigin');
++      sameOrigin.src = location.pathname;
++      const crossOrigin = document.getElementById('crossOrigin');
++      crossOrigin.src = 'http://localhost:8000' + location.pathname;
++    });
++  }
++</script>
++<script>
++  if (parent === window) {
++    document.write('<iframe id="sameOrigin"></iframe><iframe id="crossOrigin"></iframe>');
++  }
++</script>

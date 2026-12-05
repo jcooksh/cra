@@ -39,7 +39,11 @@ enum FilterPageScripts {
         guard main != installed else { return }
         installed = main
         mainWorld = main
+        #if os(Windows)
+        CraCEFRuntime.setHostedDocumentStartScript(PageScript.isolatedWorld, world: PageScript.world)
+        #else
         CraCEFRuntime.setDocumentStartScript(main, isolatedScript: PageScript.isolatedWorld, world: PageScript.world)
+        #endif
         #if os(macOS)
         WebKitContentBlocking.shared.scriptsChanged()
         #endif
