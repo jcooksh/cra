@@ -461,11 +461,15 @@ final class ExtensionStore {
         // The policy has let go of it there already (saveShared): Chrome would refuse otherwise.
         pushManagedExtensions()
         var removed = false
+        #if os(Windows)
+        removed = CraCEFRuntime.uninstallExtension(id, profilePath: Self.profilePath(profile))
+        #else
         if CraCEFRuntime.responds(to: #selector(CraCEFRuntime.uninstallExtension(_:profilePath:))) {
             removed = CraCEFRuntime.uninstallExtension(id, profilePath: Self.profilePath(profile))
         } else if let browser, browser.responds(to: #selector(CraBrowser.uninstallExtension(_:))) {
             removed = browser.uninstallExtension(id)
         }
+        #endif
         CraLog.note("shared extension \(id): \(removed ? "removed from" : "could not be removed from") \(profile)")
         return removed
     }

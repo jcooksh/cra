@@ -71,7 +71,27 @@ final class HostedExtensionSettingsProof {
         guard await wait({ namedPage.currentTitle == enabledTitle }) else {
             return "The re-enabled extension did not run on a fresh document"
         }
-        note("PASS The original extension settings API observed live switch changes in the late profile, preserved Default, and restored the actual renderer content script")
+        guard !CraCEFRuntime.uninstallExtension(id, profilePath: missing),
+              !CraCEFRuntime.uninstallExtension("invalid", profilePath: named) else {
+            return "Removing an extension accepted a missing profile or invalid ID"
+        }
+        let beforeRemoval = changes
+        guard CraCEFRuntime.uninstallExtension(id, profilePath: named),
+              await wait({ self.changes > beforeRemoval && self.fixture(named) == nil }),
+              fixture(nil)?.key == id,
+              !namedPage.uninstallExtension(id) else {
+            return "Native removal failed in the requested profile or accepted an already removed ID"
+        }
+        namedPage.loadURL(checkURL + "?named-removed")
+        defaultPage.loadURL(checkURL + "?default-after-remove")
+        guard await wait({ namedPage.currentURL.hasSuffix("?named-removed") && !namedPage.isLoading
+                            && namedPage.currentTitle == "Cra extension settings fixture"
+                            && defaultPage.currentURL.hasSuffix("?default-after-remove")
+                            && defaultPage.currentTitle == enabledTitle }) else {
+            return "The removed content script survived or the other profile lost its own extension"
+        }
+
+        note("PASS The original extension settings API observed live switch changes in the late profile, restored its content script, and removed it only from the requested profile")
         return nil
     }
 

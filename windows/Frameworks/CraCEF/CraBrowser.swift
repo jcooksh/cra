@@ -352,6 +352,11 @@ public final class CraBrowser: NSObject {
         Double(NativeHostedPages.api?.scrollbarWidth?() ?? 0)
     }
 
+    public func uninstallExtension(_ id: String) -> Bool {
+        guard native != nil, !isWindowless, !isIncognito, !isSpare, !isClosed, !closing else { return false }
+        return CraCEFRuntime.uninstallExtension(id, profilePath: profilePath)
+    }
+
     public var popupsAllowed: Bool {
         guard !isWindowless, !isClosed, !closing, let native else { return false }
         return native.api.popupSetting?(native.page, -1) == 1

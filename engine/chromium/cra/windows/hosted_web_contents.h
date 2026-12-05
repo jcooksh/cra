@@ -60,6 +60,10 @@ __declspec(dllexport) void __cdecl CraObserveHostedExtensionSettings(
 __declspec(dllexport) int __cdecl CraSetHostedExtensionEnabled(
     const wchar_t* folder, const char* extension_id, size_t length, int enabled);
 
+// Removes an installed extension from the specified loaded regular profile.
+__declspec(dllexport) int __cdecl CraUninstallHostedExtension(
+    const wchar_t* folder, const char* extension_id, size_t length);
+
 // -1 leaves a choice unchanged. Choices apply to current and future profiles,
 // including their off-the-record instances. Call on Chromium's UI thread.
 __declspec(dllexport) int __cdecl CraSetHostedPrivacySettings(int https_first,

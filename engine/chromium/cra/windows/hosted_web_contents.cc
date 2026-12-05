@@ -92,6 +92,7 @@
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_system.h"
 #include "extensions/browser/management_policy.h"
+#include "extensions/browser/uninstall_reason.h"
 #include "net/base/net_errors.h"
 #include "net/cert/x509_util.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -982,6 +983,12 @@ class HostedProfileObserver : public ProfileManagerObserver {
   base::ScopedObservation<ProfileManager, ProfileManagerObserver> observation_{this};
 };
 
+bool IsHostedExtensionID(const char* value, size_t length) {
+  return value && length == 32 &&
+         std::ranges::all_of(std::string_view(value, length),
+                             [](char ch) { return ch >= 'a' && ch <= 'p'; });
+}
+
 constexpr char kHostedExtensionSettings[] = "extensions.settings";
 
 class HostedExtensionSettingsObserver : public ProfileManagerObserver,
@@ -1220,13 +1227,10 @@ void __cdecl CraObserveHostedExtensionSettings(
 int __cdecl CraSetHostedExtensionEnabled(const wchar_t* folder,
                                          const char* extension_id,
                                          size_t length, int enabled) {
-  if (!extension_id || length != 32 || enabled < 0 || enabled > 1) {
+  if (!IsHostedExtensionID(extension_id, length) || enabled < 0 || enabled > 1) {
     return 0;
   }
   std::string id(extension_id, length);
-  if (!std::ranges::all_of(id, [](char ch) { return ch >= 'a' && ch <= 'p'; })) {
-    return 0;
-  }
   Profile* profile = LoadedHostedProfile(folder);
   if (!profile || !profile->IsRegularProfile()) {
     return 0;
@@ -1263,6 +1267,34 @@ int __cdecl CraSetHostedExtensionEnabled(const wchar_t* folder,
     registrar->DisableExtension(id, {extensions::disable_reason::DISABLE_USER_ACTION});
   }
   return registry->enabled_extensions().Contains(id) == want_enabled;
+}
+
+int __cdecl CraUninstallHostedExtension(const wchar_t* folder,
+                                        const char* extension_id,
+                                        size_t length) {
+  if (!IsHostedExtensionID(extension_id, length)) {
+    return 0;
+  }
+  Profile* profile = LoadedHostedProfile(folder);
+  if (!profile || !profile->IsRegularProfile()) {
+    return 0;
+  }
+  const std::string id(extension_id, length);
+  auto* registry = extensions::ExtensionRegistry::Get(profile);
+  const auto* extension = registry ? registry->GetInstalledExtension(id) : nullptr;
+  auto* system = extensions::ExtensionSystem::Get(profile);
+  auto* policy = system ? system->management_policy() : nullptr;
+  auto* registrar = extensions::ExtensionRegistrar::Get(profile);
+  // Chromium CHECKs a missing extension. Keep the requested profile and its
+  // management policy through the entire operation.
+  if (!extension || !registrar || !policy ||
+      !policy->UserMayModifySettings(extension, nullptr) ||
+      policy->MustRemainInstalled(extension, nullptr)) {
+    return 0;
+  }
+  std::u16string error;
+  return registrar->UninstallExtension(
+      id, extensions::UNINSTALL_REASON_USER_INITIATED, &error);
 }
 
 int __cdecl CraSetHostedPrivacySettings(int https_first, int fingerprinting) {

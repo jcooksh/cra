@@ -153,7 +153,7 @@ extension CraCEFRuntime {
     }
 
     public static func setExtensionEnabled(_ id: String, enabled: Bool, profilePath path: String?) -> Bool {
-        guard id.utf8.count == 32, id.utf8.allSatisfy({ (97...112).contains($0) }) else { return false }
+        guard isHostedExtensionID(id) else { return false }
         typealias SetEnabled = @convention(c) (UnsafePointer<UInt16>?, UnsafePointer<CChar>, Int, Int32) -> Int32
         return withPreferenceProfile(path, fallback: false) { module, folder in
             guard let address = GetProcAddress(module, "CraSetHostedExtensionEnabled") else { return false }
@@ -161,6 +161,21 @@ extension CraCEFRuntime {
                 unsafeBitCast(address, to: SetEnabled.self)(folder, $0, id.utf8.count, enabled ? 1 : 0) == 1
             }
         }
+    }
+
+    public static func uninstallExtension(_ id: String, profilePath path: String?) -> Bool {
+        guard isHostedExtensionID(id) else { return false }
+        typealias Uninstall = @convention(c) (UnsafePointer<UInt16>?, UnsafePointer<CChar>?, Int) -> Int32
+        return withPreferenceProfile(path, fallback: false) { module, folder in
+            guard let address = GetProcAddress(module, "CraUninstallHostedExtension") else { return false }
+            return id.withCString {
+                unsafeBitCast(address, to: Uninstall.self)(folder, $0, id.utf8.count) == 1
+            }
+        }
+    }
+
+    private static func isHostedExtensionID(_ id: String) -> Bool {
+        id.utf8.count == 32 && id.utf8.allSatisfy { (97...112).contains($0) }
     }
 
     private static var httpsFirst: Bool?

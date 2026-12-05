@@ -188,11 +188,15 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
         }
         var uninstalled = false
         if let folder = ExtensionRemoval.engineProfile(menuProfile: profile, installedIn: e.profiles) {
+            #if os(Windows)
+            uninstalled = CraCEFRuntime.uninstallExtension(e.extensionID, profilePath: ExtensionStore.profilePath(folder))
+            #else
             if CraCEFRuntime.responds(to: #selector(CraCEFRuntime.uninstallExtension(_:profilePath:))) {
                 uninstalled = CraCEFRuntime.uninstallExtension(e.extensionID, profilePath: ExtensionStore.profilePath(folder))
             } else if let page = page(), page.responds(to: #selector(CraBrowser.uninstallExtension(_:))) {
                 uninstalled = page.uninstallExtension(e.extensionID)   // CEF: one profile
             }
+            #endif
         }
         if !e.managedByChrome { ExtensionStore.shared.remove(e) }
         CraLog.note("extension removed \(e.extensionID.prefix(8)): engine=\(uninstalled ? 1 : 0) folder=\(e.managedByChrome ? 0 : 1) profile=\(profile)")
