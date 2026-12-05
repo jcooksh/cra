@@ -2,6 +2,7 @@
 // (Sources/CraCEF/CraCEF.mm, ApplyProfilePreferences and the secure DNS observers).
 
 #include "cra/profile_prefs.h"
+#include "cra/profile_privacy.h"
 
 #include "cra/managed_extensions.h"
 #include "cra/preference_json.h"
@@ -39,10 +40,6 @@ void (^g_secure_dns_changed)(void) = nil;
 void (^g_website_appearance_changed)(NSInteger) = nil;
 bool g_extension_settings_pending = false;
 bool g_secure_dns_pending = false;
-
-// Cra's own pref (patches/cra-prefs.patch), read by fingerprinting-protection.patch: pages get a seed for the
-// profile and launch, and Blink noises canvas, WebGL and offline audio readback with it.
-constexpr char kFingerprintingProtection[] = "cra.fingerprinting_protection";
 
 void ApplyWebsiteAppearance(Profile* profile) {
   ThemeService* themes = ThemeServiceFactory::GetForProfile(profile);
@@ -97,17 +94,6 @@ void WebsiteAppearanceChanged(Profile* profile) {
   });
 }
 
-// Settings ▸ Privacy ▸ "Always use secure connections" is Chrome's HTTPS-First in Balanced Mode
-// ("Warn you for insecure public sites"), not its strict mode (GitHub #625): an address on the
-// user's own network (192.168…, 10…, Tailscale's 100.64.0.0/10, a .local or single-label name)
-// can't get a public certificate, so it loads over HTTP without the full-page warning, as in Arc
-// and in Chrome's default. Public sites still upgrade and warn. Both prefs are written, so Chrome's
-// own heuristics never turn a mode on by themselves.
-void ApplyHttpsFirst(PrefService* prefs) {
-  prefs->SetBoolean("https_only_mode_enabled", false);
-  prefs->SetBoolean("https_first_balanced_mode_enabled", g_https_only);
-}
-
 void ApplySettings(Profile* profile) {
   PrefService* prefs = profile->GetPrefs();
   ApplyWebsiteAppearance(profile);
@@ -123,10 +109,8 @@ void ApplySettings(Profile* profile) {
   // Every download asks where to go, and Cra's app answers (its save panel or its Downloads folder;
   // patches/cra-downloads.patch).
   prefs->SetBoolean("download.prompt_for_download", true);
-  ApplyHttpsFirst(prefs);
-  if (prefs->FindPreference(kFingerprintingProtection)) {
-    prefs->SetBoolean(kFingerprintingProtection, g_fingerprinting);
-  }
+  ApplyHttpsFirst(prefs, g_https_only);
+  ApplyFingerprintingProtection(prefs, g_fingerprinting);
   // Cra restores its own tabs. Chrome restores its last session when a profile's first tabbed window opens
   // (SessionService::WindowOpened) if On startup is "Continue where you left off", which Cra on CEF wrote into
   // every profile (patches/settings-no-on-startup.patch). That window is Cra's page host, so at launch or the
@@ -277,15 +261,13 @@ void ResumeProfilePrefs() {
 
 void SetHttpsOnly(bool enabled) {
   g_https_only = enabled;
-  ForEachProfile([](Profile* profile) { ApplyHttpsFirst(profile->GetPrefs()); });
+  ForEachProfile([](Profile* profile) { ApplyHttpsFirst(profile->GetPrefs(), g_https_only); });
 }
 
 void SetFingerprintingProtection(bool enabled) {
   g_fingerprinting = enabled;
   ForEachProfile([](Profile* profile) {
-    if (profile->GetPrefs()->FindPreference(kFingerprintingProtection)) {
-      profile->GetPrefs()->SetBoolean(kFingerprintingProtection, g_fingerprinting);
-    }
+    ApplyFingerprintingProtection(profile->GetPrefs(), g_fingerprinting);
   });
 }
 

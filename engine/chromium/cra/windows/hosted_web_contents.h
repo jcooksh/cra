@@ -32,6 +32,11 @@ __declspec(dllexport) int __cdecl CraHostedProfileLoadState(const wchar_t* folde
 typedef void(__cdecl* CraHostedProfileAdded)(const wchar_t* path);
 __declspec(dllexport) void __cdecl CraObserveHostedProfiles(CraHostedProfileAdded observer);
 
+// -1 leaves a choice unchanged. Choices apply to current and future profiles,
+// including their off-the-record instances. Call on Chromium's UI thread.
+__declspec(dllexport) int __cdecl CraSetHostedPrivacySettings(int https_first,
+                                                              int fingerprinting);
+
 // Read and update a loaded regular profile from the browser UI thread. JSON
 // is UTF-8 and is borrowed only during the synchronous visit.
 typedef void(__cdecl* CraHostedPreferenceVisit)(void*, const char*, size_t);

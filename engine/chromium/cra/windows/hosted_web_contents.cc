@@ -15,6 +15,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/scoped_multi_source_observation.h"
 #include "base/scoped_observation.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
@@ -27,6 +28,7 @@
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
+#include "chrome/browser/profiles/profile_observer.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
@@ -49,6 +51,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "cra/hosted_browser.h"
 #include "cra/preference_json.h"
+#include "cra/profile_privacy.h"
 #include "cra/page_find.h"
 #include "components/find_in_page/find_result_observer.h"
 #include "cra/windows/hosted_document_start_win.h"
@@ -322,6 +325,56 @@ std::multiset<base::FilePath>& PendingHostedProfiles() {
   return *paths;
 }
 
+class HostedPrivacySettings : public ProfileManagerObserver, public ProfileObserver {
+ public:
+  void Update(ProfileManager& manager, int https_first, int fingerprinting) {
+    if (https_first >= 0) {
+      https_first_ = https_first != 0;
+    }
+    if (fingerprinting >= 0) {
+      fingerprinting_ = fingerprinting != 0;
+    }
+    if (!manager_observation_.IsObserving()) {
+      manager_observation_.Observe(&manager);
+    }
+    for (Profile* profile : manager.GetLoadedProfiles()) {
+      OnProfileAdded(profile);
+      for (Profile* private_profile : profile->GetAllOffTheRecordProfiles()) {
+        Apply(private_profile);
+      }
+    }
+  }
+
+  void OnProfileAdded(Profile* profile) override {
+    if (!profiles_.IsObservingSource(profile)) {
+      profiles_.AddObservation(profile);
+    }
+    Apply(profile);
+  }
+  void OnOffTheRecordProfileCreated(Profile* profile) override { Apply(profile); }
+  void OnProfileWillBeDestroyed(Profile* profile) override {
+    profiles_.RemoveObservation(profile);
+  }
+  void OnProfileManagerDestroying() override {
+    profiles_.RemoveAllObservations();
+    manager_observation_.Reset();
+  }
+
+ private:
+  void Apply(Profile* profile) {
+    if (https_first_.has_value()) {
+      cra::ApplyHttpsFirst(profile->GetPrefs(), *https_first_);
+    }
+    if (fingerprinting_.has_value()) {
+      cra::ApplyFingerprintingProtection(profile->GetPrefs(), *fingerprinting_);
+    }
+  }
+  std::optional<bool> https_first_;
+  std::optional<bool> fingerprinting_;
+  base::ScopedObservation<ProfileManager, ProfileManagerObserver> manager_observation_{this};
+  base::ScopedMultiSourceObservation<Profile, ProfileObserver> profiles_{this};
+};
+
 class HostedProfileObserver : public ProfileManagerObserver {
  public:
   void Set(CraHostedProfileAdded observer) {
@@ -508,6 +561,16 @@ void __cdecl CraObserveHostedProfiles(CraHostedProfileAdded observer) {
   }
   static base::NoDestructor<HostedProfileObserver> observation;
   observation->Set(observer);
+}
+
+int __cdecl CraSetHostedPrivacySettings(int https_first, int fingerprinting) {
+  auto* manager = HostedProfileManager();
+  if (!manager || https_first < -1 || https_first > 1 || fingerprinting < -1 || fingerprinting > 1) {
+    return 0;
+  }
+  static base::NoDestructor<HostedPrivacySettings> settings;
+  settings->Update(*manager, https_first, fingerprinting);
+  return 1;
 }
 
 int __cdecl CraVisitHostedProfilePreference(const wchar_t* folder,

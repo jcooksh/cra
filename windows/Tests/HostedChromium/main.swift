@@ -42,7 +42,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, finding, screenshot, second, returning, sandbox, relaunch, quitting }
+    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, relaunch, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -59,6 +59,10 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var profileLoadCompleted = false
     private var checkRelaunch: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_RELAUNCH_CHECK"] == "1" }
     private var checkNamedProfile: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_PROFILE_LOAD_CHECK"] == "1" }
+    private var checkPrivacy: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_PRIVACY_CHECK"] == "1" }
+    private var privacyStep = "initial"
+    private var initialCanvas = ""
+    private var protectedCanvas = ""
     private enum FindStep { case first, next, previous, quote, missing }
     private var findStep = FindStep.first
     private var findID = Foundation.UUID()
@@ -79,6 +83,11 @@ private final class HostedChromiumTest: CraBrowserDelegate {
 
     func start() {
         write(String(GetCurrentProcessId()), to: "browser.pid")
+        if checkPrivacy {
+            // Exercise choices made before the original Swift engine-ready callback.
+            CraCEFRuntime.setHttpsOnlyModeEnabled(true)
+            CraCEFRuntime.setFingerprintingProtectionEnabled(true)
+        }
         note("PASS The production native launcher entered Cra's Swift startup")
         let cache = DataFolderPath.craChromiumDirectory
         guard CraCEFRuntime.initialize(withCachePath: cache.path, userAgentProduct: "",
@@ -150,13 +159,48 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 #if CRA_VERIFY_HOSTED_PREFERENCES
                 guard verifyProfilePreferences() else { return }
                 #endif
-                if ProcessInfo.processInfo.environment["CRA_HOSTED_FIND_CHECK"] == "1" {
+                if checkPrivacy && privacyStep != "complete" {
+                    if receivedProfile && profileLoadCompleted {
+                        guard verifyPrivacy(enabled: true) else { return }
+                        setPrivacy(false)
+                        phase = .privacy
+                        navigatePrivacy(browser)
+                    }
+                } else if ProcessInfo.processInfo.environment["CRA_HOSTED_FIND_CHECK"] == "1" {
                     phase = .finding
                     browser.findText("WindowNeedle", forward: true, matchCase: false, findNext: false, generation: findID, quote: false)
                 } else {
                     capture(browser)
                 }
             }
+        case .privacy:
+            let url = privacyURL.absoluteString
+            guard browser.currentURL == url, successfulURLs.contains(url), browser.currentTitle.hasPrefix("Cra canvas ") else { break }
+            let digest = browser.currentTitle
+            switch privacyStep {
+            case "initial":
+                initialCanvas = digest
+                setPrivacy(true)
+                guard verifyPrivacy(enabled: true) else { return }
+                privacyStep = "protected"
+            case "protected":
+                guard digest != initialCanvas else { fail("Blink canvas readback did not change when protection was enabled"); return }
+                protectedCanvas = digest
+                privacyStep = "repeat"
+            case "repeat":
+                guard digest == protectedCanvas else { fail("Protected readback changed within one site and profile"); return }
+                setPrivacy(false)
+                guard verifyPrivacy(enabled: false) else { return }
+                privacyStep = "restored"
+            case "restored":
+                guard digest == initialCanvas else { fail("Disabling protection did not restore the original readback"); return }
+                note("PASS The same Blink fingerprinting patch as Mac changed canvas readback and restored it; both profiles used Cra's HTTPS-First choice")
+                privacyStep = "complete"
+                phase = .first
+                browser.loadURL(first.absoluteString)
+            default: fail("Unexpected privacy step"); return
+            }
+            if phase == .privacy { navigatePrivacy(browser) }
         case .second:
             if browser.currentTitle == "Cra DOM second", browser.currentURL == second.absoluteString,
                successfulURLs.contains(second.absoluteString), browser.canGoBack {
@@ -194,6 +238,31 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         case .finding, .screenshot, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
+    }
+
+    private var privacyURL: URL {
+        first.deletingLastPathComponent().appendingPathComponent("privacy").appendingPathComponent(privacyStep)
+    }
+
+    private func navigatePrivacy(_ browser: CraBrowser) { browser.loadURL(privacyURL.absoluteString) }
+
+    private func setPrivacy(_ enabled: Bool) {
+        CraCEFRuntime.setHttpsOnlyModeEnabled(enabled)
+        CraCEFRuntime.setFingerprintingProtectionEnabled(enabled)
+    }
+
+    private func verifyPrivacy(enabled: Bool) -> Bool {
+        let named = DataFolderPath.craChromiumDirectory.appendingPathComponent("Profile 1").path
+        for path: String? in [nil, named] {
+            let value = enabled ? "true" : "false"
+            guard CraCEFRuntime.preference("https_only_mode_enabled", forProfile: path) == "false",
+                  CraCEFRuntime.preference("https_first_balanced_mode_enabled", forProfile: path) == value,
+                  CraCEFRuntime.preference("cra.fingerprinting_protection", forProfile: path) == value else {
+                fail("Registered privacy preferences did not match in " + (path ?? "Default"))
+                return false
+            }
+        }
+        return true
     }
 
     private func capture(_ browser: CraBrowser) {

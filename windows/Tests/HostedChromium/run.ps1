@@ -10,6 +10,7 @@ param(
     [Parameter(Mandatory)][string] $ApplicationDirectory,
     [Parameter(Mandatory)][string] $ResultDirectory,
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+\.\d+$')][string] $EngineVersion,
+    [switch] $Privacy,
     [switch] $Find,
     [switch] $Relaunch,
     [switch] $ProfileLoads,
@@ -35,9 +36,10 @@ if (!$OnDesktop) {
     $pwsh = (Get-Process -Id $PID).Path
     $args = '-NoProfile -NonInteractive -WindowStyle Hidden -File "{0}" -OnDesktop -ApplicationDirectory "{1}" -ResultDirectory "{2}" -EngineVersion {3}' `
         -f $PSCommandPath, $app, $result, $EngineVersion
+    if ($Privacy) { $args += ' -Privacy -ProfileLoads' }
     if ($Find) { $args += ' -Find' }
     if ($Relaunch) { $args += ' -Relaunch' }
-    if ($ProfileLoads) { $args += ' -ProfileLoads' }
+    if ($ProfileLoads -and !$Privacy) { $args += ' -ProfileLoads' }
     $action = New-ScheduledTaskAction -Execute $pwsh -Argument $args -WorkingDirectory $app
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     try {
@@ -171,7 +173,7 @@ try {
     if ($base -cnotmatch '^http://127\.0\.0\.1:\d{1,5}$') { throw 'A loopback-only fixture URL was required.' }
     $profile = Join-Path $result 'profile'
     if (Test-Path -LiteralPath $profile) { throw 'The component requires a fresh isolated profile.' }
-    if ($ProfileLoads) {
+    if ($ProfileLoads -or $Privacy) {
         $cache = Join-Path $profile 'Chromium'
         $named = Join-Path $cache 'Profile 1'
         $null = New-Item -ItemType Directory -Path $named -Force
@@ -181,6 +183,7 @@ try {
         '{}' | Set-Content -LiteralPath (Join-Path $named 'Preferences') -Encoding utf8NoBOM
         $env:CRA_HOSTED_PROFILE_LOAD_CHECK = '1'
     }
+    if ($Privacy) { $env:CRA_HOSTED_PRIVACY_CHECK = '1' }
     if ($Find) { $env:CRA_HOSTED_FIND_CHECK = '1' }
     if ($Relaunch) { $env:CRA_HOSTED_RELAUNCH_CHECK = '1' }
     $env:CRA_DATA_DIR = $profile

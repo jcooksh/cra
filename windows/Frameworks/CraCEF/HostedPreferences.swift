@@ -46,6 +46,28 @@ extension CraCEFRuntime {
         if let profileLoaded { setProfileLoadedHandler(profileLoaded) }
     }
 
+    private static var httpsFirst: Bool?
+    private static var fingerprinting: Bool?
+
+    public static func setHttpsOnlyModeEnabled(_ enabled: Bool) {
+        httpsFirst = enabled
+        applyHostedPrivacySettings()
+    }
+
+    public static func setFingerprintingProtectionEnabled(_ enabled: Bool) {
+        fingerprinting = enabled
+        applyHostedPrivacySettings()
+    }
+
+    static func applyHostedPrivacySettings() {
+        guard httpsFirst != nil || fingerprinting != nil, !NativeHostedPages.stopping,
+              let module = NativeHostedPages.api?.module,
+              let symbol = GetProcAddress(module, "CraSetHostedPrivacySettings") else { return }
+        typealias Apply = @convention(c) (Int32, Int32) -> Int32
+        _ = unsafeBitCast(symbol, to: Apply.self)(httpsFirst.map { $0 ? 1 : 0 } ?? -1,
+                                                   fingerprinting.map { $0 ? 1 : 0 } ?? -1)
+    }
+
     public static func preference(_ name: String, forProfile path: String?) -> String? {
         guard !name.utf8.contains(0) else { return nil }
         return withPreferenceProfile(path, fallback: nil) { module, folder in

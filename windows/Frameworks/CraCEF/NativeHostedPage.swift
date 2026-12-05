@@ -228,6 +228,7 @@ extension CraCEFRuntime {
         } else {
             guard let api = NativeHostedPageAPI(module: chromeModule, profileRoot: profileRoot) else { return false }
             NativeHostedPages.api = api
+            applyHostedPrivacySettings()
             startProfileNotificationsIfRequested()
             api.downloads.registerDestinationPolicy()
         }
