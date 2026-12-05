@@ -389,6 +389,35 @@ open class CraBrowser: NSObject {
         Double(NativeHostedPages.api?.scrollbarWidth?() ?? 0)
     }
 
+    public func matchesExtensionProfile(_ path: String?) -> Bool {
+        guard !isIncognito, !isWindowless, !closing, !isClosed, let native else { return false }
+        func folder(_ path: String?) -> String? {
+            guard let path else { return "Default" }
+            return NativeProfileFolder.leaf(for: path, under: native.api.root)
+        }
+        guard let actual = folder(profilePath), let expected = folder(path) else { return false }
+        return actual.caseInsensitiveCompare(expected) == .orderedSame
+    }
+
+    public func extensionSiteAccess(_ id: String) -> [String: Any]? {
+        guard !isIncognito, !isWindowless, !closing, !isClosed, let native,
+              CraCEFRuntime.isHostedExtensionID(id) else { return nil }
+        return native.api.extensionSiteAccess(of: native.page, id: id)
+    }
+
+    public func setExtensionSiteAccess(_ access: String, extension id: String,
+                                       expectedOrigin: String? = nil) -> Bool {
+        guard !isIncognito, !isWindowless, !closing, !isClosed, let native,
+              let set = native.api.setExtensionSiteAccess, CraCEFRuntime.isHostedExtensionID(id),
+              let origin = expectedOrigin ?? (extensionSiteAccess(id)?["origin"] as? String),
+              !access.utf8.contains(0), !origin.utf8.contains(0) else { return false }
+        return id.withCString { idBytes in
+            access.withCString { mode in
+                origin.withCString { set(native.page, idBytes, id.utf8.count, mode, $0) == 1 }
+            }
+        }
+    }
+
     public func uninstallExtension(_ id: String) -> Bool {
         guard native != nil, !isWindowless, !isIncognito, !isSpare, !isClosed, !closing else { return false }
         return CraCEFRuntime.uninstallExtension(id, profilePath: profilePath)

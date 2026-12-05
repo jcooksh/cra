@@ -39,6 +39,9 @@ struct NativeHostedPageAPI {
     typealias PopupSetting = @convention(c) (OpaquePointer?, Int32) -> Int32
     typealias BlockedPopupVisit = @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafePointer<CChar>?) -> Void
     typealias VisitBlockedPopups = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?, BlockedPopupVisit) -> Int32
+    typealias SiteAccessReply = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Int) -> Void
+    typealias ReadExtensionSiteAccess = @convention(c) (OpaquePointer?, UnsafePointer<CChar>, Int, UnsafeMutableRawPointer?, SiteAccessReply) -> Int32
+    typealias SetExtensionSiteAccess = @convention(c) (OpaquePointer?, UnsafePointer<CChar>, Int, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32
     typealias ProbeBackgroundColor = @convention(c) (OpaquePointer?, Int32) -> Void
     typealias Close = @convention(c) (OpaquePointer?) -> Void
     typealias VideoPictureInPicture = @convention(c) (OpaquePointer?, Int32) -> Void
@@ -97,6 +100,8 @@ struct NativeHostedPageAPI {
     let translation: NativeHostedTranslation?
     let release: Close
     let observe: Observe
+    private let readExtensionSiteAccess: ReadExtensionSiteAccess?
+    let setExtensionSiteAccess: SetExtensionSiteAccess?
     let popupSetting: PopupSetting?
     private let visitBlockedPopups: VisitBlockedPopups?
     let probeBackgroundColor: ProbeBackgroundColor?
@@ -139,6 +144,8 @@ struct NativeHostedPageAPI {
         self.downloads = downloads
         self.root = URL(fileURLWithPath: profileRoot, isDirectory: true).standardizedFileURL
         self.create = create
+        readExtensionSiteAccess = resolve("CraVisitHostedExtensionSiteAccess", as: ReadExtensionSiteAccess.self)
+        setExtensionSiteAccess = resolve("CraSetHostedExtensionSiteAccess", as: SetExtensionSiteAccess.self)
         popupSetting = resolve("CraHostedPopupSiteSetting", as: PopupSetting.self)
         visitBlockedPopups = resolve("CraVisitHostedBlockedPopups", as: VisitBlockedPopups.self)
         probeBackgroundColor = resolve("CraProbeHostedPageBackgroundColor", as: ProbeBackgroundColor.self)
@@ -226,6 +233,22 @@ struct NativeHostedPageAPI {
         return history.base64.withCString { bytes in
             url.withCString { expected in Int(restoreHistory(page, bytes, history.index, expected)) }
         }
+    }
+
+    func extensionSiteAccess(of page: OpaquePointer, id: String) -> [String: Any]? {
+        guard let readExtensionSiteAccess else { return nil }
+        var result: [String: Any]?
+        let accepted = withUnsafeMutablePointer(to: &result) { destination in
+            id.withCString { value in
+                readExtensionSiteAccess(page, value, id.utf8.count, destination) { context, bytes, count in
+                    guard let context, let bytes, count > 0 else { return }
+                    let data = Data(bytes: bytes, count: count)
+                    context.assumingMemoryBound(to: [String: Any]?.self).pointee =
+                        (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                }
+            }
+        }
+        return accepted == 1 ? result : nil
     }
 
     func blockedPopups(of page: OpaquePointer) -> (ids: [NSNumber], urls: [String])? {

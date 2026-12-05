@@ -77,6 +77,7 @@
 #include "components/blocked_content/popup_blocker_tab_helper.h"
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/prefs/pref_change_registrar.h"
+#include "components/url_formatter/url_formatter.h"
 #include "cra/page_devtools.h"
 #include "cra/page_find.h"
 #include "cra/page_menu_labels.h"
@@ -92,6 +93,8 @@
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_system.h"
 #include "extensions/browser/management_policy.h"
+#include "extensions/browser/permissions/site_permissions_helper.h"
+#include "extensions/browser/permissions_manager.h"
 #include "extensions/browser/uninstall_reason.h"
 #include "net/base/net_errors.h"
 #include "net/cert/x509_util.h"
@@ -1295,6 +1298,113 @@ int __cdecl CraUninstallHostedExtension(const wchar_t* folder,
   std::u16string error;
   return registrar->UninstallExtension(
       id, extensions::UNINSTALL_REASON_USER_INITIATED, &error);
+}
+
+namespace {
+using ExtensionAccess = extensions::PermissionsManager::UserSiteAccess;
+constexpr std::pair<std::string_view, ExtensionAccess> kExtensionAccessChoices[] = {
+    {"onClick", ExtensionAccess::kOnClick},
+    {"onSite", ExtensionAccess::kOnSite},
+    {"onAllSites", ExtensionAccess::kOnAllSites},
+};
+
+content::WebContents* LiveExtensionSite(CraWindowsPage* page) {
+  auto* contents =
+      static_cast<content::WebContents*>(CraGetHostedWebContents(page));
+  if (!contents || contents->IsBeingDestroyed() || page->agent ||
+      contents->GetController().GetPendingEntry() ||
+      contents->GetBrowserContext()->IsOffTheRecord() ||
+      !contents->GetLastCommittedURL().is_valid()) {
+    return nullptr;
+  }
+  return contents;
+}
+
+const extensions::Extension* EnabledExtension(content::WebContents& contents,
+                                              const char* id, size_t length) {
+  if (!IsHostedExtensionID(id, length)) {
+    return nullptr;
+  }
+  auto* registry = extensions::ExtensionRegistry::Get(contents.GetBrowserContext());
+  return registry ? registry->enabled_extensions().GetByID(std::string(id, length))
+                  : nullptr;
+}
+}  // namespace
+
+int __cdecl CraVisitHostedExtensionSiteAccess(CraWindowsPage* page,
+                                              const char* id, size_t length,
+                                              void* context,
+                                              CraHostedPreferenceVisit visit) {
+  auto* contents = LiveExtensionSite(page);
+  if (!contents || !visit) {
+    return 0;
+  }
+  const auto* extension = EnabledExtension(*contents, id, length);
+  auto* permissions = extensions::PermissionsManager::Get(contents->GetBrowserContext());
+  if (!extension || !permissions) {
+    return 0;
+  }
+  const GURL& url = contents->GetLastCommittedURL();
+  if (!permissions->CanAffectExtension(*extension) &&
+      !permissions->HasActiveTabAndCanAccess(*extension, url)) {
+    return 0;
+  }
+
+  base::DictValue info;
+  const url::Origin origin = url::Origin::Create(url);
+  if (origin.opaque() || !permissions->CanUserSelectSiteAccess(
+                             *extension, url, ExtensionAccess::kOnClick)) {
+    info.Set("cantAccess", true);
+  } else {
+    const auto current = permissions->GetUserSiteAccess(*extension, url);
+    base::ListValue enabled;
+    for (const auto& [name, access] : kExtensionAccessChoices) {
+      if (permissions->CanUserSelectSiteAccess(*extension, url, access)) {
+        enabled.Append(name);
+      }
+      if (access == current) {
+        info.Set("current", name);
+      }
+    }
+    info.Set("site", base::UTF16ToUTF8(
+                         url_formatter::IDNToUnicode(url_formatter::StripWWW(url.GetHost()))));
+    info.Set("origin", origin.Serialize());
+    info.Set("enabled", std::move(enabled));
+  }
+  auto json = base::WriteJson(info);
+  if (!json) {
+    return 0;
+  }
+  visit(context, json->data(), json->size());
+  return 1;
+}
+
+int __cdecl CraSetHostedExtensionSiteAccess(CraWindowsPage* page,
+                                             const char* id, size_t length,
+                                             const char* choice,
+                                             const char* expected_origin) {
+  auto* contents = LiveExtensionSite(page);
+  if (!contents || !choice || !expected_origin) {
+    return 0;
+  }
+  const auto* extension = EnabledExtension(*contents, id, length);
+  auto* context = contents->GetBrowserContext();
+  auto* permissions = extensions::PermissionsManager::Get(context);
+  const GURL& url = contents->GetLastCommittedURL();
+  const url::Origin origin = url::Origin::Create(url);
+  if (!extension || !permissions || origin.opaque() ||
+      origin.Serialize() != expected_origin ||
+      !permissions->CanAffectExtension(*extension)) {
+    return 0;
+  }
+  for (const auto& [name, access] : kExtensionAccessChoices) {
+    if (name == choice && permissions->CanUserSelectSiteAccess(*extension, url, access)) {
+      extensions::SitePermissionsHelper(context).UpdateSiteAccess(
+          *extension, contents, access, origin);
+      return 1;
+    }
+  }
+  return 0;
 }
 
 int __cdecl CraSetHostedPrivacySettings(int https_first, int fingerprinting) {

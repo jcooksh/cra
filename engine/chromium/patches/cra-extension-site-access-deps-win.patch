@@ -1,0 +1,11 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -546,6 +546,7 @@
+       "//components/memory_system",
+       "//components/policy:generated",
+       "//components/sessions",
++      "//components/url_formatter",
+       "//components/webapps/isolated_web_apps:scheme",
+       "//components/zoom",
+       "//content/public/app",

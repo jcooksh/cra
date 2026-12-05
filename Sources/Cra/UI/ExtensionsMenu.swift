@@ -96,9 +96,17 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
                 menu.addItem(.separator())
             case .siteAccess:
                 // The site access line for the page, from the engine (#695).
+                #if os(Windows)
+                guard let page = Self.page(), page.matchesExtensionProfile(ExtensionStore.profilePath(profile)),
+                      let state = page.extensionSiteAccess(id),
+                      let access = ExtensionSiteAccess(engine: state) else { break }
+                menu.addItem(Self.siteAccessItem(access, extension: id, page: page, open: open,
+                                                 expectedOrigin: state["origin"] as? String))
+                #else
                 guard let page = Self.page(), page.responds(to: #selector(CraBrowser.extensionSiteAccess(_:))),
                       let access = ExtensionSiteAccess(engine: page.extensionSiteAccess(id)) else { break }
                 menu.addItem(Self.siteAccessItem(access, extension: id, page: page, open: open))
+                #endif
                 menu.addItem(.separator())
             case .remove:
                 menu.addItem(BlockMenuItem(title: row.title) { Self.confirmRemove(e, profile: profile) })
@@ -145,7 +153,8 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
     }
 
     /// "Can't Read or Change Site's Data", greyed out, or the submenu with the three choices and Learn More (#695).
-    static func siteAccessItem(_ access: ExtensionSiteAccess, extension id: String, page: CraBrowser, open: @escaping (String) -> Void) -> NSMenuItem {
+    static func siteAccessItem(_ access: ExtensionSiteAccess, extension id: String, page: CraBrowser,
+                               open: @escaping (String) -> Void, expectedOrigin: String? = nil) -> NSMenuItem {
         let item = NSMenuItem(title: access.title, action: nil, keyEquivalent: "")
         guard !access.rows.isEmpty else { return item }
         let sub = NSMenu(title: access.title)
@@ -154,7 +163,12 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
             let choice = row.choice
             let entry = BlockMenuItem(title: row.title) { [weak page] in
                 guard let choice else { open(ExtensionSiteAccess.learnMorePage); return }
+                #if os(Windows)
+                guard let expectedOrigin else { return }
+                let done = page?.setExtensionSiteAccess(choice.rawValue, extension: id, expectedOrigin: expectedOrigin) == true
+                #else
                 let done = page?.setExtensionSiteAccess(choice.rawValue, extension: id) == true
+                #endif
                 CraLog.note("extension site access \(id.prefix(8)): \(choice.rawValue) \(done ? "set" : "refused")")
             }
             if !row.enabled { entry.action = nil }

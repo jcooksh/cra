@@ -145,6 +145,15 @@ __declspec(dllexport) int __cdecl CraHostedIsCapturingUserMedia(CraWindowsPage* 
 enum CraHostedDevToolsOperation {
   CraDevToolsQuery, CraDevToolsShow, CraDevToolsClose, CraDevToolsApply
 };
+// Reads or changes Chrome's site access for the current page's regular
+// profile. A change must match the origin returned by the read.
+__declspec(dllexport) int __cdecl CraVisitHostedExtensionSiteAccess(
+    CraWindowsPage* page, const char* id, size_t length, void* context,
+    CraHostedPreferenceVisit visit);
+__declspec(dllexport) int __cdecl CraSetHostedExtensionSiteAccess(
+    CraWindowsPage* page, const char* id, size_t length, const char* choice,
+    const char* expected_origin);
+
 // Runs only against the live inspected page. No remote debugging transport.
 __declspec(dllexport) int __cdecl CraRunHostedDevTools(
     CraWindowsPage* page, int operation, const char* action);

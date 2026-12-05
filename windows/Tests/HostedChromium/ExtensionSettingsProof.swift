@@ -13,6 +13,7 @@ final class HostedExtensionSettingsProof {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         let manifest = """
             {"name":"\(name)","version":"1.0","manifest_version":3,
+             "host_permissions":["http://127.0.0.1/*","http://localhost/*"],
              "content_scripts":[{"matches":["http://127.0.0.1/extension-settings-probe*"],
                                  "js":["marker.js"],"run_at":"document_end"}]}
             """
@@ -47,6 +48,72 @@ final class HostedExtensionSettingsProof {
             return "The fixture extension did not run in both loaded profiles"
         }
 
+        if let failure = await verifySiteAccess(id: id, named: named, enabledTitle: enabledTitle,
+                                                checkURL: checkURL, namedPage: namedPage, defaultPage: defaultPage) {
+            return failure
+        }
+        return await verifyProfileChanges(id: id, named: named, missing: missing, checkURL: checkURL,
+                                          enabledTitle: enabledTitle, namedPage: namedPage, defaultPage: defaultPage,
+                                          note: note)
+    }
+
+    private func verifySiteAccess(id: String, named: String, enabledTitle: String, checkURL: String,
+                                  namedPage: CraBrowser, defaultPage: CraBrowser) async -> String? {
+        func state(_ page: CraBrowser) -> String? {
+            page.extensionSiteAccess(id)?["current"] as? String
+        }
+
+        guard namedPage.matchesExtensionProfile(named), defaultPage.matchesExtensionProfile(nil),
+              !namedPage.matchesExtensionProfile(nil), !defaultPage.matchesExtensionProfile(named),
+              let access = namedPage.extensionSiteAccess(id), let origin = access["origin"] as? String,
+              state(namedPage) == "onAllSites", state(defaultPage) == "onAllSites",
+              Set(access["enabled"] as? [String] ?? []) == Set(["onClick", "onSite", "onAllSites"]),
+              namedPage.extensionSiteAccess("invalid") == nil else {
+            return "Chrome did not report the original site access choices for the selected profile"
+        }
+
+        guard namedPage.setExtensionSiteAccess("onClick", extension: id, expectedOrigin: origin),
+              await wait({ state(namedPage) == "onClick" }),
+              state(defaultPage) == "onAllSites" else {
+            return "Withholding site access affected the wrong profile or was not applied"
+        }
+        namedPage.loadURL(checkURL + "?on-click")
+        guard await wait({ namedPage.currentURL.hasSuffix("?on-click") && !namedPage.isLoading
+                            && namedPage.currentTitle == "Cra extension settings fixture" }) else {
+            return "Chromium did not withhold the fixture content script when set to on click"
+        }
+
+        guard let alternate = URL(string: checkURL + "?alternate"),
+              var components = URLComponents(url: alternate, resolvingAgainstBaseURL: false) else {
+            return "Missing the alternate fixture origin"
+        }
+        components.host = "localhost"
+        guard let other = components.url else { return "Could not form the alternate fixture origin" }
+        namedPage.loadURL(other.absoluteString)
+        guard await wait({ namedPage.currentURL == other.absoluteString && !namedPage.isLoading }),
+              !namedPage.setExtensionSiteAccess("onAllSites", extension: id, expectedOrigin: origin),
+              state(namedPage) == "onClick" else {
+            return "A stale menu origin modified the next document's site access"
+        }
+
+        namedPage.loadURL(checkURL + "?return-to-site")
+        guard await wait({ namedPage.currentURL.hasSuffix("?return-to-site") && !namedPage.isLoading }),
+              namedPage.setExtensionSiteAccess("onSite", extension: id, expectedOrigin: origin),
+              await wait({ state(namedPage) == "onSite" }),
+              state(defaultPage) == "onAllSites" else {
+            return "The original site access action did not grant the selected site"
+        }
+        namedPage.loadURL(checkURL + "?allowed-site")
+        guard await wait({ namedPage.currentURL.hasSuffix("?allowed-site") && namedPage.currentTitle == enabledTitle }),
+              namedPage.setExtensionSiteAccess("onAllSites", extension: id, expectedOrigin: origin) else {
+            return "The per-site grant did not restore the actual renderer content script"
+        }
+        return nil
+    }
+
+    private func verifyProfileChanges(id: String, named: String, missing: String, checkURL: String,
+                                      enabledTitle: String, namedPage: CraBrowser, defaultPage: CraBrowser,
+                                      note: (String) -> Void) async -> String? {
         let beforeDisable = changes
         guard CraCEFRuntime.setExtensionEnabled(id, enabled: false, profilePath: named),
               await wait({ self.changes > beforeDisable && self.userDisabled(in: named) }),
@@ -91,7 +158,7 @@ final class HostedExtensionSettingsProof {
             return "The removed content script survived or the other profile lost its own extension"
         }
 
-        note("PASS The original extension settings API observed live switch changes in the late profile, restored its content script, and removed it only from the requested profile")
+        note("PASS The original extension settings API observed live switch changes in the late profile, applied site permissions without leaking across origins or profiles, and removed the extension only from the requested profile")
         return nil
     }
 

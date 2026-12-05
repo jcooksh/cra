@@ -174,7 +174,7 @@ extension CraCEFRuntime {
         }
     }
 
-    private static func isHostedExtensionID(_ id: String) -> Bool {
+    static func isHostedExtensionID(_ id: String) -> Bool {
         id.utf8.count == 32 && id.utf8.allSatisfy { (97...112).contains($0) }
     }
 

@@ -49,3 +49,4 @@ cra-windowless-extensions-win.patch
 blocked-popups.patch
 cra-blocked-popups-deps-win.patch
 cra-extension-settings-deps-win.patch
+cra-extension-site-access-deps-win.patch
