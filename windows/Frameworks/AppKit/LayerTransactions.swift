@@ -87,17 +87,32 @@ public final class CATransaction {
         }
     }
 
-    static func animate<Value>(from: Value, to: Value, interpolate: @escaping (Value, Value, CGFloat) -> Value,
-                               redraw: @escaping () -> Void) -> LayerTransition<Value>? {
-        guard let scope = current, Thread.isMainThread, !scope.disablesActions, scope.duration > 0 else { return nil }
-        let timing = scope.timing ?? CAMediaTimingFunction(name: .default)
+    static func startExplicitAnimation(_ start: @escaping () -> Void) -> (() -> Void)? {
+        guard let scope = current else {
+            start()
+            return nil
+        }
+        let groups = completionGroups(for: scope)
+        for group in groups { group.enter() }
+        scope.batch.starts.append(start)
+        return { for group in groups { group.leave() } }
+    }
+
+    private static func completionGroups(for scope: Scope) -> [DispatchGroup] {
         var groups: [DispatchGroup] = []
         var enclosing: Scope? = scope
         while let transaction = enclosing {
             if let group = transaction.completion?.group { groups.append(group) }
             enclosing = transaction.parent
         }
-        let transition = LayerTransition(value: from, groups: groups)
+        return groups
+    }
+
+    static func animate<Value>(from: Value, to: Value, interpolate: @escaping (Value, Value, CGFloat) -> Value,
+                               redraw: @escaping () -> Void) -> LayerTransition<Value>? {
+        guard let scope = current, Thread.isMainThread, !scope.disablesActions, scope.duration > 0 else { return nil }
+        let timing = scope.timing ?? CAMediaTimingFunction(name: .default)
+        let transition = LayerTransition(value: from, groups: completionGroups(for: scope))
         let duration = scope.duration
         scope.batch.starts.append { [weak transition] in
             guard let transition else { return }

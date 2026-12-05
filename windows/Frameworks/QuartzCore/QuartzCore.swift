@@ -6,3 +6,6 @@
 @_exported import struct AppKit.CAMediaTimingFunctionName
 @_exported import typealias AppKit.CFTimeInterval
 @_exported import class AppKit.CATransaction
+@_exported import class AppKit.CAAnimation
+@_exported import class AppKit.CABasicAnimation
+@_exported import class AppKit.CAKeyframeAnimation

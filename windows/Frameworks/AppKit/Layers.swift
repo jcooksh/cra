@@ -66,41 +66,129 @@ open class CALayer {
     public var cornerRadius: CGFloat = 0 { didSet { invalidate() } }
     public var cornerCurve: CornerCurve = .circular { didSet { invalidate() } }
     public var masksToBounds = false { didSet { invalidate() } }
-    public var frame: CGRect = .zero {
-        didSet {
-            guard frame != oldValue else { return }
-            let from = frameTransition?.value ?? oldValue
-            frameTransition = CATransaction.animate(from: from, to: frame,
+    private var modelBounds: CGRect = .zero
+    private var modelPosition: CGPoint = .zero
+    public var bounds: CGRect {
+        get { modelBounds }
+        set { modelBounds = newValue; frameTransition = nil; invalidate() }
+    }
+    public var position: CGPoint {
+        get { modelPosition }
+        set { modelPosition = newValue; frameTransition = nil; invalidate() }
+    }
+    public var anchorPoint = CGPoint(x: 0.5, y: 0.5) {
+        didSet { frameTransition = nil; invalidate() }
+    }
+    public var frame: CGRect {
+        get { Self.frame(position: position, size: bounds.size, anchor: anchorPoint) }
+        set {
+            let old = frame
+            guard newValue != old else { return }
+            let from = frameTransition?.value ?? old
+            modelBounds.size = newValue.size
+            modelPosition = CGPoint(x: newValue.minX + newValue.width * anchorPoint.x,
+                                    y: newValue.minY + newValue.height * anchorPoint.y)
+            frameTransition = CATransaction.animate(from: from, to: newValue,
                                                     interpolate: Self.move, redraw: { [weak self] in self?.invalidate() })
             invalidate()
         }
     }
     private var frameTransition: LayerTransition<CGRect>?
-    var presentationFrame: CGRect { frameTransition?.value ?? frame }
+
+    var presentationFrame: CGRect {
+        let state = presentationGeometry()
+        return Self.frame(position: state.position, size: state.bounds.size, anchor: anchorPoint)
+    }
+
+    private func presentationGeometry() -> (position: CGPoint, bounds: CGRect) {
+        var bounds = self.bounds
+        var position = self.position
+        if let transition = frameTransition?.value {
+            bounds.size = transition.size
+            position = CGPoint(x: transition.minX + transition.width * anchorPoint.x,
+                               y: transition.minY + transition.height * anchorPoint.y)
+        }
+        if let width = animationValue(for: .width) { bounds.size.width = max(0, width) }
+        if let x = animationValue(for: .positionX) { position.x = x }
+        return (position, bounds)
+    }
+
+    private static func frame(position: CGPoint, size: CGSize, anchor: CGPoint) -> CGRect {
+        CGRect(x: position.x - size.width * anchor.x, y: position.y - size.height * anchor.y,
+               width: size.width, height: size.height)
+    }
 
     private static func move(_ from: CGRect, _ to: CGRect, _ progress: CGFloat) -> CGRect {
         CGRect(x: from.minX + (to.minX - from.minX) * progress, y: from.minY + (to.minY - from.minY) * progress,
                width: from.width + (to.width - from.width) * progress, height: from.height + (to.height - from.height) * progress)
     }
-    public var bounds: CGRect { CGRect(origin: .zero, size: frame.size) }
     public var zPosition: CGFloat = 0 { didSet { invalidate() } }
-    public var opacity: Float = 1 {
-        didSet {
-            guard opacity != oldValue else { return }
-            let from = opacityTransition?.value ?? oldValue
-            opacityTransition = CATransaction.animate(from: from, to: opacity,
+    private var modelOpacity: Float = 1
+    public var opacity: Float {
+        get { modelOpacity }
+        set {
+            guard newValue != modelOpacity else { return }
+            let from = opacityTransition?.value ?? modelOpacity
+            modelOpacity = newValue
+            opacityTransition = CATransaction.animate(from: from, to: newValue,
                 interpolate: { $0 + ($1 - $0) * Float($2) }, redraw: { [weak self] in self?.invalidate() })
             invalidate()
         }
     }
     private var opacityTransition: LayerTransition<Float>?
-    var presentationOpacity: Float { opacityTransition?.value ?? opacity }
+    var presentationOpacity: Float {
+        if let explicit = animationValue(for: .opacity) { return Float(explicit) }
+        return opacityTransition?.value ?? opacity
+    }
+
+    private var animations: [LayerPlayback] = []
+
+    private func animationValue(for property: LayerAnimationProperty) -> CGFloat? {
+        animations.last { $0.property == property }?.value
+    }
+
+    public func add(_ animation: CAAnimation, forKey key: String?) {
+        guard Thread.isMainThread, let rawProperty = animation.keyPath ?? key,
+              let property = LayerAnimationProperty(rawValue: rawProperty) else { return }
+        let current: CGFloat
+        let model: CGFloat
+        switch property {
+        case .opacity: (current, model) = (CGFloat(presentationOpacity), CGFloat(opacity))
+        case .width: (current, model) = (presentationGeometry().bounds.width, bounds.width)
+        case .positionX: (current, model) = (presentationGeometry().position.x, position.x)
+        }
+        guard let player = LayerPlayback(animation, key: key, property: property, current: current, model: model) else { return }
+        if let key { removeAnimation(forKey: key) }
+        animations.append(player)
+        player.schedule(redraw: { [weak self] in self?.invalidate() }) { [weak self, weak player] in
+            self?.animations.removeAll { $0 === player }
+        }
+        invalidate()
+    }
+
+    public func removeAnimation(forKey key: String) {
+        animations.removeAll { $0.key == key }
+        invalidate()
+    }
 
     public func removeAllAnimations() {
+        animations.removeAll()
         frameTransition = nil
         opacityTransition = nil
         invalidate()
     }
+
+    public func presentation() -> CALayer? {
+        guard frameTransition != nil || opacityTransition != nil || !animations.isEmpty else { return nil }
+        let layer = CALayer()
+        let geometry = presentationGeometry()
+        layer.modelBounds = geometry.bounds
+        layer.modelPosition = geometry.position
+        layer.anchorPoint = anchorPoint
+        layer.modelOpacity = presentationOpacity
+        return layer
+    }
+
     public var isHidden = false { didSet { invalidate() } }
     public private(set) weak var superlayer: CALayer?
     public private(set) var sublayers: [CALayer] = []

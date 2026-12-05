@@ -98,11 +98,20 @@ public final class NSGraphicsContext {
         let bounds = CGRect(origin: .zero, size: frame.size)
         context.translateBy(x: frame.minX, y: frame.minY)
         context.setAlpha(opacity)
-        if layer.masksToBounds { context.clip(to: bounds) }
+        let radius = min(layer.cornerRadius, min(bounds.width, bounds.height) / 2)
+        let rounded = radius > 0 ? CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil) : nil
+        if layer.masksToBounds {
+            if let rounded { context.clip(to: rounded) }
+            else { context.clip(to: bounds) }
+        }
         if let fill = layer.backgroundColor {
             context.setFillColor(fill)
-            context.fill(bounds)
+            if let rounded {
+                context.addPath(rounded)
+                context.fillPath()
+            } else { context.fill(bounds) }
         }
+        context.translateBy(x: -layer.bounds.minX, y: -layer.bounds.minY)
         if let shape = layer as? CAShapeLayer, let path = shape.path {
             if let fill = shape.fillColor {
                 context.setFillColor(fill)
