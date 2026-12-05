@@ -9,6 +9,7 @@ public struct Color: View {
     let native: NSColor
 
     public init(nsColor: NSColor) { native = nsColor }
+    public init(_ color: NSColor) { native = color }
 
     public init(_ colorSpace: RGBColorSpace = .sRGB, red: Double, green: Double, blue: Double, opacity: Double = 1) {
         native = NSColor(red: red, green: green, blue: blue, alpha: opacity)
@@ -23,11 +24,14 @@ public struct Color: View {
     public static var clear: Color { Color(red: 0, green: 0, blue: 0, opacity: 0) }
 
     public func opacity(_ opacity: Double) -> Color {
-        Color(nsColor: NSColor(red: native.red, green: native.green, blue: native.blue,
-                               alpha: native.alpha * max(0, min(1, opacity))))
+        Color(nsColor: native.withAlphaComponent(native.alpha * max(0, min(1, opacity))))
     }
 
     public var body: Never { fatalError("Color is rendered by its host") }
+}
+
+public extension NSColor {
+    init(_ color: Color) { self = color.native }
 }
 
 public struct Path {

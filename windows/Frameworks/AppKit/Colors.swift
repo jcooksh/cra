@@ -1,0 +1,153 @@
+import Foundation
+import CoreGraphics
+
+public enum NSColorSpace: Sendable { case sRGB, displayP3, genericRGB, genericGray }
+
+/// The HWND painter consumes sRGB. Keep the source components as well so Cra
+/// can read a group color in Display P3 without losing out-of-gamut values.
+public struct NSColor: Equatable, Sendable {
+    public let red: CGFloat
+    public let green: CGFloat
+    public let blue: CGFloat
+    public private(set) var alpha: CGFloat
+    public private(set) var colorSpace: NSColorSpace = .sRGB
+    private struct Components: Equatable, Sendable {
+        let red, green, blue: CGFloat
+    }
+    private var sourceComponents: Components?
+    public var redComponent: CGFloat { sourceComponents?.red ?? red }
+    public var greenComponent: CGFloat { sourceComponents?.green ?? green }
+    public var blueComponent: CGFloat { sourceComponents?.blue ?? blue }
+    public var whiteComponent: CGFloat { sourceComponents?.red ?? red }
+
+    public init(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
+        self.red = Self.unit(red)
+        self.green = Self.unit(green)
+        self.blue = Self.unit(blue)
+        self.alpha = Self.unit(alpha)
+    }
+
+    public init(srgbRed: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
+        self.init(red: srgbRed, green: green, blue: blue, alpha: alpha)
+    }
+
+    public init(displayP3Red red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
+        let source = Components(red: Self.unit(red), green: Self.unit(green), blue: Self.unit(blue))
+        let r = Self.linear(source.red), g = Self.linear(source.green), b = Self.linear(source.blue)
+        self.init(red: Self.gamma(1.2249402 * r - 0.2249402 * g),
+                  green: Self.gamma(-0.0420570 * r + 1.0420570 * g),
+                  blue: Self.gamma(-0.0196376 * r - 0.0786360 * g + 1.0982736 * b), alpha: alpha)
+        sourceComponents = source
+        colorSpace = .displayP3
+    }
+
+    public init(white: CGFloat, alpha: CGFloat) { self.init(red: white, green: white, blue: white, alpha: alpha) }
+    public init(cgColor: CGColor) { self.init(red: cgColor.red, green: cgColor.green, blue: cgColor.blue, alpha: cgColor.alpha) }
+    public func setFill() { NSGraphicsContext.current?.cgContext.setFillColor(cgColor) }
+    public func setStroke() { NSGraphicsContext.current?.cgContext.setStrokeColor(cgColor) }
+    public func set() {
+        setFill()
+        setStroke()
+    }
+
+    public var cgColor: CGColor { CGColor(red: red, green: green, blue: blue, alpha: alpha) }
+    public var alphaComponent: CGFloat { alpha }
+    public static let clear = NSColor(white: 0, alpha: 0)
+    public static let black = NSColor(white: 0, alpha: 1)
+    public static let gray = NSColor(white: 0.5, alpha: 1)
+    public static let white = NSColor(white: 1, alpha: 1)
+
+    public func withAlphaComponent(_ alpha: CGFloat) -> NSColor {
+        var copy = self
+        copy.alpha = Self.unit(alpha)
+        return copy
+    }
+
+    public func usingColorSpace(_ target: NSColorSpace) -> NSColor? {
+        if target == colorSpace { return self }
+        switch target {
+        case .sRGB:
+            return NSColor(red: red, green: green, blue: blue, alpha: alpha)
+        case .displayP3:
+            if colorSpace == .genericRGB {
+                let r = Self.genericLinear(redComponent), g = Self.genericLinear(greenComponent), b = Self.genericLinear(blueComponent)
+                return NSColor(displayP3Red: Self.gamma(0.846736 * r + 0.146576 * g + 0.006844 * b),
+                               green: Self.gamma(0.052772 * r + 0.915605 * g + 0.031521 * b),
+                               blue: Self.gamma(0.017312 * r + 0.066883 * g + 0.916064 * b), alpha: alpha)
+            }
+            let r = Self.linear(red), g = Self.linear(green), b = Self.linear(blue)
+            return NSColor(displayP3Red: Self.gamma(0.82246197 * r + 0.17753803 * g),
+                           green: Self.gamma(0.03319420 * r + 0.96680580 * g),
+                           blue: Self.gamma(0.01708263 * r + 0.07239744 * g + 0.91051993 * b), alpha: alpha)
+        case .genericRGB:
+            let r = Self.linear(redComponent), g = Self.linear(greenComponent), b = Self.linear(blueComponent)
+            if colorSpace == .genericGray {
+                return NSColor(generic: Components(red: whiteComponent, green: whiteComponent, blue: whiteComponent), alpha: alpha)
+            }
+            // Linear RGB to the D50 Generic RGB profile used by AppKit's blend operation.
+            let rgb: Components
+            if colorSpace == .displayP3 {
+                rgb = Components(red: Self.genericGamma(1.192945 * r - 0.190803 * g - 0.002347 * b),
+                                 green: Self.genericGamma(-0.068152 * r + 1.105826 * g - 0.037542 * b),
+                                 blue: Self.genericGamma(-0.017568 * r - 0.077132 * g + 1.094412 * b))
+            } else {
+                rgb = Components(red: Self.genericGamma(0.974849 * r + 0.027310 * g - 0.002151 * b),
+                                 green: Self.genericGamma(-0.020015 * r + 1.054192 * g - 0.034224 * b),
+                                 blue: Self.genericGamma(0.001684 * r + 0.001557 * g + 0.996743 * b))
+            }
+            return NSColor(generic: rgb, alpha: alpha)
+        case .genericGray:
+            // Generic Gray uses D50 luminance and the ICC u8Fixed8 gamma 0x01cd.
+            let r = Self.linear(redComponent), g = Self.linear(greenComponent), b = Self.linear(blueComponent)
+            let y: CGFloat
+            switch colorSpace {
+            case .genericRGB:
+                y = 0.241913 * Self.genericLinear(redComponent) + 0.673630 * Self.genericLinear(greenComponent)
+                    + 0.084457 * Self.genericLinear(blueComponent)
+            case .displayP3:
+                y = 0.24120 * r + 0.69224 * g + 0.06656 * b
+            default:
+                y = 0.22249 * r + 0.71688 * g + 0.06063 * b
+            }
+            let white = Self.genericGamma(y)
+            var color = NSColor(white: Self.gamma(y), alpha: alpha)
+            color.sourceComponents = Components(red: white, green: white, blue: white)
+            color.colorSpace = .genericGray
+            return color
+        }
+    }
+
+    private init(generic rgb: Components, alpha: CGFloat) {
+        let r = Self.genericLinear(rgb.red), g = Self.genericLinear(rgb.green), b = Self.genericLinear(rgb.blue)
+        self.init(red: Self.gamma(1.025252 * r - 0.026562 * g + 0.001301 * b),
+                  green: Self.gamma(0.019408 * r + 0.948043 * g + 0.032593 * b),
+                  blue: Self.gamma(-0.001763 * r - 0.001436 * g + 1.003215 * b), alpha: alpha)
+        sourceComponents = rgb
+        colorSpace = .genericRGB
+    }
+
+    public func blended(withFraction fraction: CGFloat, of other: NSColor) -> NSColor? {
+        guard let a = usingColorSpace(.genericRGB), let b = other.usingColorSpace(.genericRGB) else { return nil }
+        let f = Self.unit(fraction)
+        func mix(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x + f * (y - x) }
+        return NSColor(generic: Components(red: mix(a.redComponent, b.redComponent),
+                                           green: mix(a.greenComponent, b.greenComponent),
+                                           blue: mix(a.blueComponent, b.blueComponent)), alpha: mix(a.alpha, b.alpha))
+    }
+
+    private static func genericGamma(_ value: CGFloat) -> CGFloat { pow(unit(value), 256.0 / 461.0) }
+    private static func genericLinear(_ value: CGFloat) -> CGFloat { pow(unit(value), 461.0 / 256.0) }
+
+    private static func linear(_ value: CGFloat) -> CGFloat {
+        value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+
+    private static func gamma(_ linear: CGFloat) -> CGFloat {
+        let value = unit(linear)
+        return value <= 0.0031308 ? 12.92 * value : 1.055 * pow(value, 1 / 2.4) - 0.055
+    }
+
+    private static func unit(_ component: CGFloat) -> CGFloat {
+        component.isFinite ? min(1, max(0, component)) : 0
+    }
+}
