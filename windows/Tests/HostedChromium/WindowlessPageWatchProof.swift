@@ -20,6 +20,7 @@ enum WindowlessPageWatchProof {
     }
 
     static func run(regular: CraBrowser, root: URL, first: URL, note: (String) -> Void) async -> String? {
+        let initialBrowserCount = CraCEFRuntime.liveBrowserCount()
         func wait(_ ready: () -> Bool) async -> Bool {
             let deadline = Date().addingTimeInterval(7)
             while Date() < deadline {
@@ -83,18 +84,20 @@ enum WindowlessPageWatchProof {
               !FileManager.default.fileExists(atPath: request) else {
             return "The original PageWatch request guard allowed the loopback document or failed to report the blocked URL"
         }
+        guard await wait({ CraCEFRuntime.liveBrowserCount() == initialBrowserCount }) else {
+            return "The refused PageWatch did not close its windowless page"
+        }
         note("PASS Original PageWatch intercepted and refused a loopback document before the server saw it")
 
-        let live = CraCEFRuntime.liveBrowserCount()
         let watch = Task { await PageWatchPage.load(url: forbidden, profilePath: regular.profilePath) }
-        guard await wait({ CraCEFRuntime.liveBrowserCount() > live }) else {
+        guard await wait({ CraCEFRuntime.liveBrowserCount() > initialBrowserCount }) else {
             watch.cancel()
             _ = await watch.value
             return "The original PageWatch did not create a page to cancel"
         }
         watch.cancel()
         let cancelled = await watch.value
-        guard cancelled == nil, await wait({ CraCEFRuntime.liveBrowserCount() == live }),
+        guard cancelled == nil, await wait({ CraCEFRuntime.liveBrowserCount() == initialBrowserCount }),
               !FileManager.default.fileExists(atPath: request) else {
             return "The original PageWatch cancellation left a live page or sent the refused request"
         }
