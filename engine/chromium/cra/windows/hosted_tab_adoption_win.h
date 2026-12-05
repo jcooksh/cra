@@ -17,6 +17,7 @@ namespace cra {
 BrowserWindowInterface* CreateObservedHostedBrowser(Profile& profile);
 bool IsObservedStrayBrowser(BrowserWindowInterface& browser);
 void ObserveHostedTabStrip(BrowserWindowInterface& browser);
+void ActivateHostedTab(content::WebContents& page);
 void RecordHostedTabOpener(content::WebContents& page,
                            content::WebContents& source,
                            const GURL& target);

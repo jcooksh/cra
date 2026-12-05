@@ -11,6 +11,7 @@
 #include "base/scoped_observation.h"
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
+#include "chrome/browser/ui/browser_active_state_manager/browser_active_state_manager.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -147,13 +148,15 @@ class Adoption final : public BrowserCollectionObserver,
       if (!opener) {
         if (auto* tab = model->GetOpenerOfTabAt(inserted.index)) opener = tab->GetContents();
       }
+      const bool background = page != model->GetActiveWebContents();
       auto* previous = selection.old_contents.get();
+      if (!previous && background) previous = model->GetActiveWebContents();
       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE, base::BindOnce(&Adoption::Resolve, weak_factory_.GetWeakPtr(),
                                     observed->second, page->GetWeakPtr(),
                                     opener ? opener->GetWeakPtr() : base::WeakPtr<content::WebContents>(),
                                     previous ? previous->GetWeakPtr() : base::WeakPtr<content::WebContents>(),
-                                    opener != nullptr, page != model->GetActiveWebContents()));
+                                    opener != nullptr, background));
     }
   }
 
@@ -246,4 +249,29 @@ void cra::RecordHostedTabOpener(content::WebContents& page,
                                content::WebContents& source,
                                const GURL& target) {
   page.SetUserData(OpenerKey(), std::make_unique<OpenerInfo>(source, target));
+}
+
+void cra::ActivateHostedTab(content::WebContents& page) {
+  auto* browsers = GlobalBrowserCollection::GetInstance();
+  auto* browser = browsers->FindBrowserWithTab(&page);
+  if (!browser || !cra::IsHostedBrowser(*browser) || browser->IsDeleteScheduled()) {
+    return;
+  }
+
+  auto* model = browser->GetTabStripModel();
+  const int index = model->GetIndexOfWebContents(&page);
+  if (index == TabStripModel::kNoTab) return;
+  const auto live_browser = browser->GetWeakPtr();
+  if (model->active_index() != index) model->ActivateTabAt(index);
+  if (!live_browser) return;
+
+  auto* previous = browsers->GetLastActiveBrowser();
+  if (previous == live_browser.get()) return;
+  if (previous && cra::IsHostedBrowser(*previous)) {
+    BrowserActiveStateManager::From(previous)->DidBecomeInactive();
+  }
+  if (!live_browser) return;
+  auto* state = BrowserActiveStateManager::From(live_browser.get());
+  if (state->IsActive()) state->DidBecomeInactive();
+  if (live_browser) BrowserActiveStateManager::From(live_browser.get())->DidBecomeActive();
 }

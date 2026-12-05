@@ -14,6 +14,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/cra_engine_hooks.h"
+#include "cra/windows/hosted_tab_adoption_win.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/cra_viewport_input_win.h"
 #include "content/public/browser/render_widget_host.h"
@@ -569,6 +570,13 @@ extern "C" __declspec(dllexport) int __cdecl CraFocusWindowsViewport(
   if (!ContainsFocus(child)) {
     ::SetFocus(child);
   }
+  if (!live_page || Viewport::Get(*live_page) != viewport ||
+      !ContainsFocus(child)) {
+    return 0;
+  }
+  // The hosted Chromium tab follows the Cra viewport that actually took focus.
+  // Its hidden Browser window stays hidden.
+  cra::ActivateHostedTab(*live_page);
   if (!live_page || Viewport::Get(*live_page) != viewport ||
       !ContainsFocus(child)) {
     return 0;
