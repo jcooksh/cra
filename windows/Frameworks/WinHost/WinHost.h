@@ -70,6 +70,16 @@ typedef int (*CraAXAction)(void *context, int32_t element, int focus);
 int craInstallAccessibility(void *hwnd, void *context, CraAXSnapshot snapshot, CraAXAction action);
 void craInvalidateAccessibility(void *hwnd);
 
+typedef enum { CraDropEnter, CraDropOver, CraDropLeave, CraDropPerform } CraDropPhase;
+/* Effects use Win32 DROPEFFECT bits; the data object is borrowed during the callback. */
+typedef uint32_t (*CraDropDestination)(void *context, CraDropPhase phase, void *data,
+                                       int32_t x, int32_t y, uint32_t allowedEffects);
+typedef void (*CraDropFormatVisit)(void *context, uint32_t format);
+typedef void (*CraDropDataVisit)(void *context, const uint8_t *data, uint32_t length);
+int craRegisterDropDestination(void *hwnd, void *context, CraDropDestination destination);
+void craVisitDropFormats(void *data, void *context, CraDropFormatVisit visit);
+int craReadDropData(void *data, uint32_t format, uint32_t maximum, void *context, CraDropDataVisit visit);
+
 CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, void *context);
 void craWindowShow(CraWindow *window, int maximized);
 void craWindowOrderFront(CraWindow *window, int activate);

@@ -1,6 +1,7 @@
 #if os(Windows)
 import Foundation
 import WinSDK
+import WinHost
 
 /// The public board interoperates with Win32. Named boards used by Cra's Find
 /// command and scenarios share their values between callers in this process.
@@ -79,6 +80,15 @@ public final class NSPasteboard {
             Self.boards[name] = named
             board = named
         }
+    }
+
+    /// An OLE IDataObject supplies this board. It never updates the system
+    /// clipboard or publishes a named board that other drags could overwrite.
+    init(dragData object: UnsafeMutableRawPointer) {
+        name = Name("NSDragPboard")
+        let storage = NamedBoard()
+        board = storage
+        storage.items = Self.readDragItems(object)
     }
 
     public var changeCount: Int {
@@ -283,13 +293,18 @@ public final class NSPasteboard {
 
     // These helpers are called only with the clipboard open.
     private func readEnvelope() -> [Item]? {
-        guard let memory = readBytes(Self.itemFormat), let bytes = Self.withoutLengthPrefix(memory),
+        guard let memory = readBytes(Self.itemFormat) else { return nil }
+        return Self.decodeEnvelope(memory, read: readNative)
+    }
+
+    private static func decodeEnvelope(_ memory: Data, read: (PasteboardType) -> Data?) -> [Item]? {
+        guard let bytes = withoutLengthPrefix(memory),
               let stored = try? PropertyListDecoder().decode(EncodedItems.self, from: bytes) else { return nil }
         let items = stored.map { Dictionary(uniqueKeysWithValues: $0.map { (PasteboardType($0.key), $0.value) }) }
         var checked = Set<PasteboardType>()
         for item in items {
             for (type, expected) in item where checked.insert(type).inserted {
-                guard let current = readNative(type),
+                guard let current = read(type),
                       current == expected || (type.rawNative && current.starts(with: expected) &&
                           current.dropFirst(expected.count).allSatisfy({ $0 == 0 })) else { return nil }
             }
@@ -298,14 +313,74 @@ public final class NSPasteboard {
     }
 
     private func readNativeItems() -> [Item] {
-        let urls = nativeFileURLs()
-        var files: [Item] = urls.map { [.fileURL: Data($0.absoluteString.utf8)] }
         let common = nativeTypes().reduce(into: Item()) { item, type in item[type] = readNative(type) }
+        return Self.groupFiles(nativeFileURLs(), common: common)
+    }
+
+    private static func groupFiles(_ urls: [URL], common: Item) -> [Item] {
+        var files: [Item] = urls.map { [.fileURL: Data($0.absoluteString.utf8)] }
         if !common.isEmpty {
             if files.isEmpty { files.append(common) }
             else { files[0].merge(common) { file, _ in file } }
         }
         return files
+    }
+
+    private static func readDragItems(_ object: UnsafeMutableRawPointer) -> [Item] {
+        let unicodeURL = PasteboardType.URL.format
+        let ansiURL = RegisterClipboardFormatW(Array("UniformResourceLocator".utf16) + [0])
+        var offered: [UINT] = []
+        withUnsafeMutablePointer(to: &offered) { formats in
+            craVisitDropFormats(object, formats) { context, format in
+                context?.assumingMemoryBound(to: [UINT].self).pointee.append(format)
+            }
+        }
+        // Some sources implement GetData for standard types but cannot
+        // enumerate. Prefer Unicode and identity-bearing formats over images.
+        let formats = [unicodeURL, ansiURL, UINT(CF_UNICODETEXT), UINT(CF_TEXT), UINT(CF_HDROP),
+                       itemFormat] + offered
+        var read = Set<UINT>()
+        var remaining: UInt32 = 32 * 1024 * 1024
+        var common = Item()
+        var urls: [URL] = []
+        var envelope: Data?
+        for format in formats where format != 0 && read.insert(format).inserted && remaining > 0 {
+            let isANSI = format == ansiURL || format == UINT(CF_TEXT)
+            let type = isANSI ? (format == ansiURL ? PasteboardType.URL : .string) : nativeType(format)
+            guard type != nil || format == itemFormat else { continue }
+            if let type, common[type] != nil { continue }
+            var bytes: Data?
+            let received = withUnsafeMutablePointer(to: &bytes) { output in
+                craReadDropData(object, format, remaining, output) { context, data, length in
+                    guard let context, let data else { return }
+                    context.assumingMemoryBound(to: Data?.self).pointee = Data(bytes: data, count: Int(length))
+                }
+            }
+            guard received != 0, let bytes else { continue }
+            remaining -= UInt32(bytes.count)
+            if format == UINT(CF_HDROP) {
+                urls = WindowsClipboardFiles.decode(bytes)
+            } else if format == itemFormat {
+                envelope = bytes
+            } else if let type {
+                common[type] = isANSI ? decodeANSIText(bytes) : decodeNative(bytes, for: type)
+            }
+        }
+        if let envelope, let items = decodeEnvelope(envelope, read: { common[$0] }) { return items }
+        return groupFiles(urls, common: common)
+    }
+
+    private static func decodeANSIText(_ bytes: Data) -> Data? {
+        bytes.withUnsafeBytes {
+            let chars = $0.bindMemory(to: CChar.self)
+            guard let base = chars.baseAddress, let end = chars.firstIndex(of: 0) else { return nil }
+            if end == 0 { return Data() }
+            let length = MultiByteToWideChar(UINT(CP_ACP), 0, base, Int32(end), nil, 0)
+            guard length > 0 else { return nil }
+            var text = [UInt16](repeating: 0, count: Int(length))
+            guard MultiByteToWideChar(UINT(CP_ACP), 0, base, Int32(end), &text, length) == length else { return nil }
+            return Data(String(decoding: text, as: UTF16.self).utf8)
+        }
     }
 
     private func nativeFileURLs() -> [URL] {
@@ -317,29 +392,30 @@ public final class NSPasteboard {
         var format: UINT = 0
         while true {
             format = EnumClipboardFormats(format)
-            if format == 0 { break }
-            let type: PasteboardType
-            switch format {
-            case UINT(CF_UNICODETEXT): type = .string
-            case UINT(CF_TIFF): type = .tiff
-            case UINT(CF_HDROP): type = .fileURL
-            case UINT(CF_DIB): type = .windowsDIB
-            case UINT(CF_DIBV5): type = .windowsDIBV5
-            default:
-                var name = [WCHAR](repeating: 0, count: 256)
-                let count = GetClipboardFormatNameW(format, &name, Int32(name.count))
-                let registered = String(decoding: name.prefix(Int(count)), as: UTF16.self)
-                switch registered {
-                case "PNG": type = .png
-                case "UniformResourceLocatorW": type = .URL
-                default:
-                    guard registered.hasPrefix("Cra."), registered != Self.itemFormatName else { continue }
-                    type = PasteboardType(String(registered.dropFirst(4)))
-                }
-            }
-            if !found.contains(type) { found.append(type) }
+            if format == 0 { return found }
+            if let type = Self.nativeType(format), !found.contains(type) { found.append(type) }
         }
-        return found
+    }
+
+    private static func nativeType(_ format: UINT) -> PasteboardType? {
+        switch format {
+        case UINT(CF_UNICODETEXT): return .string
+        case UINT(CF_TIFF): return .tiff
+        case UINT(CF_HDROP): return .fileURL
+        case UINT(CF_DIB): return .windowsDIB
+        case UINT(CF_DIBV5): return .windowsDIBV5
+        default:
+            var name = [WCHAR](repeating: 0, count: 256)
+            let count = GetClipboardFormatNameW(format, &name, Int32(name.count))
+            let registered = String(decoding: name.prefix(Int(count)), as: UTF16.self)
+            switch registered {
+            case "PNG": return .png
+            case "UniformResourceLocatorW": return .URL
+            default:
+                guard registered.hasPrefix("Cra."), registered != Self.itemFormatName else { return nil }
+                return PasteboardType(String(registered.dropFirst(4)))
+            }
+        }
     }
 
     private static func nativeBytes(_ data: Data, for type: PasteboardType) -> Data? {
@@ -379,7 +455,10 @@ public final class NSPasteboard {
     }
 
     private func readNative(_ type: PasteboardType) -> Data? {
-        guard let bytes = readBytes(type.format) else { return nil }
+        readBytes(type.format).flatMap { Self.decodeNative($0, for: type) }
+    }
+
+    private static func decodeNative(_ bytes: Data, for type: PasteboardType) -> Data? {
         if type.unicode {
             return bytes.withUnsafeBytes { raw in
                 let units = raw.bindMemory(to: UInt16.self)
@@ -388,7 +467,7 @@ public final class NSPasteboard {
             }
         }
         if type.rawNative { return bytes }
-        return Self.withoutLengthPrefix(bytes)
+        return withoutLengthPrefix(bytes)
     }
 
     private func readBytes(_ format: UINT) -> Data? {

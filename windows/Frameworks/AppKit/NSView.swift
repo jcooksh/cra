@@ -48,6 +48,24 @@ open class NSView: NSResponder {
         appearance ?? superview?.effectiveAppearance ?? NSApplication.shared.effectiveAppearance
     }
     #endif
+    public private(set) var registeredDraggedTypes: [NSPasteboard.PasteboardType] = []
+
+    open func registerForDraggedTypes(_ types: [NSPasteboard.PasteboardType]) {
+        registeredDraggedTypes = types
+    }
+
+    open func unregisterDraggedTypes() {
+        registeredDraggedTypes.removeAll()
+    }
+
+    @MainActor open func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { [] }
+    @MainActor open func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { draggingEntered(sender) }
+    @MainActor open func draggingExited(_ sender: NSDraggingInfo?) {}
+    @MainActor open func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { true }
+    @MainActor open func performDragOperation(_ sender: NSDraggingInfo) -> Bool { false }
+    @MainActor open func concludeDragOperation(_ sender: NSDraggingInfo?) {}
+    @MainActor open func draggingEnded(_ sender: NSDraggingInfo) {}
+
     public var toolTip: String?
 
     private var accessibilityElementOverride: Bool?

@@ -252,6 +252,7 @@ $nativeSources = @(
     @{ Directory = $native; File = 'WinHaptics.cpp'; Standard = '/std:c++17' }
     @{ Directory = $native; File = 'WinPaint.cpp'; Standard = '/std:c++17' }
     @{ Directory = $native; File = 'WinAccessibility.cpp'; Standard = '/std:c++17' }
+    @{ Directory = $native; File = 'WinDragDrop.cpp'; Standard = '/std:c++17' }
     @{ Directory = $native; File = 'WinMedia.cpp'; Standard = '/std:c++17' }
     @{ Directory = $drawing; File = 'CraDrawing.cpp'; Standard = '/std:c++17' }
     @{ Directory = $thumbnails; File = 'ThumbnailSupport.cpp'; Standard = '/std:c++17' }

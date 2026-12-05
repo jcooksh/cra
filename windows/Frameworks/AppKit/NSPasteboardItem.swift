@@ -90,25 +90,28 @@ public extension NSPasteboard {
 
     func readObjects(forClasses classes: [AnyClass], options: [ReadingOptionKey: Any]? = nil) -> [Any]? {
         guard let items = pasteboardItems else { return nil }
+        return items.compactMap { Self.readObject(from: $0, forClasses: classes, options: options) }
+    }
+
+    internal static func readObject(from item: NSPasteboardItem, forClasses classes: [AnyClass],
+                                    options: [ReadingOptionKey: Any]?) -> Any? {
         let fileOnly = options?[.urlReadingFileURLsOnly] as? Bool ?? false
         let identifiers = options?[.urlReadingContentsConformToTypes] as? [String] ?? []
-        return items.compactMap { item -> Any? in
-            for type in classes {
-                if type == NSURL.self, let url = item.url, !fileOnly || url.isFileURL {
-                    if !identifiers.isEmpty {
-                        // Inferring from a local file URL's extension avoids probing a clipboard URL over the network.
-                        guard url.isFileURL, let contentType = UTType(filenameExtension: url.pathExtension),
-                              identifiers.contains(where: { id in contentType.conforms(to: UTType(exportedAs: id)) })
-                        else { continue }
-                    }
-                    return url as NSURL
+        for type in classes {
+            if type == NSURL.self, let url = item.url, !fileOnly || url.isFileURL {
+                if !identifiers.isEmpty {
+                    // Inferring from a local file URL's extension avoids probing a clipboard URL over the network.
+                    guard url.isFileURL, let contentType = UTType(filenameExtension: url.pathExtension),
+                          identifiers.contains(where: { id in contentType.conforms(to: UTType(exportedAs: id)) })
+                    else { continue }
                 }
-                if type == NSImage.self, let image = item.image { return image }
-                if type == NSString.self, let text = item.string(forType: .string) { return text as NSString }
-                if type == NSPasteboardItem.self { return item }
+                return url as NSURL
             }
-            return nil
+            if type == NSImage.self, let image = item.image { return image }
+            if type == NSString.self, let text = item.string(forType: .string) { return text as NSString }
+            if type == NSPasteboardItem.self { return item }
         }
+        return nil
     }
 }
 #endif

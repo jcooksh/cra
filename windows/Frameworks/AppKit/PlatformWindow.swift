@@ -20,6 +20,7 @@ public final class PlatformWindow {
     private var pressedSecondary: Set<Int> = []
     private var applicationMenu: WindowsApplicationMenu?
     @MainActor private lazy var accessibility = WindowsAccessibility(window: window)
+    @MainActor private lazy var dropDestination = WindowsDropDestination(window: window)
     private struct WindowMask {
         let path: CGPath
         let frame: NSRect
@@ -73,6 +74,7 @@ public final class PlatformWindow {
                 let app = NSApplication.shared
                 app.hostedWindows[handle] = window
                 accessibility.install(on: handle)
+                dropDestination.install(on: handle)
                 if let panel = window as? NSPanel { configure(panel: panel) }
                 updateCaption()
                 updateShadow()
