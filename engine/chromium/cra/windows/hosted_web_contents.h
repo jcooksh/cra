@@ -53,6 +53,10 @@ __declspec(dllexport) int __cdecl CraVisitHostedSecureDNS(int templates, void* c
 __declspec(dllexport) int __cdecl CraHostedSecureDNSManaged(void);
 __declspec(dllexport) int __cdecl CraSetHostedSecureDNS(const char* mode, const char* templates);
 
+// Query Cra's shared HistoryDBTask. Results JSON is borrowed for the single UI reply.
+__declspec(dllexport) void __cdecl CraSearchHostedHistory(const wchar_t* folder, const char* text,
+                                                         int max_count, void* context, CraHostedPreferenceVisit reply);
+
 // Schedules removal of one URL in the named regular loaded profile. Returns
 // 1 only when the history service accepted the request on the browser UI thread.
 __declspec(dllexport) int __cdecl CraDeleteHostedHistoryURL(

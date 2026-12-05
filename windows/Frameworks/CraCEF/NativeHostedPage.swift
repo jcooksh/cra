@@ -255,6 +255,7 @@ extension CraCEFRuntime {
         NativeHostedPages.api?.downloads.stop()
         NativeHostedDownloads.withoutPage = nil
         NativeHostedDownloads.destinationPolicy = nil
+        finishPendingHistorySearches()
         NativeProfileLoads.failPending()
         for browser in Array(NativeHostedPages.running.values) {
             browser.stopNativePage()

@@ -22,7 +22,6 @@
 #include "base/task/thread_pool.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/cra_engine_hooks.h"
-#include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
@@ -54,11 +53,12 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "cra/hosted_browser.h"
+#include "cra/history_search.h"
+#include "base/json/json_writer.h"
 #include "cra/preference_json.h"
 #include "cra/profile_privacy.h"
 #include "cra/secure_dns.h"
 #include "components/prefs/pref_change_registrar.h"
-#include "components/history/core/browser/history_service.h"
 #include "cra/page_find.h"
 #include "cra/page_menu_labels.h"
 #include "components/find_in_page/find_result_observer.h"
@@ -858,22 +858,31 @@ int __cdecl CraSetHostedSecureDNS(const char* mode, const char* templates) {
          cra::WriteSecureDNS(*g_browser_process->local_state(), mode, templates);
 }
 
+void __cdecl CraSearchHostedHistory(const wchar_t* folder, const char* text,
+                                    int max_count, void* context, CraHostedPreferenceVisit reply) {
+  if (!reply) {
+    return;
+  }
+  cra::SearchHistoryRows(LoadedHostedProfile(folder), base::UTF8ToUTF16(text ? text : ""),
+                         max_count > 0 ? static_cast<size_t>(max_count) : 0,
+                         base::BindOnce([](void* context, CraHostedPreferenceVisit reply, history::URLRows rows) {
+    base::ListValue results;
+    for (const auto& row : rows) {
+      base::DictValue item;
+      item.Set("url", row.url().spec());
+      item.Set("title", base::UTF16ToUTF8(row.title()));
+      item.Set("visitCount", row.visit_count());
+      item.Set("typedCount", row.typed_count());
+      item.Set("lastVisit", row.last_visit().InSecondsFSinceUnixEpoch());
+      results.Append(std::move(item));
+    }
+    std::string json = base::WriteJson(results).value_or("[]");
+    reply(context, json.data(), json.size());
+  }, context, reply));
+}
+
 int __cdecl CraDeleteHostedHistoryURL(const wchar_t* folder, const char* url) {
-  auto* profile = LoadedHostedProfile(folder);
-  if (!profile || !url) {
-    return 0;
-  }
-  const GURL page(url);
-  if (!page.is_valid()) {
-    return 0;
-  }
-  auto* history = HistoryServiceFactory::GetForProfile(
-      profile, ServiceAccessType::EXPLICIT_ACCESS);
-  if (!history) {
-    return 0;
-  }
-  history->DeleteURLs({page});
-  return 1;
+  return url && cra::DeleteHistoryPage(LoadedHostedProfile(folder), GURL(url));
 }
 
 int __cdecl CraVisitHostedProfilePreference(const wchar_t* folder,

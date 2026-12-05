@@ -16,6 +16,45 @@ extension CraCEFRuntime {
         return (Array(leaf.utf16) + [0]).withUnsafeBufferPointer { perform(api.module, $0.baseAddress) }
     }
 
+    private typealias HistoryCompletion = ([[String: Any]]) -> Void
+    private typealias SearchHistory = @convention(c) (UnsafePointer<UInt16>?, UnsafePointer<CChar>, Int32,
+                                                      UnsafeMutableRawPointer?, VisitPreference) -> Void
+    private static var nextSearchID: UInt = 0
+    private static var pendingHistory: [UInt: HistoryCompletion] = [:]
+
+    public static func searchHistory(_ text: String, profilePath path: String?, maxCount: Int,
+                                     completion: @escaping ([[String: Any]]) -> Void) {
+        guard !text.isEmpty, !text.utf8.contains(0), maxCount > 0 else { completion([]); return }
+        let accepted = withPreferenceProfile(path, fallback: false) { module, folder in
+            guard let address = GetProcAddress(module, "CraSearchHostedHistory") else { return false }
+            nextSearchID += 1
+            let id = nextSearchID
+            pendingHistory[id] = completion
+            unsafeBitCast(address, to: SearchHistory.self)(folder, text, Int32(clamping: maxCount),
+                                                            UnsafeMutableRawPointer(bitPattern: id), historyReply)
+            return true
+        }
+        if !accepted { completion([]) }
+    }
+
+    private static let historyReply: VisitPreference = { context, bytes, count in
+        MainActor.assumeIsolated {
+            guard let context, let done = pendingHistory.removeValue(forKey: UInt(bitPattern: context)) else { return }
+            guard let bytes, count > 0,
+                  let rows = (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: count))) as? [[String: Any]] else {
+                done([])
+                return
+            }
+            done(rows)
+        }
+    }
+
+    static func finishPendingHistorySearches() {
+        let completions = pendingHistory
+        pendingHistory.removeAll()
+        for done in completions.values { done([]) }
+    }
+
     @discardableResult public static func deleteHistoryURL(_ url: String, profilePath path: String?) -> Bool {
         guard !url.isEmpty, !url.utf8.contains(0) else { return false }
         typealias Delete = @convention(c) (UnsafePointer<UInt16>?, UnsafePointer<CChar>?) -> Int32

@@ -1,0 +1,21 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -431,6 +431,8 @@
+     sources = [
+       "//cra/engine_lifecycle.cc",
+       "//cra/engine_lifecycle.h",
++      "//cra/history_search.cc",
++      "//cra/history_search.h",
+       "//cra/hosted_browser.cc",
+       "//cra/hosted_browser.h",
+       "//cra/page_history.cc",
+@@ -509,6 +511,8 @@
+       "//components/crash/core/app",
+       "//components/download/public/common:public",
+       "//components/find_in_page:find_in_page",
++      "//components/history/core/browser",
++      "//components/query_parser",
+       "//components/keep_alive_registry",
+       "//components/memory_system",
+       "//components/policy:generated",
