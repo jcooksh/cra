@@ -29,6 +29,8 @@ struct CraWindow {
     unsigned captionStyle, captionHidden, captionDisabled;
     unsigned panelOptions;
     BOOL activationSuppressed;
+    BOOL applicationHidden;
+    BOOL accessory;
     BOOL requestedVisible;
     unsigned modalInputBlocks;
     BOOL wasEnabledBeforeModal;
@@ -230,7 +232,7 @@ static void orderAttachedWindows(CraWindow *parent, int dx, int dy) {
         HWND hwnd = child->hwnd;
         UINT flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
         const BOOL visible = IsWindowVisible(owner) && !IsIconic(owner) &&
-                             !child->activationSuppressed;
+                             !child->activationSuppressed && !child->applicationHidden;
         if (visible != !!IsWindowVisible(hwnd))
             flags |= visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW;
 
@@ -940,6 +942,7 @@ void craWindowSetActivationSuppressed(CraWindow *w, int suppressed) {
 }
 
 void craWindowShow(CraWindow *w, int maximized) {
+    if (w->applicationHidden) { w->requestedVisible = TRUE; return; }
     if (w->panel || w->activationSuppressed) {
         craWindowOrderFront(w, 1);
         return;
@@ -953,6 +956,7 @@ void craWindowOrderFront(CraWindow *w, int activate) {
     const HWND orderWindow = w->hwnd;
     const BOOL wasSuppressed = w->activationSuppressed;
     w->requestedVisible = TRUE;
+    if (w->applicationHidden) return;
     if (!panelMayActivate(w) || w->attachedOrder < 0) activate = 0;
     if (wasSuppressed && !activate) return;
     if (activate) w->activationSuppressed = FALSE;
@@ -994,7 +998,7 @@ static BOOL CALLBACK visitTopmostWindow(HWND hwnd, LPARAM parameter) {
 void craWindowOrderBack(CraWindow *w) {
     if (!w || w->closing) return;
     w->requestedVisible = TRUE;
-    if (w->activationSuppressed) return;
+    if (w->activationSuppressed || w->applicationHidden) return;
     if (w->attachedParent) {
         orderAttachedWindows(findApplicationWindow(w->attachedParent), 0, 0);
         return;
@@ -1038,6 +1042,42 @@ void craWindowHide(CraWindow *w) {
     ShowWindow(w->hwnd, SW_HIDE);
     CraHostEvent e = eventFor(w->hwnd, CraActive);
     w->callback(w, &e, w->context);
+}
+
+// Hiding an application preserves the requested visibility and HWND placement.
+void craWindowSetApplicationHidden(CraWindow *w, int hidden) {
+    if (!w || w->closing || w->applicationHidden == !!hidden) return;
+    w->applicationHidden = !!hidden;
+    if (hidden) {
+        ShowWindow(w->hwnd, SW_HIDE);
+    } else if (w->attachedParent) {
+        orderAttachedWindows(findApplicationWindow(w->attachedParent), 0, 0);
+    } else if (w->requestedVisible && !w->activationSuppressed) {
+        SetWindowPos(w->hwnd, NULL, 0, 0, 0, 0,
+                     SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
+    }
+}
+
+int craWindowSetAccessory(CraWindow *w, int accessory) {
+    if (!w || w->closing) return 0;
+    if (w->panel || w->accessory == !!accessory) return 1;
+    const HWND hwnd = w->hwnd;
+    // Explorer updates its taskbar entry when the window becomes visible.
+    const BOOL visible = IsWindowVisible(hwnd);
+    const BOOL active = GetForegroundWindow() == hwnd;
+    if (visible) ShowWindow(hwnd, SW_HIDE);
+    if (findApplicationWindow(hwnd) != w) return 0;
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    style = accessory ? style | WS_EX_TOOLWINDOW : style & ~WS_EX_TOOLWINDOW;
+    SetLastError(0);
+    const BOOL ok = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style) != 0 || GetLastError() == 0;
+    if (ok) w->accessory = !!accessory;
+    UINT flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+    if (visible && !w->applicationHidden && w->requestedVisible && !w->activationSuppressed)
+        flags |= SWP_SHOWWINDOW;
+    SetWindowPos(hwnd, NULL, 0, 0, 0, 0, flags);
+    if (active && (flags & SWP_SHOWWINDOW)) craActivateApplicationWindow(hwnd);
+    return ok;
 }
 
 void craWindowSetTitle(CraWindow *w, const uint16_t *title) {

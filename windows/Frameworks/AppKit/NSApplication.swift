@@ -42,6 +42,10 @@ public final class NSApplication: NSObject {
     public nonisolated static let willTerminateNotification = Notification.Name("NSApplicationWillTerminateNotification")
     public static let shared = NSApplication()
     public weak var delegate: (any NSApplicationDelegate)?
+    public enum ActivationPolicy: Int { case regular, accessory }
+    public internal(set) var isHidden = false
+    var currentPolicy: ActivationPolicy = .regular
+    weak var keyBeforeHiding: NSWindow?
     public private(set) var currentEvent: NSEvent?
     private var postedEvents: [NSEvent] = []
     private var postedEventPending = false

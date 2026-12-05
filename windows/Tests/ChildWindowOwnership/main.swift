@@ -85,6 +85,28 @@ final class ChildWindowChecks: NSApplicationDelegate {
               GetWindow(parentHandle, UINT(GW_HWNDNEXT)) == belowHandle,
               "visible parent shows its owned above panel and ordered below panel")
 
+        check(app.activationPolicy() == .regular, "regular application policy on launch")
+        app.hide(nil)
+        check(app.isHidden && !IsWindowVisible(rootHandle) && !IsWindowVisible(parentHandle) &&
+              !IsWindowVisible(aboveHandle) && !IsWindowVisible(belowHandle) && above.parent === parent,
+              "hiding the app preserves native windows and attachments while removing them from view")
+        let later = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 160, height: 100),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        _ = app.setActivationPolicy(.accessory)
+        later.orderFront(nil)
+        check(!later.isVisible && app.activationPolicy() == .accessory &&
+              GetWindowLongPtrW(hwnd(later), GWL_EXSTYLE) & LONG_PTR(WS_EX_TOOLWINDOW) != 0,
+              "a window created while hidden inherits the accessory taskbar policy")
+        later.orderOut(nil)
+        check(app.setActivationPolicy(.regular) &&
+              GetWindowLongPtrW(parentHandle, GWL_EXSTYLE) & LONG_PTR(WS_EX_TOOLWINDOW) == 0,
+              "returning to regular policy restores taskbar eligibility")
+        app.unhide(nil)
+        check(!app.isHidden && root.isVisible && parent.isVisible && above.isVisible && below.isVisible &&
+              !later.isVisible && IsZoomed(rootHandle),
+              "unhide restores only requested windows and preserves maximization")
+        later.close()
+
         var parentFrame = RECT(), aboveFrame = RECT(), belowFrame = RECT()
         _ = GetWindowRect(parentHandle, &parentFrame)
         _ = GetWindowRect(aboveHandle, &aboveFrame)

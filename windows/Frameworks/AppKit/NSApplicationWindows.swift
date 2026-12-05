@@ -1,5 +1,6 @@
 import Foundation
 import WinHost
+import WinSDK
 
 public extension NSApplication {
     nonisolated static let willBecomeActiveNotification = Notification.Name("NSApplicationWillBecomeActiveNotification")
@@ -25,6 +26,43 @@ public extension NSApplication {
         if let keyWindow, keyWindow.canBecomeMain { return keyWindow }
         if let lastMainWindow, lastMainWindow.isVisible { return lastMainWindow }
         return orderedWindows.first { $0.canBecomeMain }
+    }
+
+    func activationPolicy() -> ActivationPolicy { currentPolicy }
+
+    @discardableResult
+    func setActivationPolicy(_ policy: ActivationPolicy) -> Bool {
+        currentPolicy = policy
+        var success = true
+        for window in windows {
+            if window.platformHost?.setAccessory(policy == .accessory) == false { success = false }
+        }
+        return success
+    }
+
+    func hide(_ sender: Any?) {
+        guard !isHidden else { return }
+        keyBeforeHiding = keyWindow
+        isHidden = true
+        for window in windows { window.platformHost?.setApplicationHidden(true) }
+        checkActivationSoon()
+    }
+
+    func unhide(_ sender: Any?) {
+        guard isHidden else { return }
+        isHidden = false
+        for window in windows.reversed() { window.platformHost?.setApplicationHidden(false) }
+        if let keyBeforeHiding, keyBeforeHiding.isVisible, !keyBeforeHiding.isMiniaturized {
+            keyBeforeHiding.makeKey()
+        }
+        keyBeforeHiding = nil
+        checkActivationSoon()
+    }
+
+    func deactivate() {
+        guard isActive else { return }
+        _ = SetActiveWindow(nil)
+        checkActivationSoon()
     }
 
     func activate(ignoringOtherApps: Bool = false) {

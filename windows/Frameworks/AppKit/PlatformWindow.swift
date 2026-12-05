@@ -63,6 +63,8 @@ public final class PlatformWindow {
                 app.hostedWindows[handle] = window
                 if let panel = window as? NSPanel { configure(panel: panel) }
                 updateCaption()
+                _ = setAccessory(app.activationPolicy() == .accessory)
+                setApplicationHidden(app.isHidden)
                 updateWindowActivation(app.isActive)
                 setApplicationMenu(app.mainMenu)
                 app.refreshWindowModality()
@@ -157,6 +159,15 @@ public final class PlatformWindow {
 
     func hide() {
         if let host { craWindowHide(host) }
+    }
+
+    func setAccessory(_ accessory: Bool) -> Bool {
+        guard let host else { return false }
+        return craWindowSetAccessory(host, accessory ? 1 : 0) != 0
+    }
+
+    func setApplicationHidden(_ hidden: Bool) {
+        if let host { craWindowSetApplicationHidden(host, hidden ? 1 : 0) }
     }
 
     func focusKeyboard() {

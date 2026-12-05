@@ -1087,8 +1087,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func quitSource() -> MenuBarMode.QuitSource {
         if isRelaunching { return .relaunch }
         if quittingFromMenuBar { return .menuBarItem }
+        #if os(macOS)
         if let e = NSAppleEventManager.shared().currentAppleEvent,
            e.eventClass == AEEventClass(kCoreEventClass), e.eventID == AEEventID(kAEQuitApplication) { return .appleEvent }
+        #endif
         return .appMenu
     }
 

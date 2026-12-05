@@ -45,6 +45,8 @@ void craWindowOrderFront(CraWindow *window, int activate);
 void craWindowOrderBack(CraWindow *window);
 void craWindowSetOpacity(CraWindow *window, uint8_t alpha);
 void craWindowHide(CraWindow *window);
+void craWindowSetApplicationHidden(CraWindow *window, int hidden);
+int craWindowSetAccessory(CraWindow *window, int accessory);
 void craWindowFocus(CraWindow *window);
 /* Both handles must belong to WinHost on this thread. Order is 1 above, -1
    below, or 0 to detach (parent must then be NULL). */
