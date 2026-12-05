@@ -8,6 +8,7 @@ cra-browser-entry-win.patch
 cra-page-viewport-win.patch
 cra-owned-dialogs-win.patch
 cra-viewport-activation-win.patch
+cra-viewport-menu-owner-win.patch
 cra-hosted-close-layer-win.patch
 cra-extension-startup-win.patch
 cra-download-destination-win.patch

@@ -1,0 +1,22 @@
+diff --git a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
+--- a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
++++ b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
+@@ -308,12 +308,13 @@
+     parent_hwnd = params.context->GetHost()->GetAcceleratedWidget();
+   }
+
+-  // The page's Aura parent is a Cra viewport (WS_CHILD). Window-modal
+-  // dialogs need an owned top-level HWND so Windows stacks and centers the
+-  // Views dialog over the actual Cra window and applies native modality.
++  // The page's Aura parent is a Cra viewport (WS_CHILD). Menus and
++  // window-modal dialogs need the containing top-level Cra HWND as their
++  // Win32 owner for stacking. Their Aura parent remains the viewport.
+   if (parent_hwnd && params.parent && !params.child &&
+-      GetWidget()->widget_delegate()->GetModalType() ==
+-          ui::mojom::ModalType::kWindow) {
++      (params.type == Widget::InitParams::TYPE_MENU ||
++       GetWidget()->widget_delegate()->GetModalType() ==
++           ui::mojom::ModalType::kWindow)) {
+     auto* parent_host =
+         params.parent->GetRootWindow()->GetProperty(kDesktopWindowTreeHostKey);
+     if (parent_host && parent_host->is_cra_viewport_) {
