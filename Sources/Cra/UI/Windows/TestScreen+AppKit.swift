@@ -30,6 +30,11 @@ extension NSWindow {
     /// center(), on the CRA_TEST_SCREEN display when there is one.
     @MainActor func centerOnTestScreen() {
         guard let screen = TestScreen.screen else { return center() }
-        setFrame(TestScreen.centre(frame.size, on: screen.testDisplay), display: false)
+        let target = TestScreen.centre(frame.size, on: screen.testDisplay)
+        #if os(Windows)
+        setFrame(target, display: false, on: screen)
+        #else
+        setFrame(target, display: false)
+        #endif
     }
 }

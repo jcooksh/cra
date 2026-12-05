@@ -315,11 +315,18 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         w->callback(w, &e, w->context);
         break;
     }
+    case WM_DISPLAYCHANGE:
     case WM_SETTINGCHANGE:
     case WM_SYSCOLORCHANGE:
     case WM_THEMECHANGED: {
-        CraHostEvent e = eventFor(hwnd, CraAppearanceChanged);
-        w->callback(w, &e, w->context);
+        if (msg == WM_DISPLAYCHANGE || msg == WM_SETTINGCHANGE) {
+            CraHostEvent e = eventFor(hwnd, CraDisplayChanged);
+            w->callback(w, &e, w->context);
+        }
+        if (msg != WM_DISPLAYCHANGE) {
+            CraHostEvent e = eventFor(hwnd, CraAppearanceChanged);
+            w->callback(w, &e, w->context);
+        }
         break;
     }
     case WM_ACTIVATEAPP: {
@@ -344,6 +351,8 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_DPICHANGED: {
         RECT *r = (RECT *)lp;
+        CraHostEvent e = eventFor(hwnd, CraDisplayChanged);
+        w->callback(w, &e, w->context);
         SetWindowPos(hwnd, NULL, r->left, r->top, r->right-r->left, r->bottom-r->top,
                      SWP_NOACTIVATE | SWP_NOZORDER);
         return 0;

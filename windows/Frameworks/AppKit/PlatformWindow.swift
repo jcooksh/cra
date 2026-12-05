@@ -62,8 +62,15 @@ public final class PlatformWindow {
         }
         window.onInvalidate = { [weak self] _ in self?.invalidate() }
         if let contentFrame {
+            #if os(Windows)
+            MainActor.assumeIsolated {
+                window.setFrame(contentFrame, display: false, on: window.savedPlacementScreen)
+                window.savedPlacementScreen = nil
+            }
+            #else
             craWindowSetContentFrame(host, CraRect(x: Double(contentFrame.origin.x), y: Double(contentFrame.origin.y),
                                                   width: Double(contentFrame.width), height: Double(contentFrame.height)))
+            #endif
         }
         #if os(Windows)
         MainActor.assumeIsolated { NSApplication.shared.scheduleSystemAppearanceRefresh() }
@@ -162,16 +169,23 @@ public final class PlatformWindow {
                 }
             }
             scale = CGFloat(e.scale)
-            let newSize = CGSize(width: e.width, height: e.height)
-            let resized = newSize != size
-            size = newSize
-            window.updatePlatformGeometry(contentFrameInScreen: NSRect(origin: .init(x: e.screenX, y: e.screenY), size: size),
-                                          backingScaleFactor: scale)
+            let fallback = NSRect(x: e.screenX, y: e.screenY, width: e.width, height: e.height)
+            #if os(Windows)
+            let contentFrame = window.readWindowsContentFrame() ?? (handle
+                .map { IsIconic($0.assumingMemoryBound(to: HWND__.self)) } == true ? window.frame : fallback)
+            #else
+            let contentFrame = fallback
+            #endif
+            let resized = contentFrame.size != size
+            size = contentFrame.size
+            window.updatePlatformGeometry(contentFrameInScreen: contentFrame, backingScaleFactor: scale)
             window.updatePlatformState(isVisible: e.visible != 0, isKeyWindow: e.active != 0)
             if resized { didResize?(size) }
         #if os(Windows)
         case CraAppearanceChanged:
             MainActor.assumeIsolated { NSApplication.shared.scheduleSystemAppearanceRefresh() }
+        case CraDisplayChanged:
+            MainActor.assumeIsolated { NSScreen.displayConfigurationChanged() }
         #endif
         case CraPaint:
             guard let dc = e.dc else { break }

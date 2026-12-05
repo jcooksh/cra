@@ -148,12 +148,19 @@ enum Diagnostics {
         sysctlbyname("hw.model", nil, &size, nil, 0)
         var model = [CChar](repeating: 0, count: max(size, 1))
         sysctlbyname("hw.model", &model, &size, nil, 0)
-        let displays = NSScreen.screens.map { screen in
+        let screens = NSScreen.screens
+        let displays = screens.map { screen in
+            #if os(Windows)
+            let builtIn = screen.isBuiltIn
+            let minimumHz = 0 // Windows reports the current mode's refresh rate.
+            #else
             let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
-            return DisplayDiagnostics(width: Int(screen.frame.width), height: Int(screen.frame.height), scale: Int(screen.backingScaleFactor),
-                                      maximumHz: screen.maximumFramesPerSecond,
-                                      minimumHz: DisplayDiagnostics.hz(interval: screen.maximumRefreshInterval),
-                                      builtIn: CGDisplayIsBuiltin(id) != 0, main: screen == NSScreen.screens.first)
+            let builtIn = CGDisplayIsBuiltin(id) != 0
+            let minimumHz = DisplayDiagnostics.hz(interval: screen.maximumRefreshInterval)
+            #endif
+            return DisplayDiagnostics(width: Int(screen.frame.width), height: Int(screen.frame.height), scale: Double(screen.backingScaleFactor),
+                                      maximumHz: screen.maximumFramesPerSecond, minimumHz: minimumHz,
+                                      builtIn: builtIn, main: screen == screens.first)
         }
         // Chromium switches part of its window tracking off under Stage Manager (crbug 448103577).
         let stageManager = UserDefaults.standard.persistentDomain(forName: "com.apple.WindowManager")?["GloballyEnabled"] as? Bool ?? false

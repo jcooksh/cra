@@ -103,7 +103,7 @@ public final class NSMenu: NSObject {
     }
 
     /// Displays an unpositioned popup. A view anchor is in logical view coordinates.
-    /// A screen anchor uses the foreground window’s screen coordinate space.
+    /// A screen anchor uses the logical desktop coordinate space.
     @MainActor @discardableResult
     public func popUp(positioning item: NSMenuItem?, at location: NSPoint, in view: NSView?) -> Bool {
         guard item == nil, Self.trackingMenu == nil else { return false }
@@ -121,10 +121,11 @@ public final class NSMenu: NSObject {
         } else {
             guard let foreground = GetForegroundWindow() else { return false }
             owner = foreground
-            let scale = CGFloat(GetDpiForWindow(owner)) / 96
-            guard scale > 0, let screen = Self.nativePoint(x: location.x * scale,
-                y: CGFloat(GetSystemMetrics(SM_CYSCREEN)) - location.y * scale) else { return false }
-            point = screen
+            let anchor = NSRect(origin: location, size: NSSize(width: 1, height: 1))
+            guard let screen = NSScreen.screen(forFrame: anchor, preferring: NSScreen.screen(for: foreground)) else { return false }
+            let native = screen.nativePoint(fromLogical: location)
+            guard let converted = Self.nativePoint(x: native.x, y: native.y) else { return false }
+            point = converted
         }
         guard GetWindowThreadProcessId(owner, nil) == GetCurrentThreadId(), IsWindowVisible(owner),
               GetForegroundWindow() == owner || SetForegroundWindow(owner) else { return false }
@@ -218,10 +219,8 @@ public final class NSMenu: NSObject {
 public extension NSEvent {
     @MainActor static var mouseLocation: NSPoint {
         var cursor = POINT()
-        guard GetCursorPos(&cursor) else { return .zero }
-        let dpi = GetForegroundWindow().map { GetDpiForWindow($0) } ?? GetDpiForSystem()
-        let scale = max(1, CGFloat(dpi)) / 96
-        return NSPoint(x: CGFloat(cursor.x) / scale, y: (CGFloat(GetSystemMetrics(SM_CYSCREEN)) - CGFloat(cursor.y)) / scale)
+        guard GetCursorPos(&cursor), let screen = NSScreen.screen(atNative: cursor) else { return .zero }
+        return screen.logicalPoint(fromNative: cursor)
     }
 }
 #endif

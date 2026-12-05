@@ -27,6 +27,9 @@ open class NSWindow: NSResponder {
     public private(set) var backingScaleFactor: CGFloat = 1
     public private(set) var isVisible = false
     public private(set) var isKeyWindow = false
+    #if os(Windows)
+    var savedPlacementScreen: NSScreen?
+    #endif
     var displayHandle: UnsafeMutableRawPointer? {
         didSet { if oldValue != displayHandle { updatePlatformPresentation() } }
     }

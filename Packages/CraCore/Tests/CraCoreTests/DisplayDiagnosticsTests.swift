@@ -19,6 +19,12 @@ struct DisplayDiagnosticsTests {
         #expect(monitor.line == "external 3440x1440@1x, 200 Hz")
     }
 
+    @Test func fractionalDpiScaleIsRetained() {
+        var scaled = monitor
+        scaled.scale = 1.25
+        #expect(scaled.line == "external 3440x1440@1.25x, 200 Hz")
+    }
+
     /// Frame intervals read as whole hertz; none or a bad one reads 0 (#80).
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/80"), arguments: [(1.0 / 120, 120), (1.0 / 59.94, 60), (0, 0), (-1, 0)])
     func intervalsBecomeWholeHertz(interval: Double, hz: Int) {

@@ -13,7 +13,8 @@ enum CraEvent {
     CraGeometry, CraActive, CraPaint, CraPointerMove, CraPointerDown,
     CraPointerUp, CraPointerDouble, CraPointerLeave, CraPointerCancel,
     CraWheel, CraTimer, CraClosed, CraQueryCursor, CraCloseRequested, CraWillClose,
-    CraAppearanceChanged, CraApplicationActivation, CraMenuPopup, CraMenuCommand, CraKeyDown, CraKeyUp, CraFlagsChanged
+    CraAppearanceChanged, CraApplicationActivation, CraMenuPopup, CraMenuCommand, CraKeyDown, CraKeyUp, CraFlagsChanged,
+    CraDisplayChanged
 };
 
 typedef struct {
@@ -88,6 +89,17 @@ int craReadWebAssociation(int https, int friendlyName, uint16_t *buffer, uint32_
 int craOpenDefaultBrowserSettings(void);
 void craWindowSetTimer(CraWindow *window, unsigned milliseconds);
 void craWindowStopTimer(CraWindow *window);
+typedef struct {
+    void *monitor;
+    /* Native global desktop pixels, origin at the top left of the primary. */
+    CraRect frame, workArea;
+    unsigned dpi, refreshHz;
+    int primary, builtIn;
+    /* Borrowed UTF-16 strings, valid only for the visitor. */
+    const uint16_t *name, *identity, *device;
+} CraScreenInfo;
+typedef void (*CraScreenVisitor)(void *context, const CraScreenInfo *screen);
+void craVisitScreens(CraScreenVisitor visit, void *context);
 typedef struct CraDisplayLink CraDisplayLink;
 typedef void (*CraDisplayCallback)(void *context, double now, double next);
 typedef void (*CraDisplayRelease)(void *context);

@@ -7,7 +7,7 @@ import Foundation
 public struct DisplayDiagnostics: Equatable, Sendable {
     public var width: Int
     public var height: Int
-    public var scale: Int
+    public var scale: Double
     /// The fastest rate, and the slowest a variable-rate (ProMotion) display drops to; the
     /// same on a fixed-rate display.
     public var maximumHz: Int
@@ -16,7 +16,7 @@ public struct DisplayDiagnostics: Equatable, Sendable {
     /// The one with the menu bar.
     public var main: Bool
 
-    public init(width: Int, height: Int, scale: Int, maximumHz: Int, minimumHz: Int, builtIn: Bool, main: Bool) {
+    public init(width: Int, height: Int, scale: Double, maximumHz: Int, minimumHz: Int, builtIn: Bool, main: Bool) {
         self.width = width
         self.height = height
         self.scale = scale
@@ -33,7 +33,9 @@ public struct DisplayDiagnostics: Equatable, Sendable {
 
     /// "built-in 1800x1169@2x, 120 Hz (variable from 24), main"
     public var line: String {
-        var s = "\(builtIn ? "built-in" : "external") \(width)x\(height)@\(scale)x, \(maximumHz) Hz"
+        let factor = String(scale)
+        let scaleText = factor.hasSuffix(".0") ? String(factor.dropLast(2)) : factor
+        var s = "\(builtIn ? "built-in" : "external") \(width)x\(height)@\(scaleText)x, \(maximumHz) Hz"
         if minimumHz > 0, minimumHz < maximumHz { s += " (variable from \(minimumHz))" }
         if main { s += ", main" }
         return s

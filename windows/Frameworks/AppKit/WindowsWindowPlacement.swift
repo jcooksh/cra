@@ -3,20 +3,58 @@ import Foundation
 import WinSDK
 
 public extension NSWindow {
-    /// Read the live client frame in the logical, bottom-left screen space
-    /// used by the compatibility window's native move and DPI notifications.
+    @MainActor var screen: NSScreen? {
+        if let handle = placementHandle { return NSScreen.screen(for: handle) }
+        if let savedPlacementScreen, let connected = NSScreen.screens.first(where: { $0 == savedPlacementScreen }) {
+            return connected
+        }
+        return frame.isEmpty ? nil : NSScreen.screen(forFrame: frame)
+    }
+
+    @MainActor func center() {
+        guard let screen = screen ?? NSScreen.main else { return }
+        setFrame(NSRect(x: screen.visibleFrame.midX - frame.width / 2,
+                        y: screen.visibleFrame.midY - frame.height / 2,
+                        width: frame.width, height: frame.height), display: false, on: screen)
+    }
+
+    @MainActor func setFrameOrigin(_ origin: NSPoint) {
+        setFrame(NSRect(origin: origin, size: frame.size), display: false)
+    }
+
+    @MainActor func setFrame(_ frame: NSRect, display: Bool) {
+        setFrame(frame, display: display, on: nil)
+    }
+
+    /// Explicit display for screen selectors such as CRA_TEST_SCREEN.
+    @MainActor func setFrame(_ frame: NSRect, display: Bool, on preferredScreen: NSScreen?) {
+        guard frame.minX.isFinite, frame.minY.isFinite, frame.width.isFinite, frame.height.isFinite,
+              frame.width > 0, frame.height > 0 else { return }
+        let connected = preferredScreen.flatMap { preferred in NSScreen.screens.first { $0 == preferred } }
+        let screen = connected ?? NSScreen.screen(forFrame: frame, preferring: self.screen)
+        guard let hwnd = placementHandle else {
+            guard nativeWindowHandle == nil else { return }
+            savedPlacementScreen = screen
+            updatePlatformGeometry(contentFrameInScreen: frame, backingScaleFactor: screen?.backingScaleFactor ?? 1)
+            return
+        }
+        guard let screen, applyWindowsContentFrame(frame, using: screen, to: hwnd) else { return }
+        if display { platformHost?.invalidate() }
+    }
+
+    /// Read the live client frame in AppKit points on the window's actual monitor.
     func readWindowsContentFrame() -> NSRect? {
-        guard let handle = placementHandle else { return nil }
+        guard let handle = placementHandle, !IsIconic(handle) else { return nil }
         let dpi = GetDpiForWindow(handle)
         var client = RECT()
         guard dpi != 0, GetClientRect(handle, &client) else { return nil }
         var origin = POINT(x: client.left, y: client.bottom)
         guard ClientToScreen(handle, &origin) else { return nil }
         let scale = CGFloat(dpi) / 96
-        return NSRect(x: CGFloat(origin.x) / scale,
-                      y: (CGFloat(GetSystemMetrics(SM_CYSCREEN)) - CGFloat(origin.y)) / scale,
-                      width: (CGFloat(client.right) - CGFloat(client.left)) / scale,
-                      height: (CGFloat(client.bottom) - CGFloat(client.top)) / scale)
+        guard let screen = MainActor.assumeIsolated({ NSScreen.screen(for: handle) }) else { return nil }
+        return NSRect(origin: screen.logicalPoint(fromNative: origin, scale: scale),
+                      size: NSSize(width: (CGFloat(client.right) - CGFloat(client.left)) / scale,
+                                   height: (CGFloat(client.bottom) - CGFloat(client.top)) / scale))
     }
 
     /// Cra's in-content title area performs the same action as the Windows
@@ -40,6 +78,30 @@ public extension NSWindow {
         _ = ReleaseCapture()
         _ = SendMessageW(handle, UINT(WM_NCLBUTTONDOWN), WPARAM(HTCAPTION),
                          LPARAM(Int32(bitPattern: packed)))
+    }
+
+    private func applyWindowsContentFrame(_ frame: NSRect, using screen: NSScreen, to hwnd: HWND) -> Bool {
+        let top = screen.nativePoint(fromLogical: NSPoint(x: frame.minX, y: frame.maxY))
+        let scale = screen.backingScaleFactor
+        let dpi = UINT((scale * 96).rounded())
+        let style = DWORD(truncatingIfNeeded: GetWindowLongPtrW(hwnd, GWL_STYLE))
+        let exStyle = DWORD(truncatingIfNeeded: GetWindowLongPtrW(hwnd, GWL_EXSTYLE))
+        var insets = RECT()
+        guard AdjustWindowRectExForDpi(&insets, style, GetMenu(hwnd) != nil, exStyle, dpi),
+              let x = Int32(exactly: top.x.rounded() + CGFloat(insets.left)),
+              let y = Int32(exactly: top.y.rounded() + CGFloat(insets.top)),
+              let width = Int32(exactly: (frame.width * scale).rounded() + CGFloat(insets.right) - CGFloat(insets.left)),
+              let height = Int32(exactly: (frame.height * scale).rounded() + CGFloat(insets.bottom) - CGFloat(insets.top)),
+              width > 0, height > 0 else { return false }
+        let before = GetDpiForWindow(hwnd)
+        let flags = UINT(SWP_NOACTIVATE | SWP_NOZORDER)
+        guard SetWindowPos(hwnd, nil, x, y, width, height, flags) else { return false }
+        // WM_DPICHANGED can set its suggested size during the first move across
+        // a monitor seam. Apply the requested client size at the new DPI.
+        if before != dpi, placementHandle == hwnd, GetDpiForWindow(hwnd) == dpi {
+            return SetWindowPos(hwnd, nil, x, y, width, height, flags)
+        }
+        return true
     }
 
     private var placementHandle: HWND? {
