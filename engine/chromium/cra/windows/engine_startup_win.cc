@@ -29,6 +29,8 @@
 #include "chrome/install_static/install_details.h"
 #include "chrome/install_static/install_util.h"
 #include "chrome/install_static/user_data_dir.h"
+#include "components/keep_alive_registry/keep_alive_types.h"
+#include "components/keep_alive_registry/scoped_keep_alive.h"
 #include "content/public/common/content_switches.h"
 #include "cra/engine_lifecycle.h"
 #include "cra/windows/profile_lock_win.h"
@@ -59,6 +61,7 @@ struct Lifecycle {
   CraEngineDispatchCallback drain_main_queue = nullptr;
   DWORD owner_thread = 0;
   std::optional<HostedStartup> startup;
+  std::unique_ptr<ScopedKeepAlive> keep_alive;
   bool quit_active = false;
   bool quit_pending = false;
   base::RepeatingClosure quit_cancelled;
@@ -73,13 +76,20 @@ Lifecycle& GetLifecycle() {
   return *lifecycle;
 }
 
+std::unique_ptr<ScopedKeepAlive> KeepHostedBrowserAlive() {
+  return std::make_unique<ScopedKeepAlive>(KeepAliveOrigin::APP_CONTROLLER,
+                                           KeepAliveRestartOption::DISABLED);
+}
+
 void ResolveHostedQuit(bool browser_exited) {
   auto& lifecycle = GetLifecycle();
   base::RepeatingClosure callback;
+  std::unique_ptr<ScopedKeepAlive> released;
   {
     base::AutoLock lock(lifecycle.lock);
     if (browser_exited) {
       lifecycle.quit_active = false;
+      released = std::move(lifecycle.keep_alive);
     }
     if (lifecycle.quit_pending) {
       lifecycle.quit_pending = false;
@@ -91,19 +101,30 @@ void ResolveHostedQuit(bool browser_exited) {
       lifecycle.quit_accepted.Reset();
     }
   }
+  released.reset();
+  if (callback && !browser_exited) {
+    auto keep_alive = KeepHostedBrowserAlive();
+    base::AutoLock lock(lifecycle.lock);
+    if (lifecycle.quit_active && !lifecycle.quit_pending && !lifecycle.keep_alive) {
+      lifecycle.keep_alive = std::move(keep_alive);
+    }
+  }
   if (callback) {
     callback.Run();
   }
 }
 
 void BeginHostedQuit() {
+  std::unique_ptr<ScopedKeepAlive> keep_alive;
   {
     auto& lifecycle = GetLifecycle();
     base::AutoLock lock(lifecycle.lock);
     if (!lifecycle.quit_active || !lifecycle.quit_pending) {
       return;
     }
+    keep_alive = std::move(lifecycle.keep_alive);
   }
+  keep_alive.reset();
   chrome::CloseAllBrowsersAndQuit();
 }
 
@@ -152,10 +173,12 @@ void WindowsEngineLifecycleParts::PostBrowserStart() {
   }
   quit_cancelled_subscription_ = chrome::AddBrowserCloseCancelledCallback(
       base::BindRepeating(&ResolveHostedQuit, false));
+  auto keep_alive = KeepHostedBrowserAlive();
   {
     auto& lifecycle = GetLifecycle();
     base::AutoLock lock(lifecycle.lock);
     lifecycle.quit_active = true;
+    lifecycle.keep_alive = std::move(keep_alive);
   }
   EngineLifecycleParts::PostBrowserStart();
 }
