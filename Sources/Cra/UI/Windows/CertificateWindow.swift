@@ -1,4 +1,15 @@
 import AppKit
+#if os(Windows)
+import Security
+
+@MainActor
+enum CertificateWindow {
+    static func show(_ certificates: [Data], host: String, over window: NSWindow) {
+        guard let owner = window.nativeWindowHandle else { return }
+        presentWebsiteCertificate(certificates, host: host, owner: owner)
+    }
+}
+#else
 import SecurityInterface
 
 /// The Site Control Center's lock (GitHub #90): the page's certificate chain in macOS's
@@ -43,3 +54,4 @@ final class CertificateWindow: NSObject {
         Self.current = nil
     }
 }
+#endif

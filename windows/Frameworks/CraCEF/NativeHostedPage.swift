@@ -37,6 +37,9 @@ struct NativeHostedPageAPI {
     typealias HistoryReply = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void
     typealias ReadHistory = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?, HistoryReply?) -> Int32
     typealias RestoreHistory = @convention(c) (OpaquePointer?, UnsafePointer<CChar>?, Int32, UnsafePointer<CChar>?) -> Int32
+    typealias CertificateReply = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void
+    typealias ReadSSLStatus = @convention(c) (OpaquePointer?, UnsafeMutablePointer<Int32>?, UnsafeMutablePointer<UInt32>?,
+                                               UnsafeMutablePointer<UInt32>?, UnsafeMutableRawPointer?, CertificateReply?) -> Int32
 
     let module: HMODULE
     let root: URL
@@ -56,6 +59,7 @@ struct NativeHostedPageAPI {
     let detach: Detach
     private let readHistory: ReadHistory
     private let restoreHistory: RestoreHistory
+    private let readSSLStatus: ReadSSLStatus?
 
     init?(module: HMODULE, profileRoot: String) {
         func resolve<T>(_ symbol: String, as type: T.Type) -> T? {
@@ -95,6 +99,7 @@ struct NativeHostedPageAPI {
         self.detach = detach
         self.readHistory = readHistory
         self.restoreHistory = restoreHistory
+        readSSLStatus = resolve("CraReadHostedSSLStatus", as: ReadSSLStatus.self)
     }
 
     func createPage(profileFolder: String?, incognito: Bool) -> OpaquePointer? {
@@ -117,6 +122,25 @@ struct NativeHostedPageAPI {
         return history.base64.withCString { bytes in
             url.withCString { expected in Int(restoreHistory(page, bytes, history.index, expected)) }
         }
+    }
+
+    func sslStatus(of page: OpaquePointer) -> CraSSLStatus? {
+        guard let readSSLStatus else { return nil }
+        let result = CraSSLStatus()
+        var secure: Int32 = 0
+        var certStatus: UInt32 = 0
+        var contentStatus: UInt32 = 0
+        let borrowed = Unmanaged.passUnretained(result).toOpaque()
+        guard readSSLStatus(page, &secure, &certStatus, &contentStatus, borrowed, Self.receiveCertificate) != 0 else { return nil }
+        result.secureConnection = secure != 0
+        result.certStatus = UInt(certStatus)
+        result.contentStatus = UInt(contentStatus)
+        return result
+    }
+
+    private static let receiveCertificate: CertificateReply = { context, der, length in
+        guard let context, let der, length > 0 else { return }
+        Unmanaged<CraSSLStatus>.fromOpaque(context).takeUnretainedValue().certificates.append(Data(bytes: der, count: length))
     }
 
     private static let historyReply: HistoryReply = { context, json in

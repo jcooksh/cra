@@ -2,6 +2,7 @@
 #define CRA_WINDOWS_HOSTED_WEB_CONTENTS_H_
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,6 +37,19 @@ __declspec(dllexport) CraWindowsPage* __cdecl CraCreateHostedWebContents(
 // A borrowed WebContents for immediate UI-thread use. The tab strip owns the
 // page. This returns NULL if it has closed, including during engine shutdown.
 __declspec(dllexport) void* __cdecl CraGetHostedWebContents(CraWindowsPage* page);
+
+// Read the last committed entry's SSL state on Chromium's UI thread.
+// Certificate bytes are borrowed only during the callback, with the leaf first.
+typedef void(__cdecl* CraHostedCertificate)(void* context,
+                                          const uint8_t* der,
+                                          size_t length);
+__declspec(dllexport) int __cdecl CraReadHostedSSLStatus(
+    CraWindowsPage* page,
+    int* secure_connection,
+    uint32_t* cert_status,
+    uint32_t* content_status,
+    void* context,
+    CraHostedCertificate certificate);
 
 enum CraPageNavigation {
   CraPageLoad,

@@ -29,6 +29,13 @@ enum NativeVideoPictureInPictureState: Int32 {
     case closed = 0, paused, playing
 }
 
+public final class CraSSLStatus: NSObject {
+    public var secureConnection = false
+    public var certStatus: UInt = 0
+    public var contentStatus: UInt = 0
+    public var certificates: [Data] = []
+}
+
 private struct PageEvent: Decodable {
     let kind: String
     let value: String?
@@ -233,6 +240,11 @@ public final class CraBrowser: NSObject {
     public func reload() { command("reload", action: .reload) }
     public func reloadIgnoringCache() { command("reloadIgnoringCache", action: .reloadIgnoringCache) }
     public func stopLoading() { command("stop", action: .stop) }
+
+    public func sslStatus() -> CraSSLStatus? {
+        guard !isClosed, let native else { return nil }
+        return native.api.sslStatus(of: native.page)
+    }
 
     public func sendDevToolsMethod(_ method: String, params: String,
                                    completion: @escaping (String?, String?) -> Void) {

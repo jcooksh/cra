@@ -34,11 +34,13 @@
 #include "content/public/browser/picture_in_picture_window_controller.h"
 #include "content/public/browser/reload_type.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/ssl_status.h"
 #include "content/public/browser/video_picture_in_picture_window_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "cra/hosted_browser.h"
 #include "net/base/net_errors.h"
+#include "net/cert/x509_util.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/views/controls/webview/cra_hosted_page.h"
 #include "url/gurl.h"
@@ -400,6 +402,38 @@ void* __cdecl CraGetHostedWebContents(CraWindowsPage* page) {
   return page && content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)
              ? page->contents.get()
              : nullptr;
+}
+
+int __cdecl CraReadHostedSSLStatus(CraWindowsPage* page,
+                                  int* secure_connection,
+                                  uint32_t* cert_status,
+                                  uint32_t* content_status,
+                                  void* context,
+                                  CraHostedCertificate certificate) {
+  auto* contents = static_cast<content::WebContents*>(CraGetHostedWebContents(page));
+  if (!contents || !secure_connection || !cert_status || !content_status) {
+    return 0;
+  }
+  auto* entry = contents->GetController().GetLastCommittedEntry();
+  if (!entry || entry->IsInitialEntry()) {
+    return 0;
+  }
+  const auto& ssl = entry->GetSSL();
+  *secure_connection = ssl.certificate ? 1 : 0;
+  *cert_status = ssl.cert_status;
+  *content_status = static_cast<uint32_t>(ssl.content_status);
+  auto chain = ssl.certificate;
+  if (certificate && chain) {
+    auto send_der = [&](const CRYPTO_BUFFER* buffer) {
+      const auto bytes = net::x509_util::CryptoBufferAsSpan(buffer);
+      certificate(context, bytes.data(), bytes.size());
+    };
+    send_der(chain->cert_buffer());
+    for (const auto& issuer : chain->intermediate_buffers()) {
+      send_der(issuer.get());
+    }
+  }
+  return 1;
 }
 
 int __cdecl CraNavigateHostedWebContents(CraWindowsPage* page,

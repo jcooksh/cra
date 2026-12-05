@@ -4,3 +4,10 @@ module CraAuthenticode {
     link "crypt32"
     export *
 }
+
+module CraCertificateViewer {
+    header "CertificateViewer.h"
+    link "cryptui"
+    link "crypt32"
+    export *
+}
