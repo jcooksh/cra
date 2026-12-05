@@ -4,7 +4,7 @@ diff --git a/extensions/common/mojom/frame.mojom b/extensions/common/mojom/frame
 @@ -99,6 +99,9 @@
    // Tells the renderer which type this view is.
    NotifyRenderViewType(ViewType view_type);
- 
+
 +  // A Cra windowless page never runs extension content scripts.
 +  DisableCraWindowlessInjection();
 +
@@ -16,7 +16,7 @@ diff --git a/extensions/renderer/extension_frame_helper.h b/extensions/renderer/
 +++ b/extensions/renderer/extension_frame_helper.h
 @@ -107,6 +107,7 @@
    static bool IsContextForEventPage(const ScriptContext* context);
- 
+
    mojom::ViewType view_type() const { return view_type_; }
 +  bool cra_windowless() const { return cra_windowless_; }
    int tab_id() const { return tab_id_; }
@@ -26,35 +26,31 @@ diff --git a/extensions/renderer/extension_frame_helper.h b/extensions/renderer/
    void SetTabId(int32_t id) override;
    void AppWindowClosed(bool send_onclosed) override;
    void NotifyRenderViewType(mojom::ViewType view_type) override;
-+  void DisableCraWindowlessInjection() override { cra_windowless_ = true; }
++  void DisableCraWindowlessInjection() override;
    void MessageInvoke(const ExtensionId& extension_id,
                       const std::string& module_name,
                       const std::string& function_name,
 @@ -204,6 +206,7 @@
- 
+
    // Type of view associated with the RenderFrame.
    mojom::ViewType view_type_ = mojom::ViewType::kInvalid;
 +  bool cra_windowless_ = false;
- 
+
    // The id of the tab the render frame is attached to.
    int tab_id_ = -1;
 diff --git a/extensions/renderer/script_injection.cc b/extensions/renderer/script_injection.cc
 --- a/extensions/renderer/script_injection.cc
 +++ b/extensions/renderer/script_injection.cc
-@@ -146,6 +146,12 @@
-     mojom::RunLocation current_location,
-     ScriptsRunInfo* scripts_run_info,
-     StatusUpdatedCallback async_updated_callback) {
+@@ -168,10 +168,16 @@
+     return InjectionResult::kFinished;  // We're done.
+   }
+
 +  auto* helper = ExtensionFrameHelper::Get(render_frame_);
 +  if (helper->cra_windowless()) {
 +    NotifyWillNotInject(ScriptInjector::InjectFailureReason::kNotAllowed);
 +    return InjectionResult::kFinished;
 +  }
 +
-   if (current_location == mojom::RunLocation::kUndefined &&
-       render_frame_->IsInFencedFrameTree() && render_frame_->IsMainFrame()) {
-     // Fenced frames do not navigate to about:blank by default the way iframes
-@@ -171,7 +177,7 @@
    blink::WebLocalFrame* web_frame = render_frame_->GetWebFrame();
    switch (injector_->CanExecuteOnFrame(
        injection_host_.get(), web_frame,
@@ -83,6 +79,20 @@ diff --git a/extensions/browser/extension_web_contents_observer.cc b/extensions/
 +    GetLocalFrameChecked(render_frame_host).DisableCraWindowlessInjection();
 +    return;
 +  }
- 
+
    // At the initialization of the render frame, the last committed URL is not
    // reliable, so do not take it into account in determining whether it is an
+diff --git a/extensions/renderer/extension_frame_helper.cc b/extensions/renderer/extension_frame_helper.cc
+--- a/extensions/renderer/extension_frame_helper.cc
++++ b/extensions/renderer/extension_frame_helper.cc
+@@ -465,6 +465,10 @@
+   tab_id_ = tab_id;
+ }
+
++void ExtensionFrameHelper::DisableCraWindowlessInjection() {
++  cra_windowless_ = true;
++}
++
+ void ExtensionFrameHelper::NotifyRenderViewType(mojom::ViewType type) {
+   // TODO(devlin): It'd be really nice to be able to
+   // DCHECK_EQ(mojom::ViewType::kInvalid, view_type_) here.
