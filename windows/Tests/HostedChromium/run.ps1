@@ -121,6 +121,7 @@ public static class CraRendererSandbox {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr window);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint command);
@@ -149,10 +150,10 @@ public static class CraRendererSandbox {
         return null;
     }
 
-    public static int CancelOwnedPrintDialog(uint browser, uint[] printProcesses, string ownerTitle) {
+    public static IntPtr CancelOwnedPrintDialog(uint browser, uint[] printProcesses, string ownerTitle) {
         var owner = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "CraFrameworkWindow", ownerTitle);
         GetWindowThreadProcessId(owner, out uint ownerPid);
-        if (owner == IntPtr.Zero || ownerPid != browser || !IsWindowVisible(owner)) return 0;
+        if (owner == IntPtr.Zero || ownerPid != browser || !IsWindowVisible(owner)) return IntPtr.Zero;
         var dialog = IntPtr.Zero;
         while ((dialog = FindWindowEx(IntPtr.Zero, dialog, "#32770", "Print")) != IntPtr.Zero) {
             GetWindowThreadProcessId(dialog, out uint pid);
@@ -160,9 +161,9 @@ public static class CraRendererSandbox {
                 GetWindow(dialog, 4) != owner) continue; // GW_OWNER
             var cancel = GetDlgItem(dialog, 2); // IDCANCEL
             return cancel != IntPtr.Zero && IsWindowVisible(cancel) &&
-                PostMessage(cancel, 0x00F5, IntPtr.Zero, IntPtr.Zero) ? 1 : -1; // BM_CLICK
+                PostMessage(cancel, 0x00F5, IntPtr.Zero, IntPtr.Zero) ? dialog : new IntPtr(-1); // BM_CLICK
         }
-        return 0;
+        return IntPtr.Zero;
     }
 
     public static string VerifyBrowserCommand(uint id, string command) {
@@ -317,6 +318,7 @@ try {
     $translationMenuInvoked = $false
     $confirmedCommands = @{}
     $cancelledPrintPrompts = @{}
+    $closingPrintPrompts = @{}
     while ((Get-Date) -lt $deadline) {
         if (!$browser) {
             $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($launcher.Id) AND Name = 'CraHost.exe'"
@@ -368,18 +370,22 @@ try {
         if ($Print -and $browser -and !$browser.HasExited) {
             foreach ($key in 'regular', 'little') {
                 if ($cancelledPrintPrompts.ContainsKey($key) -or !(Test-Path -LiteralPath (Join-Path $result "print-$key.request"))) { continue }
+                $owner = if ($key -eq 'regular') { 'Cra hosted Chromium component verification' } else { 'Cra hosted print little window' }
+                if ($closingPrintPrompts.ContainsKey($key)) {
+                    if (![CraRendererSandbox]::IsWindow($closingPrintPrompts[$key])) {
+                        $cancelledPrintPrompts[$key] = $true
+                        Add-Content -LiteralPath (Join-Path $result 'supervisor.log') -Value "PASS Native Print dialog owned by $owner closed after Cancel"
+                        Set-Content -LiteralPath (Join-Path $result "print-$key.pass") -Value 'cancelled' -Encoding ascii -NoNewline
+                    }
+                    continue
+                }
                 $printProcesses = @([uint32]$browser.Id)
                 $printProcesses += @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($browser.Id) AND Name = 'CraHost.exe'" |
                     Where-Object { $_.ExecutablePath -ieq $hostPath -and $_.CommandLine -match '(?:^|\s|")--utility-sub-type=printing\.mojom\.PrintBackendService(?:\s|")' } |
                     ForEach-Object { [uint32]$_.ProcessId })
-                $owner = if ($key -eq 'regular') { 'Cra hosted Chromium component verification' } else { 'Cra hosted print little window' }
-                $cancel = [CraRendererSandbox]::CancelOwnedPrintDialog([uint32]$browser.Id, [uint32[]]$printProcesses, $owner)
-                if ($cancel -lt 0) { throw "The verified $key system print dialog had no usable Cancel button." }
-                if ($cancel -gt 0) {
-                    $cancelledPrintPrompts[$key] = $true
-                    Add-Content -LiteralPath (Join-Path $result 'supervisor.log') -Value "PASS Native Print dialog owned by $owner received Cancel"
-                    Set-Content -LiteralPath (Join-Path $result "print-$key.pass") -Value 'cancel sent' -Encoding ascii -NoNewline
-                }
+                $dialog = [CraRendererSandbox]::CancelOwnedPrintDialog([uint32]$browser.Id, [uint32[]]$printProcesses, $owner)
+                if ($dialog -eq [IntPtr](-1)) { throw "The verified $key system print dialog had no usable Cancel button." }
+                if ($dialog -ne [IntPtr]::Zero) { $closingPrintPrompts[$key] = $dialog }
             }
         }
         if ($Commands -and $browser -and !$browser.HasExited) {
