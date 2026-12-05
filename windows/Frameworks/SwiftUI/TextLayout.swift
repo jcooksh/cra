@@ -9,3 +9,19 @@ public extension View {
         ModifiedView(content: self, modifier: .lineSpacing(lineSpacing))
     }
 }
+
+public enum TextSelection { case enabled, disabled }
+
+public extension View {
+    func textSelection(_ selection: TextSelection) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .textSelection(selection == .enabled))
+    }
+
+    func truncationMode(_ mode: Text.TruncationMode) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .truncation(mode))
+    }
+
+    func underline(_ isActive: Bool = true) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .underline(isActive))
+    }
+}

@@ -103,7 +103,7 @@ public struct NSFont: Equatable {
 public enum NSTextAlignment: Int32 { case left, center, right }
 
 public enum NSLineBreakMode {
-    case byClipping, byTruncatingTail, byWordWrapping
+    case byClipping, byTruncatingHead, byTruncatingMiddle, byTruncatingTail, byWordWrapping
 }
 
 public extension NSColor {
@@ -297,7 +297,10 @@ open class NSTextField: NSControl {
         set { cell?.font = newValue }
     }
     public var isEditable = false { didSet { refreshNativeEditor(); nativeEditor?.updateOptions() } }
-    public var isSelectable = false { didSet { refreshNativeEditor() } }
+    public var isSelectable = false { didSet { if oldValue != isSelectable { refreshNativeEditor() } } }
+    @_spi(WindowsHosting) public var usesSelectionEditorOnFocus = false {
+        didSet { if oldValue != usesSelectionEditorOnFocus { refreshNativeEditor() } }
+    }
     public var isBordered = true { didSet { nativeEditor?.updateOptions() } }
     public var drawsBackground = false { didSet { needsDisplay = true; nativeEditor?.updateOptions() } }
     public var backgroundColor: NSColor? { didSet { needsDisplay = true; nativeEditor?.updateOptions() } }
@@ -341,6 +344,10 @@ open class NSTextField: NSControl {
             nativeEditor = nil
             return
         }
+        if usesSelectionEditorOnFocus && !isEditable && !requestsNativeFocus && nativeEditor?.hasFocus != true {
+            nativeEditor = nil
+            return
+        }
         let mode = NativeTextFieldEditor.Mode(multiline: cell?.wrapsText == true, scrollable: cell?.isScrollable == true)
         if nativeEditor?.parent != handle || nativeEditor?.mode != mode {
             let selection = nativeEditor?.selection
@@ -360,6 +367,9 @@ open class NSTextField: NSControl {
     @MainActor open override func resignFirstResponder() -> Bool {
         requestsNativeFocus = false
         nativeEditor?.resign()
+        if usesSelectionEditorOnFocus && !isEditable {
+            DispatchQueue.main.async { [weak self] in self?.refreshNativeEditor() }
+        }
         return true
     }
 
@@ -622,6 +632,13 @@ public extension NSWindow {
                 let color = field.backgroundColor ?? .windowBackgroundColor
                 let alpha = UInt32((max(0, min(1, color.alphaComponent * opacity)) * 255).rounded())
                 craPaintLayer(dc, nativeRect(frame), nativeRect(clip), 0, alpha << 24 | color.nativeRGB, 0, 0)
+            }
+            if let field = view as? NSTextField,
+               field.lineBreakMode == .byTruncatingMiddle || field.lineBreakMode == .byTruncatingHead {
+                let value = field.attributedStringValue.fittingLabel(width: frame.width * scale, font: appearance.font,
+                    color: appearance.color, scale: scale, middle: field.lineBreakMode == .byTruncatingMiddle)
+                value.draw(in: dc, frame: pixels(frame), clip: pixels(clip), truncateTail: false, alignment: appearance.alignment)
+                return
             }
             if let value = (view as? NSTextField)?.attributedLabel {
                 NativeAttributedLine(value, defaultFont: appearance.font, defaultColor: appearance.color, scale: scale)

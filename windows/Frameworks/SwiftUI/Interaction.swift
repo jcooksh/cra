@@ -19,3 +19,29 @@ public extension View {
         ModifiedView(content: self, modifier: .allowsHitTesting(enabled))
     }
 }
+
+public enum AccessibilityChildBehavior { case combine }
+
+public struct AccessibilityTraits: OptionSet, Sendable {
+    public let rawValue: UInt
+    public init(rawValue: UInt) { self.rawValue = rawValue }
+    public static let isButton = AccessibilityTraits(rawValue: 1)
+}
+
+public extension View {
+    func onTapGesture(count: Int = 1, perform action: @escaping @MainActor () -> Void) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .tap(count: max(1, count), action: action))
+    }
+
+    func accessibilityElement(children: AccessibilityChildBehavior) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .accessibilityChildren(children))
+    }
+
+    func accessibilityAddTraits(_ traits: AccessibilityTraits) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .accessibilityTraits(traits))
+    }
+
+    func accessibilityAction(_ action: @escaping @MainActor () -> Void) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .accessibilityAction(action))
+    }
+}

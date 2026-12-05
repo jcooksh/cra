@@ -71,13 +71,15 @@ private extension Text {
     }
 
     func nativeAttributedLabel() -> NSAttributedString? {
-        guard let fragments else { return nil }
+        guard fragments != nil || underlined else { return nil }
         let value = NSMutableAttributedString(string: "")
         let color = foregroundColor ?? (foreground == .secondary ? NSColor.secondaryLabelColor : .labelColor)
-        for fragment in fragments {
+        for fragment in fragments ?? [self] {
             let font = fragment.nativeLabelFont(fallback: nativeFont, weight: weight) ?? .systemFont(ofSize: 13)
             let ink = fragment.foregroundColor ?? fragment.foreground.map { $0 == .secondary ? NSColor.secondaryLabelColor : .labelColor } ?? color
-            value.append(NSAttributedString(string: fragment.string, attributes: [.font: font, .foregroundColor: ink]))
+            var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
+            if underlined { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            value.append(NSAttributedString(string: fragment.string, attributes: attributes))
         }
         return value
     }
@@ -322,6 +324,7 @@ private final class HostedMount {
     private var geometryDeliveryPending = false
     private weak var geometryWindow: NSWindow?
     private var geometryObserver: UUID?
+    private var insertion: (AnyTransition, Animation)?
 
     var isPresent: Bool { description != nil }
 
@@ -373,6 +376,11 @@ private final class HostedMount {
         if let popover = view as? HostingPopoverAnchor { return popover.expands(horizontal: horizontal) }
         if let overlay = view as? HostingOverlayView { return overlay.expands(horizontal: horizontal) }
         return (view as? HostingStackView)?.expands(horizontal: horizontal) == true
+    }
+
+    var canReduceWidthForFit: Bool {
+        guard description?.width == nil else { return false }
+        return (view as? HostingStackView)?.canReduceWidthForFit == true
     }
 
     func baselineOffset(for height: CGFloat) -> CGFloat {
@@ -429,6 +437,10 @@ private final class HostedMount {
             if view.bounds.size != unscaled { view.bounds.size = unscaled }
             observeGeometry(in: description.geometryChanged != nil ? view.window : nil)
             if geometryWindow != nil { scheduleGeometry() }
+            if let (effect, animation) = insertion, unscaled.width > 0, unscaled.height > 0 {
+                insertion = nil
+                MainActor.assumeIsolated { effect.apply(to: view, animation: animation, inserting: true) }
+            }
         }
         applyClip()
         (view as? HostingTextField)?.scheduleFocusUpdate()
@@ -457,8 +469,9 @@ private final class HostedMount {
     func render(_ description: HostedPresentation?, in parent: NSView, disabled: Bool = false) {
         if self.description?.structuralPath != description?.structuralPath ||
             self.description?.id != description?.id {
-            unmount()
+            unmount(removingWith: description?.transitionAnimation)
         }
+        let previousView = view
         self.description = description
         let isDisabled = disabled || description?.disabled == true
         buttonTarget.invoke = nil
@@ -495,6 +508,11 @@ private final class HostedMount {
             view.wraps = text.wraps
             view.hostedParagraph = text.paragraph.map { ($0.lineLimit, $0.lineSpacing) }
             view.alignment = text.alignment
+            let lineBreak = text.truncation?.native ?? (text.paragraph?.lineLimit == 1 ? .byTruncatingTail : .byClipping)
+            if view.lineBreakMode != lineBreak { view.lineBreakMode = lineBreak }
+            if view.isBordered { view.isBordered = false }
+            view.usesSelectionEditorOnFocus = text.selectable
+            view.isSelectable = text.selectable && !isDisabled
             mount(view, in: parent)
         case .textField(let field, let value):
             let view = self.view as? HostingTextField ?? HostingTextField(frame: .zero)
@@ -656,7 +674,23 @@ private final class HostedMount {
         view?.setAccessibilityValue(description?.accessibilityValue)
         view?.accessibilityHiddenFromTree = description?.accessibilityHidden == true
         if case .picker = description?.content { view?.setAccessibilityRole(.popUpButton) }
+        else if description?.accessibilityTraits.contains(.isButton) == true { view?.setAccessibilityRole(.button) }
+        else if description?.accessibilityChildren == .combine { view?.setAccessibilityRole(.group) }
         else { view?.setAccessibilityRole(nil) }
+        view?.combinesAccessibilityChildren = description?.accessibilityChildren == .combine
+        if let activate = description?.accessibilityAction, !isDisabled {
+            view?.accessibilityActivation = { MainActor.assumeIsolated { activate() } }
+        } else {
+            view?.accessibilityActivation = nil
+        }
+        if let tap = description?.hostedTap, !isDisabled {
+            view?.hostedTap = { count in MainActor.assumeIsolated { tap(count) } }
+        } else {
+            view?.hostedTap = nil
+        }
+        if previousView !== view, let effect = description?.transition, let animation = description?.transitionAnimation {
+            insertion = (effect, animation)
+        }
         view?.alphaValue = description?.opacity ?? 1
     }
 
@@ -696,15 +730,28 @@ private final class HostedMount {
         view.render(stack, children: children, disabled: disabled)
     }
 
-    func unmount() {
+    func unmount(removingWith animation: Animation? = nil) {
         observeGeometry(in: nil)
+        insertion = nil
         let previous = view
         if let hover { previous?.removeTrackingArea(hover.area) }
         hover = nil
         view = nil
         shapeMask = nil
-        (previous as? HostingMountContainer)?.unmountHostedChildren()
-        previous?.removeFromSuperview()
+        guard let previous else { return }
+        if let effect = description?.transition, let animation, animation.duration.isFinite, animation.duration > 0,
+           previous.window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            previous.participatesInHitTesting = false
+            previous.accessibilityHiddenFromTree = true
+            MainActor.assumeIsolated { effect.apply(to: previous, animation: animation, inserting: false) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + animation.duration) { [weak previous] in
+                (previous as? HostingMountContainer)?.unmountHostedChildren()
+                previous?.removeFromSuperview()
+            }
+        } else {
+            (previous as? HostingMountContainer)?.unmountHostedChildren()
+            previous.removeFromSuperview()
+        }
     }
 
     private func mount(_ view: NSView?, in parent: NSView) {
@@ -936,6 +983,21 @@ private final class HostingStackView: NSView, HostingMountContainer {
 
     private var visibleChildren: [HostedMount] { children.filter(\.isPresent) }
 
+    var canReduceWidthForFit: Bool {
+        if case .fits(let axes) = stack { return axes.contains(.horizontal) }
+        if case .vertical = stack { return visibleChildren.contains { $0.canReduceWidthForFit } }
+        return false
+    }
+
+    private func fittedChild(_ children: [HostedMount], axes: Axis.Set, width: CGFloat?, height: CGFloat?) -> HostedMount? {
+        children.first { child in
+            let natural = child.minimumSize(horizontal: false)
+            let fitsWidth = !axes.contains(.horizontal) || width.map { natural.width <= $0 } != false
+            let fitsHeight = !axes.contains(.vertical) || height.map { natural.height <= $0 } != false
+            return fitsWidth && fitsHeight
+        } ?? children.last
+    }
+
     func unmountHostedChildren() {
         for child in children { child.unmount() }
         children.removeAll()
@@ -945,6 +1007,10 @@ private final class HostingStackView: NSView, HostingMountContainer {
     func fittingSize(proposedWidth: CGFloat?, proposedHeight: CGFloat? = nil) -> NSSize {
         let visible = visibleChildren
         if case .grid(let grid) = stack { return gridLayout(grid, children: visible, width: proposedWidth).size }
+        if case .fits(let axes) = stack {
+            return fittedChild(visible, axes: axes, width: proposedWidth, height: proposedHeight)?
+                .minimumSize(horizontal: false, proposedWidth: proposedWidth, proposedHeight: proposedHeight) ?? .zero
+        }
         let sizes = visible.map { $0.minimumSize(horizontal: stack.horizontal,
                                                  proposedWidth: stack.horizontal ? nil : proposedWidth,
                                                  proposedHeight: stack.horizontal ? proposedHeight : nil) }
@@ -965,6 +1031,14 @@ private final class HostingStackView: NSView, HostingMountContainer {
         let visible = visibleChildren
         if case .grid(let grid) = stack {
             layoutGrid(grid, children: visible)
+            return
+        }
+        if case .fits(let axes) = stack {
+            let selected = fittedChild(visible, axes: axes, width: bounds.width, height: bounds.height)
+            for child in visible {
+                child.view?.isHidden = child !== selected
+                if child === selected { child.place(in: bounds) }
+            }
             return
         }
         if case .overlaid(let alignment) = stack {
@@ -993,12 +1067,15 @@ private final class HostingStackView: NSView, HostingMountContainer {
         let ideal = fittingSize(proposedWidth: bounds.width, proposedHeight: bounds.height)
         let extra = horizontal ? bounds.width - ideal.width : bounds.height - ideal.height
         let flexLength = flexibleCount > 0 ? max(0, extra) / CGFloat(flexibleCount) : 0
+        let fitsCount = horizontal ? visible.count { $0.canReduceWidthForFit } : 0
+        let widthReduction = fitsCount > 0 ? max(0, -extra) / CGFloat(fitsCount) : 0
         var cursor = horizontal ? bounds.minX : bounds.maxY
 
         for child in visible {
             var size = child.minimumSize(horizontal: horizontal, proposedWidth: horizontal ? nil : bounds.width,
                                          proposedHeight: horizontal ? bounds.height : nil)
             if horizontal {
+                if widthReduction > 0, child.canReduceWidthForFit { size.width = max(0, size.width - widthReduction) }
                 if child.expands(horizontal: true) { size.width += flexLength }
                 if child.expands(horizontal: false) { size.height = bounds.height }
                 size.height = min(size.height, bounds.height)
@@ -1095,7 +1172,7 @@ private final class HostingStackView: NSView, HostingMountContainer {
         case .vertical(.leading, _): return bounds.minX
         case .vertical(.center, _): return bounds.midX - size.width / 2
         case .vertical(.trailing, _): return bounds.maxX - size.width
-        case .overlaid, .grid: return bounds.minX
+        case .overlaid, .grid, .fits: return bounds.minX
         }
     }
 }

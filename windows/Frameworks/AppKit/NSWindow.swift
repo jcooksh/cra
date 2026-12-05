@@ -353,6 +353,16 @@ open class NSWindow: NSResponder {
 
     private var changingKeyboardView = false
     private weak var pressedView: NSView?
+    private struct PointerTap {
+        weak var view: NSView?
+        let point: NSPoint
+        let count: Int
+
+        func contains(_ next: NSPoint) -> Bool {
+            abs(next.x - point.x) <= 5 && abs(next.y - point.y) <= 5
+        }
+    }
+    private var pointerTap: PointerTap?
     private final class SecondaryPress {
         weak var view: NSView?
         init(view: NSView) { self.view = view }
@@ -768,6 +778,7 @@ open class NSWindow: NSResponder {
         let event = NSEvent.filterLocal(incoming).flatMap { $0.window === self ? $0 : nil }
         if incoming.type == .leftMouseUp && event?.type != .leftMouseUp {
             pressedView?.cancelPointerTracking()
+            pointerTap = nil
             pressedView = nil
             heldCursor = nil
         }
@@ -826,8 +837,12 @@ open class NSWindow: NSResponder {
                         dragging: [.leftMouseDragged, .rightMouseDragged, .otherMouseDragged].contains(event.type))
         switch event.type {
         case .leftMouseDown:
+            pointerTap = nil
             if let hit, isKeyWindow || self is NSPanel || hit.acceptsFirstMouse(for: event) {
                 pressedView = hit
+                if let target = tapTarget(for: hit) {
+                    pointerTap = PointerTap(view: target, point: point, count: event.clickCount)
+                }
                 heldCursor = cursor
                 if (isKeyWindow || !(self is NSPanel)) && hit.acceptsFirstResponder {
                     _ = makeFirstResponder(hit)
@@ -835,12 +850,19 @@ open class NSWindow: NSResponder {
                 hit.mouseDown(with: event)
             }
         case .leftMouseDragged:
+            if pointerTap?.contains(point) == false { pointerTap = nil }
             pressedView?.mouseDragged(with: event)
         case .leftMouseUp:
             let pressed = pressedView
+            let tap = pointerTap
             pressedView = nil
+            pointerTap = nil
             heldCursor = nil
             pressed?.mouseUp(with: event)
+            if let tap, let target = tap.view, let hit, tap.contains(point),
+               target.window === self, hit.window === self, tapTarget(for: hit) === target {
+                target.hostedTap?(tap.count)
+            }
             self.cursor(at: point).set()
         case .rightMouseDown, .otherMouseDown:
             secondaryPresses[event.buttonNumber] = hit.map { SecondaryPress(view: $0) }
@@ -879,6 +901,16 @@ open class NSWindow: NSResponder {
         return heldCursor ?? NSCursor.current
     }
 
+    @MainActor private func tapTarget(for hit: NSView) -> NSView? {
+        var view: NSView? = hit
+        while let candidate = view {
+            if candidate.hostedTap != nil { return candidate }
+            if candidate is NSControl && candidate.acceptsFirstResponder { return nil }
+            view = candidate.superview
+        }
+        return nil
+    }
+
     func cancelSecondaryPointer() { secondaryPresses.removeAll() }
 
     public func resetPointer() {
@@ -886,6 +918,7 @@ open class NSWindow: NSResponder {
         let point = lastPoint ?? .zero
         let pressed = pressedView
         pressedView = nil
+        pointerTap = nil
         cancelSecondaryPointer()
         heldCursor = nil
         lastPoint = nil

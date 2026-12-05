@@ -133,7 +133,16 @@ open class NSView: NSResponder {
     open func setAccessibilityValue(_ value: Any?) { accessibilityValueOverride = value; invalidateAccessibility() }
     open func setAccessibilityEnabled(_ enabled: Bool) { accessibilityEnabledOverride = enabled; invalidateAccessibility() }
 
+    @_spi(WindowsHosting) public var combinesAccessibilityChildren = false {
+        didSet { if oldValue != combinesAccessibilityChildren { invalidateAccessibility() } }
+    }
+    @_spi(WindowsHosting) public var accessibilityActivation: (() -> Void)?
+
     @MainActor open func accessibilityPerformPress() -> Bool {
+        if let accessibilityActivation, isAccessibilityEnabled() {
+            accessibilityActivation()
+            return true
+        }
         guard let button = self as? NSButton, button.isEnabled else { return false }
         button.performClick(nil)
         return true
@@ -573,6 +582,7 @@ open class NSView: NSResponder {
         return (transform.concatenating(parent.0), changed || frame != frameRect || parent.1)
     }
 
+    @_spi(WindowsHosting) public var hostedTap: ((Int) -> Void)?
     @_spi(WindowsHosting) public var participatesInHitTesting = true
     @_spi(WindowsHosting) public var hitTestRegion: ((_ point: CGPoint) -> Bool)?
 

@@ -1,7 +1,12 @@
 import AppKit
 
 public enum Axis {
-    public enum Set { case horizontal, vertical }
+    public struct Set: OptionSet, Sendable {
+        public let rawValue: UInt8
+        public init(rawValue: UInt8) { self.rawValue = rawValue }
+        public static let horizontal = Self(rawValue: 1)
+        public static let vertical = Self(rawValue: 2)
+    }
 }
 
 public struct UnitPoint {

@@ -237,6 +237,11 @@ public struct ModifiedView<Content: View>: View {
         case frame(width: CGFloat?, height: CGFloat?, alignment: Alignment)
         case accessibilityLabel(String)
         case accessibilityValue(String)
+        case accessibilityChildren(AccessibilityChildBehavior)
+        case accessibilityTraits(AccessibilityTraits)
+        case accessibilityAction(@MainActor () -> Void)
+        case tap(count: Int, action: @MainActor () -> Void)
+        case transition(AnyTransition)
         case accessibilityHidden(Bool)
         case disabled(Bool)
         case padding(Edge.Set, CGFloat)
@@ -258,6 +263,9 @@ public struct ModifiedView<Content: View>: View {
         case opacity(Double)
         case font(Font?)
         case lineLimit(Int?)
+        case textSelection(Bool)
+        case truncation(Text.TruncationMode)
+        case underline(Bool)
         case lineSpacing(CGFloat)
         case onSubmit(() -> Void)
         case onHover((Bool) -> Void)
@@ -448,6 +456,18 @@ public struct Font {
 }
 
 public struct Text: View {
+    public enum TruncationMode {
+        case head, middle, tail
+
+        var native: NSLineBreakMode {
+            switch self {
+            case .head: .byTruncatingHead
+            case .middle: .byTruncatingMiddle
+            case .tail: .byTruncatingTail
+            }
+        }
+    }
+
     let string: String
     var nativeFont: NSFont?
     var foreground: HierarchicalShapeStyle?
@@ -456,6 +476,9 @@ public struct Text: View {
     var alignment = NSTextAlignment.left
     var paragraph: HostedParagraphStyle?
     var weight: NSFont.Weight?
+    var selectable = false
+    var underlined = false
+    var truncation: TruncationMode?
     var fragments: [Text]?
 
     public init(_ string: String) { self.string = string }
@@ -777,6 +800,10 @@ struct HostedIdentity {
     var scrollIndicatorVisibility = ScrollIndicatorVisibility.automatic
     var font: Font?
     var paragraph: HostedParagraphStyle?
+    var textSelectable = false
+    var textUnderlined = false
+    var textTruncation: Text.TruncationMode?
+    var transactionAnimation: Animation?
     var submit: (() -> Void)?
 
     func bindProperties<T>(of value: T) {
@@ -889,6 +916,12 @@ struct HostedPresentation {
     var height: CGFloat?
     var label: String?
     var accessibilityValue: String?
+    var accessibilityChildren: AccessibilityChildBehavior?
+    var accessibilityTraits: AccessibilityTraits = []
+    var accessibilityAction: (@MainActor () -> Void)?
+    var hostedTap: (@MainActor (Int) -> Void)?
+    var transition: AnyTransition?
+    var transitionAnimation: Animation?
     var accessibilityHidden = false
     var disabled = false
     var padding = Padding()
@@ -953,6 +986,7 @@ enum HostedStack {
     case vertical(HorizontalAlignment, CGFloat)
     case overlaid(Alignment)
     case grid(HostedGrid)
+    case fits(Axis.Set)
 
     var horizontal: Bool {
         if case .horizontal = self { return true }
@@ -962,7 +996,7 @@ enum HostedStack {
     var spacing: CGFloat {
         switch self {
         case .horizontal(_, let spacing), .vertical(_, let spacing): return spacing
-        case .overlaid: return 0
+        case .overlaid, .fits: return 0
         case .grid(let grid): return grid.spacing
         }
     }
@@ -1025,6 +1059,18 @@ extension ProgressView: HostedView {
 extension VStack: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         HostedPresentation(content: .stack(.vertical(alignment, spacing), stackChildren(content, at: identity)))
+    }
+}
+
+extension ViewThatFits: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        HostedPresentation(content: .stack(.fits(axes), stackChildren(content, at: identity, includingLists: true)))
+    }
+}
+
+extension LazyVStack: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        HostedPresentation(content: .stack(.vertical(alignment, spacing), stackChildren(content, at: identity, includingLists: true)))
     }
 }
 
@@ -1152,6 +1198,9 @@ extension Text: HostedView {
         copy.foregroundColor = foregroundColor ?? (foreground == nil ? identity.foregroundColor : nil)
         copy.nativeFont = nativeFont ?? identity.font?.native
         copy.paragraph = identity.paragraph
+        copy.selectable = identity.textSelectable
+        copy.underlined = identity.textUnderlined
+        copy.truncation = identity.textTruncation
         return HostedPresentation(content: .text(copy))
     }
 }
@@ -1181,6 +1230,16 @@ extension SheetView: HostedView {
             state.present(request)
         }
         return content.hostedPresentation(at: identity.child())
+    }
+}
+
+extension AnimatedValueView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        let key = HostingStateContext.Key(path: identity.path, view: ObjectIdentifier(Self.self), field: 0)
+        let input = identity.state?.retain(AnimationInput<Value>(), at: key)
+        var child = identity.child()
+        if input?.changed(value) == true { child.transactionAnimation = animation }
+        return content.hostedPresentation(at: child)
     }
 }
 
@@ -1400,6 +1459,12 @@ extension ModifiedView: HostedView {
         case .onSubmit(let action):
             let outer = child.submit
             child.submit = { action(); outer?() }
+        case .textSelection(let enabled):
+            child.textSelectable = enabled
+        case .truncation(let mode):
+            child.textTruncation = mode
+        case .underline(let enabled):
+            child.textUnderlined = enabled
         case .lineLimit(let limit):
             var style = child.paragraph ?? HostedParagraphStyle()
             style.lineLimit = max(0, limit ?? 0)
@@ -1434,6 +1499,17 @@ extension ModifiedView: HostedView {
                 presentation.label = label
             case .accessibilityValue(let value):
                 presentation.accessibilityValue = value
+            case .accessibilityChildren(let children):
+                presentation.accessibilityChildren = children
+            case .accessibilityTraits(let traits):
+                presentation.accessibilityTraits.formUnion(traits)
+            case .accessibilityAction(let action):
+                presentation.accessibilityAction = action
+            case .tap(let count, let action):
+                presentation.hostedTap = { if $0 == count { action() } }
+            case .transition(let transition):
+                presentation.transition = transition
+                presentation.transitionAnimation = identity.transactionAnimation
             case .accessibilityHidden(let hidden):
                 presentation.accessibilityHidden = hidden
             case .disabled(let disabled):
@@ -1467,7 +1543,7 @@ extension ModifiedView: HostedView {
                 presentation.focus = focus
             case .tag(let tag):
                 presentation.tag = tag
-            case .foreground, .foregroundColor, .font, .lineLimit, .lineSpacing:
+            case .foreground, .foregroundColor, .font, .lineLimit, .lineSpacing, .textSelection, .truncation, .underline:
                 break
             case .opacity(let opacity):
                 presentation.opacity *= min(1, max(0, opacity))

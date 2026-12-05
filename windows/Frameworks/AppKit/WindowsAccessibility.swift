@@ -101,7 +101,8 @@ final class WindowsAccessibility {
                 if let field = view as? NSTextField, !field.isEditable { flags |= UInt32(CraAXReadOnly) }
                 if role.pressable { flags |= UInt32(CraAXPressable) }
                 let rect = view.convert(visible.isEmpty ? view.bounds : visible, to: nil)
-                let label = Array((view.accessibilityLabel() ?? "").utf16) + [0]
+                let name = view.accessibilityLabel() ?? (view.combinesAccessibilityChildren ? combinedName(view) : "")
+                let label = Array(name.utf16) + [0]
                 let help = Array((view.accessibilityHelp() ?? "").utf16) + [0]
                 let rawValue = view.accessibilityValue()
                 let value = Array((rawValue as? String ?? (rawValue as? NSNumber)?.stringValue ?? "").utf16) + [0]
@@ -118,7 +119,18 @@ final class WindowsAccessibility {
                 }
                 parent = reference.id
             }
+            guard !view.combinesAccessibilityChildren else { return }
             for child in view.subviews { walk(child, parent: parent) }
+        }
+
+        func combinedName(_ view: NSView) -> String {
+            view.subviews.flatMap { labels(in: $0) }.joined(separator: ", ")
+        }
+
+        func labels(in view: NSView) -> [String] {
+            guard !view.isHidden, !view.accessibilityHiddenFromTree, view.alphaValue > 0 else { return [] }
+            if view.isAccessibilityElement(), let label = view.accessibilityLabel(), !label.isEmpty { return [label] }
+            return view.subviews.flatMap { labels(in: $0) }
         }
 
         func pixels(_ points: CGFloat) -> Int32 {
