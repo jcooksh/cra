@@ -31,7 +31,7 @@ try {
     $env:DEPOT_TOOLS_WIN_TOOLCHAIN = '0'
     $env:DEPOT_TOOLS_UPDATE = '0'
     $env:vs2026_install = $configuration.VisualStudio
-    & $python $patcher $source --windows
+    & $python $patcher $source --windows | Out-Host
 
     $output = "out/$OutputName"
     $directory = Join-Path $source $output
@@ -56,8 +56,8 @@ v8_symbol_level = 0
     Enter-VsDevShell -VsInstallPath $installation -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64' | Out-Null
     Push-Location -LiteralPath $source
     try {
-        & (Join-Path $source 'buildtools/win/gn.exe') gen $output
-        & autoninja.bat -C $output -j $Jobs chrome
+        & (Join-Path $source 'buildtools/win/gn.exe') gen $output | Out-Host
+        & autoninja.bat -C $output -j $Jobs chrome | Out-Host
     } finally {
         Pop-Location
     }

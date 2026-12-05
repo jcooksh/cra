@@ -1,0 +1,52 @@
+#Requires -Version 7.4
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string] $CheckoutRoot,
+    [Parameter(Mandatory)][string] $OutputDirectory,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')][string] $Version,
+    [Parameter(Mandatory)][string] $ReleaseBaseURL,
+    [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9.]+$')][string] $PackageID,
+    [Parameter(Mandatory)][string] $PublicKey,
+    [ValidatePattern('^[A-Za-z0-9._-]+$')][string] $Channel = 'win-x64',
+    [ValidateRange(1, 128)][int] $EngineJobs = 6,
+    [string] $VelopackArchive,
+    [string] $ReleaseNotes,
+    [string] $Icon
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+if (!$env:CRA_WINDOWS_FEED_PRIVATE_KEY) { throw 'The release requires a signed update feed.' }
+
+$output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+if (Test-Path -LiteralPath $output) { throw 'Use a new output directory for each release.' }
+
+$parent = Split-Path $output -Parent
+$null = New-Item -ItemType Directory -Path $parent -Force
+$work = Join-Path $parent ('.cra-build-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $work
+try {
+    $launcher = Join-Path $work 'launcher'
+    $app = Join-Path $work 'application'
+    $stage = Join-Path $work 'stage'
+
+    # Build with public update settings. Keep the signing key out of compiler,
+    # dependency build and launcher processes.
+    $feedKey = $env:CRA_WINDOWS_FEED_PRIVATE_KEY
+    try {
+        $env:CRA_WINDOWS_FEED_PRIVATE_KEY = $null
+        & "$PSScriptRoot/build.ps1" -BuildApplication -OutputDirectory $app -ReleaseBaseURL $ReleaseBaseURL `
+            -ReleasePackageID $PackageID -ReleasePublicKey $PublicKey -ReleaseChannel $Channel -VelopackArchive $VelopackArchive
+        & "$PSScriptRoot/build-launcher.ps1" -OutputDirectory $launcher -VelopackArchive $VelopackArchive
+        $engine = & "$PSScriptRoot/build-chromium.ps1" -CheckoutRoot $CheckoutRoot -Jobs $EngineJobs
+        & "$PSScriptRoot/stage-application.ps1" -EngineDirectory $engine.EngineDirectory -LauncherDirectory (Join-Path $launcher 'app') `
+            -ApplicationDirectory (Join-Path $app 'app') -OutputDirectory $stage -Version $Version
+    } finally {
+        $env:CRA_WINDOWS_FEED_PRIVATE_KEY = $feedKey
+    }
+
+    & "$PSScriptRoot/package-release.ps1" -AppDirectory $stage -OutputDirectory $output -Version $Version `
+        -PackageID $PackageID -PublicKey $PublicKey -Channel $Channel -ReleaseNotes $ReleaseNotes -Icon $Icon
+} finally {
+    if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+}

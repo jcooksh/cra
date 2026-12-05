@@ -137,7 +137,11 @@ try {
 ./windows/build-chromium.ps1 -CheckoutRoot $root
 ```
 
-The engine output is under `src/out/CraWindows`. Stage its `chrome.exe` as `CraHost.exe` alongside `chrome.dll`, `chrome_elf.dll` and the Chromium resources. The installer also needs `Cra.exe` from `windows/build-launcher.ps1` and the linked Swift `CraApp.dll`.
+The engine output is under `src/out/CraWindows`. With the launcher and original Swift application built, assemble the installer's application directory using the same release version as macOS.
+
+```powershell
+./windows/stage-application.ps1 -EngineDirectory "$root/src/out/CraWindows" -LauncherDirectory './build/windows-launcher/app' -ApplicationDirectory './build/windows-application/app' -OutputDirectory './build/windows-stage' -Version $version
+```
 
 The Windows Sparkle adapter validates a signed feed, checks package bytes and preserves the user’s download and quit choices. Its tests exercise a fixture at the installation handoff. [Updater implementation and release integration](Frameworks/Sparkle/README.md)
 

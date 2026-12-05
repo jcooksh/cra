@@ -35,6 +35,12 @@ directory together. `windows/build-launcher.ps1` stages `Cra.exe` and its
 Velopack dependencies. The package also needs the Swift `CraApp.dll` and
 Chromium's patched `CraHost.exe`, DLLs and resources.
 
+`windows/build-release.ps1` runs the original Swift application build, native
+launcher, pinned Chromium build, staging and packaging locally. It uses one
+version, package ID, channel and public key throughout. Pass the same numeric
+version used by the macOS release and publish the completed platform artifacts
+together.
+
 `windows/build-sparkle-probe.ps1` builds an isolated console check. It verifies a
 signed fixture and package bytes through native CNG, compiles Cra’s original
 `UpdateNotice.swift`, and runs consent and quit transitions using a fixture
