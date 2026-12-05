@@ -13,7 +13,7 @@ enum CraEvent {
     CraGeometry, CraActive, CraPaint, CraPointerMove, CraPointerDown,
     CraPointerUp, CraPointerDouble, CraPointerLeave, CraPointerCancel,
     CraWheel, CraTimer, CraClosed, CraQueryCursor, CraCloseRequested, CraWillClose,
-    CraAppearanceChanged, CraApplicationActivation
+    CraAppearanceChanged, CraApplicationActivation, CraMenuPopup, CraMenuCommand
 };
 
 typedef struct {
@@ -24,6 +24,8 @@ typedef struct {
     double scale, wheelX, wheelY;
     int shift, active, visible;
     void *dc;                   /* Borrowed, valid only for CraPaint. */
+    void *menu;                 /* Borrowed HMENU for CraMenuPopup and CraMenuCommand. */
+    unsigned menuIndex;
 } CraHostEvent;
 
 enum CraCursor { CraArrow, CraHorizontalResize, CraVerticalResize };
@@ -58,6 +60,7 @@ typedef void (*CraApplicationWindowVisitor)(void *context, void *hwnd, int visib
 void craVisitApplicationWindows(CraApplicationWindowVisitor visit, void *context);
 void *craForegroundApplicationWindow(void);
 int craActivateApplicationWindow(void *hwnd);
+int craSetApplicationWindowMenu(void *hwnd, void *menu);
 int32_t craTrackPopupMenu(void *menu, void *owner, int32_t x, int32_t y);
 enum CraFileDialogMode { CraSaveFile, CraOpenFiles, CraOpenFolders, CraOpenFilesOrFolders };
 typedef struct {

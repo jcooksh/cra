@@ -55,7 +55,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func bootstrapIfNeeded() {
         guard !bootstrapped else { return }
         bootstrapped = true
+        #if os(macOS)
         NSApp.setActivationPolicy(.regular)
+        #endif
         // Before any window docks: window managers see one Cra window, not its page and panels (#391).
         DockedWindowAccessibility.install()
         #if os(macOS)
@@ -5444,7 +5446,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: Actions
 
-    @objc func menuAction(_ sender: NSMenuItem) {
+    #if os(macOS)
+    @objc
+    #endif
+    func menuAction(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         perform(id)
     }
@@ -6398,7 +6403,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func item(_ id: String) -> NSMenuItem {
         guard let a = bindings.action(id) else { return NSMenuItem() }
+        #if os(Windows)
+        let command = Selector(AppDelegate.self, sender: NSMenuItem.self) { app, sender in app.menuAction(sender) }
+        let m = NSMenuItem(title: a.name, action: command, keyEquivalent: "")
+        #else
         let m = NSMenuItem(title: a.name, action: #selector(menuAction(_:)), keyEquivalent: "")
+        #endif
         m.representedObject = a.id
         m.target = self
         m.showShortcut(of: id)
@@ -6418,8 +6428,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let menubar = NSMenu()
 
         let appMenu = NSMenu(title: "Cra")
+        #if os(macOS)
         appMenu.addItem(withTitle: "About Cra", action: #selector(showAbout), keyEquivalent: "").target = self
         appMenu.addItem(.separator())
+        #endif
         appMenu.addItem(item("settings"))
         let setDefault = item("setDefaultBrowser")
         if setDefault.keyEquivalent.isEmpty { setDefault.keyEquivalent = "♡"; setDefault.keyEquivalentModifierMask = .command }
@@ -6430,11 +6442,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         appMenu.addItem(item("connectAgent"))
         appMenu.addItem(item("checkForUpdates"))
         appMenu.addItem(.separator())
+        #if os(macOS)
         appMenu.addItem(std("Hide Cra", #selector(NSApplication.hide(_:)), "h", beforePage: true))
         appMenu.addItem(std("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option], beforePage: true))
         appMenu.addItem(std("Show All", #selector(NSApplication.unhideAllApplications(_:))))
         appMenu.addItem(.separator())
         appMenu.addItem(std("Quit Cra", #selector(NSApplication.terminate(_:)), "q", beforePage: true))
+        #else
+        let quit = Selector(NSApplication.self) { app in app.terminate(nil) }
+        appMenu.addItem(withTitle: "Quit Cra", action: quit, keyEquivalent: "").target = NSApp
+        #endif
         menubar.addItem(submenu: appMenu, title: "Cra")
 
         // Arc's File menu, its sections and rows (FileMenu, #279).
@@ -6446,17 +6463,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         menubar.addItem(submenu: file, title: "File")
 
         let edit = NSMenu(title: "Edit")
+        #if os(macOS)
         edit.addItem(std("Undo", Selector(("undo:")), "z"))
         edit.addItem(std("Redo", Selector(("redo:")), "z", [.command, .shift]))
         edit.addItem(.separator())
         edit.addItem(std("Cut", #selector(NSText.cut(_:)), "x"))
         edit.addItem(std("Copy", #selector(NSText.copy(_:)), "c"))
+        #endif
         edit.addItem(item("copyURL")); edit.addItem(item("copyURLMarkdown")); edit.addItem(item("copyURLQuote"))
         edit.addItem(item("pasteAndGo"))
+        #if os(macOS)
         edit.addItem(std("Paste", #selector(NSText.paste(_:)), "v"))
         edit.addItem(std("Paste and Match Style", #selector(pasteAsPlainText(_:)), "v", [.command, .shift]))
         edit.addItem(std("Delete", #selector(NSText.delete(_:))))
         edit.addItem(std("Select All", #selector(NSText.selectAll(_:)), "a"))
+        #endif
         edit.addItem(.separator())
         let find = NSMenu(title: "Find")
         for id in ["find", "findNext", "findPrevious", "useSelectionForFind", "jumpToSelection"] { find.addItem(item(id)) }
@@ -6494,8 +6515,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         dev.addItem(.separator())
         dev.addItem(item("toggleDeveloperMode"))
         view.addItem(submenu: dev, title: "Developer")
+        #if os(macOS)
         view.addItem(.separator())
         view.addItem(std("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control], beforePage: true))
+        #endif
         menubar.addItem(submenu: view, title: "View")
 
         menubar.addItem(submenu: spacesMenu.makeMenu(), title: "Spaces")
@@ -6532,14 +6555,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         let window = NSMenu(title: "Window")
         window.addItem(item("stayOnTop"))
+        #if os(macOS)
         window.addItem(std("Minimize Window", #selector(NSWindow.performMiniaturize(_:)), "m", beforePage: true))
         window.addItem(std("Zoom", #selector(NSWindow.performZoom(_:))))
+        #endif
         window.addItem(.separator())
         window.addItem(item("openLibrary")); window.addItem(item("viewDownloads")); window.addItem(item("viewEasels")); window.addItem(item("viewMedia")); window.addItem(item("viewBoosts"))
         window.addItem(.separator())
         window.addItem(item("littleWindowOpenInMenu")); window.addItem(item("closeLittleWindows"))
+        #if os(macOS)
         window.addItem(.separator())
         window.addItem(std("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))))
+        #endif
         menubar.addItem(submenu: window, title: "Window")
         NSApp.windowsMenu = window
 
@@ -6551,7 +6578,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                              ("Report an Issue…", "https://github.com/VictorKildahl/cra/issues"), ("Support Cra…", "https://crabrowser.app/support")] {
             // Release Notes is a command, so the ⌘T bar finds it too (#1025).
             guard let url else { help.addItem(item("releaseNotes")); continue }
+            #if os(Windows)
+            let action = Selector(AppDelegate.self, sender: NSMenuItem.self) { app, sender in app.openHelpLink(sender) }
+            let link = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            #else
             let link = NSMenuItem(title: title, action: #selector(openHelpLink(_:)), keyEquivalent: "")
+            #endif
             link.target = self
             link.representedObject = SiteLinks.tagged(url, from: .helpMenu)
             help.addItem(link)
@@ -6559,7 +6591,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         help.addItem(.separator())
         // Arc: Help ▸ Troubleshooting.
         let trouble = NSMenu(title: "Troubleshooting")
+        #if os(Windows)
+        let diagnostics = Selector(AppDelegate.self) { app in app.exportDiagnostics() }
+        trouble.addItem(withTitle: "Export Diagnostics…", action: diagnostics, keyEquivalent: "").target = self
+        #else
         trouble.addItem(withTitle: "Export Diagnostics…", action: #selector(exportDiagnostics), keyEquivalent: "").target = self
+        #endif
         trouble.addItem(.separator())
         trouble.addItem(item("taskManager")); trouble.addItem(item("revealData")); trouble.addItem(item("copyAppInfo"))
         help.addItem(submenu: trouble, title: "Troubleshooting")
@@ -6571,7 +6608,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     /// Help menu links open as a tab in the normal window in use, like Arc's.
-    @objc private func openHelpLink(_ sender: NSMenuItem) {
+    #if os(macOS)
+    @objc
+    #endif
+    private func openHelpLink(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? String else { return }
         useNormalWindow()
         store.createTab(url: url, select: true)
@@ -6579,10 +6619,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     /// A zip of logs and page state for a bug report (Diagnostics.swift).
-    @objc private func exportDiagnostics() {
+    #if os(macOS)
+    @objc
+    #endif
+    private func exportDiagnostics() {
         Diagnostics.export(windows: mainWindows, store: store)
     }
 
+    #if os(macOS)
     @objc private func showAbout() {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? ""
@@ -6593,6 +6637,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             .version: "\(build) · Chromium \(CraCEFRuntime.chromiumVersion())",
         ])
     }
+    #endif
 }
 
 private extension NSMenu {

@@ -131,6 +131,15 @@ public final class NSApplication: NSObject {
     var lastReportedActivation = false
     var activationCheckPending = false
 
+    public var mainMenu: NSMenu? {
+        didSet {
+            for window in windows { window.platformHost?.setApplicationMenu(mainMenu) }
+        }
+    }
+    public var windowsMenu: NSMenu?
+    public var helpMenu: NSMenu?
+
+
     private override init() { super.init() }
 
     public func finishLaunching() {

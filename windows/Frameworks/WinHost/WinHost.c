@@ -163,6 +163,14 @@ int craActivateApplicationWindow(void *requested) {
     return SetForegroundWindow(hwnd);
 }
 
+int craSetApplicationWindowMenu(void *requested, void *menu) {
+    HWND hwnd = (HWND)requested;
+    CraWindow *window = findApplicationWindow(hwnd);
+    if (!window || window->closing || !SetMenu(hwnd, (HMENU)menu)) return 0;
+    DrawMenuBar(hwnd);
+    return 1;
+}
+
 static CraHostEvent eventFor(HWND hwnd, enum CraEvent kind) {
     CraHostEvent e = {0};
     RECT client;
@@ -227,6 +235,15 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ACTIVATEAPP: {
         CraHostEvent e = eventFor(hwnd, CraApplicationActivation);
         w->callback(w, &e, w->context);
+        break;
+    }
+    case WM_INITMENUPOPUP:
+    case WM_MENUCOMMAND: {
+        CraHostEvent e = {0};
+        e.kind = msg == WM_INITMENUPOPUP ? CraMenuPopup : CraMenuCommand;
+        e.menu = (void *)(msg == WM_INITMENUPOPUP ? wp : lp);
+        e.menuIndex = msg == WM_MENUCOMMAND ? (unsigned)wp : 0;
+        if (w->callback(w, &e, w->context)) return 0;
         break;
     }
     case WM_DPICHANGED: {

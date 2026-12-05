@@ -15,6 +15,9 @@ open class NSMenuItem: NSObject {
     public var title: String
     public var action: Selector?
     public var keyEquivalent: String
+    public var keyEquivalentModifierMask: NSEvent.ModifierFlags = .command
+    public var isHidden = false
+    public var allowsKeyEquivalentWhenHidden = false
     public weak var target: AnyObject?
     public var isEnabled = true
     public var representedObject: Any?
@@ -42,6 +45,8 @@ open class NSMenuItem: NSObject {
         self.keyEquivalent = keyEquivalent
         super.init()
     }
+
+    public override convenience init() { self.init(title: "", action: nil, keyEquivalent: "") }
 
     public required init?(coder: NSCoder) { return nil }
 
@@ -141,7 +146,7 @@ public final class NSMenu: NSObject {
         return POINT(x: screenX, y: screenY)
     }
 
-    fileprivate func descends(from root: NSMenu, enabledOnly: Bool = false) -> Bool {
+    func descends(from root: NSMenu, enabledOnly: Bool = false) -> Bool {
         var current = self
         while current !== root {
             guard let parent = current.parentItem,
@@ -171,15 +176,13 @@ public final class NSMenu: NSObject {
         var completed = false
         // A parent HMENU destroys its attached submenus, including on partial construction failure.
         defer { if !completed { _ = DestroyMenu(native) } }
-        for item in items {
-            guard item.keyEquivalent.isEmpty else { return nil }
+        for item in items where !item.isHidden {
             if item.isSeparatorItem {
                 guard AppendMenuW(native, UInt32(MF_SEPARATOR), 0, nil) else { return nil }
                 continue
             }
             // Win32 treats ampersands as access keys and tabs as shortcut alignment.
-            let title = item.title.replacingOccurrences(of: "&", with: "&&").replacingOccurrences(of: "\t", with: " ")
-            let text = Array(title.utf16) + [0]
+            let text = item.nativeTitle
             if let submenu = item.submenu {
                 guard let child = submenu.makeNativeMenu(commands: &commands) else { return nil }
                 let enabled = item.isEnabled && !submenu.items.isEmpty
@@ -206,7 +209,7 @@ public final class NSMenu: NSObject {
         return native
     }
 
-    @MainActor private func validatesAction(of item: NSMenuItem) -> Bool {
+    @MainActor func validatesAction(of item: NSMenuItem) -> Bool {
         guard item.action != nil, let target = item.target else { return false }
         return (target as? any NSMenuItemValidation)?.validateMenuItem(item) ?? true
     }

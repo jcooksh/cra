@@ -1,6 +1,7 @@
 import CoreFoundation
 import Foundation
 import WinHost
+import WinSDK
 
 /// Owns the native window for an AppKit view hierarchy. All callbacks run on
 /// the thread that owns the HWND and pumps its Win32 message queue.
@@ -16,6 +17,7 @@ public final class PlatformWindow {
     public var didClose: (() -> Void)?
     public var didScroll: ((NSEvent) -> Void)?
     private var pressed = false
+    private var applicationMenu: WindowsApplicationMenu?
 
     public init(window: NSWindow) {
         self.window = window
@@ -52,7 +54,11 @@ public final class PlatformWindow {
         handle = craWindowHandle(host)
         window.displayHandle = handle
         if let handle {
-            MainActor.assumeIsolated { NSApplication.shared.hostedWindows[handle] = window }
+            MainActor.assumeIsolated {
+                let app = NSApplication.shared
+                app.hostedWindows[handle] = window
+                setApplicationMenu(app.mainMenu)
+            }
         }
         window.onInvalidate = { [weak self] _ in self?.invalidate() }
         if let contentFrame {
@@ -102,11 +108,29 @@ public final class PlatformWindow {
         else { craWindowSetTimer(host, milliseconds) }
     }
 
+    @MainActor
+    func setApplicationMenu(_ source: NSMenu?) {
+        guard let handle else { return }
+        let next = window.canBecomeMain ? source.flatMap(WindowsApplicationMenu.init) : nil
+        if source != nil, window.canBecomeMain, next == nil { return }
+        if next == nil, applicationMenu == nil { return }
+        if craSetApplicationWindowMenu(handle, next.map { UnsafeMutableRawPointer($0.handle) }) != 0 {
+            applicationMenu = next
+        }
+    }
+
     private func receive(_ native: OpaquePointer, _ e: CraHostEvent) -> Int32 {
         let point = NSPoint(x: e.x, y: e.y)
         let modifiers: NSEvent.ModifierFlags = e.shift == 0 ? [] : [.shift]
         var cursor: NSCursor?
         switch e.kind {
+        case CraMenuPopup, CraMenuCommand:
+            guard let menu = e.menu else { return 0 }
+            let nativeMenu = menu.assumingMemoryBound(to: HMENU__.self)
+            return MainActor.assumeIsolated {
+                if e.kind == CraMenuPopup { return applicationMenu?.refresh(nativeMenu) == true ? 1 : 0 }
+                return applicationMenu?.perform(nativeMenu, at: Int(e.menuIndex)) == true ? 1 : 0
+            }
         case CraApplicationActivation:
             MainActor.assumeIsolated { NSApplication.shared.checkActivationSoon() }
         case CraGeometry, CraActive:
@@ -171,6 +195,11 @@ public final class PlatformWindow {
         case CraWillClose:
             window.notifyWillClose()
         case CraClosed:
+            MainActor.assumeIsolated {
+                // Win32 releases the menu still attached to a destroyed HWND.
+                applicationMenu?.attachedWindowDestroyed()
+                applicationMenu = nil
+            }
             window.resetPointer()
             window.onInvalidate = nil
             if let handle {
