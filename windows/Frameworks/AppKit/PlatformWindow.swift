@@ -199,7 +199,7 @@ public final class PlatformWindow {
     }
 
     func applyOpacity(_ value: CGFloat) {
-        if let host { craWindowSetOpacity(host, UInt8((value * 255).rounded())) }
+        if let host { craWindowSetLayeredInput(host, UInt8((value * 255).rounded()), window.ignoresMouseEvents ? 1 : 0) }
     }
 
     func hide() {

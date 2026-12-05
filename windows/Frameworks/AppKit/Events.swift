@@ -247,7 +247,7 @@ public final class NSTrackingArea {
     public private(set) weak var owner: AnyObject?
     public let userInfo: [AnyHashable: Any]?
 
-    public init(rect: NSRect, options: Options, owner: AnyObject?, userInfo: [AnyHashable: Any]?) {
+    public init(rect: NSRect, options: Options, owner: AnyObject?, userInfo: [AnyHashable: Any]? = nil) {
         self.rect = rect
         self.options = options
         self.owner = owner

@@ -162,6 +162,12 @@ open class NSWindow: NSResponder {
         platformHost?.applyOpacity(opacity)
     }
 
+    open var ignoresMouseEvents = false {
+        didSet {
+            if oldValue != ignoresMouseEvents { platformHost?.applyOpacity(alphaValue) }
+        }
+    }
+
     public private(set) var isVisible = false
     public private(set) var isKeyWindow = false
     #if os(Windows)

@@ -113,6 +113,32 @@ private final class FrameworkChecks {
         return matches(pressed: false) && held && NSEvent.doubleClickInterval > 0
     }
 
+    @MainActor
+    private func checkOverlayInput() {
+        let center = NSPoint(x: floor(window.frame.width / 2), y: floor(window.frame.height / 2))
+        let screen = window.convertPoint(toScreen: center)
+        let overlay = NSPanel(contentRect: NSRect(x: screen.x - 80, y: screen.y - 60, width: 160, height: 120),
+                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        overlay.ignoresMouseEvents = true
+        overlay.hasShadow = false
+        window.addChildWindow(overlay, ordered: .above)
+        defer { window.removeChildWindow(overlay); overlay.close() }
+        guard let base = window.nativeWindowHandle, let front = overlay.nativeWindowHandle,
+              testShowPointer(base, px(center.x), px(window.frame.height - center.y)) != 0 else {
+            check(false, "overlay and owner have live Windows handles")
+            return
+        }
+        let local = overlay.mouseLocationOutsideOfEventStream
+        check(abs(local.x - 80) <= 1 && abs(local.y - 60) <= 1, "overlay reads live cursor in window points")
+        check(testWindowUnderPointer() == base, "opaque overlay passes mouse hit to underlying window")
+        overlay.alphaValue = 0.6
+        check(testWindowUnderPointer() == base, "fading overlay continues to pass mouse hits")
+        overlay.ignoresMouseEvents = false
+        check(testWindowUnderPointer() == front, "partly transparent overlay can receive mouse hits again")
+        overlay.alphaValue = 1
+        check(testWindowUnderPointer() == front, "opaque overlay stays interactive when fade completes")
+    }
+
     func paint(_ dc: UnsafeMutableRawPointer) {
         func text(_ title: String, _ x: Int, _ y: Int, _ font: Int) {
             (Array(title.utf16) + [0]).withUnsafeBufferPointer {
@@ -187,6 +213,7 @@ private final class FrameworkChecks {
                 check(checkAppKitObservation(), "AppKit exposes Swift Observation and tracks selected item changes")
             }
             for (passed, message) in checkWeakCollections() { check(passed, message) }
+            MainActor.assumeIsolated { checkOverlayInput() }
             check(readsCurrentInput(), "Live Windows Ctrl and middle-button state reaches the original AppKit queries")
             check(near(colorPixel, 0xf1645d), "original BrandMark color pixels \(String(describing: colorPixel))")
             check(libraryRendered, "all six original library icons paint, clip and composite on the native device context")

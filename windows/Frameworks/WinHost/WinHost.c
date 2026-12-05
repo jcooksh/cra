@@ -42,7 +42,7 @@ struct CraWindow {
     BOOL compositionNeedsRefresh;
     BOOL suppressNativeShadow;
     BOOL nativeShadowSuppressed;
-    BOOL layeredForOpacity;
+    LONG_PTR managedLayerStyles;
     int minimumWidth, minimumHeight;
     CraWindow *next;
 };
@@ -1243,22 +1243,25 @@ void craWindowOrderBack(CraWindow *w) {
                  SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
 }
 
-void craWindowSetOpacity(CraWindow *w, uint8_t alpha) {
+void craWindowSetLayeredInput(CraWindow *w, uint8_t alpha, int ignoresMouse) {
     if (!w || w->closing) return;
-    LONG_PTR style = GetWindowLongPtrW(w->hwnd, GWL_EXSTYLE);
-    if (alpha == 255 && w->layeredForOpacity) {
-        SetWindowLongPtrW(w->hwnd, GWL_EXSTYLE, style & ~WS_EX_LAYERED);
-        w->layeredForOpacity = FALSE;
-        RedrawWindow(w->hwnd, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
-        return;
-    }
-    if (!(style & WS_EX_LAYERED)) {
-        if (alpha == 255) return;
+    const HWND hwnd = w->hwnd;
+    const LONG_PTR oldStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    // A layered WS_EX_TRANSPARENT window passes clicks through even across threads.
+    const LONG_PTR required = ignoresMouse ? WS_EX_LAYERED | WS_EX_TRANSPARENT :
+                              alpha < 255 ? WS_EX_LAYERED : 0;
+    const LONG_PTR baseStyle = oldStyle & ~w->managedLayerStyles;
+    const LONG_PTR style = baseStyle | required;
+    if (style != oldStyle) {
         SetLastError(0);
-        if (!SetWindowLongPtrW(w->hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED) && GetLastError()) return;
-        w->layeredForOpacity = TRUE;
+        if (!SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style) && GetLastError()) return;
     }
-    SetLayeredWindowAttributes(w->hwnd, 0, alpha, LWA_ALPHA);
+    w->managedLayerStyles = required & ~baseStyle;
+    if (style & WS_EX_LAYERED) {
+        SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+    } else if (oldStyle & WS_EX_LAYERED) {
+        RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+    }
 }
 
 void craWindowFocus(CraWindow *window) {

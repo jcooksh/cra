@@ -84,7 +84,7 @@ CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, vo
 void craWindowShow(CraWindow *window, int maximized);
 void craWindowOrderFront(CraWindow *window, int activate);
 void craWindowOrderBack(CraWindow *window);
-void craWindowSetOpacity(CraWindow *window, uint8_t alpha);
+void craWindowSetLayeredInput(CraWindow *window, uint8_t alpha, int ignoresMouse);
 void craWindowHide(CraWindow *window);
 void craWindowSetApplicationHidden(CraWindow *window, int hidden);
 int craWindowSetAccessory(CraWindow *window, int accessory);

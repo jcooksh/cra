@@ -11,6 +11,20 @@ public extension NSWindow {
         return frame.isEmpty ? nil : NSScreen.screen(forFrame: frame)
     }
 
+    @MainActor var mouseLocationOutsideOfEventStream: NSPoint {
+        var point = POINT()
+        guard GetCursorPos(&point) else { return .zero }
+        if let hwnd = placementHandle {
+            var client = RECT()
+            let dpi = GetDpiForWindow(hwnd)
+            if dpi > 0, GetClientRect(hwnd, &client), ScreenToClient(hwnd, &point) {
+                let scale = CGFloat(dpi) / 96
+                return NSPoint(x: CGFloat(point.x) / scale, y: (CGFloat(client.bottom) - CGFloat(point.y)) / scale)
+            }
+        }
+        return convertPoint(fromScreen: NSEvent.mouseLocation)
+    }
+
     @MainActor func center() {
         guard let screen = screen ?? NSScreen.main else { return }
         setFrame(NSRect(x: screen.visibleFrame.midX - frame.width / 2,

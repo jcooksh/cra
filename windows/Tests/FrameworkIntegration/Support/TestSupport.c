@@ -13,6 +13,11 @@ int testShowPointer(void *window, int x, int y) {
     POINT p = {x, y};
     return ClientToScreen(window, &p) && SetCursorPos(p.x, p.y);
 }
+void *testWindowUnderPointer(void) {
+    POINT point;
+    return GetCursorPos(&point) ? GetAncestor(WindowFromPoint(point), GA_ROOT) : NULL;
+}
+
 static INPUT controlAndMiddleKey(unsigned index, BOOL release) {
     INPUT input = {0};
     if (index == 0) {
