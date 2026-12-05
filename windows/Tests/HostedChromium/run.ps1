@@ -11,6 +11,7 @@ param(
     [Parameter(Mandatory)][string] $ResultDirectory,
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+\.\d+$')][string] $EngineVersion,
     [switch] $Privacy,
+    [switch] $SecureDNS,
     [switch] $Find,
     [switch] $Relaunch,
     [switch] $ProfileLoads,
@@ -41,6 +42,7 @@ if (!$OnDesktop) {
     if ($Find) { $args += ' -Find' }
     if ($Relaunch) { $args += ' -Relaunch' }
     if ($PluginFetch) { $args += ' -PluginFetch' }
+    if ($SecureDNS) { $args += ' -SecureDNS' }
     if ($ProfileLoads -and !$Privacy) { $args += ' -ProfileLoads' }
     $action = New-ScheduledTaskAction -Execute $pwsh -Argument $args -WorkingDirectory $app
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
@@ -199,6 +201,7 @@ try {
         $env:CRA_HOSTED_PROFILE_LOAD_CHECK = '1'
     }
     if ($Privacy) { $env:CRA_HOSTED_PRIVACY_CHECK = '1' }
+    if ($SecureDNS) { $env:CRA_HOSTED_DNS_CHECK = '1' }
     if ($Find) { $env:CRA_HOSTED_FIND_CHECK = '1' }
     if ($Relaunch) { $env:CRA_HOSTED_RELAUNCH_CHECK = '1' }
     $env:CRA_DATA_DIR = $profile

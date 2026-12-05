@@ -3,6 +3,7 @@
 
 #include "cra/profile_prefs.h"
 #include "cra/profile_privacy.h"
+#include "cra/secure_dns.h"
 
 #include "cra/managed_extensions.h"
 #include "cra/preference_json.h"
@@ -160,7 +161,7 @@ class Profiles : public ProfileManagerObserver, public ProfileObserver {
       Added(profile, /*notify=*/false);
     }
     local_state_.Init(g_browser_process->local_state());
-    for (const char* name : {"dns_over_https.mode", "dns_over_https.templates"}) {
+    for (const char* name : {kDnsMode, kDnsTemplates}) {
       local_state_.Add(name, base::BindRepeating(&NotifySecureDNS));
     }
   }
@@ -178,7 +179,7 @@ class Profiles : public ProfileManagerObserver, public ProfileObserver {
     for (Profile* profile : manager_->GetLoadedProfiles()) {
       Added(profile, /*notify=*/false);
     }
-    for (const char* name : {"dns_over_https.mode", "dns_over_https.templates"}) {
+    for (const char* name : {kDnsMode, kDnsTemplates}) {
       if (!local_state_.IsObserved(name)) {
         local_state_.Add(name, base::BindRepeating(&NotifySecureDNS));
       }
@@ -288,42 +289,19 @@ NSString* SecureDNSPreference(const char* name) {
   if (g_stopped || !g_browser_process || !g_browser_process->local_state()) {
     return nil;
   }
-  const PrefService::Preference* pref = g_browser_process->local_state()->FindPreference(name);
-  if (!pref || !pref->GetValue()->is_string()) {
-    return nil;
-  }
-  return base::SysUTF8ToNSString(pref->GetValue()->GetString());
+  auto value = ReadSecureDNS(*g_browser_process->local_state(), name);
+  return value ? base::SysUTF8ToNSString(*value) : nil;
 }
 
 bool SecureDNSIsManaged() {
   PrefService* local = g_browser_process ? g_browser_process->local_state() : nullptr;
-  if (!local || g_stopped) {
-    return false;
-  }
-  for (const char* name : {"dns_over_https.mode", "dns_over_https.templates"}) {
-    const PrefService::Preference* pref = local->FindPreference(name);
-    if (pref && !pref->IsUserModifiable()) {
-      return true;
-    }
-  }
-  return false;
+  return local && !g_stopped && SecureDNSManaged(*local);
 }
 
 bool SetSecureDNS(NSString* mode, NSString* templates) {
   PrefService* local = g_browser_process ? g_browser_process->local_state() : nullptr;
-  if (!local || g_stopped || SecureDNSIsManaged()) {
-    return false;
-  }
-  // Provider first when turning secure on, mode first otherwise, so the network service never sees "secure"
-  // without a server in between.
-  if ([mode isEqualToString:@"secure"]) {
-    local->SetString("dns_over_https.templates", base::SysNSStringToUTF8(templates));
-    local->SetString("dns_over_https.mode", base::SysNSStringToUTF8(mode));
-  } else {
-    local->SetString("dns_over_https.mode", base::SysNSStringToUTF8(mode));
-    local->SetString("dns_over_https.templates", base::SysNSStringToUTF8(templates));
-  }
-  return true;
+  return local && !g_stopped && WriteSecureDNS(*local, base::SysNSStringToUTF8(mode),
+                                               base::SysNSStringToUTF8(templates));
 }
 
 void SetSecureDNSHandler(void (^handler)(void)) {

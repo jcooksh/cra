@@ -40,6 +40,13 @@ __declspec(dllexport) int __cdecl CraSetHostedPrivacySettings(int https_first,
 // Read and update a loaded regular profile from the browser UI thread. JSON
 // is UTF-8 and is borrowed only during the synchronous visit.
 typedef void(__cdecl* CraHostedPreferenceVisit)(void*, const char*, size_t);
+// Chromium Local State on the browser UI sequence. A null observer unregisters.
+typedef void(__cdecl* CraHostedDNSObserver)(void);
+__declspec(dllexport) void __cdecl CraObserveHostedSecureDNS(CraHostedDNSObserver observer);
+__declspec(dllexport) int __cdecl CraVisitHostedSecureDNS(int templates, void* context, CraHostedPreferenceVisit visit);
+__declspec(dllexport) int __cdecl CraHostedSecureDNSManaged(void);
+__declspec(dllexport) int __cdecl CraSetHostedSecureDNS(const char* mode, const char* templates);
+
 __declspec(dllexport) int __cdecl CraVisitHostedProfilePreference(
     const wchar_t* folder, const char* name, void* context, CraHostedPreferenceVisit visit);
 __declspec(dllexport) int __cdecl CraUpdateHostedProfilePreference(

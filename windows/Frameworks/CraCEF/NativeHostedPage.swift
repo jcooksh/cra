@@ -230,6 +230,7 @@ extension CraCEFRuntime {
             NativeHostedPages.api = api
             applyHostedPrivacySettings()
             startProfileNotificationsIfRequested()
+            observeHostedDNS()
             api.downloads.registerDestinationPolicy()
         }
         if let historyBinding { NativeHostedPages.historyBinding = historyBinding }
@@ -240,6 +241,7 @@ extension CraCEFRuntime {
         NativeHostedPages.stopping = true
         NativeHostedPluginFetch.stop()
         setProfileLoadedHandler(nil)
+        setSecureDNSChangeHandler(nil)
         NativeHostedPages.api?.downloads.stop()
         NativeHostedDownloads.withoutPage = nil
         NativeHostedDownloads.destinationPolicy = nil

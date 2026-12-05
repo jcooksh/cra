@@ -66,6 +66,12 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var checkNamedProfile: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_PROFILE_LOAD_CHECK"] == "1" }
     private var checkPrivacy: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_PRIVACY_CHECK"] == "1" }
     private var privacyStep = "initial"
+    #if CRA_VERIFY_HOSTED_PREFERENCES
+    private enum DNSPhase { case start, registered, changed, restoring, complete }
+    private var dnsPhase = DNSPhase.start
+    private var dnsReports: [SecureDNSPrefs] = []
+    private var originalDNS: SecureDNSPrefs?
+    #endif
     private var initialCanvas = ""
     private var protectedCanvas = ""
     private enum FindStep { case first, next, previous, quote, missing }
@@ -193,6 +199,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 note("PASS HTTP 200 and live DOM title arrived from the loopback page")
                 note("PASS Chromium's child HWND is nested at the AppKit viewport on the primary foreground window\n\(child)")
                 #if CRA_VERIFY_HOSTED_PREFERENCES
+                if ProcessInfo.processInfo.environment["CRA_HOSTED_DNS_CHECK"] == "1", !verifySecureDNS() { return }
                 guard verifyProfilePreferences() else { return }
                 #endif
                 if checkPrivacy && privacyStep != "complete" {
@@ -476,6 +483,52 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     }
 
     #if CRA_VERIFY_HOSTED_PREFERENCES
+    private func verifySecureDNS() -> Bool {
+        let settings = SecureDNSSetting.shared
+        let localProvider = SecureDNSPrefs(mode: "secure", templates: "https://127.0.0.1/dns-query{?dns}")
+        switch dnsPhase {
+        case .start:
+            settings.refresh()
+            guard let prefs = settings.prefs, !settings.isManaged, prefs != localProvider else {
+                fail("Expected an unmanaged isolated Chromium Local State")
+                return false
+            }
+            originalDNS = prefs
+            dnsPhase = .registered
+            CraCEFRuntime.setSecureDNSChangeHandler { [weak self] in
+                settings.refresh()
+                if let prefs = settings.prefs { self?.dnsReports.append(prefs) }
+            }
+        case .registered:
+            guard !dnsReports.isEmpty else { return false }
+            guard let originalDNS, dnsReports == [originalDNS], settings.apply(localProvider), settings.prefs == localProvider else {
+                fail("The original Secure DNS setting could not read and change Chromium Local State")
+                return false
+            }
+            dnsPhase = .changed
+        case .changed:
+            guard dnsReports.count > 1 else { return false }
+            guard let originalDNS, dnsReports == [originalDNS, localProvider], settings.apply(originalDNS) else {
+                fail("Expected one complete change for the secure DNS mode and template")
+                return false
+            }
+            dnsPhase = .restoring
+        case .restoring:
+            guard dnsReports.count > 2 else { return false }
+            guard let originalDNS, dnsReports == [originalDNS, localProvider, originalDNS], settings.prefs == originalDNS else {
+                fail("Secure DNS did not restore its original state")
+                return false
+            }
+            CraCEFRuntime.setSecureDNSChangeHandler(nil)
+            note("PASS Original Secure DNS setting changed and restored Chromium Local State with one complete notification per change")
+            dnsPhase = .complete
+            return true
+        case .complete:
+            return true
+        }
+        return false
+    }
+
     private func verifyProfilePreferences() -> Bool {
         let key = SpellCheck.pref
         guard let initial = CraCEFRuntime.preference(key, forProfile: nil), initial == "true" || initial == "false" else {

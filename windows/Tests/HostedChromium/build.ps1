@@ -82,7 +82,8 @@ $pointer = Join-Path $source 'Sources/Cra/App/WindowsHostedPointer.swift'
 if (Test-Path -LiteralPath $pointer) { $inputs += $pointer }
 if ($CheckPreferences) {
     $flags += '-D', 'CRA_VERIFY_HOSTED_PREFERENCES'
-    $inputs += Join-Path $source 'Packages/CraCore/Sources/CraCore/SpellCheck.swift'
+    $inputs += 'Packages/CraCore/Sources/CraCore/SpellCheck.swift', 'Packages/CraCore/Sources/CraCore/SecureDNS.swift',
+        'Sources/Cra/Services/SecureDNSSetting.swift' | ForEach-Object { Join-Path $source $_ }
 }
 $libs = 'user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32', 'shell32',
     'icu', 'bcrypt', 'runtimeobject', 'advapi32', 'comctl32' | ForEach-Object { '-Xlinker'; "$_.lib" }

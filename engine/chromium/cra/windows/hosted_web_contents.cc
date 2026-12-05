@@ -55,6 +55,8 @@
 #include "cra/hosted_browser.h"
 #include "cra/preference_json.h"
 #include "cra/profile_privacy.h"
+#include "cra/secure_dns.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "cra/page_find.h"
 #include "components/find_in_page/find_result_observer.h"
 #include "cra/windows/hosted_document_start_win.h"
@@ -510,6 +512,47 @@ class HostedPrivacySettings : public ProfileManagerObserver, public ProfileObser
   base::ScopedMultiSourceObservation<Profile, ProfileObserver> profiles_{this};
 };
 
+class HostedDNSChanges : public ProfileManagerObserver {
+ public:
+  void Set(ProfileManager* manager, CraHostedDNSObserver observer) {
+    weak_.InvalidateWeakPtrs();
+    pending_ = false;
+    observer_ = nullptr;
+    registrar_.reset();
+    observed_manager_.Reset();
+    if (!observer || !manager || !g_browser_process->local_state()) return;
+
+    observed_manager_.Observe(manager);
+    observer_ = observer;
+    registrar_ = std::make_unique<PrefChangeRegistrar>();
+    registrar_->Init(g_browser_process->local_state());
+    for (const char* key : {cra::kDnsMode, cra::kDnsTemplates}) {
+      registrar_->Add(key, base::BindRepeating(&HostedDNSChanges::Schedule, weak_.GetWeakPtr()));
+    }
+    Schedule();
+  }
+
+  void OnProfileManagerDestroying() override { Set(nullptr, nullptr); }
+
+ private:
+  void Schedule() {
+    if (pending_) return;
+    pending_ = true;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&HostedDNSChanges::Notify, weak_.GetWeakPtr()));
+  }
+  void Notify() {
+    pending_ = false;
+    if (observer_ && HostedProfileManager()) observer_();
+  }
+
+  bool pending_ = false;
+  CraHostedDNSObserver observer_ = nullptr;
+  std::unique_ptr<PrefChangeRegistrar> registrar_;
+  base::ScopedObservation<ProfileManager, ProfileManagerObserver> observed_manager_{this};
+  base::WeakPtrFactory<HostedDNSChanges> weak_{this};
+};
+
 class HostedProfileObserver : public ProfileManagerObserver {
  public:
   void Set(CraHostedProfileAdded observer) {
@@ -710,6 +753,30 @@ int __cdecl CraSetHostedPrivacySettings(int https_first, int fingerprinting) {
 
 Profile* cra::GetLoadedHostedProfile(const wchar_t* folder) {
   return LoadedHostedProfile(folder);
+}
+
+void __cdecl CraObserveHostedSecureDNS(CraHostedDNSObserver observer) {
+  if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)) return;
+  static base::NoDestructor<HostedDNSChanges> changes;
+  changes->Set(HostedProfileManager(), observer);
+}
+
+int __cdecl CraVisitHostedSecureDNS(int templates, void* context, CraHostedPreferenceVisit visit) {
+  if (!visit || !HostedProfileManager() || !g_browser_process->local_state()) return 0;
+  auto value = cra::ReadSecureDNS(*g_browser_process->local_state(), templates ? cra::kDnsTemplates : cra::kDnsMode);
+  if (!value) return 0;
+  visit(context, value->data(), value->size());
+  return 1;
+}
+
+int __cdecl CraHostedSecureDNSManaged() {
+  return HostedProfileManager() && g_browser_process->local_state() &&
+         cra::SecureDNSManaged(*g_browser_process->local_state());
+}
+
+int __cdecl CraSetHostedSecureDNS(const char* mode, const char* templates) {
+  return mode && templates && HostedProfileManager() && g_browser_process->local_state() &&
+         cra::WriteSecureDNS(*g_browser_process->local_state(), mode, templates);
 }
 
 int __cdecl CraVisitHostedProfilePreference(const wchar_t* folder,
