@@ -1,0 +1,84 @@
+#Requires -Version 7.4
+<#
+.SYNOPSIS
+Builds the production Windows launcher and a component CraApp.dll using Cra's
+original Windows startup, AppKit, CraCEF and quit integration.
+Stage build/component with build/launcher/app and a matching patched Chromium
+engine using windows/stage-application.ps1. Then run this test folder's run.ps1.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string] $OutputDirectory,
+    [string] $SourceRoot = (Join-Path $PSScriptRoot '../../..'),
+    [string] $VelopackArchive,
+    [ValidatePattern('^[0-9a-f]{40}$')][string] $SourceCommit
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$source = (Get-Item -LiteralPath $SourceRoot).FullName
+$windows = Join-Path $source 'windows'
+$frameworks = Join-Path $windows 'Frameworks'
+if (!$SourceCommit) { $SourceCommit = (& git -C $source rev-parse --verify HEAD).Trim() }
+$work = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+if (Test-Path -LiteralPath $work) { throw 'Choose an unused component build directory.' }
+$null = New-Item -ItemType Directory -Path $work
+
+if (!(Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+    $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath |
+        Select-Object -First 1
+    if (!$vs) { throw 'The Windows x64 Visual Studio tools are required.' }
+    Import-Module (Join-Path $vs 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+    Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64' | Out-Null
+}
+. (Join-Path $windows 'SwiftToolchain.ps1')
+$swift = Find-CraSwiftCompiler
+$launcher = Join-Path $work 'launcher'
+& (Join-Path $windows 'build-launcher.ps1') -OutputDirectory $launcher -VelopackArchive $VelopackArchive
+
+$native = Join-Path $frameworks 'WinHost'
+$drawing = Join-Path $frameworks 'SwiftUI/Drawing'
+$flags = @('-target', 'x86_64-unknown-windows-msvc', '-swift-version', '5', '-module-cache-path', (Join-Path $work 'module-cache'), '-I', $work)
+foreach ($include in 'WinHost', 'Darwin/SocketSupport', 'SwiftUI/Drawing/include', 'CoreGraphics/WindowsDrawing/include',
+         'AppKit/Drawing/include', 'UniformTypeIdentifiers/Native', 'CraCEF/Transport/include', 'CraCEF/HostedStartup') {
+    $flags += '-I', (Join-Path $frameworks $include)
+}
+$objects = @(foreach ($module in 'CoreFoundation', 'CoreGraphics', 'UniformTypeIdentifiers', 'AppKit', 'CraCEF') {
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $frameworks $module) -Recurse -Filter '*.swift' -File |
+        Sort-Object FullName | ForEach-Object FullName)
+    $obj = Join-Path $work "$module.obj"
+    & $swift @flags -parse-as-library -static -whole-module-optimization -emit-object -emit-module -module-name $module `
+        -emit-module-path (Join-Path $work "$module.swiftmodule") -o $obj @files | Out-Host
+    $obj
+})
+$nativeInputs = @(
+    'WinHost/WinHost.c', 'WinHost/WinSaveDialog.c', 'WinHost/WinDisplayLink.c',
+    'WinHost/WinAppearance.cpp', 'WinHost/WinPaint.cpp', 'SwiftUI/Drawing/CraDrawing.cpp',
+    'CoreGraphics/WindowsDrawing/CraGraphics.cpp', 'AppKit/Drawing/ControlDrawing.cpp',
+    'UniformTypeIdentifiers/Native/FileAssociations.c', 'Darwin/SocketSupport/Files.c', 'CraCEF/Transport/CraCefTransport.cpp'
+)
+if (Test-Path -LiteralPath (Join-Path $native 'WinDefaultBrowser.c')) { $nativeInputs += 'WinHost/WinDefaultBrowser.c' }
+$objects += @(foreach ($inputFile in $nativeInputs) {
+    $name = [IO.Path]::GetFileNameWithoutExtension($inputFile)
+    $obj = Join-Path $work "$name.obj"
+    $language = @(if ($inputFile.EndsWith('.cpp')) { '/std:c++17'; '/EHsc' } else { '/std:c17' })
+    & cl.exe /nologo /c /MD /O2 /utf-8 @language "/I$native" "/I$drawing/include" "/Fo$obj" (Join-Path $frameworks $inputFile) | Out-Host
+    $obj
+})
+$inputs = @((Join-Path $PSScriptRoot 'main.swift'))
+$inputs += 'Sources/Cra/App/WindowsBrowserEntry.swift', 'Sources/Cra/App/WindowsLaunchArguments.swift',
+    'Sources/Cra/Services/ChromiumQuitCancel.swift', 'Packages/CraCore/Sources/CraCore/DataFolderPath.swift',
+    'windows/Frameworks/Darwin/Files.swift' | ForEach-Object { Join-Path $source $_ }
+$pointer = Join-Path $source 'Sources/Cra/App/WindowsHostedPointer.swift'
+if (Test-Path -LiteralPath $pointer) { $inputs += $pointer }
+$libs = 'user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32', 'shell32',
+    'bcrypt', 'runtimeobject', 'advapi32', 'comctl32' | ForEach-Object { '-Xlinker'; "$_.lib" }
+$app = (New-Item -ItemType Directory -Path (Join-Path $work 'component')).FullName
+$dll = Join-Path $app 'CraApp.dll'
+& $swift @flags -parse-as-library -whole-module-optimization -emit-library -module-name CraHostedChromiumComponent -o $dll `
+    @inputs @objects @libs -Xlinker /EXPORT:CraStartWindowsBrowser
+$exports = & dumpbin.exe /nologo /exports $dll
+if (!($exports -match '\sCraStartWindowsBrowser\s*$')) { throw 'The component lacks the production startup export.' }
+Set-Content -LiteralPath (Join-Path $work 'source-commit.txt') -Value $SourceCommit
+Write-Host "Built Cra's production entry, launcher and Swift bridge for the hosted Chromium component test in $work."

@@ -1,0 +1,232 @@
+#Requires -Version 7.4
+<#
+.SYNOPSIS
+Runs the staged component on the signed-in Windows desktop using its production
+Cra.exe and a fresh isolated profile. Requires Python 3 and the Chromium version
+of the staged engine. The result directory contains the screenshot and receipts.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string] $ApplicationDirectory,
+    [Parameter(Mandatory)][string] $ResultDirectory,
+    [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+\.\d+$')][string] $EngineVersion,
+    [switch] $OnDesktop
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$app = (Get-Item -LiteralPath $ApplicationDirectory).FullName
+$result = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ResultDirectory)
+$launcherPath = (Get-Item -LiteralPath (Join-Path $app 'Cra.exe')).FullName
+$hostPath = (Get-Item -LiteralPath (Join-Path $app 'CraHost.exe')).FullName
+foreach ($name in 'CraApp.dll', 'chrome.dll', 'chrome_elf.dll') {
+    if (!(Test-Path -LiteralPath (Join-Path $app $name) -PathType Leaf)) { throw "The staged component is missing $name." }
+}
+
+if (!$OnDesktop) {
+    if (Test-Path -LiteralPath $result) { throw 'Choose an unused desktop result directory.' }
+    $null = New-Item -ItemType Directory -Path $result
+    $taskName = 'Cra-Hosted-Chromium-Component-' + [guid]::NewGuid().ToString('N')
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+    $pwsh = (Get-Process -Id $PID).Path
+    $args = '-NoProfile -NonInteractive -WindowStyle Hidden -File "{0}" -OnDesktop -ApplicationDirectory "{1}" -ResultDirectory "{2}" -EngineVersion {3}' `
+        -f $PSCommandPath, $app, $result, $EngineVersion
+    $action = New-ScheduledTaskAction -Execute $pwsh -Argument $args -WorkingDirectory $app
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    try {
+        Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings | Out-Null
+        Start-ScheduledTask -TaskName $taskName
+        $deadline = (Get-Date).AddSeconds(110)
+        do {
+            Start-Sleep -Milliseconds 500
+            $task = Get-ScheduledTask -TaskName $taskName
+            $state = Get-ScheduledTaskInfo -TaskName $taskName
+            if ($state.LastRunTime.Year -gt 2000 -and $task.State -ne 'Running' -and $state.LastTaskResult -ne 267009) { break }
+        } while ((Get-Date) -lt $deadline)
+        foreach ($name in 'component.log', 'supervisor.log') {
+            $diagnostics = Join-Path $result $name
+            if (Test-Path -LiteralPath $diagnostics) { Get-Content -LiteralPath $diagnostics }
+        }
+        if ($state.LastTaskResult -ne 0 -or !(Test-Path -LiteralPath (Join-Path $result 'success'))) {
+            throw "Hosted Chromium component did not pass. Evidence is in $result."
+        }
+        Write-Host "Desktop evidence: $result"
+    } finally {
+        if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+            if ((Get-ScheduledTask -TaskName $taskName).State -eq 'Running') { Stop-ScheduledTask -TaskName $taskName }
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+        }
+    }
+    return
+}
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class CraRendererSandbox {
+    [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint process);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("advapi32.dll", SetLastError=true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError=true)] static extern bool GetTokenInformation(IntPtr token, int information, IntPtr data, uint bytes, out uint length);
+    [DllImport("advapi32.dll")] static extern bool IsTokenRestricted(IntPtr token);
+    [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
+    [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr sid, uint index);
+
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr window);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
+
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam, StringBuilder text, uint flags, uint timeout, out IntPtr result);
+
+    public static string LaunchError(uint id) {
+        IntPtr window = IntPtr.Zero;
+        uint pid;
+        while ((window = FindWindowEx(IntPtr.Zero, window, "#32770", "Cra could not start")) != IntPtr.Zero) {
+            GetWindowThreadProcessId(window, out pid);
+            if (pid != id) continue;
+            IntPtr child = IntPtr.Zero;
+            while ((child = FindWindowEx(window, child, "Static", null)) != IntPtr.Zero) {
+                var caption = new StringBuilder(1024);
+                if (SendMessageTimeout(child, 0x000D, new IntPtr(caption.Capacity), caption, 2, 200, out _) != IntPtr.Zero && caption.Length > 0)
+                    return caption.ToString();
+            }
+            return "Cra showed a startup error dialog.";
+        }
+        return null;
+    }
+
+    public static bool Focus(uint id) {
+        IntPtr window = IntPtr.Zero;
+        uint pid;
+        while ((window = FindWindowEx(IntPtr.Zero, window, "CraFrameworkWindow", "Cra hosted Chromium component verification")) != IntPtr.Zero) {
+            GetWindowThreadProcessId(window, out pid);
+            if (pid != id || !IsWindowVisible(window)) continue;
+            IntPtr foreground = GetForegroundWindow();
+            if (window == foreground && IsZoomed(window)) return true;
+            uint thread = GetWindowThreadProcessId(foreground, out pid), current = GetCurrentThreadId();
+            bool attached = thread != 0 && thread != current && AttachThreadInput(current, thread, true);
+            try {
+                ShowWindowAsync(window, 3);
+                SetForegroundWindow(window);
+                return GetForegroundWindow() == window && IsZoomed(window);
+            } finally { if (attached) AttachThreadInput(current, thread, false); }
+        }
+        return false;
+    }
+
+    public static string Read(uint id) {
+        IntPtr process = OpenProcess(0x1000, false, id);
+        if (process == IntPtr.Zero) return null;
+        try {
+            IntPtr token;
+            if (!OpenProcessToken(process, 8, out token)) return null;
+            try {
+                uint length;
+                GetTokenInformation(token, 25, IntPtr.Zero, 0, out length);
+                if (length == 0 || length > 65536) return null;
+                IntPtr data = Marshal.AllocHGlobal((int)length);
+                try {
+                    if (!GetTokenInformation(token, 25, data, length, out length)) return null;
+                    IntPtr sid = Marshal.ReadIntPtr(data);
+                    byte count = Marshal.ReadByte(GetSidSubAuthorityCount(sid));
+                    if (count == 0) return null;
+                    int integrity = Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)count - 1));
+                    bool restricted = IsTokenRestricted(token);
+                    bool appContainer = GetTokenInformation(token, 29, data, 4, out length) && Marshal.ReadInt32(data) != 0;
+                    return integrity <= 0x1000 && (restricted || appContainer)
+                        ? "integrity=0x" + integrity.ToString("x") + ", restricted=" + restricted + ", AppContainer=" + appContainer
+                        : null;
+                } finally { Marshal.FreeHGlobal(data); }
+            } finally { CloseHandle(token); }
+        } finally { CloseHandle(process); }
+    }
+}
+'@
+
+$fixture = $null
+$launcher = $null
+$browser = $null
+try {
+    $python = (Get-Command python.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $fixtureURL = Join-Path $result 'fixture.url'
+    $fixture = Start-Process -FilePath $python -ArgumentList ('"{0}" "{1}"' -f (Join-Path $PSScriptRoot 'fixture.py'), $fixtureURL) `
+        -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $result 'fixture.log')
+    $startup = (Get-Date).AddSeconds(8)
+    while (!(Test-Path -LiteralPath $fixtureURL) -and (Get-Date) -lt $startup -and !$fixture.HasExited) { Start-Sleep -Milliseconds 100 }
+    $base = Get-Content -LiteralPath $fixtureURL -Raw
+    if ($base -cnotmatch '^http://127\.0\.0\.1:\d{1,5}$') { throw 'A loopback-only fixture URL was required.' }
+    $profile = Join-Path $result 'profile'
+    if (Test-Path -LiteralPath $profile) { throw 'The component requires a fresh isolated profile.' }
+    $env:CRA_DATA_DIR = $profile
+    $env:CRA_HOSTED_COMPONENT_ROOT = $result
+    $env:CRA_HOSTED_COMPONENT_VERSION = $EngineVersion
+    $launcher = Start-Process -FilePath $launcherPath -WorkingDirectory $app -ArgumentList "$base/first" -PassThru
+    $deadline = (Get-Date).AddSeconds(85)
+    $sandboxVerified = $false
+    $focused = $false
+    while ((Get-Date) -lt $deadline) {
+        if (!$browser) {
+            $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($launcher.Id) AND Name = 'CraHost.exe'"
+            foreach ($candidate in $children) {
+                if ($candidate.ExecutablePath -ieq $hostPath) {
+                    $browser = [Diagnostics.Process]::GetProcessById($candidate.ProcessId)
+                    $null = $browser.Handle # Preserve the original handle after process exit.
+                    break
+                }
+            }
+            if (!$launcher.HasExited) {
+                $launchError = [CraRendererSandbox]::LaunchError([uint32]$launcher.Id)
+                if ($launchError) { throw "Cra.exe reported: $launchError" }
+            }
+            if ($launcher.HasExited -and $launcher.ExitCode -ne 0) { throw "Cra.exe exited with $($launcher.ExitCode)." }
+        } elseif ($browser.HasExited) { break }
+        elseif (!$focused) { $focused = [CraRendererSandbox]::Focus([uint32]$browser.Id) }
+        elseif (!$sandboxVerified -and (Test-Path -LiteralPath (Join-Path $result 'sandbox.request'))) {
+            $reportedID = [int](Get-Content -LiteralPath (Join-Path $result 'browser.pid') -Raw)
+            if ($reportedID -ne $browser.Id) { throw 'The startup receipt does not belong to the production launcher child.' }
+            $renderers = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($browser.Id) AND Name = 'CraHost.exe'" |
+                Where-Object { $_.ExecutablePath -ieq $hostPath -and $_.CommandLine -match '(?:^|\s|\")--type=renderer(?:\s|\"|$)' })
+            if ($renderers.Count) {
+                $tokens = @(foreach ($renderer in $renderers) {
+                    if ($renderer.CommandLine -match '--(?:no-sandbox|disable-renderer-sandbox)(?:\W|$)') {
+                        throw 'The isolated renderer command line contains a sandbox bypass switch.'
+                    }
+                    $token = [CraRendererSandbox]::Read([uint32]$renderer.ProcessId)
+                    if ($token) { $token }
+                })
+                if ($tokens.Count -eq $renderers.Count) {
+                    Add-Content -LiteralPath (Join-Path $result 'supervisor.log') -Value ($tokens | ForEach-Object { "Sandbox token $_" })
+                    Set-Content -LiteralPath (Join-Path $result 'sandbox.pass') -Value 'verified' -Encoding ascii -NoNewline
+                    $sandboxVerified = $true
+                }
+            }
+        }
+        Start-Sleep -Milliseconds 350
+    }
+    if (!$browser -or !$browser.HasExited) { throw 'The launched browser did not return before the desktop test timeout.' }
+    if ($browser.ExitCode -ne 0) { throw "The browser process returned $($browser.ExitCode)." }
+    if (!$sandboxVerified -or !(Select-String -LiteralPath (Join-Path $result 'component.log') -Pattern '^PASS framework integration finished$' -Quiet)) {
+        throw 'The browser exited without the screenshot, navigation and verified-sandbox result.'
+    }
+    Set-Content -LiteralPath (Join-Path $result 'success') -Value 'browser exited normally'
+} catch {
+    Add-Content -LiteralPath (Join-Path $result 'supervisor.log') -Value $_.Exception.Message
+    throw
+} finally {
+    # These handles are scoped to the two processes launched by this fixture
+    # and the verified child of that specific launcher in its staged folder.
+    foreach ($process in $browser, $launcher, $fixture) {
+        if ($process) {
+            if (!$process.HasExited) { $process.Kill() }
+            $process.Dispose()
+        }
+    }
+}
