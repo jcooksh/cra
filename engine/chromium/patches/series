@@ -35,6 +35,7 @@ cra-content-blocking.patch
 cra-private-content-filter.patch
 cra-demand-content-filter.patch
 cra-page-menu.patch
+cra-page-menu-mac.patch
 context-menu-embedded-view.patch
 cra-relaunch.patch
 cra-links.patch

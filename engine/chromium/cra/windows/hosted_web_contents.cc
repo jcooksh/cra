@@ -32,10 +32,13 @@
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/exclusive_access/exclusive_access_bubble_type.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/unload_controller.h"
+#include "chrome/app/chrome_command_ids.h"
 #include "chrome/common/chrome_constants.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/context_menu_params.h"
 #include "content/public/browser/cra_approved_link_drop.h"
 #include "content/public/browser/media_player_id.h"
 #include "content/public/browser/media_session.h"
@@ -57,6 +60,7 @@
 #include "cra/windows/hosted_document_start_win.h"
 #include "net/base/net_errors.h"
 #include "net/cert/x509_util.h"
+#include "ui/menus/simple_menu_model.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/views/controls/webview/cra_hosted_page.h"
@@ -68,6 +72,8 @@ struct CraWindowsPage final : public content::WebContentsObserver,
   ~CraWindowsPage() override;
 
   void SetObserver(void* context, CraPageObserver callback);
+  void RequestLinkWindow(const GURL& url, CraHostedLinkWindow kind);
+  void ReportExclusiveAccess(int notice, bool force_update);
   void OnFindResultAvailable(content::WebContents* page) override;
   void OnFindTabHelperDestroyed(find_in_page::FindTabHelper* helper) override;
   cra::PageFindSession find_session;
@@ -87,6 +93,8 @@ struct CraWindowsPage final : public content::WebContentsObserver,
   void MediaStoppedPlaying(const MediaPlayerInfo& info,
                            const content::MediaPlayerId& id,
                            MediaStoppedReason reason) override;
+  void DidToggleFullscreenModeForTab(bool entered_fullscreen,
+                                    bool will_cause_resize) override;
   void WebContentsDestroyed() override;
 
   base::WeakPtr<content::WebContents> contents;
@@ -104,6 +112,9 @@ struct CraWindowsPage final : public content::WebContentsObserver,
   void Notify(CraPageEvent kind, const GURL* target = nullptr, int status = 0);
   void Deliver(Event event);
   void NotifyVideoPictureInPicture();
+  void NotifyExclusiveAccess(bool force_update);
+
+  int exclusive_access_notice_ = EXCLUSIVE_ACCESS_BUBBLE_TYPE_NONE;
 
   std::set<content::MediaPlayerId> sounding_;
   CraPageVideoPictureInPictureState picture_in_picture_ =
@@ -113,8 +124,130 @@ struct CraWindowsPage final : public content::WebContentsObserver,
   base::WeakPtrFactory<CraWindowsPage> weak_factory_{this};
 };
 
+namespace {
+
+const void* HostedPageHandleKey() {
+  static const char key = 0;
+  return &key;
+}
+
+struct HostedPageHandle final : base::SupportsUserData::Data {
+  explicit HostedPageHandle(CraWindowsPage* page) : page(page) {}
+  const raw_ptr<CraWindowsPage> page;
+};
+
+CraWindowsPage* FindHostedPage(content::WebContents* contents) {
+  if (!contents || contents->IsBeingDestroyed()) {
+    return nullptr;
+  }
+  auto* handle =
+      static_cast<HostedPageHandle*>(contents->GetUserData(HostedPageHandleKey()));
+  return handle ? handle->page.get() : nullptr;
+}
+
+constexpr int kOpenLinkLittleWindow = cra::kCraMenuFirst + 2;
+
+bool CanOpenLinkWindow(const content::ContextMenuParams& params) {
+  return params.link_url.is_valid() && params.link_url.SchemeIsHTTPOrHTTPS();
+}
+
+void BuildHostedLinkMenu(content::WebContents* contents,
+                         const content::ContextMenuParams& params,
+                         ui::SimpleMenuModel* model) {
+  if (!FindHostedPage(contents) || contents->GetBrowserContext()->IsOffTheRecord() ||
+      !CanOpenLinkWindow(params)) {
+    return;
+  }
+  if (const auto row = model->GetIndexOfCommandId(IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW)) {
+    model->InsertItemAt(*row + 1, kOpenLinkLittleWindow, u"Open Link in Little Window");
+  }
+}
+
+bool RunHostedLinkCommand(content::WebContents* contents,
+                          const content::ContextMenuParams& params,
+                          int command) {
+  auto* page = FindHostedPage(contents);
+  if (!page) {
+    return false;
+  }
+  CraHostedLinkWindow kind;
+  switch (command) {
+    case IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW:
+      kind = CraHostedLinkNewWindow;
+      break;
+    case IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD:
+      kind = CraHostedLinkIncognitoWindow;
+      break;
+    case kOpenLinkLittleWindow:
+      if (contents->GetBrowserContext()->IsOffTheRecord()) {
+        return true;
+      }
+      kind = CraHostedLinkLittleWindow;
+      break;
+    default:
+      return false;
+  }
+  // Only Chromium's filtered page link belongs on the app's window-opening
+  // path. Consume the handled command even if its page is closing.
+  if (CanOpenLinkWindow(params)) {
+    page->RequestLinkWindow(params.link_url, kind);
+  }
+  return true;
+}
+
+bool ObserveHostedExclusiveAccess(content::WebContents* contents,
+                                  int notice,
+                                  bool force_update) {
+  if (auto* page = FindHostedPage(contents)) {
+    page->ReportExclusiveAccess(notice, force_update);
+  }
+  // Preserve Chromium's native security notice and dismissal behavior.
+  return false;
+}
+
+}  // namespace
+
+void cra::InstallWindowsHostedExclusiveAccessHook() {
+  g_exclusive_access_notice = &ObserveHostedExclusiveAccess;
+}
+
+void cra::InstallWindowsHostedPageMenuHooks() {
+  g_page_menu_built = &BuildHostedLinkMenu;
+  g_page_menu_command = &RunHostedLinkCommand;
+}
+
 CraWindowsPage::CraWindowsPage(content::WebContents* page)
-    : content::WebContentsObserver(page), contents(page->GetWeakPtr()) {}
+    : content::WebContentsObserver(page), contents(page->GetWeakPtr()) {
+  page->SetUserData(HostedPageHandleKey(), std::make_unique<HostedPageHandle>(this));
+}
+
+void CraWindowsPage::RequestLinkWindow(const GURL& url, CraHostedLinkWindow kind) {
+  Notify(CraPageLinkWindowRequested, &url, kind);
+}
+
+void CraWindowsPage::ReportExclusiveAccess(int notice, bool force_update) {
+  exclusive_access_notice_ = notice;
+  NotifyExclusiveAccess(force_update);
+}
+
+void CraWindowsPage::DidToggleFullscreenModeForTab(bool, bool) {
+  NotifyExclusiveAccess(false);
+}
+
+void CraWindowsPage::NotifyExclusiveAccess(bool force_update) {
+  int notice = exclusive_access_notice_;
+  // Windows' native embedded fullscreen is outside Chromium's browser-window
+  // fullscreen controller. Keep it combined with the controller's lock state.
+  if (contents && cra::g_hosted_fullscreen_state &&
+      cra::g_hosted_fullscreen_state(contents.get()) == 1) {
+    if (notice == EXCLUSIVE_ACCESS_BUBBLE_TYPE_NONE) {
+      notice = EXCLUSIVE_ACCESS_BUBBLE_TYPE_FULLSCREEN_EXIT_INSTRUCTION;
+    } else if (notice == EXCLUSIVE_ACCESS_BUBBLE_TYPE_POINTERLOCK_EXIT_INSTRUCTION) {
+      notice = EXCLUSIVE_ACCESS_BUBBLE_TYPE_FULLSCREEN_POINTERLOCK_EXIT_INSTRUCTION;
+    }
+  }
+  Notify(CraPageExclusiveAccessChanged, nullptr, (notice << 1) | force_update);
+}
 
 void CraWindowsPage::OnFindResultAvailable(content::WebContents* page) {
   if (!find_callback || !find_helper || !find_session.generation().is_valid()) {
@@ -136,6 +269,7 @@ CraWindowsPage::~CraWindowsPage() {
     find_helper->RemoveObserver(this);
   }
   if (contents) {
+    contents->RemoveUserData(HostedPageHandleKey());
     content::SetCraApprovedLinkDropHandler(contents.get(), {});
   }
 }
@@ -238,6 +372,7 @@ void CraWindowsPage::NotifyVideoPictureInPicture() {
 }
 
 void CraWindowsPage::WebContentsDestroyed() {
+  web_contents()->RemoveUserData(HostedPageHandleKey());
   contents.reset();
   Notify(CraPageClosed);
 }

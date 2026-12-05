@@ -1,0 +1,54 @@
+diff --git a/chrome/browser/ui/exclusive_access/exclusive_access_manager.cc b/chrome/browser/ui/exclusive_access/exclusive_access_manager.cc
+--- a/chrome/browser/ui/exclusive_access/exclusive_access_manager.cc
++++ b/chrome/browser/ui/exclusive_access/exclusive_access_manager.cc
+@@ -11,6 +11,7 @@
+ #include "base/metrics/histogram_functions.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/app_mode/app_mode_utils.h"
++#include "chrome/browser/cra_engine_hooks.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/exclusive_access/exclusive_access_context.h"
+ #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
+@@ -145,9 +146,30 @@
+ void ExclusiveAccessManager::UpdateBubble(
+     ExclusiveAccessBubbleHideCallback first_hide_callback,
+     bool force_update) {
++  const auto type = GetExclusiveAccessExitBubbleType();
++  if (cra::g_exclusive_access_notice) {
++    WebContents* tab = fullscreen_controller_.exclusive_access_tab();
++    if (!tab) {
++      tab = pointer_lock_controller_.exclusive_access_tab();
++    }
++    if (!tab) {
++      tab = keyboard_lock_controller_.exclusive_access_tab();
++    }
++    // A controller clears its exclusive tab before requesting the NONE
++    // update. The previous tab still owns the notice being dismissed.
++    if (cra_previous_exclusive_access_tab_.get() != tab) {
++      if (auto* previous = cra_previous_exclusive_access_tab_.get()) {
++        cra::g_exclusive_access_notice(previous, EXCLUSIVE_ACCESS_BUBBLE_TYPE_NONE, false);
++      }
++      cra_previous_exclusive_access_tab_ = tab ? tab->GetWeakPtr() : base::WeakPtr<WebContents>();
++    }
++    if (tab) {
++      cra::g_exclusive_access_notice(tab, type, force_update);
++    }
++  }
+   exclusive_access_context_->UpdateExclusiveAccessBubble(
+       {.origin = GetExclusiveAccessBubbleOrigin(),
+-       .type = GetExclusiveAccessExitBubbleType(),
++       .type = type,
+        .force_update = force_update},
+       std::move(first_hide_callback));
+ }
+diff --git a/chrome/browser/ui/exclusive_access/exclusive_access_manager.h b/chrome/browser/ui/exclusive_access/exclusive_access_manager.h
+--- a/chrome/browser/ui/exclusive_access/exclusive_access_manager.h
++++ b/chrome/browser/ui/exclusive_access/exclusive_access_manager.h
+@@ -133,5 +133,7 @@
+   std::optional<ui::ScopedUnownedUserData<ExclusiveAccessManager>>
+       scoped_unowned_user_data_;
+
++  base::WeakPtr<content::WebContents> cra_previous_exclusive_access_tab_;
++
+   base::WeakPtrFactory<ExclusiveAccessManager> weak_ptr_factory_{this};
+ };

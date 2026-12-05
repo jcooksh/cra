@@ -109,6 +109,14 @@ enum CraPageEvent {
   CraPageVideoPictureInPictureChanged = 9,
   CraPageAudibleChanged = 10,
   CraPageSoundPlayingChanged = 11,
+  CraPageLinkWindowRequested = 12,
+  CraPageExclusiveAccessChanged = 13,
+};
+
+enum CraHostedLinkWindow {
+  CraHostedLinkNewWindow = 0,
+  CraHostedLinkIncognitoWindow = 1,
+  CraHostedLinkLittleWindow = 2,
 };
 
 enum CraPageVideoPictureInPictureState {
@@ -118,7 +126,9 @@ enum CraPageVideoPictureInPictureState {
 };
 
 // Strings are nullable and valid only during the callback. Status is the HTTP
-// status, Chromium net error, video Picture in Picture state, or audio flag.
+// status, Chromium net error, video Picture in Picture state, audio flag, or link window.
+// For exclusive access, the low bit is force-update and the remaining bits
+// hold the Chromium ExclusiveAccessBubbleType.
 typedef void(__cdecl* CraPageObserver)(void* context,
                                      int event,
                                      const char* url_utf8,
@@ -170,6 +180,9 @@ __declspec(dllexport) int __cdecl CraHostedMediaIsPlaying(void);
 class Profile;
 
 namespace cra {
+
+void InstallWindowsHostedPageMenuHooks();
+void InstallWindowsHostedExclusiveAccessHook();
 // A regular profile from the live hosted engine, borrowed on its UI thread.
 Profile* GetLoadedHostedProfile(const wchar_t* folder);
 }  // namespace cra

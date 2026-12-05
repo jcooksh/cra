@@ -3,6 +3,13 @@ import AppKit
 import CraCefTransport
 import Foundation
 
+public enum CraExclusiveAccessNotice: Int {
+    case none = 0, fullscreen, fullscreenPointerLock, pointerLock, keyboardLock
+    case browserFullscreen, extensionFullscreen
+}
+
+public enum CraLinkWindow: Int { case new = 0, incognito, little }
+
 public enum CraFindAction: Int { case show, next, previous }
 
 @MainActor
@@ -16,6 +23,8 @@ public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didRestoreHistoryEntries count: Int, error: String?)
     func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo)
     func browser(_ browser: CraBrowser, didFindMatches count: Int, activeMatch: Int, generation: UUID, quote: Bool, identifier: Int, finalUpdate: Bool)
+    func browser(_ browser: CraBrowser, exclusiveAccessNotice notice: CraExclusiveAccessNotice, force: Bool)
+    func browser(_ browser: CraBrowser, requestsWindowWithURL url: String, kind: CraLinkWindow)
     func browserDidClose(_ browser: CraBrowser)
     func browser(_ browser: CraBrowser, didChangeAudible audible: Bool)
     func browser(_ browser: CraBrowser, didChangeSoundPlaying playing: Bool)
@@ -25,6 +34,9 @@ public protocol CraBrowserDelegate: AnyObject {
 }
 
 public extension CraBrowserDelegate {
+    func browser(_ browser: CraBrowser, exclusiveAccessNotice notice: CraExclusiveAccessNotice, force: Bool) {}
+    func browser(_ browser: CraBrowser, requestsWindowWithURL url: String, kind: CraLinkWindow) {}
+
     func browser(_ browser: CraBrowser, didFindMatches count: Int, activeMatch: Int, generation: UUID, quote: Bool, identifier: Int, finalUpdate: Bool) {}
     func browser(_ browser: CraBrowser, didChangeAudible audible: Bool) {}
     func browser(_ browser: CraBrowser, didChangeSoundPlaying playing: Bool) {}
@@ -632,6 +644,14 @@ public final class CraBrowser: NSObject {
         case .finished: emit("finish", value: event.url, status: Int(event.status))
         case .failed: emit("error", value: event.url, status: Int(event.status))
         case .closed: stopNativePage()
+        case .exclusiveAccessChanged:
+            if let notice = CraExclusiveAccessNotice(rawValue: Int(event.status >> 1)) {
+                delegate?.browser(self, exclusiveAccessNotice: notice, force: event.status & 1 != 0)
+            }
+        case .linkWindowRequested:
+            if let url = event.url, let kind = CraLinkWindow(rawValue: Int(event.status)) {
+                delegate?.browser(self, requestsWindowWithURL: url, kind: kind)
+            }
         case .audibleChanged:
             let audible = event.status != 0
             if isAudible != audible {
