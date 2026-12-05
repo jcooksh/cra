@@ -382,13 +382,16 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         browser.setFocused(true)
         let setup = "const e=document.createElement('textarea');e.id='cra-edit-test';e.value='shared source';document.body.append(e);e.focus();'cra-edit-pass'"
         let editor = "document.getElementById('cra-edit-test')"
-        guard await evaluate(setup), window.firstResponder === browser.containerView,
-              send("selectAll:"), await matches("\(editor).selectionStart === 0 && \(editor).selectionEnd === 13"),
-              send("delete:"), await matches("\(editor).value === ''"),
-              send("undo:"), await matches("\(editor).value === 'shared source'"),
-              send("redo:"), await matches("\(editor).value === ''") else {
-            fail("The Edit menu responder chain did not select, delete, undo and redo in the focused Blink textarea")
-            return
+        guard await evaluate(setup) else { fail("Could not create the editing test textarea"); return }
+        guard window.firstResponder === browser.containerView else {
+            fail("Hosted viewport did not own Windows keyboard focus after setFocused(true)"); return
+        }
+        let actions = [("selectAll:", "\(editor).selectionStart === 0 && \(editor).selectionEnd === 13"),
+                       ("delete:", "\(editor).value === ''"), ("undo:", "\(editor).value === 'shared source'"),
+                       ("redo:", "\(editor).value === ''")]
+        for (name, expected) in actions {
+            guard send(name) else { fail("Original responder chain did not dispatch \(name) to the focused page"); return }
+            guard await matches(expected) else { fail("Chromium received \(name) but the textarea did not reach its expected state"); return }
         }
         // Do not read or replace the user's clipboard. Observe only the real paste
         // event, cancel its default action before it inserts any data into the DOM.
