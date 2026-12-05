@@ -6,8 +6,6 @@ public final class NSRunningApplication: @unchecked Sendable {
     public struct ActivationOptions: OptionSet {
         public let rawValue: UInt
         public init(rawValue: UInt) { self.rawValue = rawValue }
-        public static let activateAllWindows = Self(rawValue: 1 << 0)
-        public static let activateIgnoringOtherApps = Self(rawValue: 1 << 1)
     }
 
     public static let current = NSRunningApplication(processIdentifier: Int32(bitPattern: GetCurrentProcessId()))!
@@ -76,6 +74,7 @@ public final class NSRunningApplication: @unchecked Sendable {
     /// Windows restricts foreground transfers to processes with foreground permission.
     @MainActor @discardableResult
     public func activate(options: ActivationOptions = []) -> Bool {
+        guard options.isEmpty else { return false }
         if isActive { return true }
         guard !isTerminated, let window = activationWindow(), !isTerminated,
               Self.owner(of: window) == processIdentifier else { return false }
@@ -85,6 +84,7 @@ public final class NSRunningApplication: @unchecked Sendable {
 
     @MainActor @discardableResult
     public func activate(from source: NSRunningApplication, options: ActivationOptions = []) -> Bool {
+        guard options.isEmpty else { return false }
         if isActive { return true }
         guard source.isSameProcess(as: Self.current), source.isActive else { return false }
         return activate(options: options)
