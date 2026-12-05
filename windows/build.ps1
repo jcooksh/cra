@@ -721,6 +721,16 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $dialogTextProof $appOutput
     Write-Host "Built $dialogTextProof from the original dialog explanation text."
 
+    $editPinnedSources = @('App/CraCoreExports', 'UI/Colors', 'UI/Windows/DialogClick', 'UI/Windows/DialogComponents',
+                           'UI/Windows/DialogExplanation', 'UI/Windows/EditPinnedURLDialog' |
+                           ForEach-Object { Join-Path $repo "Sources/Cra/$_.swift" })
+    $editPinnedSource = Join-Path $PSScriptRoot 'Tests/EditPinnedURL/main.swift'
+    $editPinnedProof = Join-Path $appOutput 'CraEditPinnedURLTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraEditPinnedURLTests `
+        -o $editPinnedProof $editPinnedSource @editPinnedSources @coreArguments @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $editPinnedProof $appOutput
+    Write-Host "Built $editPinnedProof with the original Edit Pinned URL dialog."
+
     $settingsSearchContent = Join-Path $repo 'Sources/Cra/UI/Settings/SettingsSearchContent.swift'
     $swiftUIGroupTest = Join-Path $PSScriptRoot 'Tests/SwiftUIGroup/main.swift'
     $swiftUIGroupProof = Join-Path $appOutput 'CraSwiftUIGroupTests.exe'

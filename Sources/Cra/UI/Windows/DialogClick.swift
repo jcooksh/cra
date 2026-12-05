@@ -16,9 +16,19 @@ enum DialogClick {
     /// Clicks the middle of the target `title` in `window`. False when it has no frame there.
     @discardableResult
     static func post(_ title: String, in window: NSWindow) -> Bool {
-        guard let frame = frames[title], let root = window.contentView, root.bounds.contains(NSPoint(x: frame.midX, y: frame.midY)) else { return false }
+        guard let root = window.contentView else { return false }
+        #if os(Windows)
+        func find(_ view: NSView) -> NSButton? {
+            if let button = view as? NSButton, button.accessibilityLabel() == title, !button.isHiddenOrHasHiddenAncestor { return button }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        guard let button = find(root) else { return false }
+        let at = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+        #else
+        guard let frame = frames[title], root.bounds.contains(NSPoint(x: frame.midX, y: frame.midY)) else { return false }
         let mid = NSPoint(x: frame.midX, y: root.isFlipped ? frame.midY : root.bounds.height - frame.midY)
         let at = root.convert(mid, to: nil)
+        #endif
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             guard let event = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
@@ -32,6 +42,9 @@ enum DialogClick {
 extension View {
     /// A button scenario hooks can click by `title` (DialogClick).
     @ViewBuilder func clickTarget(_ title: String) -> some View {
+        #if os(Windows)
+        accessibilityLabel(title)
+        #else
         if DialogClick.recording {
             onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                 MainActor.assumeIsolated { DialogClick.frames[title] = frame }
@@ -39,5 +52,6 @@ extension View {
         } else {
             self
         }
+        #endif
     }
 }

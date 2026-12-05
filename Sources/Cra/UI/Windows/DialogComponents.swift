@@ -28,11 +28,14 @@ struct DialogSurface: ViewModifier {
     @Environment(\.dialogPalette) private var palette
 
     func body(content: Content) -> some View {
-        content
-            // No rounder than the sheet it covers: macOS 15's 10 pt sheet showed white in a 16 pt card's corners (#753).
-            .background(Color(palette.card), in: RoundedRectangle(
-                cornerRadius: DialogCorner.radius(cornerRadius, macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion),
-                style: .continuous))
+        #if os(macOS)
+        // No rounder than the sheet it covers: macOS 15's 10 pt sheet showed white in a 16 pt card's corners (#753).
+        let radius = DialogCorner.radius(cornerRadius, macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
+        #else
+        let radius = cornerRadius
+        #endif
+        return content
+            .background(Color(palette.card), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .environment(\.colorScheme, palette.isDark ? .dark : .light)
     }
 }
@@ -91,7 +94,11 @@ struct DialogButton: View {
                         // The 11 pt symbol is 15 pt wide. Centred in the 28 pt key it starts at 6.5 pt, which a 1x screen
                         // rounds down, and its 1x glyph sits a further half point left: a point left of the middle there.
                         // A point of lead on 1x puts it back; Retina draws the half point as it is.
+                        #if os(Windows)
+                        Text(key)
+                        #else
                         if key == "↩" { Image(systemName: "return").padding(.leading, displayScale < 2 ? 1 : 0) } else { Text(key) }
+                        #endif
                     }
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(destructive ? .white : accent ? Color(hex: "#EDEDFF")
@@ -135,7 +142,9 @@ struct DialogButton: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .onHover { hovered = $0 }
+        #if os(macOS)
         .animation(.easeOut(duration: 0.1), value: hovered)
+        #endif
         .accessibilityLabel(title)
         .fixedSize()
         .clickTarget(title)
@@ -189,12 +198,16 @@ final class DialogPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     convenience init<Content: View>(over parent: NSWindow?, content: Content) {
+        #if os(Windows)
+        self.init(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        #else
         self.init(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
-        isOpaque = false
-        backgroundColor = .clear
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
+        #endif
+        isOpaque = false
+        backgroundColor = .clear
         hidesOnDeactivate = false
         let host = NSHostingView(rootView: content)
         contentView = host
@@ -217,10 +230,17 @@ final class DialogPanel: NSPanel {
         }
     }
 
+    #if os(Windows)
+    @MainActor override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, handleKey?(event) == true { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+    #else
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, handleKey?(event) == true { return }
         super.sendEvent(event)
     }
+    #endif
 
     override func close() {
         guard !isClosed, !isDismissing else { return }
