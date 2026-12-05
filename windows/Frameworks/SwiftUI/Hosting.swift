@@ -20,6 +20,22 @@ private final class HostingButtonTarget {
     var invoke: (() -> Void)?
 }
 
+private final class HostingButton: NSButton {
+    var shortcut: KeyboardShortcut?
+
+    @MainActor override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard isEnabled, !event.isARepeat, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+        else { return false }
+        switch (shortcut, event.keyCode) {
+        case (.defaultAction, 36), (.defaultAction, 76), (.cancelAction, 53):
+            performClick(self)
+            return true
+        default:
+            return false
+        }
+    }
+}
+
 private final class HostedMount {
     private let buttonTarget = HostingButtonTarget()
     private(set) var view: NSView?
@@ -27,14 +43,21 @@ private final class HostedMount {
 
     var isPresent: Bool { description != nil }
 
-    func minimumSize(horizontal: Bool) -> NSSize {
+    func minimumSize(horizontal: Bool, proposedWidth: CGFloat? = nil) -> NSSize {
         guard let description else { return .zero }
-        var intrinsic = view?.fittingSize ?? .zero
-        if case .spacer(let length) = description.content {
+        let padWidth = description.padding.left + description.padding.right
+        let padHeight = description.padding.top + description.padding.bottom
+        let contentWidth = (description.width ?? proposedWidth).map { max(0, $0 - padWidth) }
+        let intrinsic: NSSize
+        switch (description.content, view) {
+        case (.spacer(let length), _):
             intrinsic = horizontal ? NSSize(width: length, height: 0) : NSSize(width: 0, height: length)
+        case (_, let text as NSTextField): intrinsic = text.fittingSize(proposedWidth: contentWidth)
+        case (_, let stack as HostingStackView): intrinsic = stack.fittingSize(proposedWidth: contentWidth)
+        default: intrinsic = view?.fittingSize ?? .zero
         }
-        return NSSize(width: max(0, (description.width ?? intrinsic.width) + description.padding.left + description.padding.right),
-                      height: max(0, (description.height ?? intrinsic.height) + description.padding.top + description.padding.bottom))
+        return NSSize(width: max(0, description.width ?? intrinsic.width + padWidth),
+                      height: max(0, description.height ?? intrinsic.height + padHeight))
     }
 
     func expands(horizontal: Bool) -> Bool {
@@ -72,11 +95,15 @@ private final class HostedMount {
             view.stringValue = text.string
             view.font = text.nativeFont
             view.textColor = text.foreground == .secondary ? .secondaryLabelColor : nil
+            view.wraps = text.wraps
             mount(view, in: parent)
-        case .button(let title, let action):
-            let view = self.view as? NSButton ?? NSButton()
+        case .button(let title, let checked, let action):
+            let view = self.view as? HostingButton ?? HostingButton()
             view.title = title
             view.isEnabled = !isDisabled
+            view.setButtonType(checked == nil ? .momentaryPushIn : .switch)
+            view.state = checked == true ? .on : .off
+            view.shortcut = description?.shortcut
             buttonTarget.invoke = action
             view.target = buttonTarget
             view.action = Selector(HostingButtonTarget.self) { $0.invoke?() }
@@ -90,7 +117,7 @@ private final class HostedMount {
         }
     }
 
-    private func renderStack(_ stack: HostedStack, children: [HostedPresentation?], parent: NSView, disabled: Bool) {
+    private func renderStack(_ stack: HostedStack, children: [HostedChild], parent: NSView, disabled: Bool) {
         let view = self.view as? HostingStackView ?? HostingStackView()
         mount(view, in: parent)
         view.render(stack, children: children, disabled: disabled)
@@ -107,15 +134,22 @@ private final class HostedMount {
 private final class HostingStackView: NSView {
     private var stack = HostedStack.vertical(.center, 8)
     private var children: [HostedMount] = []
+    private var mounts: [HostedPosition: HostedMount] = [:]
 
-    func render(_ stack: HostedStack, children descriptions: [HostedPresentation?], disabled: Bool) {
+    func render(_ stack: HostedStack, children descriptions: [HostedChild], disabled: Bool) {
         self.stack = stack
-        while children.count > descriptions.count {
-            children.removeLast().render(nil, in: self)
+        var next: [HostedPosition: HostedMount] = [:]
+        children = descriptions.map { child in
+            let mount = mounts.removeValue(forKey: child.position) ?? HostedMount()
+            mount.render(child.description, in: self, disabled: disabled)
+            next[child.position] = mount
+            return mount
         }
-        while children.count < descriptions.count { children.append(HostedMount()) }
-        for (child, description) in zip(children, descriptions) {
-            child.render(description, in: self, disabled: disabled)
+        for obsolete in mounts.values { obsolete.render(nil, in: self) }
+        mounts = next
+        let arranged = children.compactMap(\.view)
+        if !zip(arranged, subviews).allSatisfy({ $0 === $1 }) {
+            for view in arranged { addSubview(view) }
         }
         needsLayout = true
     }
@@ -129,9 +163,10 @@ private final class HostingStackView: NSView {
 
     private var visibleChildren: [HostedMount] { children.filter(\.isPresent) }
 
-    override var fittingSize: NSSize {
+    func fittingSize(proposedWidth: CGFloat?) -> NSSize {
         let visible = visibleChildren
-        let sizes = visible.map { $0.minimumSize(horizontal: stack.horizontal) }
+        let sizes = visible.map { $0.minimumSize(horizontal: stack.horizontal,
+                                                 proposedWidth: stack.horizontal ? nil : proposedWidth) }
         let gaps = CGFloat(max(0, visible.count - 1)) * stack.spacing
         if stack.horizontal {
             return NSSize(width: sizes.reduce(gaps) { $0 + $1.width },
@@ -146,13 +181,13 @@ private final class HostingStackView: NSView {
         let visible = visibleChildren
         let horizontal = stack.horizontal
         let flexibleCount = visible.count { $0.expands(horizontal: horizontal) }
-        let ideal = fittingSize
+        let ideal = fittingSize(proposedWidth: bounds.width)
         let extra = horizontal ? bounds.width - ideal.width : bounds.height - ideal.height
         let flexLength = flexibleCount > 0 ? max(0, extra) / CGFloat(flexibleCount) : 0
         var cursor = horizontal ? bounds.minX : bounds.maxY
 
         for child in visible {
-            var size = child.minimumSize(horizontal: horizontal)
+            var size = child.minimumSize(horizontal: horizontal, proposedWidth: horizontal ? nil : bounds.width)
             if horizontal {
                 if child.expands(horizontal: true) { size.width += flexLength }
                 if child.expands(horizontal: false) { size.height = bounds.height }
@@ -201,14 +236,20 @@ open class NSHostingView<Content: View>: NSView {
 
     open override func layout() {
         super.layout()
-        let ideal = fittingSize
+        let ideal = mounted.minimumSize(horizontal: true, proposedWidth: bounds.width)
         let width = mounted.expands(horizontal: true) ? bounds.width : min(ideal.width, bounds.width)
         let height = mounted.expands(horizontal: false) ? bounds.height : min(ideal.height, bounds.height)
         mounted.place(in: NSRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2,
                                  width: width, height: height))
     }
 
+    @MainActor open override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        state.updateVisibility(window != nil)
+    }
+
     private func render() {
+        state.beginUpdate()
         renderGeneration += 1
         let generation = renderGeneration
         let description = withObservationTracking {
@@ -225,6 +266,7 @@ open class NSHostingView<Content: View>: NSView {
         mounted.render(description, in: self)
         needsLayout = true
         needsDisplay = true
+        state.updateVisibility(window != nil)
     }
 }
 

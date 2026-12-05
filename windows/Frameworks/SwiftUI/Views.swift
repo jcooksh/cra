@@ -70,6 +70,9 @@ public struct ModifiedView<Content: View>: View {
         case accessibilityLabel(String)
         case disabled(Bool)
         case padding(Edge.Set, CGFloat)
+        case fixedSize(horizontal: Bool, vertical: Bool)
+        case keyboardShortcut(KeyboardShortcut)
+        case onAppear(() -> Void)
     }
 
     let content: Content
@@ -84,6 +87,20 @@ public extension View {
 
     func accessibilityLabel(_ label: String) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .accessibilityLabel(label))
+    }
+
+    func padding(_ length: CGFloat) -> ModifiedView<Self> { padding(.all, length) }
+
+    func fixedSize(horizontal: Bool, vertical: Bool) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .fixedSize(horizontal: horizontal, vertical: vertical))
+    }
+
+    func keyboardShortcut(_ shortcut: KeyboardShortcut) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .keyboardShortcut(shortcut))
+    }
+
+    func onAppear(perform action: @escaping () -> Void) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .onAppear(action))
     }
 
     func padding(_ edges: Edge.Set, _ length: CGFloat) -> ModifiedView<Self> {
@@ -148,7 +165,9 @@ public enum HierarchicalShapeStyle { case primary, secondary }
 
 public struct Font {
     let pointSize: CGFloat
+    var weight: NSFont.Weight = .regular
 
+    public static let headline = Font(pointSize: 13, weight: .semibold)
     public static func system(size: CGFloat) -> Font { Font(pointSize: size) }
 }
 
@@ -156,6 +175,7 @@ public struct Text: View {
     let string: String
     var nativeFont: NSFont?
     var foreground: HierarchicalShapeStyle = .primary
+    var wraps = false
 
     public init(_ string: String) { self.string = string }
 
@@ -169,9 +189,65 @@ public struct Text: View {
 
     public func font(_ font: Font?) -> Text {
         var result = self
-        result.nativeFont = font.map { NSFont.systemFont(ofSize: $0.pointSize) }
+        result.nativeFont = font.map { NSFont.systemFont(ofSize: $0.pointSize, weight: $0.weight) }
         return result
     }
+}
+
+public enum ButtonRole { case cancel, destructive }
+public enum KeyboardShortcut { case defaultAction, cancelAction }
+
+@propertyWrapper
+public struct Binding<Value> {
+    private let get: () -> Value
+    private let set: (Value) -> Void
+
+    public init(get: @escaping () -> Value, set: @escaping (Value) -> Void) {
+        self.get = get
+        self.set = set
+    }
+
+    public var wrappedValue: Value {
+        get { get() }
+        nonmutating set { set(newValue) }
+    }
+
+    public var projectedValue: Self { self }
+}
+
+public struct Toggle<Label: View>: View {
+    let isOn: Binding<Bool>
+    let label: Label
+
+    public init(isOn: Binding<Bool>, @ViewBuilder label: () -> Label) {
+        self.isOn = isOn
+        self.label = label()
+    }
+
+    public var body: Never { fatalError("Toggle is rendered by the host") }
+}
+
+public struct CheckboxToggleStyle {
+    public static var checkbox: Self { Self() }
+}
+
+public extension Toggle {
+    // The Windows host uses the standard checkbox for boolean rows.
+    func toggleStyle(_ style: CheckboxToggleStyle) -> Self { self }
+}
+
+public struct ForEach<Data: RandomAccessCollection, ID: Hashable, Content: View>: View {
+    let data: Data
+    let id: KeyPath<Data.Element, ID>
+    let content: (Data.Element) -> Content
+
+    public init(_ data: Data, id: KeyPath<Data.Element, ID>, @ViewBuilder content: @escaping (Data.Element) -> Content) {
+        self.data = data
+        self.id = id
+        self.content = content
+    }
+
+    public var body: Never { fatalError("ForEach is rendered by the host") }
 }
 
 public struct Button<Label: View>: View {
@@ -181,7 +257,7 @@ public struct Button<Label: View>: View {
 }
 
 public extension Button where Label == Text {
-    init(_ title: String, action: @escaping () -> Void) {
+    init(_ title: String, role: ButtonRole? = nil, action: @escaping () -> Void) {
         label = Text(title)
         self.action = action
     }
@@ -193,13 +269,28 @@ private protocol HostedStateProperty {
 
 final class HostingStateContext {
     struct Key: Hashable {
-        let path: [Int]
+        let path: [HostedPosition]
         let view: ObjectIdentifier
         let field: Int
     }
 
     private var previous: [Key: Any] = [:]
     private var current: [Key: Any] = [:]
+    private var visibleAppearances: Set<[HostedPosition]> = []
+    private var appearances: [([HostedPosition], () -> Void)] = []
+
+    func onAppear(at path: [HostedPosition], _ action: @escaping () -> Void) {
+        appearances.append((path, action))
+    }
+
+    func updateVisibility(_ attached: Bool) {
+        let next = attached ? Set(appearances.map { $0.0 }) : []
+        let appearing = attached ? appearances.filter { !visibleAppearances.contains($0.0) } : []
+        visibleAppearances = next
+        for (_, action) in appearing { action() }
+    }
+
+    func beginUpdate() { appearances.removeAll(keepingCapacity: true) }
 
     func retain<Value>(_ slot: Value, at key: Key) -> Value {
         let retained = previous[key] as? Value ?? slot
@@ -213,11 +304,23 @@ final class HostingStateContext {
     }
 }
 
+enum HostedPosition: Hashable {
+    case ordinal(Int)
+    case key(AnyHashable)
+}
+
 struct HostedIdentity {
     let state: HostingStateContext?
-    var path: [Int] = []
+    var path: [HostedPosition] = []
 
-    func child(_ index: Int = 0) -> Self { Self(state: state, path: path + [index]) }
+    func child(_ position: HostedPosition = .ordinal(0)) -> Self {
+        Self(state: state, path: path + [position])
+    }
+}
+
+struct HostedChild {
+    let position: HostedPosition
+    let description: HostedPresentation?
 }
 
 @propertyWrapper
@@ -252,6 +355,10 @@ public struct State<Value> {
         get { storage.slot.value }
         nonmutating set { storage.slot.value = newValue }
     }
+
+    public var projectedValue: Binding<Value> {
+        Binding(get: { wrappedValue }, set: { wrappedValue = $0 })
+    }
 }
 
 extension State: HostedStateProperty {
@@ -262,19 +369,20 @@ extension State: HostedStateProperty {
 
 struct HostedPresentation {
     indirect enum Content {
-        case list([HostedPresentation?])
-        case stack(HostedStack, [HostedPresentation?])
+        case list([HostedChild])
+        case stack(HostedStack, [HostedChild])
         case spacer(CGFloat)
         case image(Image)
         case text(Text)
-        case button(String, () -> Void)
+        case button(String, checked: Bool?, action: () -> Void)
     }
-    let content: Content
+    var content: Content
     var width: CGFloat?
     var height: CGFloat?
     var label: String?
     var disabled = false
     var padding = Padding()
+    var shortcut: KeyboardShortcut?
 
     struct Padding {
         var top: CGFloat = 0
@@ -310,19 +418,20 @@ extension EmptyView: HostedView {
 
 extension ViewList: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
-        var children: [HostedPresentation?] = []
+        var children: [HostedChild] = []
         func append(_ view: some View) {
-            children.append(view.hostedPresentation(at: identity.child(children.count)))
+            let position = HostedPosition.ordinal(children.count)
+            children.append(HostedChild(position: position, description: view.hostedPresentation(at: identity.child(position))))
         }
         repeat append(each content)
         return HostedPresentation(content: .list(children))
     }
 }
 
-private func stackChildren(_ content: some View, at identity: HostedIdentity) -> [HostedPresentation?] {
+private func stackChildren(_ content: some View, at identity: HostedIdentity) -> [HostedChild] {
     let description = content.hostedPresentation(at: identity.child())
     if case .list(let children) = description?.content { return children }
-    return [description]
+    return [HostedChild(position: .ordinal(0), description: description)]
 }
 
 extension HStack: HostedView {
@@ -356,7 +465,27 @@ extension Text: HostedView {
 extension Button: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         guard let label = label as? Text else { return nil }
-        return HostedPresentation(content: .button(label.string, action))
+        return HostedPresentation(content: .button(label.string, checked: nil, action: action))
+    }
+}
+
+extension Toggle: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        guard let label = label as? Text else { return nil }
+        return HostedPresentation(content: .button(label.string, checked: isOn.wrappedValue,
+                                                   action: { isOn.wrappedValue.toggle() }))
+    }
+}
+
+extension ForEach: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        var seen: Set<HostedPosition> = []
+        let children = data.compactMap { element -> HostedChild? in
+            let key = HostedPosition.key(AnyHashable(element[keyPath: id]))
+            guard seen.insert(key).inserted else { return nil }
+            return HostedChild(position: key, description: content(element).hostedPresentation(at: identity.child(key)))
+        }
+        return HostedPresentation(content: .list(children))
     }
 }
 
@@ -372,10 +501,19 @@ extension ModifiedView: HostedView {
         case .disabled(let disabled):
             presentation.disabled = presentation.disabled || disabled
         case .padding(let edges, let length):
-            if edges.contains(.top) { presentation.padding.top += length }
-            if edges.contains(.leading) { presentation.padding.left += length }
-            if edges.contains(.bottom) { presentation.padding.bottom += length }
-            if edges.contains(.trailing) { presentation.padding.right += length }
+            if edges.contains(.top) { presentation.padding.top += length; presentation.height? += length }
+            if edges.contains(.leading) { presentation.padding.left += length; presentation.width? += length }
+            if edges.contains(.bottom) { presentation.padding.bottom += length; presentation.height? += length }
+            if edges.contains(.trailing) { presentation.padding.right += length; presentation.width? += length }
+        case .fixedSize(let horizontal, let vertical):
+            if case .text(var text) = presentation.content {
+                text.wraps = !horizontal && vertical
+                presentation.content = .text(text)
+            }
+        case .keyboardShortcut(let shortcut):
+            presentation.shortcut = shortcut
+        case .onAppear(let action):
+            identity.state?.onAppear(at: identity.path, action)
         }
         return presentation
     }

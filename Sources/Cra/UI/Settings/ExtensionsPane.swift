@@ -69,7 +69,8 @@ struct ExtensionsPane: View {
         .onAppear { extensions.reload() }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
             if let sharing {
-                ShareAcrossProfilesSheet(entry: sharing.entry, home: sharing.home, profiles: profiles) { picked in
+                ShareAcrossProfilesSheet(extensionName: sharing.entry.name, installedProfiles: sharing.entry.profiles,
+                                         home: sharing.home, profiles: profiles) { picked in
                     self.sharing = nil
                     if let picked { confirmShare(sharing.entry, home: sharing.home, profiles: picked) }
                 }

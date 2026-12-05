@@ -28,10 +28,12 @@ public struct Selector {
 }
 
 public struct NSFont {
+    public enum Weight { case regular, semibold }
     public let pointSize: CGFloat
+    let isBold: Bool
 
-    public static func systemFont(ofSize pointSize: CGFloat) -> NSFont {
-        NSFont(pointSize: pointSize.isFinite ? min(2048, max(1, pointSize)) : 13)
+    public static func systemFont(ofSize pointSize: CGFloat, weight: Weight = .regular) -> NSFont {
+        NSFont(pointSize: pointSize.isFinite ? min(2048, max(1, pointSize)) : 13, isBold: weight == .semibold)
     }
 }
 
@@ -63,18 +65,23 @@ private struct ControlAppearance {
     let color: NSColor
     var truncate = false
     var centered = false
-    var bordered = false
+    var button = CraNotAButton
     var pressed = false
     var closeIcon = false
+    var wraps = false
+    var enabled = true
 }
 
 private protocol NativeControlDrawing {
     var controlAppearance: ControlAppearance { get }
 }
 
-private func measured(_ text: String, using font: NSFont) -> NSSize {
+private func measured(_ text: String, using font: NSFont, wrapWidth: CGFloat? = nil) -> NSSize {
     let utf16 = Array(text.utf16) + [0]
-    let size = utf16.withUnsafeBufferPointer { craMeasureLabel($0.baseAddress, Int32(font.pointSize.rounded())) }
+    let width = wrapWidth.map { Int32(min(Double(Int32.max), max(1, Double($0.rounded(.down))))) } ?? 0
+    let size = utf16.withUnsafeBufferPointer {
+        craMeasureLabel($0.baseAddress, Int32(font.pointSize.rounded()), width, font.isBold ? 1 : 0)
+    }
     return NSSize(width: CGFloat(size.width), height: CGFloat(size.height))
 }
 
@@ -86,6 +93,7 @@ open class NSTextField: NSControl {
     public var stringValue = "" { didSet { needsDisplay = true } }
     public var font: NSFont? { didSet { needsDisplay = true } }
     public var textColor: NSColor? { didSet { needsDisplay = true } }
+    public var wraps = false { didSet { needsDisplay = true } }
     public var lineBreakMode: NSLineBreakMode = .byClipping { didSet { needsDisplay = true } }
 
     private var resolvedFont: NSFont { font ?? .systemFont(ofSize: 13) }
@@ -95,20 +103,30 @@ open class NSTextField: NSControl {
         stringValue = value
     }
 
-    open override var fittingSize: NSSize { measured(stringValue, using: resolvedFont) }
+    open override var fittingSize: NSSize { fittingSize(proposedWidth: nil) }
+
+    public func fittingSize(proposedWidth: CGFloat?) -> NSSize {
+        measured(stringValue, using: resolvedFont, wrapWidth: wraps ? proposedWidth : nil)
+    }
 
     open override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 extension NSTextField: NativeControlDrawing {
     fileprivate var controlAppearance: ControlAppearance {
-        ControlAppearance(text: stringValue, font: resolvedFont, color: textColor ?? .labelColor, truncate: lineBreakMode == .byTruncatingTail)
+        ControlAppearance(text: stringValue, font: resolvedFont, color: textColor ?? .labelColor,
+                          truncate: lineBreakMode == .byTruncatingTail, wraps: wraps)
     }
 }
 
 open class NSButton: NSControl {
     public enum BezelStyle { case push }
     public enum ImagePosition { case noImage, imageOnly }
+    public enum ButtonType { case momentaryPushIn, `switch` }
+
+    public private(set) var buttonType: ButtonType = .momentaryPushIn
+    public var state: StateValue = .off { didSet { needsDisplay = true } }
+    public func setButtonType(_ type: ButtonType) { buttonType = type; needsDisplay = true }
 
     public var title = "" { didSet { needsDisplay = true } }
     public var bezelStyle: BezelStyle = .push { didSet { needsDisplay = true } }
@@ -127,6 +145,9 @@ open class NSButton: NSControl {
     open override var fittingSize: NSSize {
         if imagePosition == .imageOnly { return NSSize(width: 24, height: 24) }
         let textSize = measured(title, using: buttonFont)
+        if buttonType == .switch {
+            return NSSize(width: textSize.width + 20, height: max(15, textSize.height))
+        }
         let width = textSize.width + (isBordered ? 20 : 6)
         let height = textSize.height + (isBordered ? 8 : 2)
         return NSSize(width: width, height: height)
@@ -168,6 +189,7 @@ open class NSButton: NSControl {
 
     open func performClick(_ sender: Any?) {
         guard isEnabled, let target else { return }
+        if buttonType == .switch { state = state == .on ? .off : .on }
         action?.perform(on: target, sender: self)
     }
 }
@@ -175,8 +197,13 @@ open class NSButton: NSControl {
 extension NSButton: NativeControlDrawing {
     fileprivate var controlAppearance: ControlAppearance {
         let color = isEnabled ? contentTintColor ?? .labelColor : .secondaryLabelColor
-        return ControlAppearance(text: title, font: buttonFont, color: color, centered: true, bordered: isBordered,
-                                 pressed: pressed, closeIcon: imagePosition == .imageOnly && image?.systemSymbolName == "xmark")
+        let nativeButton: CraControlButton
+        if buttonType == .switch { nativeButton = state == .on ? CraCheckedCheckbox : CraCheckbox }
+        else { nativeButton = isBordered ? CraPushButton : CraNotAButton }
+        return ControlAppearance(text: title, font: buttonFont, color: color, centered: buttonType != .switch,
+                                 button: nativeButton, pressed: pressed,
+                                 closeIcon: imagePosition == .imageOnly && image?.systemSymbolName == "xmark",
+                                 enabled: isEnabled)
     }
 }
 
@@ -195,7 +222,8 @@ public extension NSWindow {
             text.withUnsafeBufferPointer {
                 craPaintControl(dc, pixels(frame), pixels(clip), $0.baseAddress, Int32((appearance.font.pointSize * scale).rounded()),
                                 appearance.color.nativeRGB, appearance.truncate ? 1 : 0, appearance.centered ? 1 : 0,
-                                appearance.bordered ? 1 : 0, appearance.pressed ? 1 : 0, appearance.closeIcon ? 1 : 0)
+                                appearance.button, appearance.pressed ? 1 : 0, appearance.closeIcon ? 1 : 0,
+                                appearance.wraps ? 1 : 0, appearance.font.isBold ? 1 : 0, appearance.enabled ? 1 : 0)
             }
         }
     }

@@ -27,6 +27,8 @@ final class HostingChecks: NSApplicationDelegate {
     private var openedURLs: [String] = []
     private var exports = 0
     private var updateChecks = 0
+    private var sharedProfiles: [[String]] = []
+    private var cancellations = 0
     private lazy var controls = NSHostingController(rootView: ResetTranslatedSitesButton { [weak self] in
         self?.resets += 1
     })
@@ -46,10 +48,11 @@ final class HostingChecks: NSApplicationDelegate {
     }
 
     private func click(_ view: NSView) {
-        guard let handle else { return }
+        guard let target = view.window,
+              let handle = target.nativeWindowHandle?.assumingMemoryBound(to: HWND__.self) else { return }
         let rect = view.convert(view.bounds, to: nil)
-        let x = Int16(clamping: Int((rect.midX * window.backingScaleFactor).rounded()))
-        let y = Int16(clamping: Int(((window.frame.height - rect.midY) * window.backingScaleFactor).rounded()))
+        let x = Int16(clamping: Int((rect.midX * target.backingScaleFactor).rounded()))
+        let y = Int16(clamping: Int(((target.frame.height - rect.midY) * target.backingScaleFactor).rounded()))
         let position = LPARAM(UInt32(UInt16(bitPattern: x)) | (UInt32(UInt16(bitPattern: y)) << 16))
         _ = SendMessageW(handle, UINT(WM_LBUTTONDOWN), WPARAM(MK_LBUTTON), position)
         _ = SendMessageW(handle, UINT(WM_LBUTTONUP), 0, position)
@@ -159,14 +162,113 @@ final class HostingChecks: NSApplicationDelegate {
             self.check(updateRow.subviews.first === update && !update.isEnabled && self.updateChecks == 1 &&
                        updateRow.subviews.last === status && status.stringValue == "Last checked",
                        "changed update state reuses native controls and prevents disabled activation")
-            self.finish()
+            self.openProfileSheet()
         }
     }
 
-    private func hasTextPixels(_ field: NSTextField, in handle: HWND) -> Bool {
+    private func openProfileSheet() {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        panel.title = "Share across Profiles"
+        let root = ShareAcrossProfilesSheet(extensionName: "Fixture Extension",
+                                            installedProfiles: ["Default", "Profile A"], home: "Default",
+                                            profiles: [("Profile A", "Work"), ("Default", "Personal"), ("Profile B", "Studio")]) {
+            [weak self, weak panel] picked in
+            guard let self, let panel else { return }
+            if let picked { self.sharedProfiles.append(picked) }
+            else { self.cancellations += 1 }
+            self.window.endSheet(panel, returnCode: picked == nil ? .cancel : .OK)
+        }
+        let host = NSHostingController(rootView: root)
+        panel.setFrame(NSRect(origin: .zero, size: host.preferredContentSize), display: false)
+        panel.contentViewController = host
+        window.beginSheet(panel)
+        DispatchQueue.main.async { self.checkProfileSheet(panel, host: host) }
+    }
+
+    private func checkProfileSheet(_ panel: NSPanel, host: NSHostingController<ShareAcrossProfilesSheet>) {
+        host.view.layoutSubtreeIfNeeded()
+        guard let handle = panel.nativeWindowHandle?.assumingMemoryBound(to: HWND__.self),
+              let body = host.view.subviews.first, body.subviews.count == 4,
+              let title = body.subviews[0] as? NSTextField, let notes = body.subviews[1] as? NSTextField else {
+            check(false, "open the complete original Share Across Profiles sheet")
+            finish()
+            return
+        }
+        let toggles = body.subviews[2].subviews.compactMap { $0 as? NSButton }
+        let actions = body.subviews[3].subviews.compactMap { $0 as? NSButton }
+        guard toggles.count == 3, actions.count == 3 else {
+            check(false, "mount the sheet's profile rows and action buttons")
+            finish()
+            return
+        }
+        let home = toggles[0], work = toggles[1], studio = toggles[2]
+        let select = actions[0], share = actions[2]
+        check(window.attachedSheet === panel && GetForegroundWindow() == handle &&
+              host.preferredContentSize.width == 380 && parentWindowIsBlocked(),
+              "present the complete original sheet in a native modal child with the original width")
+        _ = UpdateWindow(handle)
+        check(title.stringValue == "Share “Fixture Extension” across Profiles" && notes.wraps &&
+              notes.frame.height > title.frame.height && notes.frame.width <= 340 && hasTextPixels(notes, in: handle, window: panel),
+              "paint the original sheet’s headline and wrapped explanatory text")
+        check(toggles.map(\.title) == ["Personal (set up here)", "Work", "Studio"] &&
+              toggles.allSatisfy { $0.buttonType == .switch } &&
+              !home.isEnabled && home.state == .on && work.state == .on && studio.state == .off && share.isEnabled,
+              "the original on-appear rule checks the home and installed profiles only, in the original order")
+        click(home)
+        click(select)
+        DispatchQueue.main.async {
+            self.check(home.state == .on && work.state == .on && studio.state == .on && select.title == "Select None",
+                       "native Select All updates both bound checkboxes, keeping the home profile checked")
+            self.click(select)
+            DispatchQueue.main.async {
+                self.check(home.state == .on && work.state == .off && studio.state == .off &&
+                           !share.isEnabled && select.title == "Select All",
+                           "native Select None leaves just the home profile and disables Share")
+                self.click(studio)
+                DispatchQueue.main.async {
+                    self.check(studio.state == .on && work.state == .off && share.isEnabled,
+                               "click a real native checkbox and enable the original Share action")
+                    _ = SendMessageW(handle, UINT(WM_KEYDOWN), WPARAM(VK_RETURN), 1 | (0x1c << 16))
+                    self.check(self.sharedProfiles == [["Default", "Profile B"]] && self.window.attachedSheet == nil,
+                               "Windows Return confirms exactly the selected profiles and dismisses the modal child")
+                    self.testProfileSheetCancel()
+                }
+            }
+        }
+    }
+
+    private func parentWindowIsBlocked() -> Bool {
+        guard let handle else { return false }
+        return !IsWindowEnabled(handle)
+    }
+
+    private func testProfileSheetCancel() {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        let host = NSHostingController(rootView: ShareAcrossProfilesSheet(extensionName: "Fixture Extension",
+            installedProfiles: nil, home: "Default", profiles: [("Default", "Personal")]) { [weak self, weak panel] picked in
+                guard let self, let panel else { return }
+                if picked == nil { self.cancellations += 1 }
+                self.window.endSheet(panel, returnCode: .cancel)
+            })
+        panel.setFrame(NSRect(origin: .zero, size: host.preferredContentSize), display: false)
+        panel.contentViewController = host
+        window.beginSheet(panel)
+        guard let handle = panel.nativeWindowHandle?.assumingMemoryBound(to: HWND__.self) else {
+            check(false, "present the original sheet for Cancel")
+            finish()
+            return
+        }
+        _ = SendMessageW(handle, UINT(WM_KEYDOWN), WPARAM(VK_ESCAPE), 1 | (1 << 16))
+        check(cancellations == 1 && sharedProfiles.count == 1 && window.attachedSheet == nil,
+              "Windows Escape uses the original Cancel action without another share")
+        finish()
+    }
+
+    private func hasTextPixels(_ field: NSTextField, in handle: HWND, window target: NSWindow? = nil) -> Bool {
         guard let dc = GetDC(handle) else { return false }
         defer { _ = ReleaseDC(handle, dc) }
         let rect = field.convert(field.bounds, to: nil)
+        let window = target ?? self.window
         let scale = window.backingScaleFactor
         let x = Int32((rect.minX * scale).rounded(.up))
         let y = Int32(((window.frame.height - rect.maxY) * scale).rounded(.up))

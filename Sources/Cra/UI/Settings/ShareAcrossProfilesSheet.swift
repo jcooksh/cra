@@ -5,7 +5,8 @@ import SwiftUI
 /// profile goes into the profiles checked here, which use that profile's settings and sign-in for it. Its own profile
 /// is always checked; Select All checks every other one. Profiles made later aren't added on their own.
 struct ShareAcrossProfilesSheet: View {
-    let entry: ExtensionStore.Entry
+    let extensionName: String
+    let installedProfiles: Set<String>?
     let home: String
     let profiles: [(folder: String, name: String)]
     /// The picked profiles (home among them), or nil for Cancel.
@@ -22,7 +23,7 @@ struct ShareAcrossProfilesSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Share “\(entry.name)” across Profiles").font(.headline)
+            Text("Share “\(extensionName)” across Profiles").font(.headline)
             Text("The profiles you check use \(name(home))’s settings and sign-in for it, and Cra installs it from the Chrome Web Store "
                  + "where it’s missing. Websites’ cookies and logins stay each profile’s own.")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
@@ -53,7 +54,7 @@ struct ShareAcrossProfilesSheet: View {
         .frame(width: 380)
         .onAppear {
             // Profiles that have it already start checked: sharing them is the usual reason to be here.
-            picked = Set(others.filter { entry.profiles?.contains($0) == true })
+            picked = Set(others.filter { installedProfiles?.contains($0) == true })
         }
     }
 

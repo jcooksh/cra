@@ -24,10 +24,17 @@ enum CraControlColor {
 };
 
 uint32_t craControlColor(enum CraControlColor role);
-CraLabelSize craMeasureLabel(const uint16_t *text, int32_t fontPixels);
+CraLabelSize craMeasureLabel(const uint16_t *text, int32_t fontPixels, int32_t wrapWidth, int32_t bold);
+enum CraControlButton {
+    CraNotAButton,
+    CraPushButton,
+    CraCheckbox,
+    CraCheckedCheckbox
+};
 void craPaintControl(void *dc, CraControlRect frame, CraControlRect clip, const uint16_t *text,
                      int32_t fontPixels, uint32_t foregroundRGB, int32_t truncate,
-                     int32_t centered, int32_t bordered, int32_t pressed, int32_t closeIcon);
+                     int32_t centered, enum CraControlButton button, int32_t pressed, int32_t closeIcon,
+                     int32_t wraps, int32_t bold, int32_t enabled);
 
 #ifdef __cplusplus
 }
