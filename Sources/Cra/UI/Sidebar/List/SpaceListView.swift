@@ -264,7 +264,6 @@ final class SpaceListView: NSView, NSDraggingSource {
         // file Chromium shows (an image, a PDF) dragged out of the downloads tray or the Finder.
         document.registerForDraggedTypes([.craSidebarItem, .URL, .string, .fileURL])
         autoscroller.anchor = document
-        edgePager.anchor = self
         edgePager.onPage = { [weak self] in self?.pageSpace($0) }
         Self.all.add(self)
         sync()
@@ -1705,7 +1704,6 @@ final class SpaceListView: NSView, NSDraggingSource {
         item.setDraggingFrame(row.bounds, unscaled: dragImage(of: row))
         #endif
         row.beginDraggingSession(with: [item], event: event, source: self)
-        edgePager.start()
     }
 
     /// A row held at the sidebar's edge pages to the space on that side (#499); the drag goes on
@@ -1721,6 +1719,7 @@ final class SpaceListView: NSView, NSDraggingSource {
     /// `cra://debug?edgeDrag`: a drag held `hold` seconds just past the sidebar's left or right
     /// edge, without the pointer (#499); `done` once it lets go.
     func testEdgeDrag(_ direction: SidebarEdgeDrag.Direction, hold: TimeInterval, done: @escaping () -> Void) {
+        locateEdgePager()
         guard let f = edgePager.pagerFrame else { CraLog.note("edgeDrag: no pager"); done(); return }
         edgePager.testPoint = CGPoint(x: direction == .next ? f.maxX + 10 : f.minX - 10, y: f.midY)
         edgePager.start()
@@ -1748,6 +1747,15 @@ final class SpaceListView: NSView, NSDraggingSource {
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         SidebarDropPasteboard.sourceOperations(context)
+    }
+
+    private func locateEdgePager() {
+        edgePager.anchor = sequence(first: self as NSView, next: \.superview).first { $0 is SpacePagerView }
+    }
+
+    func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+        locateEdgePager()
+        edgePager.start()
     }
 
     /// Outside every Cra window a tab doesn't slide back to its row: let go, it opens there (#219).

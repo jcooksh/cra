@@ -495,6 +495,7 @@ if ($IncludeTranslatedControls) {
 
         $dragSessionSources = @(
             (Join-Path $PSScriptRoot 'Tests/DragSource/main.swift')
+            (Join-Path $repo 'Sources/Cra/UI/Sidebar/SidebarEdgePager.swift')
             (Join-Path $repo 'Sources/Cra/UI/Sidebar/SidebarDropPasteboard.swift')
         )
         $dragSessionProof = Join-Path $appOutput 'CraDragSourceTests.exe'

@@ -369,14 +369,14 @@ int DriveLocal(DWORD process, HWND target) {
     std::atomic<bool> finished = false;
     bool success = true;
     std::thread worker([&] {
-        const auto drag = [&](POINT start, POINT next, POINT end, HWND endWindow, bool copy, bool cancel) {
+        const auto drag = [&](POINT start, POINT next, POINT end, HWND endWindow, bool copy, bool cancel, DWORD hold = 170) {
             if (!MoveWithin(fixture, start, target) || !Mouse(MOUSEEVENTF_LEFTDOWN)) return false;
             Sleep(100);
             if (copy) Key(VK_CONTROL, false);
             bool moved = MoveWithin(fixture, next, target);
             Sleep(150);
             moved = moved && MoveWithin(fixture, end, endWindow);
-            Sleep(170);
+            Sleep(hold);
             if (cancel && OwnsForeground(fixture)) {
                 Key(VK_ESCAPE, false);
                 Sleep(65);
@@ -394,6 +394,7 @@ int DriveLocal(DWORD process, HWND target) {
         success &= drag(point(12, 24), point(16, 24), point(50, 24), target, true, false);
         success &= drag(point(12, 24), point(16, 24), point(50, 24), target, false, true);
         success &= drag(point(12, 24), point(16, 24), outside, external, false, false);
+        success &= drag(point(12, 24), point(16, 24), point(23, 24), target, false, true, 1350);
         finished = true;
     });
     while (!finished) {

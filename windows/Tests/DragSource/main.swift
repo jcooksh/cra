@@ -10,6 +10,9 @@ private final class Tile: NSView, NSDraggingSource {
     private var press: NSEvent?
     private var active: NSDraggingSession?
     var started: [Int] = []
+    private let edgePager = SidebarEdgePager()
+    var heldPages: [SidebarEdgeDrag.Direction] = []
+    private var pagingSequence: Int?
     var moved = 0
     var finishes: [(NSDragOperation, Bool)] = []
 
@@ -34,12 +37,23 @@ private final class Tile: NSView, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
-        started.append(session.draggingSequenceNumber)
+        let sequence = session.draggingSequenceNumber
+        started.append(sequence)
+        pagingSequence = sequence
+        edgePager.anchor = self
+        edgePager.onPage = { [weak self] direction in
+            guard let self, pagingSequence == sequence,
+                  NSEvent.pressedMouseButtons != 0 else { return }
+            heldPages.append(direction)
+        }
+        edgePager.start()
     }
 
     func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) { moved += 1 }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        edgePager.stop()
+        pagingSequence = nil
         finishes.append((operation, session.wasCancelled))
         active = nil
     }
@@ -167,20 +181,22 @@ private final class SourceTest: NSApplicationDelegate {
 
     private func finish(_ native: String, status: Int32) {
         log += native.split(separator: "\n").map(String.init)
-        check(status == 0, "native pointer driver completed all five gestures")
+        check(status == 0, "native pointer driver completed all six gestures")
         let tab = surface.tab
         let favorite = surface.favorite
-        check(tab.finishes.map(\.0) == [.move, .copy, [], []] && favorite.finishes.map(\.0) == [.move],
+        check(tab.finishes.map(\.0) == [.move, .copy, [], [], []] && favorite.finishes.map(\.0) == [.move],
               "OLE source receives the actual move, Ctrl-copy, Escape and outside effects: \(tab.finishes), \(favorite.finishes)")
-        check(tab.finishes.map(\.1) == [false, false, true, false] && surface.tabs.exits >= 1,
+        check(tab.finishes.map(\.1) == [false, false, true, false, true] && surface.tabs.exits >= 1,
               "Escape and an ordinary outside release have distinct disposition and Escape exits the hovered destination")
         check(surface.tabs.order == [tab.ids[1], tab.ids[2], tab.ids[0], surface.tabs.duplicate],
               "original sidebar move and copy rules reorder the tab and keep the duplicate")
         check(surface.favorites.order == [favorite.ids[1], favorite.ids[2], favorite.ids[0]],
               "original favorite grid slot resolves to the original store insertion index")
-        check(tab.moved > 0 && favorite.moved > 0 && Set(tab.started + favorite.started).count == 5
+        check(tab.moved > 0 && favorite.moved > 0 && Set(tab.started + favorite.started).count == 6
               && surface.tabs.performed == Array(tab.started.prefix(2)) && surface.favorites.performed == favorite.started,
               "each native gesture keeps the exact local Swift source and unique session through the destination")
+        check(tab.heldPages.count >= 2 && tab.heldPages.allSatisfy { $0 == .next } && favorite.heldPages.isEmpty,
+              "original edge pager advances repeatedly while the OLE mouse is held still: \(tab.heldPages)")
         window.close()
         let success = !log.contains { $0.hasPrefix("FAIL") }
         if success { log.append("PASS framework integration finished") }
