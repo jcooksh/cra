@@ -31,8 +31,10 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/picture_in_picture_window_controller.h"
 #include "content/public/browser/reload_type.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/video_picture_in_picture_window_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "cra/hosted_browser.h"
@@ -52,6 +54,12 @@ struct CraWindowsPage final : public content::WebContentsObserver {
   void DidStopLoading() override;
   void DidFinishLoad(content::RenderFrameHost* frame, const GURL& url) override;
   void TitleWasSet(content::NavigationEntry* entry) override;
+  void MediaPictureInPictureChanged(bool is_picture_in_picture) override;
+  void MediaStartedPlaying(const MediaPlayerInfo& info,
+                           const content::MediaPlayerId& id) override;
+  void MediaStoppedPlaying(const MediaPlayerInfo& info,
+                           const content::MediaPlayerId& id,
+                           MediaStoppedReason reason) override;
   void WebContentsDestroyed() override;
 
   base::WeakPtr<content::WebContents> contents;
@@ -68,7 +76,10 @@ struct CraWindowsPage final : public content::WebContentsObserver {
 
   void Notify(CraPageEvent kind, const GURL* target = nullptr, int status = 0);
   void Deliver(Event event);
+  void NotifyVideoPictureInPicture();
 
+  CraPageVideoPictureInPictureState picture_in_picture_ =
+      CraVideoPictureInPictureClosed;
   raw_ptr<void> context_ = nullptr;
   CraPageObserver observer_ = nullptr;
   base::WeakPtrFactory<CraWindowsPage> weak_factory_{this};
@@ -83,6 +94,10 @@ void CraWindowsPage::SetObserver(void* context, CraPageObserver callback) {
   weak_factory_.InvalidateWeakPtrs();
   context_ = callback ? context : nullptr;
   observer_ = callback;
+  picture_in_picture_ = CraVideoPictureInPictureClosed;
+  if (observer_) {
+    NotifyVideoPictureInPicture();
+  }
 }
 
 void CraWindowsPage::DidStartNavigation(content::NavigationHandle* handle) {
@@ -122,6 +137,38 @@ void CraWindowsPage::DidFinishLoad(content::RenderFrameHost* frame,
 
 void CraWindowsPage::TitleWasSet(content::NavigationEntry* entry) {
   Notify(CraPageTitleChanged);
+}
+
+void CraWindowsPage::MediaPictureInPictureChanged(bool) {
+  NotifyVideoPictureInPicture();
+}
+
+void CraWindowsPage::MediaStartedPlaying(const MediaPlayerInfo&,
+                                         const content::MediaPlayerId&) {
+  NotifyVideoPictureInPicture();
+}
+
+void CraWindowsPage::MediaStoppedPlaying(const MediaPlayerInfo&,
+                                         const content::MediaPlayerId&,
+                                         MediaStoppedReason) {
+  NotifyVideoPictureInPicture();
+}
+
+void CraWindowsPage::NotifyVideoPictureInPicture() {
+  if (!observer_ || !contents || contents->IsBeingDestroyed()) {
+    return;
+  }
+  auto next = CraVideoPictureInPictureClosed;
+  if (contents->HasPictureInPictureVideo()) {
+    auto* controller = content::PictureInPictureWindowController::
+        GetOrCreateVideoPictureInPictureController(contents.get());
+    next = controller->IsPlayerActive() ? CraVideoPictureInPicturePlaying
+                                        : CraVideoPictureInPicturePaused;
+  }
+  if (next != picture_in_picture_) {
+    picture_in_picture_ = next;
+    Notify(CraPageVideoPictureInPictureChanged, nullptr, next);
+  }
 }
 
 void CraWindowsPage::WebContentsDestroyed() {
@@ -417,6 +464,21 @@ void __cdecl CraCloseHostedWebContents(CraWindowsPage* page) {
   if (auto* host = GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents)) {
     chrome::CloseWebContents(host, contents, /*add_to_history=*/true);
   }
+}
+
+void __cdecl CraCloseHostedVideoPictureInPicture(CraWindowsPage* page,
+                                                 int pause_video) {
+  auto* contents =
+      static_cast<content::WebContents*>(CraGetHostedWebContents(page));
+  if (!contents || contents->IsBeingDestroyed() ||
+      browser_shutdown::IsTryingToQuit() ||
+      browser_shutdown::HasShutdownStarted() ||
+      !contents->HasPictureInPictureVideo()) {
+    return;
+  }
+  auto* controller = content::PictureInPictureWindowController::
+      GetOrCreateVideoPictureInPictureController(contents);
+  controller->Close(pause_video != 0);
 }
 
 void __cdecl CraReleaseHostedWebContents(CraWindowsPage* page) {

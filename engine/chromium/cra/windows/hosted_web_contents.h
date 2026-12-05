@@ -62,10 +62,17 @@ enum CraPageEvent {
   CraPageLoadFinished = 6,
   CraPageLoadFailed = 7,
   CraPageClosed = 8,
+  CraPageVideoPictureInPictureChanged = 9,
 };
 
-// Strings are nullable and valid only during the callback. Status is the
-// HTTP status (load finished), the Chromium net error (load failed), or zero.
+enum CraPageVideoPictureInPictureState {
+  CraVideoPictureInPictureClosed = 0,
+  CraVideoPictureInPicturePaused = 1,
+  CraVideoPictureInPicturePlaying = 2,
+};
+
+// Strings are nullable and valid only during the callback. Status is the HTTP
+// status, Chromium net error, or video Picture in Picture state for the event.
 typedef void(__cdecl* CraPageObserver)(void* context,
                                      int event,
                                      const char* url_utf8,
@@ -84,6 +91,12 @@ __declspec(dllexport) int __cdecl CraObserveHostedWebContents(
 
 // Requests a normal Chromium tab close, including any beforeunload prompt.
 __declspec(dllexport) void __cdecl CraCloseHostedWebContents(CraWindowsPage* page);
+
+// Ends this page's existing video Picture in Picture session. Document Picture
+// in Picture is not affected. Call on Chromium's UI thread.
+__declspec(dllexport) void __cdecl CraCloseHostedVideoPictureInPicture(
+    CraWindowsPage* page,
+    int pause_video);
 
 // Releases the handle. Valid on the host thread after ChromeMain returns.
 // Releasing the handle does not close the tab.

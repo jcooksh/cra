@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import ObjectiveC
 
@@ -80,3 +81,4 @@ enum PictureInPictureAccessibility {
         return "pip accessibility \(label): \(rows.sorted().joined(separator: " | "))"
     }
 }
+#endif

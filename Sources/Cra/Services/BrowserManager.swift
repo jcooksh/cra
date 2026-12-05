@@ -1373,7 +1373,13 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     }
 
     func browser(_ browser: CraBrowser, didChangePictureInPicturePlayback playing: Bool) {
+        #if os(macOS)
         PictureInPictureChrome.shared.isPlaying = playing
+        #else
+        if let id = tabID(of: browser) {
+            nowPlaying?.update(id) { $0.playing = playing }
+        }
+        #endif
     }
 
     func browser(_ browser: CraBrowser, didChangePictureInPictureTime position: Double, duration: Double) {
@@ -1507,6 +1513,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             if active { np.pictureInPicture.insert(id) } else { np.pictureInPicture.remove(id) }
         }
         log(id, active ? "enters Picture in Picture" : "leaves Picture in Picture")
+        #if os(macOS)
         // WebKit's video goes to the system's own Picture in Picture window, with its own controls.
         if PageEngines.engine(of: browser) == .webKit {
         } else if active {
@@ -1525,6 +1532,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         } else {
             PictureInPictureChrome.shared.videoLeft()
         }
+        #endif
         if active {
             let focused = store.focusedSpaceID(window: windowID)
             rt.pictureInPictureSpaceID = visibleTabIDs.contains(id) ? focused : (rt.lastShownSpaceID ?? focused)

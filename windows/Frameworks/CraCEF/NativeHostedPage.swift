@@ -10,6 +10,7 @@ enum NativePageAction: Int32 {
 struct NativeHostedPageEvent: Sendable {
     enum Kind: Int32, Sendable {
         case beganNavigation = 1, beganLoading, committed, changedTitle, stoppedLoading, finished, failed, closed
+        case videoPictureInPictureChanged
     }
 
     let kind: Kind
@@ -26,6 +27,7 @@ struct NativeHostedPageAPI {
     typealias Contents = @convention(c) (OpaquePointer?) -> UnsafeMutableRawPointer?
     typealias Navigate = @convention(c) (OpaquePointer?, Int32, UnsafePointer<CChar>?) -> Int32
     typealias Close = @convention(c) (OpaquePointer?) -> Void
+    typealias CloseVideoPictureInPicture = @convention(c) (OpaquePointer?, Int32) -> Void
     typealias Observer = @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?, Int32, Int32, Int32) -> Void
     typealias Observe = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?, Observer?) -> Int32
     typealias Attach = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, Int32, Int32, Int32, Int32) -> Int32
@@ -45,6 +47,7 @@ struct NativeHostedPageAPI {
     let contents: Contents
     let navigate: Navigate
     let close: Close
+    let closeVideoPictureInPicture: CloseVideoPictureInPicture?
     let release: Close
     let observe: Observe
     let attach: Attach
@@ -83,6 +86,7 @@ struct NativeHostedPageAPI {
         self.contents = contents
         self.navigate = navigate
         self.close = close
+        closeVideoPictureInPicture = resolve("CraCloseHostedVideoPictureInPicture", as: CloseVideoPictureInPicture.self)
         self.release = release
         self.observe = observe
         self.attach = attach

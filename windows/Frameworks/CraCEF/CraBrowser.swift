@@ -14,11 +14,19 @@ public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didRestoreHistoryEntries count: Int, error: String?)
     func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo)
     func browserDidClose(_ browser: CraBrowser)
+    func browser(_ browser: CraBrowser, didChangePictureInPicture active: Bool)
+    func browser(_ browser: CraBrowser, didChangePictureInPicturePlayback playing: Bool)
 }
 
 public extension CraBrowserDelegate {
+    func browser(_ browser: CraBrowser, didChangePictureInPicture active: Bool) {}
+    func browser(_ browser: CraBrowser, didChangePictureInPicturePlayback playing: Bool) {}
     func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo) {}
     func browser(_ browser: CraBrowser, didRestoreHistoryEntries count: Int, error: String?) {}
+}
+
+enum NativeVideoPictureInPictureState: Int32 {
+    case closed = 0, paused, playing
 }
 
 private struct PageEvent: Decodable {
@@ -137,6 +145,9 @@ public final class CraBrowser: NSObject {
     public private(set) var canGoBack = false
     public private(set) var canGoForward = false
     public private(set) var isCreated = false
+    public var isInPictureInPicture: Bool { videoPictureInPicture != .closed }
+    public var isPictureInPicturePlaying: Bool { videoPictureInPicture == .playing }
+    private var videoPictureInPicture = NativeVideoPictureInPictureState.closed
     public private(set) var isClosed = false
     public private(set) var isSpare: Bool
     public private(set) var testedEngineVersion: String?
@@ -234,6 +245,27 @@ public final class CraBrowser: NSObject {
             return
         }
         completion(history, nil)
+    }
+
+    public func exitPictureInPicture() {
+        if let native { native.api.closeVideoPictureInPicture?(native.page, 0) }
+    }
+
+    public func closePictureInPicture() {
+        if let native { native.api.closeVideoPictureInPicture?(native.page, 1) }
+    }
+
+    private func updateVideoPictureInPicture(_ state: NativeVideoPictureInPictureState) {
+        guard videoPictureInPicture != state else { return }
+        let wasActive = isInPictureInPicture
+        let wasPlaying = isPictureInPicturePlaying
+        videoPictureInPicture = state
+        if isInPictureInPicture != wasActive {
+            delegate?.browser(self, didChangePictureInPicture: isInPictureInPicture)
+        }
+        if state != .closed, videoPictureInPicture == state, isPictureInPicturePlaying != wasPlaying {
+            delegate?.browser(self, didChangePictureInPicturePlayback: isPictureInPicturePlaying)
+        }
     }
 
     private func command(_ probeKind: String, action: NativePageAction) {
@@ -396,6 +428,10 @@ public final class CraBrowser: NSObject {
         case .finished: emit("finish", value: event.url, status: Int(event.status))
         case .failed: emit("error", value: event.url, status: Int(event.status))
         case .closed: stopNativePage()
+        case .videoPictureInPictureChanged:
+            if let state = NativeVideoPictureInPictureState(rawValue: event.status) {
+                updateVideoPictureInPicture(state)
+            }
         }
         if native != nil, canGoBack != event.canBack || canGoForward != event.canForward {
             emit("loading", loading: isLoading)
@@ -528,6 +564,7 @@ public final class CraBrowser: NSObject {
     private func reportClose() {
         guard !isClosed else { return }
         isClosed = true
+        updateVideoPictureInPicture(.closed)
         view.setPixels(nil)
         delegate?.browserDidClose(self)
     }

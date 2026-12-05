@@ -194,7 +194,9 @@ final class PictureInPictureChrome {
         overlay.orderOut(nil)
         overlays[id] = nil
         observers.removeValue(forKey: id)?.forEach(NotificationCenter.default.removeObserver)
+        #if os(macOS)
         ChromiumPictureInPictureSeal.unseal(window)
+        #endif
         window.ignoresMouseEvents = false
         if window.responds(to: NSSelectorFromString("setPreventKeyWindow:")) {
             window.setValue(false, forKey: "preventKeyWindow")
@@ -516,9 +518,11 @@ final class PictureInPictureChrome {
         window.hasShadow = true
         window.titleVisibility = .hidden
         Self.keepFromKey(window)
+        #if os(macOS)
         // Whatever still reaches it is dropped, and it never becomes key: either shows Chrome's own
         // controls under Arc's (#460).
         ChromiumPictureInPictureSeal.seal(window)
+        #endif
         // Over another app's full-screen Space too, like Arc's (#206). The overlay copies this below.
         CraCEFRuntime.floatOverFullScreenSpaces(window)
         if let cv = window.contentView {
