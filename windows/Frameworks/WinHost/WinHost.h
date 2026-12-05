@@ -51,6 +51,9 @@ void craDestroyWindowIcon(void *icon);
 /* On the HWND owner thread, takes ownership of both icons and updates current/future windows. */
 void craSetApplicationIcons(void *largeIcon, void *smallIcon);
 void craWindowSetContentFrame(CraWindow *window, CraRect frame);
+/* -1 if unavailable. Coordinates are points relative to the bottom left of the client. */
+int craWindowResizeHit(void *window, double x, double y);
+int craSystemShowsArrowCursor(void);
 typedef void (*CraLastWindowClosedCallback)(void);
 /* On the current UI thread, NULL restores the close-last-window quit used by raw hosts. */
 void craSetLastWindowClosedCallback(CraLastWindowClosedCallback callback);

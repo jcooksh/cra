@@ -122,6 +122,8 @@ public final class NSEvent {
     public let characters: String?
     public let charactersIgnoringModifiers: String?
     public let isARepeat: Bool
+    public let eventNumber: Int
+    public let pressure: Float
     public let timestamp: TimeInterval
     public let hasPreciseScrollingDeltas: Bool
     public let phase: Phase
@@ -132,7 +134,8 @@ public final class NSEvent {
     init(type: EventType, window: NSWindow?, at point: NSPoint, delta: NSPoint = .zero,
          clickCount: Int = 1, modifiers: ModifierFlags = [], precise: Bool = false,
          phase: Phase = [], momentumPhase: Phase = [], keyCode: UInt16 = 0,
-         characters: String? = nil, charactersIgnoringModifiers: String? = nil, isARepeat: Bool = false) {
+         characters: String? = nil, charactersIgnoringModifiers: String? = nil, isARepeat: Bool = false,
+         timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime, eventNumber: Int = 0, pressure: Float = 0) {
         self.type = type
         self.window = window
         locationInWindow = point
@@ -144,7 +147,9 @@ public final class NSEvent {
         self.characters = characters
         self.charactersIgnoringModifiers = charactersIgnoringModifiers
         self.isARepeat = isARepeat
-        timestamp = ProcessInfo.processInfo.systemUptime
+        self.timestamp = timestamp
+        self.eventNumber = eventNumber
+        self.pressure = pressure
         hasPreciseScrollingDeltas = precise
         self.phase = phase
         self.momentumPhase = momentumPhase

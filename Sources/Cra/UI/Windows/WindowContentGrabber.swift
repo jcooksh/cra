@@ -1,11 +1,15 @@
 import AppKit
+#if os(macOS)
 import ObjectiveC
+#endif
 
 @MainActor
 enum WindowDragRegion {
     private static let resizeInset: CGFloat = 3
+    #if os(macOS)
     private static let resizeDirectionSelector = NSSelectorFromString("_resizeDirectionForMouseLocation:")
     private typealias ResizeDirection = @convention(c) (NSWindow, Selector, NSPoint) -> Int64
+    #endif
 
     /// Whether Cra is the active app, and when it last became so (the system's uptime). Tests set both.
     static var appIsActive: () -> Bool = { NSApp.isActive }
@@ -27,18 +31,30 @@ enum WindowDragRegion {
         PageTopDrag.cursorIsCurrent(appActive: appIsActive(), becameActiveAt: becameActiveAt, pressedAt: event.timestamp)
     }
 
+    private static var isArrowCursor: Bool {
+        #if os(Windows)
+        // A Chromium child sets the system cursor without calling NSCursor.set().
+        if let arrow = NSCursor.platformShowsArrow { return arrow }
+        #endif
+        return NSCursor.current == .arrow
+    }
+
     /// `cursorIsCurrent`: what the gesture's press found; nil asks for this event.
     static func allows(_ event: NSEvent, in owner: NSWindow, cursorIsCurrent: Bool? = nil) -> Bool {
         guard let target = event.window, owner.isMovable, !owner.styleMask.contains(.fullScreen),
-              !(cursorIsCurrent ?? Self.cursorIsCurrent(at: event)) || NSCursor.current == .arrow else { return false }
+              !(cursorIsCurrent ?? Self.cursorIsCurrent(at: event)) || isArrowCursor else { return false }
         let point = target.convertPoint(toScreen: event.locationInWindow)
         guard owner.styleMask.contains(.resizable) else { return true }
         // AppKit's corner targets reach farther inward than its straight edges. Chromium uses
         // this same hit test before starting a window drag; -1 means the point is not a resize.
+        #if os(macOS)
         if let method = class_getInstanceMethod(type(of: owner), resizeDirectionSelector) {
             let direction = unsafeBitCast(method_getImplementation(method), to: ResizeDirection.self)
             return direction(owner, resizeDirectionSelector, owner.convertPoint(fromScreen: point)) == -1
         }
+        #elseif os(Windows)
+        if let resize = owner.platformResizeHit(at: owner.convertPoint(fromScreen: point)) { return !resize }
+        #endif
         return owner.frame.insetBy(dx: resizeInset, dy: resizeInset).contains(point)
     }
 }
@@ -47,6 +63,9 @@ enum WindowDragRegion {
 /// cursor is the ordinary arrow. A text, link or resize cursor keeps the gesture for its target.
 /// As in Arc (real drags, 11 Nov 2026, #363): the first drag event moves the window, however small,
 /// from where that event is, and the release goes to the page, so a slipped click still clicks.
+#if os(Windows)
+@MainActor
+#endif
 final class WindowContentGrabber: NSView {
     weak var owner: NSWindow?
     weak var pageView: NSView?
@@ -82,8 +101,10 @@ final class WindowContentGrabber: NSView {
 
     // Embedded pages leave Chromium's BridgedContentView behind. Preserve its titlebar
     // exclusion so WindowServer cannot start a drag before the page handles the press.
+    #if os(macOS)
     @objc(_opaqueRectForWindowMoveWhenInTitlebar)
     func titlebarDragExclusion() -> NSRect { bounds }
+    #endif
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

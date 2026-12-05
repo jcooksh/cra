@@ -548,6 +548,28 @@ void craWindowSetContentFrame(CraWindow *w, CraRect frame) {
                  SWP_NOACTIVATE | SWP_NOZORDER);
 }
 
+int craWindowResizeHit(void *handle, double x, double y) {
+    HWND hwnd = (HWND)handle;
+    RECT client;
+    if (!findApplicationWindow(hwnd) || !GetClientRect(hwnd, &client)) return -1;
+    const double scale = GetDpiForWindow(hwnd) / 96.0;
+    const double px = round(x * scale), py = client.bottom - round(y * scale);
+    if (!(scale > 0 && px >= LONG_MIN && px <= LONG_MAX && py >= LONG_MIN && py <= LONG_MAX)) return -1;
+    POINT screen = {(LONG)px, (LONG)py};
+    if (!ClientToScreen(hwnd, &screen) || screen.x < SHRT_MIN || screen.x > SHRT_MAX ||
+        screen.y < SHRT_MIN || screen.y > SHRT_MAX) return -1;
+    const LRESULT hit = SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(screen.x, screen.y));
+    if (hit == HTERROR || hit == HTNOWHERE) return -1;
+    return hit >= HTLEFT && hit <= HTBOTTOMRIGHT;
+}
+
+int craSystemShowsArrowCursor(void) {
+    CURSORINFO info = {0};
+    info.cbSize = sizeof(info);
+    if (!GetCursorInfo(&info) || !(info.flags & CURSOR_SHOWING)) return -1;
+    return info.hCursor == LoadCursorW(NULL, IDC_ARROW);
+}
+
 void *craWindowHandle(CraWindow *w) { return w->hwnd; }
 void craWindowClose(CraWindow *w) { PostMessageW(w->hwnd, closeFromApp, 0, 0); }
 void craWindowInvalidate(CraWindow *w) { InvalidateRect(w->hwnd, NULL, FALSE); }
