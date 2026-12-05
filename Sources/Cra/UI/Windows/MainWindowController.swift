@@ -1,6 +1,8 @@
 import AppKit
 import CraCEF
+#if os(macOS)
 import ObjectiveC
+#endif
 import QuickLookThumbnailing
 import SwiftUI
 import UniformTypeIdentifiers
@@ -4577,7 +4579,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let clock = SettleClock(started: CACurrentMediaTime())
         librarySettleSpring = (clock: clock, from: r, velocity: velocity, target: target)
         if librarySettleLink == nil {
+            #if os(Windows)
+            let selector = DisplayLinkSelector(MainWindowController.self) { controller, link in
+                controller.stepLibrarySettle(link)
+            }
+            let link = shell.displayLink(target: self, selector: selector)
+            #else
             let link = shell.displayLink(target: self, selector: #selector(stepLibrarySettle))
+            #endif
             link.add(to: .main, forMode: .common)
             librarySettleLink = link
         }
@@ -4591,7 +4600,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
     }
 
-    @objc private func stepLibrarySettle(_ link: CADisplayLink) {
+    #if os(macOS)
+    @objc
+    #endif
+    private func stepLibrarySettle(_ link: CADisplayLink) {
         guard var s = librarySettleSpring else { return stopLibrarySettle() }
         // Timed from its first frame, as the space pager's (SettleClock, #613).
         let t = CGFloat(s.clock.elapsed(atFrame: link.targetTimestamp, interval: link.targetTimestamp - link.timestamp))
@@ -7673,9 +7685,12 @@ final class CraWindow: NSWindow {
     /// keyboard nor main: the window's overlay has the keyboard, and the browser windows stay behind the app in use
     /// (PictureInPictureChrome.pressed).
     static var stayBehindWhileComingForward = false
+    #if os(macOS)
     override var canBecomeKey: Bool { !Self.stayBehindWhileComingForward && super.canBecomeKey }
+    #endif
     override var canBecomeMain: Bool { !Self.stayBehindWhileComingForward && super.canBecomeMain }
 
+    #if os(macOS)
     /// AppKit's private per-button hook: the window buttons keep their colours
     /// while the window or the app is inactive (macOS 14 and 15). Nothing else about the window's
     /// inactive look changes.
@@ -7708,6 +7723,9 @@ final class CraWindow: NSWindow {
         guard window.responds(to: activeLook), let imp = window.method(for: activeLook) else { return false }
         return unsafeBitCast(imp, to: Answer.self)(window, activeLook)
     }
+    #else
+    static func buttonsDrawActive(_ window: NSWindow) -> Bool { window.isKeyWindow }
+    #endif
 
     /// Esc that nothing in the window used comes here: AppKit sends cancelOperation: up from the first responder, and
     /// a rename, an Easel canvas or the Library's own views take it before the window (a field with no use for it
@@ -7724,11 +7742,15 @@ final class CraWindow: NSWindow {
     /// "double-click a window's title bar" action from System Settings.
     func performTitleDoubleClickAction() {
         guard !styleMask.contains(.fullScreen) else { return }
+        #if os(Windows)
+        performWindowsTitleBarDoubleClick()
+        #else
         switch TitleBarDoubleClick(setting: UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")) {
         case .nothing: break
         case .minimize: miniaturize(nil)
         case .zoom: zoom(nil)
         }
+        #endif
     }
 
     /// The strip above the content card (the window's inset margin) stands in for the
@@ -7748,6 +7770,7 @@ final class CraWindow: NSWindow {
     /// strip, the toolbar and the sidebar's top). Arc's full-screen window stays put the same way.
     /// The flags the sidebar sets while the pointer is over a draggable row stay as they were and
     /// apply again once the window leaves full screen.
+    #if os(macOS)
     override var isMovable: Bool {
         get { super.isMovable && !styleMask.contains(.fullScreen) }
         set { super.isMovable = newValue }
@@ -7841,7 +7864,23 @@ final class CraWindow: NSWindow {
         let own = selectors.allSatisfy { class_getMethodImplementation(CraWindow.self, $0) != class_getMethodImplementation(NSWindow.self, $0) }
         return own ? "own" : "appkit"
     }
+    #else
+    func frameAfterMoveReadout() -> String {
+        guard let reported = readWindowsContentFrame() else { return "frame after move: no native window" }
+        let converted = convertToScreen(NSRect(origin: .zero, size: frame.size))
+        let result = frame == reported && converted == reported
+            ? "recorded"
+            : "stale \(NSStringFromRect(converted)) for \(NSStringFromRect(reported))"
+        return "frame after move: \(result)"
+    }
 
+    static var frameAdjustment: String { "win32" }
+
+    // Windows uses the native caption above the content hierarchy.
+    func debugTitleStripPoints() -> (edge: NSPoint, strip: NSPoint)? { nil }
+    #endif
+
+    #if os(macOS)
     /// The press the strip above the card took, whose drags and release stay with it (TitleStripPress).
     private var stripPress = TitleStripPress()
 
@@ -7893,6 +7932,7 @@ final class CraWindow: NSWindow {
         }
         return view != nil
     }
+    #endif
 
     /// Arc hides the traffic lights with the sidebar; the floating sidebar carries its
     /// own set (FloatingSidebarController). Full screen keeps them in the revealed title bar.
