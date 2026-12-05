@@ -27,6 +27,7 @@ public final class PlatformWindow {
         let rule: CGPathFillRule
     }
     private var windowMask: WindowMask?
+    private var softwareShadow: WindowsWindowShadow?
 
     public init(window: NSWindow) {
         self.window = window
@@ -72,6 +73,7 @@ public final class PlatformWindow {
                 app.hostedWindows[handle] = window
                 if let panel = window as? NSPanel { configure(panel: panel) }
                 updateCaption()
+                updateShadow()
                 updateMinimumSize()
                 _ = setAccessory(app.activationPolicy() == .accessory)
                 setApplicationHidden(app.isHidden)
@@ -146,6 +148,26 @@ public final class PlatformWindow {
     func updateMinimumSize() {
         let minimum = window.minimumContentSize
         craWindowSetMinimumContentSize(host, Int32(minimum.width), Int32(minimum.height))
+    }
+
+    func updateShadow(refresh: Bool = false) {
+        guard let host else { return }
+        let usesNativeFrame = window.styleMask.contains(.titled) || window.styleMask.contains(.resizable)
+        craWindowSetShadow(host, window.hasShadow || !usesNativeFrame ? 1 : 0)
+        MainActor.assumeIsolated {
+            if window.hasShadow && !usesNativeFrame {
+                if softwareShadow == nil {
+                    softwareShadow = WindowsWindowShadow(owner: window, margin: 20,
+                                                         cornerRadius: window.contentView?.layer?.cornerRadius ?? 0,
+                                                         radius: 8, drop: 4, opacity: 0.42)
+                } else if refresh {
+                    softwareShadow?.refresh()
+                }
+            } else {
+                softwareShadow?.close()
+                softwareShadow = nil
+            }
+        }
     }
 
     func updateCaption() {
@@ -416,6 +438,8 @@ public final class PlatformWindow {
         case CraWillClose:
             window.notifyWillClose()
         case CraClosed:
+            softwareShadow?.close()
+            softwareShadow = nil
             window.platformWindowClosed()
             MainActor.assumeIsolated {
                 // Win32 releases the menu still attached to a destroyed HWND.

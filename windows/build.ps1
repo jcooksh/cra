@@ -239,6 +239,7 @@ $nativeSources = @(
     @{ Directory = $native; File = 'WinDefaultBrowser.c'; Standard = '/std:c17' }
     @{ Directory = $native; File = 'WinDisplayLink.c'; Standard = '/std:c17' }
     @{ Directory = $native; File = 'WinAppearance.cpp'; Standard = '/std:c++17' }
+    @{ Directory = $native; File = 'WinHaptics.cpp'; Standard = '/std:c++17' }
     @{ Directory = $native; File = 'WinPaint.cpp'; Standard = '/std:c++17' }
     @{ Directory = $native; File = 'WinMedia.cpp'; Standard = '/std:c++17' }
     @{ Directory = $drawing; File = 'CraDrawing.cpp'; Standard = '/std:c++17' }
@@ -405,6 +406,13 @@ if ($IncludeTranslatedControls) {
         -o $windowFocusProof $mainWindowPresentation $windowFocusTest @objects @frameworkObjects @system
     Copy-CraSwiftRuntime $swift $windowFocusProof $appOutput
     Write-Host "Built $windowFocusProof from the original main window content setup."
+
+    $shadowTest = Join-Path $PSScriptRoot 'Tests/WindowShadowAndHaptics/main.swift'
+    $shadowProof = Join-Path $appOutput 'CraWindowShadowAndHapticsTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraWindowShadowAndHapticsTests `
+        -o $shadowProof $shadowTest @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $shadowProof $appOutput
+    Write-Host "Built $shadowProof for native window shadows and input haptics."
 
     $menuCheck = Join-Path $PSScriptRoot 'Tests/MenuInteraction'
     $menuSupport = Join-Path $menuCheck 'Native'

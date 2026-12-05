@@ -203,8 +203,20 @@ open class NSWindow: NSResponder {
         didSet {
             if let panel = self as? NSPanel { platformHost?.configure(panel: panel) }
             platformHost?.updateCaption()
+            platformHost?.updateShadow()
         }
     }
+
+    private var requestedShadow: Bool?
+    open var hasShadow: Bool {
+        get { requestedShadow ?? (styleMask.contains(.titled) || styleMask.contains(.resizable)) }
+        set {
+            requestedShadow = newValue
+            platformHost?.updateShadow()
+        }
+    }
+
+    open func invalidateShadow() { platformHost?.updateShadow(refresh: true) }
 
     public enum ButtonType: UInt32 {
         case closeButton, miniaturizeButton, zoomButton

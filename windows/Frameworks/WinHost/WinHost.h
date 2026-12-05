@@ -40,6 +40,12 @@ enum CraCursor { CraArrow, CraHorizontalResize, CraVerticalResize };
 typedef int (*CraWindowCallback)(CraWindow *, const CraHostEvent *, void *);
 /* -1 when the system appearance could not be read. */
 int32_t craReadSystemDarkAppearance(void);
+typedef enum { CraHapticGeneric, CraHapticAlignment, CraHapticLevelChange } CraHapticPattern;
+/* -1 without the Windows API, 0 without a capable device, 1 when supported. */
+int craInputHapticsStatus(void);
+int craPerformInputHaptic(CraHapticPattern pattern);
+void craWindowSetShadow(CraWindow *window, int enabled);
+
 CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, void *context);
 void craWindowShow(CraWindow *window, int maximized);
 void craWindowOrderFront(CraWindow *window, int activate);

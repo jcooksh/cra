@@ -10,7 +10,7 @@ import WinHost
 public final class WindowsWindowShadow {
     private weak var owner: NSWindow?
     private let margin: CGFloat
-    private let cornerRadius: CGFloat
+    private var cornerRadius: CGFloat
     private let radius: CGFloat
     private let drop: CGFloat
     private let opacity: CGFloat
@@ -36,6 +36,12 @@ public final class WindowsWindowShadow {
     deinit { MainActor.assumeIsolated { dispose() } }
 
     public func close() { dispose() }
+
+    func refresh() {
+        cornerRadius = owner?.contentView?.layer?.cornerRadius ?? cornerRadius
+        uploadedSize = nil
+        update()
+    }
 
     private func dispose() {
         if let observer { owner?.removePlatformPresentationObserver(observer) }

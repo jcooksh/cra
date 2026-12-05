@@ -40,6 +40,8 @@ struct CraWindow {
     BOOL desktopBackdrop;
     BOOL transparentClient;
     BOOL compositionNeedsRefresh;
+    BOOL suppressNativeShadow;
+    BOOL nativeShadowSuppressed;
     BOOL layeredForOpacity;
     int minimumWidth, minimumHeight;
     CraWindow *next;
@@ -137,19 +139,43 @@ int craSystemHighContrast(void) {
            (settings.dwFlags & HCF_HIGHCONTRASTON) != 0;
 }
 
+typedef HRESULT (WINAPI *SetDwmAttribute)(HWND, DWORD, LPCVOID, DWORD);
+
+static BOOL applyShadowPolicy(CraWindow *window, SetDwmAttribute setAttribute, BOOL composingClient) {
+    // DWM's shadow policy also controls its frame extension. Preserve the
+    // acrylic or transparent client when Windows couples these two effects.
+    const BOOL suppress = window->suppressNativeShadow && !composingClient;
+    if (window->nativeShadowSuppressed == suppress && !window->compositionNeedsRefresh) return TRUE;
+    const enum DWMNCRENDERINGPOLICY policy = suppress ? DWMNCRP_DISABLED : DWMNCRP_USEWINDOWSTYLE;
+    if (FAILED(setAttribute(window->hwnd, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy)))) return FALSE;
+    window->nativeShadowSuppressed = suppress;
+    return TRUE;
+}
+
+void craWindowSetShadow(CraWindow *window, int enabled) {
+    if (!window || !window->hwnd) return;
+    window->suppressNativeShadow = !enabled;
+    if (window->nativeShadowSuppressed == (window->suppressNativeShadow &&
+        !window->desktopBackdrop && !window->transparentClient) && !window->compositionNeedsRefresh) return;
+    HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!dwm) return;
+    SetDwmAttribute setAttribute = (SetDwmAttribute)GetProcAddress(dwm, "DwmSetWindowAttribute");
+    if (setAttribute) applyShadowPolicy(window, setAttribute, window->desktopBackdrop || window->transparentClient);
+    FreeLibrary(dwm);
+}
+
 static BOOL setClientComposition(CraWindow *window, BOOL acrylic, BOOL transparent) {
     if (!window || !window->hwnd) return FALSE;
     if (!window->compositionNeedsRefresh && window->desktopBackdrop == acrylic &&
         window->transparentClient == transparent) return TRUE;
 
-    typedef HRESULT (WINAPI *SetAttributeFn)(HWND, DWORD, LPCVOID, DWORD);
     typedef HRESULT (WINAPI *ExtendFrameFn)(HWND, const MARGINS *);
     HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!dwm) return FALSE;
-    SetAttributeFn setAttribute = (SetAttributeFn)GetProcAddress(dwm, "DwmSetWindowAttribute");
+    SetDwmAttribute setAttribute = (SetDwmAttribute)GetProcAddress(dwm, "DwmSetWindowAttribute");
     ExtendFrameFn extendFrame = (ExtendFrameFn)GetProcAddress(dwm, "DwmExtendFrameIntoClientArea");
     BOOL applied = FALSE;
-    if (setAttribute && extendFrame) {
+    if (setAttribute && extendFrame && applyShadowPolicy(window, setAttribute, acrylic || transparent)) {
         enum DWM_SYSTEMBACKDROP_TYPE backdrop = acrylic ? DWMSBT_TRANSIENTWINDOW : (transparent ? DWMSBT_NONE : DWMSBT_AUTO);
         MARGINS margins = {(acrylic || transparent) ? -1 : 0, 0, 0, 0};
         if (SUCCEEDED(setAttribute(window->hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop)))) {
@@ -160,6 +186,7 @@ static BOOL setClientComposition(CraWindow *window, BOOL acrylic, BOOL transpare
                 setAttribute(window->hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
             }
         }
+        if (!applied) applyShadowPolicy(window, setAttribute, window->desktopBackdrop || window->transparentClient);
     }
     if (applied) {
         window->desktopBackdrop = acrylic;
