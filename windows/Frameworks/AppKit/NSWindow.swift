@@ -33,27 +33,35 @@ open class NSWindow: NSResponder {
     private weak var attachedParent: NSWindow?
     private var attachedWindows: [NSWindow] = []
     private var attachmentOrder: OrderingMode = .out
-    private var closingAttachment = false
+    private(set) var closingAttachment = false
+    public internal(set) weak var sheetParent: NSWindow?
+    public internal(set) var isSheet = false
+    var activeSheetPresentation: WindowSheetPresentation?
+    var pendingSheetPresentations: [WindowSheetPresentation] = []
+    var sheetInputBlocks: WindowInputBlocks?
+    var modalRelationshipParent: NSWindow? { attachedParent ?? sheetParent }
 
     open var parent: NSWindow? {
-        get { attachedParent }
+        get { sheetParent == nil ? attachedParent : nil }
         set {
-            guard newValue !== attachedParent else { return }
+            guard sheetParent == nil, newValue !== attachedParent else { return }
             if let newValue { newValue.addChildWindow(self, ordered: .above) }
             else { attachedParent?.removeChildWindow(self) }
         }
     }
 
     open var childWindows: [NSWindow]? {
-        attachedWindows.isEmpty ? nil : attachedWindows
+        let children = attachedWindows.filter { $0.sheetParent !== self }
+        return children.isEmpty ? nil : children
     }
 
     open func addChildWindow(_ child: NSWindow, ordered place: OrderingMode) {
-        guard !closingAttachment, !child.closingAttachment, place != .out else { return }
+        guard !closingAttachment, !child.closingAttachment, place != .out,
+              child.sheetParent == nil || child.sheetParent === self else { return }
         var ancestor: NSWindow? = self
         while let current = ancestor {
             guard current !== child else { return }
-            ancestor = current.attachedParent
+            ancestor = current.modalRelationshipParent
         }
         if child.attachedParent !== self || child.attachmentOrder != place {
             child.attachedParent?.removeChildWindow(child)
@@ -67,6 +75,7 @@ open class NSWindow: NSResponder {
             child.attachToPlatformParent()
             child.show(activate: false)
         }
+        MainActor.assumeIsolated { NSApplication.shared.refreshWindowModality() }
     }
 
     open func removeChildWindow(_ child: NSWindow) {
@@ -77,6 +86,7 @@ open class NSWindow: NSResponder {
         if let handle = child.nativeWindowHandle {
             _ = craWindowSetAttachment(handle, nil, 0)
         }
+        MainActor.assumeIsolated { NSApplication.shared.refreshWindowModality() }
     }
 
     func platformWindowReadyForAttachments() {
@@ -103,6 +113,7 @@ open class NSWindow: NSResponder {
 
     func platformWindowClosed() {
         closingAttachment = true
+        MainActor.assumeIsolated { endWindowModality() }
         closeWindowAttachments()
         closingAttachment = false
     }
@@ -236,13 +247,17 @@ open class NSWindow: NSResponder {
     open func orderFront(_ sender: Any?) { show(activate: false) }
 
     open func orderOut(_ sender: Any?) {
+        if let sheetParent {
+            MainActor.assumeIsolated { sheetParent.endSheet(self, returnCode: .cancel) }
+            return
+        }
         attachedParent?.removeChildWindow(self)
         platformHost?.hide()
     }
 
     open func close() {
         if let platformHost { platformHost.close() }
-        else { closeWindowAttachments() }
+        else { platformWindowClosed() }
     }
 
     private func show(activate: Bool) {
@@ -252,6 +267,7 @@ open class NSWindow: NSResponder {
         } else {
             _ = PlatformWindow(window: self).open(title: title, contentFrame: frame, activate: activate)
         }
+        if activate, isVisible, let attachedSheet { attachedSheet.makeKeyAndOrderFront(nil) }
     }
 
     public var contentView: NSView? {
@@ -335,6 +351,7 @@ open class NSWindow: NSResponder {
         let notification = Notification(name: Self.willCloseNotification, object: self)
         if let delegate { MainActor.assumeIsolated { delegate.windowWillClose(notification) } }
         NotificationCenter.default.post(notification)
+        MainActor.assumeIsolated { endWindowModality() }
         closeWindowAttachments()
     }
 

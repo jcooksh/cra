@@ -131,6 +131,8 @@ public final class NSApplication: NSObject {
     private var running = false
     var hostedWindows: [UnsafeMutableRawPointer: NSWindow] = [:]
     weak var lastMainWindow: NSWindow?
+    var modalSessions: [ModalWindowSession] = []
+    let modalInputBlocks = WindowInputBlocks()
     var lastReportedActivation = false
     var activationCheckPending = false
 

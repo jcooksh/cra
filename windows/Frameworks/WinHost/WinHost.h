@@ -82,6 +82,9 @@ void craQuitEventLoop(void);
 typedef uint32_t (*CraRunLoopDeadline)(void);
 typedef void (*CraRunLoopWaitObserver)(int waking);
 int craRunEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitObserver observeWait);
+typedef int (*CraRunLoopContinue)(void);
+int craRunModalEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitObserver observeWait,
+                         CraRunLoopContinue shouldContinue);
 void craWindowClose(CraWindow *window);
 void craWindowInvalidate(CraWindow *window);
 void *craWindowHandle(CraWindow *window);
@@ -90,6 +93,10 @@ typedef void (*CraApplicationWindowVisitor)(void *context, void *hwnd, int visib
 void craVisitApplicationWindows(CraApplicationWindowVisitor visit, void *context);
 void *craForegroundApplicationWindow(void);
 int craActivateApplicationWindow(void *hwnd);
+/* Modal blocks are counted and release only the Win32 input restriction
+   introduced by the first block. Both calls are on the HWND owner thread. */
+int craBlockWindowInput(void *hwnd);
+void craUnblockWindowInput(void *hwnd);
 int craSetApplicationWindowMenu(void *hwnd, void *menu);
 int32_t craTrackPopupMenu(void *menu, void *owner, int32_t x, int32_t y);
 enum CraFileDialogMode { CraSaveFile, CraOpenFiles, CraOpenFolders, CraOpenFilesOrFolders };

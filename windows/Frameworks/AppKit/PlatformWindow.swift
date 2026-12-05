@@ -64,6 +64,7 @@ public final class PlatformWindow {
                 updateCaption()
                 updateWindowActivation(app.isActive)
                 setApplicationMenu(app.mainMenu)
+                app.refreshWindowModality()
             }
         }
         window.onInvalidate = { [weak self] _ in self?.invalidate() }
@@ -86,17 +87,30 @@ public final class PlatformWindow {
         return true
     }
 
+    private static let foundationDeadline: CraRunLoopDeadline = {
+        // limitDate services ready Foundation work and returns the next timer.
+        // The bounded wait also catches a Foundation source scheduled by another thread.
+        guard let date = RunLoop.main.limitDate(forMode: .default) else { return 1000 }
+        let milliseconds = ceil(date.timeIntervalSinceNow * 1000)
+        return UInt32(min(1000, max(0, milliseconds)))
+    }
+
+    private static let observeWait: CraRunLoopWaitObserver = { waking in
+        CFRunLoopGetMain().notify(waking == 0 ? .beforeWaiting : .afterWaiting)
+    }
+
     public static func run() -> Int32 {
+        CFRunLoopGetMain().runWindowsPump { craRunEventLoop(foundationDeadline, observeWait) }
+    }
+
+    static func runModal() -> Int32 {
         CFRunLoopGetMain().runWindowsPump {
-            craRunEventLoop({
-                // limitDate services ready Foundation work and returns the next timer.
-                // The bounded wait also catches a Foundation source scheduled by another thread.
-                guard let date = RunLoop.main.limitDate(forMode: .default) else { return 1000 }
-                let milliseconds = ceil(date.timeIntervalSinceNow * 1000)
-                return UInt32(min(1000, max(0, milliseconds)))
-            }, { waking in
-                CFRunLoopGetMain().notify(waking == 0 ? .beforeWaiting : .afterWaiting)
-            })
+            craRunModalEventLoop(foundationDeadline, observeWait) {
+                MainActor.assumeIsolated {
+                    guard let session = NSApplication.shared.modalSessions.last else { return 0 }
+                    return session.response == nil ? 1 : 0
+                }
+            }
         }
     }
 
@@ -108,7 +122,8 @@ public final class PlatformWindow {
         if style.contains(.closable) { options |= CraPanelClosable.rawValue }
         if style.contains(.miniaturizable) { options |= CraPanelMinimizable.rawValue }
         if style.contains(.resizable) { options |= CraPanelResizable.rawValue }
-        if style.contains(.nonactivatingPanel) { options |= CraPanelNonactivating.rawValue }
+        let isModal = MainActor.assumeIsolated { NSApplication.shared.modalWindow === panel }
+        if !isModal, panel.sheetParent == nil, style.contains(.nonactivatingPanel) { options |= CraPanelNonactivating.rawValue }
         if panel.canBecomeKey { options |= CraPanelCanBecomeKey.rawValue }
         if panel.becomesKeyOnlyIfNeeded { options |= CraPanelOnlyKeyIfNeeded.rawValue }
         if panel.isFloatingPanel { options |= CraPanelFloating.rawValue }
@@ -123,7 +138,7 @@ public final class PlatformWindow {
 
     func updateWindowActivation(_ active: Bool) {
         guard let host else { return }
-        craWindowSetActivationSuppressed(host, window.hidesOnDeactivate && !active ? 1 : 0)
+        craWindowSetActivationSuppressed(host, window.sheetParent == nil && window.hidesOnDeactivate && !active ? 1 : 0)
     }
 
     func orderFront(activate: Bool) {

@@ -28,6 +28,8 @@ struct CraWindow {
     unsigned panelOptions;
     BOOL activationSuppressed;
     BOOL requestedVisible;
+    unsigned modalInputBlocks;
+    BOOL wasEnabledBeforeModal;
     CraWindow *next;
 };
 
@@ -263,6 +265,25 @@ int craActivateApplicationWindow(void *requested) {
     if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
     if (!findApplicationWindow(hwnd)) return 0;
     return SetForegroundWindow(hwnd);
+}
+
+int craBlockWindowInput(void *requested) {
+    HWND hwnd = (HWND)requested;
+    CraWindow *window = findApplicationWindow(hwnd);
+    if (!window || window->closing || window->modalInputBlocks == UINT_MAX) return 0;
+    if (++window->modalInputBlocks == 1) {
+        window->wasEnabledBeforeModal = IsWindowEnabled(hwnd);
+        if (window->wasEnabledBeforeModal) EnableWindow(hwnd, FALSE);
+    }
+    return findApplicationWindow(hwnd) == window;
+}
+
+void craUnblockWindowInput(void *requested) {
+    HWND hwnd = (HWND)requested;
+    CraWindow *window = findApplicationWindow(hwnd);
+    if (!window || window->modalInputBlocks == 0) return;
+    if (--window->modalInputBlocks == 0 && window->wasEnabledBeforeModal && !window->closing)
+        EnableWindow(hwnd, TRUE);
 }
 
 int craSetApplicationWindowMenu(void *requested, void *menu) {
@@ -947,11 +968,13 @@ __declspec(dllimport) void _dispatch_main_queue_callback_4CF(void *);
 void craSetLastWindowClosedCallback(CraLastWindowClosedCallback callback) { lastWindowClosed = callback; }
 void craQuitEventLoop(void) { PostQuitMessage(0); }
 
-int craRunEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitObserver observeWait) {
+static int runEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitObserver observeWait,
+                        CraRunLoopContinue shouldContinue) {
     HANDLE mainQueue = _dispatch_get_main_queue_handle_4CF();
     if (!mainQueue || mainQueue == INVALID_HANDLE_VALUE || !foundationDeadline) return -1;
-    for (;;) {
+    while (!shouldContinue || shouldContinue()) {
         DWORD timeout = foundationDeadline();
+        if (shouldContinue && !shouldContinue()) break;
         DWORD ready = MsgWaitForMultipleObjectsEx(1, &mainQueue, 0, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         // A poll that finds work immediately is still the same active pass.
         if (ready == WAIT_TIMEOUT && timeout > 0) {
@@ -963,10 +986,24 @@ int craRunEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitObserve
         if (ready == WAIT_OBJECT_0) _dispatch_main_queue_callback_4CF(NULL);
         // Bound the batch so heavy native input cannot starve Foundation timers.
         MSG message;
-        for (unsigned i = 0; i < 32 && PeekMessageW(&message, NULL, 0, 0, PM_REMOVE); ++i) {
-            if (message.message == WM_QUIT) return (int)message.wParam;
+        for (unsigned i = 0; i < 32 && (!shouldContinue || shouldContinue()) &&
+                                 PeekMessageW(&message, NULL, 0, 0, PM_REMOVE); ++i) {
+            if (message.message == WM_QUIT) {
+                if (shouldContinue) PostQuitMessage((int)message.wParam);
+                return shouldContinue ? -1 : (int)message.wParam;
+            }
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
     }
+    return 0;
+}
+
+int craRunEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitObserver observeWait) {
+    return runEventLoop(foundationDeadline, observeWait, NULL);
+}
+
+int craRunModalEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitObserver observeWait,
+                         CraRunLoopContinue shouldContinue) {
+    return shouldContinue ? runEventLoop(foundationDeadline, observeWait, shouldContinue) : -1;
 }

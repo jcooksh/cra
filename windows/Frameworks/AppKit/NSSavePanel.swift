@@ -3,13 +3,6 @@ import Foundation
 import UniformTypeIdentifiers
 import WinHost
 
-public extension NSApplication {
-    enum ModalResponse: Int, Sendable {
-        case cancel = 0
-        case OK = 1
-    }
-}
-
 @MainActor
 public class NSSavePanel: NSObject {
     public var title = ""
