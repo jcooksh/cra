@@ -3,12 +3,22 @@ import Foundation
 import WinSDK
 import WinHost
 
+@MainActor public protocol NSMenuDelegate: AnyObject {
+    func menuNeedsUpdate(_ menu: NSMenu)
+}
+
+@MainActor public protocol NSMenuItemValidation: AnyObject {
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool
+}
+
 open class NSMenuItem: NSObject {
     public var title: String
     public var action: Selector?
     public var keyEquivalent: String
     public weak var target: AnyObject?
     public var isEnabled = true
+    public var representedObject: Any?
+    public var state: NSControl.StateValue = .off
     public private(set) var isSeparatorItem = false
     public fileprivate(set) weak var menu: NSMenu?
 
@@ -50,6 +60,7 @@ public final class NSMenu: NSObject {
     public var supermenu: NSMenu? { parentItem?.menu }
 
     public var title: String
+    public weak var delegate: (any NSMenuDelegate)?
     public var autoenablesItems = true
     public private(set) var items: [NSMenuItem] = []
     public var numberOfItems: Int { items.count }
@@ -68,6 +79,13 @@ public final class NSMenu: NSObject {
         item.menu = self
     }
 
+    @discardableResult
+    public func addItem(withTitle title: String, action: Selector?, keyEquivalent: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: keyEquivalent)
+        addItem(item)
+        return item
+    }
+
     public func removeItem(_ item: NSMenuItem) {
         guard let index = items.firstIndex(where: { $0 === item }) else { return }
         items.remove(at: index)
@@ -83,7 +101,7 @@ public final class NSMenu: NSObject {
     /// A screen anchor uses the foreground window’s screen coordinate space.
     @MainActor @discardableResult
     public func popUp(positioning item: NSMenuItem?, at location: NSPoint, in view: NSView?) -> Bool {
-        guard item == nil, Self.trackingMenu == nil, !items.isEmpty else { return false }
+        guard item == nil, Self.trackingMenu == nil else { return false }
 
         let owner: HWND
         let point: POINT
@@ -110,7 +128,7 @@ public final class NSMenu: NSObject {
               selected.menu === menu, selected.submenu == nil, selected.isEnabled,
               menu.descends(from: self, enabledOnly: true),
               let target = selected.target, let action = selected.action else { return false }
-        return action.perform(on: target)
+        return action.perform(on: target, sender: selected)
     }
 
     @MainActor public func cancelTracking() {
@@ -135,17 +153,20 @@ public final class NSMenu: NSObject {
 
     @MainActor
     private func track(at point: POINT, owner: HWND) -> Selection? {
+        Self.trackingMenu = self
+        defer { Self.trackingMenu = nil }
         var commands: [Selection] = []
         guard let native = makeNativeMenu(commands: &commands) else { return nil }
         defer { _ = DestroyMenu(native) }
+        guard GetMenuItemCount(native) > 0 else { return nil }
 
-        Self.trackingMenu = self
-        defer { Self.trackingMenu = nil }
         let command = Int(craTrackPopupMenu(native, owner, point.x, point.y))
         return command > 0 && command <= commands.count ? commands[command - 1] : nil
     }
 
+    @MainActor
     private func makeNativeMenu(commands: inout [Selection]) -> HMENU? {
+        delegate?.menuNeedsUpdate(self)
         guard let native = CreatePopupMenu() else { return nil }
         var completed = false
         // A parent HMENU destroys its attached submenus, including on partial construction failure.
@@ -173,8 +194,8 @@ public final class NSMenu: NSObject {
             } else {
                 guard commands.count < Int(Int32.max) else { return nil }
                 commands.append((self, item))
-                let enabled = item.isEnabled && (!autoenablesItems || (item.action != nil && item.target != nil))
-                let flags = UInt32(MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED))
+                let enabled = item.isEnabled && (!autoenablesItems || validatesAction(of: item))
+                let flags = UInt32(MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED) | (item.state == .on ? MF_CHECKED : MF_UNCHECKED))
                 let appended = text.withUnsafeBufferPointer {
                     AppendMenuW(native, flags, UINT_PTR(commands.count), $0.baseAddress)
                 }
@@ -183,6 +204,11 @@ public final class NSMenu: NSObject {
         }
         completed = true
         return native
+    }
+
+    @MainActor private func validatesAction(of item: NSMenuItem) -> Bool {
+        guard item.action != nil, let target = item.target else { return false }
+        return (target as? any NSMenuItemValidation)?.validateMenuItem(item) ?? true
     }
 }
 

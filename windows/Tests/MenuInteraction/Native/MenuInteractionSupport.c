@@ -27,6 +27,7 @@ static LRESULT CALLBACK observe(HWND window, UINT message, WPARAM wparam, LPARAM
             if (!GetMenuItemInfoW(popup, index, TRUE, &item)) continue;
             if (item.fType & MFT_SEPARATOR) receipt.separators |= 1u << index;
             if (item.fState & MFS_DISABLED) receipt.disabledRows |= 1u << index;
+            if (item.fState & MFS_CHECKED) receipt.checkedRows |= 1u << index;
             if (wcscmp(title, L"New Boost\x2026") == 0) receipt.unicodeTitle = 1;
         }
     }

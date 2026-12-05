@@ -3,6 +3,7 @@
 typedef struct {
     int count;
     uint32_t disabledRows;
+    uint32_t checkedRows;
     uint32_t separators;
     int unicodeTitle;
     int visible;

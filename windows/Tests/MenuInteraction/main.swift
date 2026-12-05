@@ -3,6 +3,28 @@ import Foundation
 import FrameworkTestSupport
 import MenuInteractionSupport
 
+@MainActor
+private final class ProfileMenuTarget: NSMenuDelegate, NSMenuItemValidation {
+    private(set) var selectedProfile: String?
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let action = Selector(ProfileMenuTarget.self, sender: NSMenuItem.self) { target, item in
+            target.selectedProfile = item.representedObject as? String
+        }
+        for name in ["Personal", "Managed"] {
+            let item = menu.addItem(withTitle: name, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = name
+            item.state = name == "Personal" ? .on : .off
+        }
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem.representedObject as? String == "Personal"
+    }
+}
+
 private func verifyOwnership(of menu: NSMenu) -> Bool {
     guard let parent = menu.items.first, let submenu = parent.submenu, submenu.supermenu === menu else { return false }
     let other = NSMenu()
@@ -117,12 +139,23 @@ private func run(result: URL?) -> Bool {
                 return
             }
         }
+        let profileTarget = ProfileMenuTarget()
+        let profiles = NSMenu(title: "Profiles")
+        profiles.delegate = profileTarget
+        guard profiles.items.isEmpty, let (selected, profileProof) = probe(profiles, row: 0),
+              selected, profileProof.count == 2, profileProof.checkedRows == 1,
+              profileProof.disabledRows == 2, profileProof.destroyed != 0,
+              profileTarget.selectedProfile == "Personal" else {
+            finish("FAIL delegate-updated profile menu state or sender dispatch")
+            return
+        }
         succeeded = true
         finish("PASS native Site Control Center More menu on the foreground primary display\n"
             + "PASS original Unicode rows, separators, disabled New Boost, and view anchor\n"
             + "PASS Escape dispatched nothing, reopening and clicking All Site Settings dispatched once\n"
             + "PASS Choose Another Language disabled without choices and dispatched Chinese (Traditional) when enabled\n"
-            + "PASS submenu ownership, cycle rejection and destruction of native root and child handles")
+            + "PASS submenu ownership, cycle rejection and destruction of native root and child handles\n"
+            + "PASS native menu updates, checkmarks, validation and sender payload")
     }
     guard native.open(title: "Cra Site Control Center and Translate Options menus", maximized: true) else { return false }
     native.setTimer(milliseconds: 250)

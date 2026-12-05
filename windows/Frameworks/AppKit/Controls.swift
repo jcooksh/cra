@@ -4,18 +4,27 @@ import CraControls
 /// A Swift action emitted by the compatibility translator. The receiver is
 /// checked against the original declaring type before the method is called.
 public struct Selector {
-    private let action: (AnyObject) -> Bool
+    private let action: (AnyObject, AnyObject?) -> Bool
 
     public init<Target: AnyObject>(_ target: Target.Type, invoke: @escaping (Target) -> Void) {
-        action = { object in
+        action = { object, _ in
             guard let receiver = object as? Target else { return false }
             invoke(receiver)
             return true
         }
     }
 
+    public init<Target: AnyObject, Sender: AnyObject>(_ target: Target.Type, sender: Sender.Type,
+                                                    invoke: @escaping (Target, Sender) -> Void) {
+        action = { object, sender in
+            guard let receiver = object as? Target, let sender = sender as? Sender else { return false }
+            invoke(receiver, sender)
+            return true
+        }
+    }
+
     @discardableResult
-    public func perform(on target: AnyObject) -> Bool { action(target) }
+    public func perform(on target: AnyObject, sender: AnyObject? = nil) -> Bool { action(target, sender) }
 }
 
 public struct NSFont {
@@ -69,7 +78,11 @@ private func measured(_ text: String, using font: NSFont) -> NSSize {
     return NSSize(width: CGFloat(size.width), height: CGFloat(size.height))
 }
 
-open class NSTextField: NSView {
+open class NSControl: NSView {
+    public enum StateValue: Int { case off, on }
+}
+
+open class NSTextField: NSControl {
     public var stringValue = "" { didSet { needsDisplay = true } }
     public var font: NSFont? { didSet { needsDisplay = true } }
     public var lineBreakMode: NSLineBreakMode = .byClipping { didSet { needsDisplay = true } }
@@ -92,7 +105,7 @@ extension NSTextField: NativeControlDrawing {
     }
 }
 
-open class NSButton: NSView {
+open class NSButton: NSControl {
     public enum BezelStyle { case push }
     public enum ImagePosition { case noImage, imageOnly }
 
@@ -140,7 +153,7 @@ open class NSButton: NSView {
 
     public func performClick(_ sender: Any?) {
         guard isEnabled, let target else { return }
-        action?.perform(on: target)
+        action?.perform(on: target, sender: self)
     }
 }
 
