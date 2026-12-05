@@ -93,12 +93,14 @@ if ($CheckPreferences) {
     $inputs += 'Packages/CraCore/Sources/CraCore/SpellCheck.swift', 'Packages/CraCore/Sources/CraCore/SecureDNS.swift',
         'Sources/Cra/Services/SecureDNSSetting.swift' | ForEach-Object { Join-Path $source $_ }
 }
+if ($CheckPageBackground -or $CheckWindowlessPageWatch) {
+    $inputs += Join-Path $source 'Packages/CraCore/Sources/CraCore/SpaceTheme.swift'
+}
 if ($CheckPageBackground) {
     $flags += '-D', 'CRA_VERIFY_PAGE_BACKGROUND'
     $inputs += Join-Path $PSScriptRoot 'PageBackgroundProof.swift'
     $inputs += 'Sources/Cra/Services/ToolbarSampler.swift',
-        'Packages/CraCore/Sources/CraCore/ToolbarColor.swift',
-        'Packages/CraCore/Sources/CraCore/SpaceTheme.swift' | ForEach-Object { Join-Path $source $_ }
+        'Packages/CraCore/Sources/CraCore/ToolbarColor.swift' | ForEach-Object { Join-Path $source $_ }
 }
 if ($CheckMediaSession) {
     $flags += '-D', 'CRA_VERIFY_MEDIA_SESSION'
@@ -116,15 +118,12 @@ if ($CheckWindowlessPageWatch) {
     $inputs += 'Scheduler.swift', 'PageWatchPage.swift' | ForEach-Object { Join-Path $source "Sources/Cra/Services/$_" }
     # Compile the original declarations needed outside their large app files.
     $extract = Join-Path $work 'PageWatchDependencies.swift'
-    $linked = foreach ($entry in @{Path='LinkRouting.swift'; Name='SiteKey'}, @{Path='SpaceTheme.swift'; Name='HexColor'}) {
-        $sourceText = Get-Content -LiteralPath (Join-Path $core $entry.Path) -Raw
-        $declaration = [regex]::Match($sourceText, "(?ms)^public enum $($entry.Name) \{.*?^\}").Value
-        if (!$declaration) { throw "Missing original PageWatch dependency $($entry.Name)." }
-        $declaration
-    }
+    $linkRouting = Get-Content -LiteralPath (Join-Path $core 'LinkRouting.swift') -Raw
+    $siteKey = [regex]::Match($linkRouting, '(?ms)^public enum SiteKey \{.*?^\}').Value
+    if (!$siteKey) { throw 'Missing original PageWatch dependency SiteKey.' }
     $limit = Select-String -LiteralPath (Join-Path $source 'Sources/Cra/Services/LiveCalendarClient.swift') -Pattern '^    static let runWhileLoadingAfter: TimeInterval = [0-9.]+$'
     if ($limit.Count -ne 1) { throw 'Missing the original HiddenPage load limit.' }
-    (@('import Foundation') + @($linked) + @('enum HiddenPage {', $limit.Line, '}')) |
+    (@('import Foundation') + @($siteKey) + @('enum HiddenPage {', $limit.Line, '}')) |
         Set-Content -LiteralPath $extract -Encoding utf8NoBOM
     $inputs += $extract
 }
