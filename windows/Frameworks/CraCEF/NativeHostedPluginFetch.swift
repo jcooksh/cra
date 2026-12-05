@@ -38,7 +38,7 @@ enum NativeHostedPluginFetch {
             return {}
         }
         var folder: String?
-        if let profilePath {
+        if let profilePath, !profilePath.isEmpty {
             guard let leaf = NativeProfileFolder.leaf(for: profilePath, under: profile.root) else {
                 completion(0, url, "", "")
                 return {}

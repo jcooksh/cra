@@ -314,9 +314,10 @@ private final class HostedChromiumTest: CraBrowserDelegate {
 
         let protected = base.appendingPathComponent("plugin-authenticated")
         let selected = await request(protected, headers: headers, profile: cache.appendingPathComponent("Default").path)
+        let legacyDefault = await request(protected, headers: headers, profile: "")
         let other = await request(protected, headers: headers, profile: cache.appendingPathComponent("Profile 1").path)
         guard selected.status == 200, selected.mime == "text/plain", selected.body == "profile cookie confirmed",
-              other.status == 401, other.body == "sign in required" else {
+              legacyDefault.status == 200, other.status == 401, other.body == "sign in required" else {
             fail("Plugin fetch did not use the selected profile cookies or preserve HTTP errors (default \(selected.status), named \(other.status))")
             return
         }
