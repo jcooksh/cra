@@ -429,8 +429,12 @@ int32_t CraNotificationsShow(const uint16_t* tag, const uint16_t* group, const u
     }
     NotificationSetting setting;
     HRESULT hr = GetSetting(notifications->notifier.Get(), setting);
-    if (FAILED(hr)) return hr;
-    if (setting != NotificationSetting_Enabled) return HRESULT_FROM_WIN32(ERROR_ACCESS_DISABLED_BY_POLICY);
+    // An unpackaged AUMID can have no settings entry until its first real
+    // toast. Let Windows apply its delivery policy to that notification.
+    if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) return hr;
+    if (SUCCEEDED(hr) && setting != NotificationSetting_Enabled) {
+        return HRESULT_FROM_WIN32(ERROR_ACCESS_DISABLED_BY_POLICY);
+    }
     ComPtr<IToastNotification> toast;
     hr = BuildToast(Wide(title), Wide(body), Wide(activation), suppressPopup, toast);
     if (FAILED(hr)) return hr;

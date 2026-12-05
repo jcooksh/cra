@@ -18,7 +18,8 @@ int32_t CraNotificationsStart(const uint16_t *exe, const uint16_t *aumid,
                               const uint16_t *activatorClsid, const uint16_t *displayName,
                               CraToastActivation callback);
 void CraNotificationsStop(void);
-/* Windows NotificationSetting: 0 enabled, 1–4 disabled, negative HRESULT on failure. */
+/* Windows NotificationSetting: 0 enabled, 1–4 disabled, negative HRESULT on failure.
+   ERROR_NOT_FOUND can mean Windows has yet to receive the app's first toast. */
 int32_t CraNotificationsSetting(void);
 /* Tag and group each hold up to 64 UTF-16 code units. Suppression retains a
    silent Action Center entry. Returns HRESULT. */
