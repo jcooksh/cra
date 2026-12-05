@@ -118,6 +118,7 @@ enum CraPageEvent {
   CraPageSoundPlayingChanged = 11,
   CraPageLinkWindowRequested = 12,
   CraPageExclusiveAccessChanged = 13,
+  CraPageFullscreenChanged = 14,
 };
 
 enum CraHostedLinkWindow {

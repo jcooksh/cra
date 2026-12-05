@@ -23,6 +23,7 @@ public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didRestoreHistoryEntries count: Int, error: String?)
     func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo)
     func browser(_ browser: CraBrowser, didFindMatches count: Int, activeMatch: Int, generation: UUID, quote: Bool, identifier: Int, finalUpdate: Bool)
+    func browser(_ browser: CraBrowser, didChangeFullscreen fullscreen: Bool)
     func browser(_ browser: CraBrowser, exclusiveAccessNotice notice: CraExclusiveAccessNotice, force: Bool)
     func browser(_ browser: CraBrowser, requestsWindowWithURL url: String, kind: CraLinkWindow)
     func browserDidClose(_ browser: CraBrowser)
@@ -34,6 +35,7 @@ public protocol CraBrowserDelegate: AnyObject {
 }
 
 public extension CraBrowserDelegate {
+    func browser(_ browser: CraBrowser, didChangeFullscreen fullscreen: Bool) {}
     func browser(_ browser: CraBrowser, exclusiveAccessNotice notice: CraExclusiveAccessNotice, force: Bool) {}
     func browser(_ browser: CraBrowser, requestsWindowWithURL url: String, kind: CraLinkWindow) {}
 
@@ -337,6 +339,11 @@ public final class CraBrowser: NSObject {
     public func isAudioMuted() -> Bool {
         guard let native else { return false }
         return native.api.audioMuted?(native.page) == 1
+    }
+
+    public func exitFullscreen() {
+        guard !isClosed, let native, let contents = native.api.contents(native.page) else { return }
+        _ = native.api.exitFullscreen?(contents)
     }
 
     public func sslStatus() -> CraSSLStatus? {
@@ -644,6 +651,8 @@ public final class CraBrowser: NSObject {
         case .finished: emit("finish", value: event.url, status: Int(event.status))
         case .failed: emit("error", value: event.url, status: Int(event.status))
         case .closed: stopNativePage()
+        case .fullscreenChanged:
+            delegate?.browser(self, didChangeFullscreen: event.status != 0)
         case .exclusiveAccessChanged:
             if let notice = CraExclusiveAccessNotice(rawValue: Int(event.status >> 1)) {
                 delegate?.browser(self, exclusiveAccessNotice: notice, force: event.status & 1 != 0)

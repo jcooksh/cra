@@ -2484,6 +2484,11 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
 
     func browser(_ browser: CraBrowser, didChangeFullscreen fullscreen: Bool) {
         guard let id = tabID(of: browser) else { return }
+        #if os(Windows)
+        // A tab switch already told the window to leave fullscreen when it
+        // removed this tab. The native completion can arrive after that.
+        guard fullscreenTabs.contains(id) != fullscreen else { return }
+        #endif
         if fullscreen { fullscreenTabs.insert(id) } else { fullscreenTabs.remove(id) }
         delegate?.browserManager(fullscreen: fullscreen, tabID: id)
     }

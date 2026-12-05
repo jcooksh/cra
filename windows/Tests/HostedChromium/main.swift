@@ -47,7 +47,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, relaunch, updating, quitting }
+    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -78,6 +78,13 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var findStep = FindStep.first
     private var findID = Foundation.UUID()
     private var firstMatch = 0
+    private var fullscreenEvents: [Bool] = []
+    private var fullscreenNotices: [CraExclusiveAccessNotice] = []
+    private var fullscreenKeySent = false
+    private var fullscreenExitRequested = false
+    private var fullscreenVerified = false
+    private var linkMenuStarted = false
+    private var linkMenuVerified = false
     #if CRA_INSTALLED_UPGRADE
     var upgrade: InstalledUpgrade?
     var deadline = Date().addingTimeInterval(240)
@@ -268,6 +275,10 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                     completeChecks()
                 }
             }
+        case .fullscreen:
+            verifyFullscreen(browser)
+        case .linkMenu:
+            showLinkMenu(browser)
         case .relaunch:
             let url = first.deletingLastPathComponent().appendingPathComponent("external").absoluteString
             let receipt = try? String(contentsOf: root.appendingPathComponent("secondary.pid"), encoding: .utf8)
@@ -283,6 +294,14 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     }
 
     private func completeChecks() {
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_FULLSCREEN_CHECK"] == "1", !fullscreenVerified {
+            phase = .fullscreen
+            return
+        }
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_LINK_MENU_CHECK"] == "1", !linkMenuVerified {
+            phase = .linkMenu
+            return
+        }
         #if CRA_INSTALLED_UPGRADE
         phase = .updating
         upgrade?.activate(note: note, quit: finishUpgrade, fail: fail)
@@ -295,6 +314,80 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             quit()
         }
         #endif
+    }
+
+    private func verifyFullscreen(_ browser: CraBrowser) {
+        guard let handle = host.handle else { fail("The fullscreen test lost its owned window"); return }
+        let hwnd = handle.assumingMemoryBound(to: HWND__.self)
+        guard GetForegroundWindow() == hwnd else { return }
+        if !fullscreenKeySent {
+            guard viewport() != nil else { return }
+            browser.setFocused(true)
+            fullscreenKeySent = postKey(UINT(VK_F8), owner: hwnd)
+        } else if !fullscreenExitRequested {
+            if browser.currentTitle.hasPrefix("Fullscreen rejected:") {
+                fail(browser.currentTitle)
+                return
+            }
+            guard browser.currentTitle == "Cra test document fullscreen", fullscreenEvents == [true],
+                  fullscreenNotices.contains(.fullscreen) else { return }
+            note("PASS A real Chromium page entered its own fullscreen and the original Swift delegates heard it")
+            // The original BrowserManager.show calls this while the old page is
+            // still visible. Do the same before any viewport hide can exit it.
+            fullscreenExitRequested = true
+            browser.exitFullscreen()
+        } else {
+            guard browser.currentTitle == "Cra test document restored", fullscreenEvents == [true, false],
+                  fullscreenNotices.last == .some(.none), viewport() != nil else { return }
+            note("PASS Original tab-leave exitFullscreen restored the WebContents DOM and native viewport before hiding it")
+            fullscreenVerified = true
+            completeChecks()
+        }
+    }
+
+    private func postKey(_ key: UINT, owner: HWND) -> Bool {
+        guard GetForegroundWindow() == owner, let target = GetFocus(), target != owner,
+              GetAncestor(target, UINT(GA_ROOT)) == owner else { return false }
+        // Post only to the focused Chromium child of our foreground fixture.
+        let scan = LPARAM(MapVirtualKeyW(key, UINT(MAPVK_VK_TO_VSC))) << 16
+        return PostMessageW(target, UINT(WM_KEYDOWN), WPARAM(key), scan | 1)
+            && PostMessageW(target, UINT(WM_KEYUP), WPARAM(key), scan | 0xC0000001)
+    }
+
+    private func showLinkMenu(_ browser: CraBrowser) {
+        guard !linkMenuStarted, viewport() != nil,
+              let hwnd = host.handle?.assumingMemoryBound(to: HWND__.self) else { return }
+        linkMenuStarted = true
+        browser.setFocused(true)
+        browser.evaluate(inIsolatedWorld: "cra", params: #"{"expression":"document.getElementById('menu-fixture').focus(); document.activeElement.id","returnByValue":true}"#) {
+            [weak self] result, error in
+            guard let self else { return }
+            guard error == nil, result?.contains("menu-fixture") == true,
+                  self.postKey(UINT(VK_APPS), owner: hwnd) else {
+                self.fail("Could not open an actual Chromium context menu on the fixture link")
+                return
+            }
+            self.write("ready", to: "link-menu.request")
+        }
+    }
+
+    func browser(_ browser: CraBrowser, requestsWindowWithURL url: String, kind: CraLinkWindow) {
+        guard phase == .linkMenu, browser === self.browser else { return }
+        guard url == second.absoluteString, kind == .little else {
+            fail("The real menu returned unexpected link window \(kind) for \(url)")
+            return
+        }
+        note("PASS Native Chromium Little Window context action reached the original Swift delegate")
+        linkMenuVerified = true
+        completeChecks()
+    }
+
+    func browser(_ browser: CraBrowser, didChangeFullscreen fullscreen: Bool) {
+        if phase == .fullscreen, browser === self.browser { fullscreenEvents.append(fullscreen) }
+    }
+
+    func browser(_ browser: CraBrowser, exclusiveAccessNotice notice: CraExclusiveAccessNotice, force: Bool) {
+        if phase == .fullscreen, browser === self.browser { fullscreenNotices.append(notice) }
     }
 
     private func verifyPluginFetches(tls: String) async {

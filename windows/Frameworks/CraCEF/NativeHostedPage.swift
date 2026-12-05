@@ -10,7 +10,7 @@ enum NativePageAction: Int32 {
 struct NativeHostedPageEvent: Sendable {
     enum Kind: Int32, Sendable {
         case beganNavigation = 1, beganLoading, committed, changedTitle, stoppedLoading, finished, failed, closed
-        case videoPictureInPictureChanged, audibleChanged, soundPlayingChanged, linkWindowRequested, exclusiveAccessChanged
+        case videoPictureInPictureChanged, audibleChanged, soundPlayingChanged, linkWindowRequested, exclusiveAccessChanged, fullscreenChanged
     }
 
     let kind: Kind
@@ -73,6 +73,7 @@ struct NativeHostedPageAPI {
     let show: Show
     let focus: Show
     let detach: Detach
+    let exitFullscreen: Detach?
     private let readHistory: ReadHistory
     private let restoreHistory: RestoreHistory
     private let readSSLStatus: ReadSSLStatus?
@@ -133,6 +134,7 @@ struct NativeHostedPageAPI {
         self.show = show
         self.focus = focus
         self.detach = detach
+        exitFullscreen = resolve("CraExitWindowsViewportFullscreen", as: Detach.self)
         self.readHistory = readHistory
         self.restoreHistory = restoreHistory
         readSSLStatus = resolve("CraReadHostedSSLStatus", as: ReadSSLStatus.self)

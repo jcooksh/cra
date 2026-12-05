@@ -16,6 +16,8 @@ param(
     [switch] $Relaunch,
     [switch] $ProfileLoads,
     [switch] $PluginFetch,
+    [switch] $Fullscreen,
+    [switch] $LinkMenu,
     [switch] $OnDesktop
 )
 
@@ -43,6 +45,8 @@ if (!$OnDesktop) {
     if ($Relaunch) { $args += ' -Relaunch' }
     if ($PluginFetch) { $args += ' -PluginFetch' }
     if ($SecureDNS) { $args += ' -SecureDNS' }
+    if ($Fullscreen) { $args += ' -Fullscreen' }
+    if ($LinkMenu) { $args += ' -LinkMenu' }
     if ($ProfileLoads -and !$Privacy) { $args += ' -ProfileLoads' }
     $action = New-ScheduledTaskAction -Execute $pwsh -Argument $args -WorkingDirectory $app
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
@@ -203,6 +207,8 @@ try {
     if ($Privacy) { $env:CRA_HOSTED_PRIVACY_CHECK = '1' }
     if ($SecureDNS) { $env:CRA_HOSTED_DNS_CHECK = '1' }
     if ($Find) { $env:CRA_HOSTED_FIND_CHECK = '1' }
+    if ($Fullscreen) { $env:CRA_HOSTED_FULLSCREEN_CHECK = '1' }
+    if ($LinkMenu) { $env:CRA_HOSTED_LINK_MENU_CHECK = '1' }
     if ($Relaunch) { $env:CRA_HOSTED_RELAUNCH_CHECK = '1' }
     $env:CRA_DATA_DIR = $profile
     $env:CRA_HOSTED_COMPONENT_ROOT = $result
@@ -212,6 +218,7 @@ try {
     $relaunchSent = $false
     $sandboxVerified = $false
     $focused = $false
+    $linkMenuInvoked = $false
     while ((Get-Date) -lt $deadline) {
         if (!$browser) {
             $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($launcher.Id) AND Name = 'CraHost.exe'"
@@ -254,6 +261,11 @@ try {
             $secondary.Dispose()
             $relaunchSent = $true
         }
+        if ($LinkMenu -and !$linkMenuInvoked -and $browser -and !$browser.HasExited -and
+                (Test-Path -LiteralPath (Join-Path $result 'link-menu.request'))) {
+            & powershell.exe -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'invoke-link-menu.ps1') -BrowserPid $browser.Id
+            $linkMenuInvoked = $true
+        }
         Start-Sleep -Milliseconds 350
     }
     if (!$browser -or !$browser.HasExited) { throw 'The launched browser did not return before the desktop test timeout.' }
@@ -267,6 +279,12 @@ try {
     }
     if ($SecureDNS -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -Pattern '^PASS Original Secure DNS setting changed and restored Chromium Local State' -Quiet)) {
         throw 'The original Secure DNS settings did not pass on the live browser.'
+    }
+    if ($Fullscreen -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Original tab-leave exitFullscreen restored' -Quiet)) {
+        throw 'The browser did not report an actual HTML fullscreen entry and native tab-leave exit.'
+    }
+    if ($LinkMenu -and (!$linkMenuInvoked -or !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Native Chromium Little Window context action' -Quiet))) {
+        throw 'The owned Chromium menu selection did not reach the original delegate.'
     }
     Set-Content -LiteralPath (Join-Path $result 'success') -Value 'browser exited normally'
 } catch {

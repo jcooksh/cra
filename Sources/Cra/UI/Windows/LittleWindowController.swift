@@ -2874,9 +2874,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         pageFullscreen = fullscreen
         if !fullscreen { keyboardLockEscape.reset() }
         syncFloatingBar()
+        #if os(macOS)
         // Only a full-screen-primary window gets a full-screen Space of its own (#277: not while it opens).
         if fullscreen, !isPeek { window.collectionBehavior.insert(.fullScreenPrimary) }
         if fullscreen != window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
+        #endif
     }
 
     /// Arc's toast for what the page took (Little Arc: only the pointer, "Your cursor is hidden…").

@@ -1829,6 +1829,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             keyboardLockEscape.reset()
             pendingNoticeToast = nil
         }
+        #if os(macOS)
         // Arc's "To exit full screen, press ⎋." Cra takes a page full screen itself (cra-fullscreen-status.patch),
         // so Chrome's own notice for it never comes; it shows once the window is full screen.
         if fullscreen, let toast = ExclusiveAccessNotice.fullscreen.toast(inLittleWindow: false) {
@@ -1839,16 +1840,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         case .enter, .leave: window.toggleFullScreen(nil)
         case .stay: break
         }
+        #endif
     }
 
     /// Arc's toast for what the page took: "To exit full screen, press ⎋." or "Your cursor is hidden…", over
     /// the page it is about (docs/web-features.md). In the middle of going full screen it waits for the window.
     func browserManager(exclusiveAccessToast toast: ExclusiveAccessNotice.Toast, tabID: UUID) {
         guard let window, browsers.visibleTabIDs.contains(tabID) || contentFullscreenTab == tabID else { return }
+        #if os(macOS)
         if contentFullscreenTab == tabID, !window.styleMask.contains(.fullScreen) {
             pendingNoticeToast = toast
             return
         }
+        #endif
         showNoticeToast(toast)
     }
 

@@ -53,6 +53,17 @@ document.title = 'Cra canvas ' + (hash >>> 0);
 <style>html,body{{margin:0;width:100%;height:100%}} body{{background:#063cdc}}
 #panel{{position:absolute;width:50%;height:100%;background:#e72416}}</style>
 <script>addEventListener('DOMContentLoaded', () => {{
+document.addEventListener('keydown', event => {{
+    if (event.key === 'F8') {{
+        event.preventDefault();
+        document.documentElement.requestFullscreen().catch(error => document.title = 'Fullscreen rejected: ' + error.name);
+    }}
+}});
+document.addEventListener('fullscreenchange', () => {{
+    document.title = document.fullscreenElement ? 'Cra test document fullscreen' : 'Cra test document restored';
+}});
+const link = document.createElement('a'); link.id = 'menu-fixture'; link.href = '/second'; link.textContent = 'Context menu fixture';
+link.style.cssText = 'position:absolute;right:5%;top:5%;color:white'; document.body.append(link);
 const panel = document.createElement('div'); panel.id = 'panel'; panel.textContent = 'WindowNeedle windowneedle WindowNeedle'; document.body.append(panel);
 requestAnimationFrame(() => requestAnimationFrame(() => document.title = 'Cra DOM {page}'));
 }});</script><body></body>""".encode()

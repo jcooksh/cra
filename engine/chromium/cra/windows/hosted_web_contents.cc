@@ -114,9 +114,11 @@ struct CraWindowsPage final : public content::WebContentsObserver,
   void Notify(CraPageEvent kind, const GURL* target = nullptr, int status = 0);
   void Deliver(Event event);
   void NotifyVideoPictureInPicture();
+  bool IsHostedFullscreen() const;
   void NotifyExclusiveAccess(bool force_update);
 
   int exclusive_access_notice_ = EXCLUSIVE_ACCESS_BUBBLE_TYPE_NONE;
+  bool announced_fullscreen_ = false;
 
   std::set<content::MediaPlayerId> sounding_;
   CraPageVideoPictureInPictureState picture_in_picture_ =
@@ -233,15 +235,24 @@ void CraWindowsPage::ReportExclusiveAccess(int notice, bool force_update) {
 }
 
 void CraWindowsPage::DidToggleFullscreenModeForTab(bool, bool) {
+  const bool fullscreen = IsHostedFullscreen();
+  if (announced_fullscreen_ != fullscreen) {
+    announced_fullscreen_ = fullscreen;
+    Notify(CraPageFullscreenChanged, nullptr, fullscreen);
+  }
   NotifyExclusiveAccess(false);
+}
+
+bool CraWindowsPage::IsHostedFullscreen() const {
+  return contents && cra::g_hosted_fullscreen_state &&
+         cra::g_hosted_fullscreen_state(contents.get()) == 1;
 }
 
 void CraWindowsPage::NotifyExclusiveAccess(bool force_update) {
   int notice = exclusive_access_notice_;
   // Windows' native embedded fullscreen is outside Chromium's browser-window
   // fullscreen controller. Keep it combined with the controller's lock state.
-  if (contents && cra::g_hosted_fullscreen_state &&
-      cra::g_hosted_fullscreen_state(contents.get()) == 1) {
+  if (IsHostedFullscreen()) {
     if (notice == EXCLUSIVE_ACCESS_BUBBLE_TYPE_NONE) {
       notice = EXCLUSIVE_ACCESS_BUBBLE_TYPE_FULLSCREEN_EXIT_INSTRUCTION;
     } else if (notice == EXCLUSIVE_ACCESS_BUBBLE_TYPE_POINTERLOCK_EXIT_INSTRUCTION) {
@@ -281,7 +292,13 @@ void CraWindowsPage::SetObserver(void* context, CraPageObserver callback) {
   context_ = callback ? context : nullptr;
   observer_ = callback;
   picture_in_picture_ = CraVideoPictureInPictureClosed;
+  announced_fullscreen_ = false;
   if (observer_) {
+    if (IsHostedFullscreen()) {
+      announced_fullscreen_ = true;
+      Notify(CraPageFullscreenChanged, nullptr, true);
+      NotifyExclusiveAccess(false);
+    }
     NotifyVideoPictureInPicture();
     if (contents && contents->IsCurrentlyAudible()) {
       Notify(CraPageAudibleChanged, nullptr, 1);
