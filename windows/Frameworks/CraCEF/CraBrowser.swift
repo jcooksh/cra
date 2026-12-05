@@ -99,11 +99,15 @@ private enum PageProbe {
 extension CraCEFRuntime {
     /// Supplies an owned scratch location and the owned local HTTP fixture.
     public static func configureIsolatedPages(helper: URL, profile: URL, fixturePort: UInt16) {
-        precondition(PageProbe.running.isEmpty)
+        precondition(PageProbe.running.isEmpty && NativeHostedPages.api == nil && !NativeHostedPages.stopping)
         PageProbe.configuration = .init(helper: helper, root: profile, port: fixturePort)
     }
 
-    public static func supportsSparePages() -> Bool { PageProbe.configuration != nil }
+    static var usesIsolatedPages: Bool { PageProbe.configuration != nil }
+
+    public static func supportsSparePages() -> Bool {
+        !NativeHostedPages.stopping && (NativeHostedPages.api != nil || usesIsolatedPages)
+    }
 
     /// Deliver CEF notifications during the Windows host's main-thread tick.
     public static func pumpIsolatedPages() {
@@ -115,6 +119,7 @@ extension CraCEFRuntime {
 public final class CraBrowser: NSObject {
     public weak var delegate: CraBrowserDelegate?
     public let profilePath: String?
+    public let isIncognito: Bool
     public var containerView: NSView { view }
     public private(set) var currentURL = ""
     public private(set) var currentTitle = ""
@@ -140,6 +145,12 @@ public final class CraBrowser: NSObject {
     private var requestedURL: String?
     private var closing = false
     private var lastFinish: (url: String, status: Int)?
+    private var native: (api: NativeHostedPageAPI, page: OpaquePointer, token: UInt)?
+    private var releaseHistoryBinding: ((Bool) -> Void)?
+    private var viewportParent: UnsafeMutableRawPointer?
+    private var viewportBounds: NativeViewportBounds?
+    private var viewportVisible = false
+    private var updatingViewport = false
 
     private struct ViewSize: Equatable {
         let width: Int
@@ -148,44 +159,65 @@ public final class CraBrowser: NSObject {
     }
 
     public convenience init(spareWithFrame frame: NSRect, profilePath: String?) {
-        self.init(frame: frame, url: nil, delegate: nil, profilePath: profilePath, spare: true)
+        self.init(frame: frame, url: nil, delegate: nil, incognito: false, profilePath: profilePath, spare: true)
     }
 
     public convenience init(frame: NSRect, url: String?, delegate: CraBrowserDelegate?) {
-        self.init(frame: frame, url: url, delegate: delegate, profilePath: nil, spare: false)
+        self.init(frame: frame, url: url, delegate: delegate, incognito: false, profilePath: nil, spare: false)
     }
 
-    private init(frame: NSRect, url: String?, delegate: CraBrowserDelegate?, profilePath: String?, spare: Bool) {
+    public convenience init(frame: NSRect, url: String?, delegate: CraBrowserDelegate?, incognito: Bool,
+                            profilePath: String?, history: [String: Any]? = nil) {
+        self.init(frame: frame, url: url, delegate: delegate, incognito: incognito, profilePath: profilePath, spare: false)
+    }
+
+    private init(frame: NSRect, url: String?, delegate: CraBrowserDelegate?, incognito: Bool,
+                 profilePath: String?, spare: Bool) {
         view = WindowsPageView(frame: frame)
         self.delegate = delegate
         self.profilePath = profilePath
+        self.isIncognito = incognito
         requestedURL = url
         isSpare = spare
         super.init()
-        if spare || url != nil { start() }
+        if spare || url != nil {
+            start()
+            if isCreated && !isSpare { navigate() }
+        }
     }
 
     public func takeSpare(withURL url: String, history: [String: Any]?) {
         guard isSpare, isCreated, !isClosed else { return }
         isSpare = false
         loadURL(url)
+        syncViewport()
     }
 
     public func loadURL(_ url: String) {
         guard !isClosed, !closing, !isSpare else { return }
         requestedURL = url
-        if transport == nil { start() }
+        if transport == nil && native == nil { start() }
         if isCreated { navigate() }
     }
 
-    public func goBack() { send(.init(kind: "back")) }
-    public func goForward() { send(.init(kind: "forward")) }
-    public func reload() { send(.init(kind: "reload")) }
-    public func reloadIgnoringCache() { send(.init(kind: "reloadIgnoringCache")) }
-    public func stopLoading() { send(.init(kind: "stop")) }
+    public func goBack() { command("back", action: .back) }
+    public func goForward() { command("forward", action: .forward) }
+    public func reload() { command("reload", action: .reload) }
+    public func reloadIgnoringCache() { command("reloadIgnoringCache", action: .reloadIgnoringCache) }
+    public func stopLoading() { command("stop", action: .stop) }
+
+    private func command(_ probeKind: String, action: NativePageAction) {
+        if let native { _ = native.api.navigate(native.page, action.rawValue, nil) }
+        else { send(.init(kind: probeKind)) }
+    }
 
     public func close() {
         guard !closing, !isClosed else { return }
+        if let native {
+            // Chromium may cancel the request through beforeunload.
+            native.api.close(native.page)
+            return
+        }
         closing = true
         if let transport {
             transport.armCloseTimeout()
@@ -196,6 +228,11 @@ public final class CraBrowser: NSObject {
     }
 
     private func start() {
+        guard !NativeHostedPages.stopping else { finishClose(); return }
+        if let api = NativeHostedPages.api {
+            startNative(api)
+            return
+        }
         guard let config = PageProbe.configuration, config.owns(profilePath) else { finishClose(); return }
         let folder = config.root.appendingPathComponent("Page-\(UUID().uuidString)", isDirectory: true)
         let files = FileManager.default
@@ -224,7 +261,116 @@ public final class CraBrowser: NSObject {
     private func navigate() {
         guard let url = requestedURL else { return }
         requestedURL = nil
-        send(.init(kind: "load", url: url))
+        if let native {
+            _ = url.withCString { native.api.navigate(native.page, NativePageAction.load.rawValue, $0) }
+        } else {
+            send(.init(kind: "load", url: url))
+        }
+    }
+
+    private func startNative(_ api: NativeHostedPageAPI) {
+        guard let page = api.createPage(profilePath: profilePath, incognito: isIncognito) else {
+            finishClose()
+            return
+        }
+        NativeHostedPages.nextToken += 1
+        let token = NativeHostedPages.nextToken
+        native = (api, page, token)
+        NativeHostedPages.running[token] = self
+        guard api.observe(page, UnsafeMutableRawPointer(bitPattern: token), NativeHostedPages.observer) != 0,
+              let contents = api.contents(page) else {
+            api.close(page)
+            stopNativePage()
+            return
+        }
+        isCreated = true
+        releaseHistoryBinding = NativeHostedPages.historyBinding?(view, contents, api.module)
+        view.startViewportUpdates { [weak self] in self?.syncViewport() }
+    }
+
+    func stopNativePage() {
+        guard let native else { return }
+        self.native = nil
+        NativeHostedPages.running.removeValue(forKey: native.token)
+        let contents = native.api.contents(native.page)
+        if let contents {
+            _ = native.api.observe(native.page, nil, nil)
+            releaseHistoryBinding?(true)
+            _ = native.api.detach(contents)
+        } else {
+            releaseHistoryBinding?(false)
+        }
+        releaseHistoryBinding = nil
+        view.stopViewportUpdates()
+        native.api.release(native.page)
+        reportClose()
+    }
+
+    func receiveNative(_ event: NativeHostedPageEvent) {
+        guard native != nil else { return }
+        func emit(_ kind: String, value: String? = nil, status: Int? = nil,
+                  loading: Bool? = nil) {
+            receive(PageEvent(kind: kind, value: value, status: status, loading: loading,
+                              back: event.canBack, forward: event.canForward, first: nil))
+        }
+
+        switch event.kind {
+        case .beganNavigation:
+            navigationStarts += 1
+            lastFinish = nil
+            emit("navigate", value: event.url)
+        case .beganLoading: emit("loading", loading: true)
+        case .committed:
+            emit("url", value: event.url)
+            if native != nil { emit("commit") }
+            if native != nil, let title = event.title { emit("title", value: title) }
+        case .changedTitle: emit("title", value: event.title)
+        case .stoppedLoading: emit("loading", loading: false)
+        case .finished: emit("finish", value: event.url, status: Int(event.status))
+        case .failed: emit("error", value: event.url, status: Int(event.status))
+        case .closed: stopNativePage()
+        }
+        if native != nil, canGoBack != event.canBack || canGoForward != event.canForward {
+            emit("loading", loading: isLoading)
+        }
+    }
+
+    private func syncViewport() {
+        guard !updatingViewport, let native, let page = native.api.contents(native.page) else { return }
+        updatingViewport = true
+        defer { updatingViewport = false }
+
+        let window = view.window
+        let parent = window?.nativeWindowHandle
+        if viewportParent != parent {
+            if viewportParent != nil { _ = native.api.detach(page) }
+            viewportParent = nil
+            viewportBounds = nil
+            viewportVisible = false
+        }
+
+        guard !isSpare, let window, let parent, window.isVisible,
+              view.visibleRect == view.bounds,
+              let bounds = NativeViewportBounds(rect: view.convert(view.bounds, to: nil),
+                                                windowHeight: window.frame.height,
+                                                scale: window.backingScaleFactor) else {
+            if viewportVisible { _ = native.api.show(page, 0); viewportVisible = false }
+            return
+        }
+        if viewportParent == nil {
+            guard native.api.attach(page, parent, bounds.x, bounds.y, bounds.width, bounds.height) != 0 else { return }
+            viewportParent = parent
+            viewportBounds = bounds
+        } else if viewportBounds != bounds {
+            guard native.api.resize(page, bounds.x, bounds.y, bounds.width, bounds.height) != 0 else {
+                _ = native.api.detach(page)
+                viewportParent = nil
+                viewportVisible = false
+                return
+            }
+            viewportBounds = bounds
+        }
+        if !viewportVisible { viewportVisible = native.api.show(page, 1) != 0 }
     }
 
     fileprivate func pump() {
@@ -330,6 +476,38 @@ public final class CraBrowser: NSObject {
 
 private final class WindowsPageView: NSView {
     private var pixels: PagePixels?
+    @MainActor private var updateViewport: (() -> Void)?
+    @MainActor private weak var presentationWindow: NSWindow?
+    @MainActor private var presentationObserver: UUID?
+
+    @MainActor
+    override func viewDidMoveToWindow() {
+        observePresentation()
+        updateViewport?()
+    }
+
+    @MainActor
+    func startViewportUpdates(_ update: @escaping () -> Void) {
+        updateViewport = update
+        viewDidMoveToWindow()
+    }
+
+    @MainActor
+    func stopViewportUpdates() {
+        updateViewport = nil
+        observePresentation()
+    }
+
+    @MainActor
+    private func observePresentation() {
+        if let presentationObserver { presentationWindow?.removePlatformPresentationObserver(presentationObserver) }
+        presentationObserver = nil
+        presentationWindow = nil
+        if updateViewport != nil, let window {
+            presentationWindow = window
+            presentationObserver = window.addPlatformPresentationObserver { [weak self] in self?.updateViewport?() }
+        }
+    }
 
     @MainActor
     func setPixels(_ frame: PagePixels?) {

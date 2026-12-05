@@ -297,7 +297,7 @@ CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, vo
     w->creating = TRUE;
     w->callback = callback;
     w->context = context;
-    HWND hwnd = CreateWindowExW(0, className, (LPCWSTR)title, WS_OVERLAPPEDWINDOW,
+    HWND hwnd = CreateWindowExW(0, className, (LPCWSTR)title, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         GetSystemMetrics(SM_CXSCREEN)/8, GetSystemMetrics(SM_CYSCREEN)/8,
         GetSystemMetrics(SM_CXSCREEN)*3/4, GetSystemMetrics(SM_CYSCREEN)*3/4,
         NULL, NULL, wc.hInstance, w);

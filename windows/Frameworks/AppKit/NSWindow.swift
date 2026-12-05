@@ -26,7 +26,31 @@ open class NSWindow: NSObject {
     public private(set) var backingScaleFactor: CGFloat = 1
     public private(set) var isVisible = false
     public private(set) var isKeyWindow = false
-    var displayHandle: UnsafeMutableRawPointer?
+    var displayHandle: UnsafeMutableRawPointer? {
+        didSet { if oldValue != displayHandle { updatePlatformPresentation() } }
+    }
+    public var nativeWindowHandle: UnsafeMutableRawPointer? { displayHandle }
+    private var platformPresentationObservers: [UUID: @MainActor () -> Void] = [:]
+
+    @MainActor
+    public func addPlatformPresentationObserver(_ update: @escaping @MainActor () -> Void) -> UUID {
+        let id = UUID()
+        platformPresentationObservers[id] = update
+        return id
+    }
+
+    @MainActor
+    public func removePlatformPresentationObserver(_ id: UUID) {
+        platformPresentationObservers.removeValue(forKey: id)
+    }
+
+    private func updatePlatformPresentation() {
+        guard !platformPresentationObservers.isEmpty else { return }
+        let observers = Array(platformPresentationObservers.values)
+        MainActor.assumeIsolated {
+            for update in observers { update() }
+        }
+    }
     public var styleMask: StyleMask
     public var isMovable = true
     public var title = "" {
@@ -102,10 +126,12 @@ open class NSWindow: NSObject {
 
     public func updatePlatformState(isVisible: Bool, isKeyWindow: Bool) {
         let keyChanged = self.isKeyWindow != isKeyWindow
+        let visibilityChanged = self.isVisible != isVisible
         let lostInput = (self.isKeyWindow && !isKeyWindow) || (self.isVisible && !isVisible)
         self.isVisible = isVisible
         self.isKeyWindow = isKeyWindow
         if lostInput { resetPointer() }
+        if visibilityChanged { updatePlatformPresentation() }
         if keyChanged {
             let name = isKeyWindow ? Self.didBecomeKeyNotification : Self.didResignKeyNotification
             let notification = Notification(name: name, object: self)
@@ -275,6 +301,7 @@ open class NSWindow: NSObject {
                         views: ((NSView, NSRect, CGFloat) -> Void)? = nil) {
         guard let content else { return }
         content.layoutSubtreeIfNeeded()
+        updatePlatformPresentation()
         let clip = frame.isEmpty ? content.convert(content.bounds, to: nil) : NSRect(origin: .zero, size: frame.size)
         if content.render(at: ProcessInfo.processInfo.systemUptime, clip: clip, opacity: 1, drawLayer: draw,
                           drawControl: controls, drawView: views) {

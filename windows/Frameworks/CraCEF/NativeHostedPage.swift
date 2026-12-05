@@ -1,0 +1,135 @@
+#if os(Windows)
+import AppKit
+import Foundation
+import WinSDK
+
+enum NativePageAction: Int32 {
+    case load = 0, back, forward, reload, reloadIgnoringCache, stop
+}
+
+struct NativeHostedPageEvent: Sendable {
+    enum Kind: Int32, Sendable {
+        case beganNavigation = 1, beganLoading, committed, changedTitle, stoppedLoading, finished, failed, closed
+    }
+
+    let kind: Kind
+    let url: String?
+    let title: String?
+    let canBack: Bool
+    let canForward: Bool
+    let status: Int32
+}
+
+@MainActor
+struct NativeHostedPageAPI {
+    typealias Create = @convention(c) (UnsafePointer<UInt16>?, Int32) -> OpaquePointer?
+    typealias Contents = @convention(c) (OpaquePointer?) -> UnsafeMutableRawPointer?
+    typealias Navigate = @convention(c) (OpaquePointer?, Int32, UnsafePointer<CChar>?) -> Int32
+    typealias Close = @convention(c) (OpaquePointer?) -> Void
+    typealias Observer = @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?, Int32, Int32, Int32) -> Void
+    typealias Observe = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?, Observer?) -> Int32
+    typealias Attach = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, Int32, Int32, Int32, Int32) -> Int32
+    typealias Resize = @convention(c) (UnsafeMutableRawPointer?, Int32, Int32, Int32, Int32) -> Int32
+    typealias Show = @convention(c) (UnsafeMutableRawPointer?, Int32) -> Int32
+    typealias Detach = @convention(c) (UnsafeMutableRawPointer?) -> Int32
+
+    let module: HMODULE
+    let root: URL
+    let create: Create
+    let contents: Contents
+    let navigate: Navigate
+    let close: Close
+    let release: Close
+    let observe: Observe
+    let attach: Attach
+    let resize: Resize
+    let show: Show
+    let detach: Detach
+
+    init?(module: HMODULE, profileRoot: String) {
+        func resolve<T>(_ symbol: String, as type: T.Type) -> T? {
+            guard let address = GetProcAddress(module, symbol) else { return nil }
+            return unsafeBitCast(address, to: type)
+        }
+        guard let create = resolve("CraCreateHostedWebContents", as: Create.self),
+              let contents = resolve("CraGetHostedWebContents", as: Contents.self),
+              let navigate = resolve("CraNavigateHostedWebContents", as: Navigate.self),
+              let close = resolve("CraCloseHostedWebContents", as: Close.self),
+              let release = resolve("CraReleaseHostedWebContents", as: Close.self),
+              let observe = resolve("CraObserveHostedWebContents", as: Observe.self),
+              let attach = resolve("CraAttachWindowsViewport", as: Attach.self),
+              let resize = resolve("CraResizeWindowsViewport", as: Resize.self),
+              let show = resolve("CraShowWindowsViewport", as: Show.self),
+              let detach = resolve("CraDetachWindowsViewport", as: Detach.self) else { return nil }
+        self.module = module
+        self.root = URL(fileURLWithPath: profileRoot, isDirectory: true).standardizedFileURL
+        self.create = create
+        self.contents = contents
+        self.navigate = navigate
+        self.close = close
+        self.release = release
+        self.observe = observe
+        self.attach = attach
+        self.resize = resize
+        self.show = show
+        self.detach = detach
+    }
+
+    func createPage(profilePath: String?, incognito: Bool) -> OpaquePointer? {
+        guard let profilePath else { return create(nil, incognito ? 1 : 0) }
+        guard let leaf = NativeProfileFolder.leaf(for: profilePath, under: root) else { return nil }
+        return (Array(leaf.utf16) + [0]).withUnsafeBufferPointer {
+            create($0.baseAddress, incognito ? 1 : 0)
+        }
+    }
+}
+
+@MainActor
+enum NativeHostedPages {
+    static var api: NativeHostedPageAPI?
+    static var running: [UInt: CraBrowser] = [:]
+    static var nextToken: UInt = 0
+    static var historyBinding: CraCEFRuntime.NativeHistoryBinding?
+    static var stopping = false
+
+    static let observer: NativeHostedPageAPI.Observer = { cookie, kind, url, title, back, forward, status in
+        guard let cookie, let kind = NativeHostedPageEvent.Kind(rawValue: kind) else { return }
+        let token = UInt(bitPattern: cookie)
+        let event = NativeHostedPageEvent(kind: kind, url: url.map { String(cString: $0) },
+                                          title: title.map { String(cString: $0) },
+                                          canBack: back != 0, canForward: forward != 0, status: status)
+        DispatchQueue.main.async {
+            running[token]?.receiveNative(event)
+        }
+    }
+}
+
+extension CraCEFRuntime {
+    /// Returns a release callback. The argument tells it whether the WebContents
+    /// is still live and can be unregistered.
+    public typealias NativeHistoryBinding = (NSView, UnsafeMutableRawPointer, HMODULE) -> ((Bool) -> Void)?
+
+    public static func configureNativePages(chromeModule: HMODULE, profileRoot: String,
+                                            historyBinding: NativeHistoryBinding? = nil) -> Bool {
+        guard !NativeHostedPages.stopping, !usesIsolatedPages else { return false }
+        if let api = NativeHostedPages.api {
+            guard api.module == chromeModule,
+                  api.root == URL(fileURLWithPath: profileRoot, isDirectory: true).standardizedFileURL else { return false }
+        } else {
+            guard let api = NativeHostedPageAPI(module: chromeModule, profileRoot: profileRoot) else { return false }
+            NativeHostedPages.api = api
+        }
+        if let historyBinding { NativeHostedPages.historyBinding = historyBinding }
+        return true
+    }
+
+    public static func stopNativePages() {
+        NativeHostedPages.stopping = true
+        for browser in Array(NativeHostedPages.running.values) {
+            browser.stopNativePage()
+        }
+        NativeHostedPages.historyBinding = nil
+        NativeHostedPages.api = nil
+    }
+}
+#endif

@@ -2,6 +2,7 @@ import AppKit
 #if os(macOS)
 import ObjectiveC
 #elseif os(Windows)
+import CraCEF
 import WinSDK
 #endif
 
@@ -67,7 +68,24 @@ enum ChromiumHistorySwipe {
     private static var runtimeReady = false
 
     static func install() {
+        guard !runtimeReady else { return }
+        guard let engine = CraWindowsBrowserHost.chromeModule,
+              CraCEFRuntime.configureNativePages(chromeModule: engine, profileRoot: AppPaths.chromiumCache.path,
+                                               historyBinding: makeNativePageBinding) else {
+            CraLog.note("Chromium page exports unavailable on Windows")
+            return
+        }
         runtimeReady = true
+        CraWindowsBrowserHost.whenStopping { CraCEFRuntime.stopNativePages() }
+    }
+
+    private static func makeNativePageBinding(_ view: NSView, _ page: UnsafeMutableRawPointer,
+                                              _ engine: HMODULE) -> ((Bool) -> Void)? {
+        guard let binding = bind(pageView: view, webContents: page, engineModule: engine) else { return nil }
+        return { pageIsLive in
+            if pageIsLive { binding.unbind() }
+            else { binding.pageDidDestroy() }
+        }
     }
 
     /// The Chromium page owner supplies the live WebContents and the actual
