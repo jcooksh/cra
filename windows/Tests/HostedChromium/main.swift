@@ -972,6 +972,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         let correct = rows.count == 1 && rows[0]["name"] as? String == name
             && rows[0]["startURL"] as? String == start.absoluteString
             && rows[0]["scope"] as? String == scope.absoluteString
+            && matchingApps(nil, id: id).isEmpty
         let visibleBefore = appWindows()
         let wrongProfileLaunch = CraCEFRuntime.launchApp(id, profilePath: nil)
         let wrongProfileRemoval = await remove(id, profile: nil)
