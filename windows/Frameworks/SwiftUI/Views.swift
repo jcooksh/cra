@@ -214,8 +214,16 @@ public struct ModifiedView<Content: View>: View {
         case flexibleFrame(minWidth: CGFloat?, maxWidth: CGFloat?, minHeight: CGFloat?, maxHeight: CGFloat?, alignment: Alignment)
     }
 
-    let content: Content
-    let modifier: Modifier
+    // A chain of value-typed modifiers otherwise embeds every preceding view
+    // inline. Swift copies those large generic values while walking a view body
+    // and can exhaust the Windows UI thread's stack in a single settings pane.
+    private indirect enum Storage { case modified(Content, Modifier) }
+    private let storage: Storage
+
+    init(content: Content, modifier: Modifier) {
+        storage = .modified(content, modifier)
+    }
+
     public var body: Never { fatalError("ModifiedView is rendered by the host") }
 }
 
@@ -1129,6 +1137,13 @@ extension ForEach: HostedView {
 
 extension ModifiedView: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        switch storage {
+        case let .modified(content, modifier):
+            return presentation(of: content, modifier: modifier, at: identity)
+        }
+    }
+
+    private func presentation(of content: Content, modifier: Modifier, at identity: HostedIdentity) -> HostedPresentation? {
         var child = identity.child()
         switch modifier {
         case .disabled(let disabled):
