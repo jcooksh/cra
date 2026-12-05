@@ -50,7 +50,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
-    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, editing, commands, pageScript, zoom, printing, devTools, browserDiagnostics, windowlessWatch, adoption, relaunch, updating, quitting }
+    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, pageBackground, editing, commands, pageScript, zoom, printing, devTools, browserDiagnostics, windowlessWatch, adoption, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -113,6 +113,10 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
     private var scriptChangedWrongDocument = false
     private var reportedUserMedia = false
     private var appearanceVerified = false
+    #if CRA_VERIFY_PAGE_BACKGROUND
+    private var pageBackgroundVerified = false
+    private var pageBackgroundProof: HostedPageBackgroundProof?
+    #endif
     private var changedAppearance: [Int] = []
     private var checkAppearance: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_APPEARANCE_CHECK"] == "1" }
     #if !CRA_INSTALLED_UPGRADE
@@ -391,7 +395,7 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
                 phase = .quitting
                 quit()
             }
-        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .printing, .devTools, .browserDiagnostics, .windowlessWatch, .adoption, .updating, .quitting: break
+        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .pageBackground, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .printing, .devTools, .browserDiagnostics, .windowlessWatch, .adoption, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
@@ -456,6 +460,24 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
             Task { await verifyAppearance(browser) }
             return
         }
+        #if CRA_VERIFY_PAGE_BACKGROUND
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_PAGE_BACKGROUND_CHECK"] == "1",
+           !pageBackgroundVerified, let browser {
+            phase = .pageBackground
+            let proof = HostedPageBackgroundProof()
+            pageBackgroundProof = proof
+            Task {
+                if let error = await proof.run(browser: browser, first: first, note: note) {
+                    fail(error)
+                    return
+                }
+                pageBackgroundProof = nil
+                pageBackgroundVerified = true
+                completeChecks()
+            }
+            return
+        }
+        #endif
         if ProcessInfo.processInfo.environment["CRA_HOSTED_FULLSCREEN_CHECK"] == "1", !fullscreenVerified {
             phase = .fullscreen
             return
@@ -1954,6 +1976,12 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
         if phase == .pageScript, browser === self.browser, capturing { reportedUserMedia = true }
     }
 
+    #if CRA_VERIFY_PAGE_BACKGROUND
+    func browser(_ browser: CraBrowser, didReportBackgroundColor hex: String) {
+        if browser === self.browser { pageBackgroundProof?.reports.append(hex) }
+    }
+
+    #endif
     func browser(_ browser: CraBrowser, didChangeTitle title: String) {
         if phase == .pageScript, browser === self.browser, title == "Cra command reached the wrong document" {
             scriptChangedWrongDocument = true

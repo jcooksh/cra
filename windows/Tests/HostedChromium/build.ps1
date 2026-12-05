@@ -14,7 +14,8 @@ param(
     [ValidatePattern('^[0-9a-f]{40}$')][string] $SourceCommit,
     [string] $TranslatorExecutable,
     [switch] $CheckPreferences,
-    [switch] $CheckWindowlessPageWatch
+    [switch] $CheckWindowlessPageWatch,
+    [switch] $CheckPageBackground
 )
 
 $ErrorActionPreference = 'Stop'
@@ -88,6 +89,10 @@ if ($CheckPreferences) {
     $flags += '-D', 'CRA_VERIFY_HOSTED_PREFERENCES'
     $inputs += 'Packages/CraCore/Sources/CraCore/SpellCheck.swift', 'Packages/CraCore/Sources/CraCore/SecureDNS.swift',
         'Sources/Cra/Services/SecureDNSSetting.swift' | ForEach-Object { Join-Path $source $_ }
+}
+if ($CheckPageBackground) {
+    $flags += '-D', 'CRA_VERIFY_PAGE_BACKGROUND'
+    $inputs += Join-Path $PSScriptRoot 'PageBackgroundProof.swift'
 }
 if ($CheckWindowlessPageWatch) {
     $flags += '-D', 'CRA_VERIFY_WINDOWLESS_PAGE_WATCH'

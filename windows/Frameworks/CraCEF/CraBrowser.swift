@@ -15,6 +15,7 @@ public enum CraFindAction: Int { case show, next, previous }
 @MainActor
 public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didChangeTitle title: String)
+    func browser(_ browser: CraBrowser, didReportBackgroundColor hex: String)
     func browser(_ browser: CraBrowser, didChangeURL url: String)
     func browser(_ browser: CraBrowser, didChangeLoading loading: Bool, canGoBack: Bool, canGoForward: Bool)
     func browser(_ browser: CraBrowser, didChangeCommittedLoad committed: Bool)
@@ -43,6 +44,7 @@ public protocol CraBrowserDelegate: AnyObject {
 
 public extension CraBrowserDelegate {
     // These observers are @optional in the original CraCEF header.
+    func browser(_ browser: CraBrowser, didReportBackgroundColor hex: String) {}
     func browser(_ browser: CraBrowser, didChangeCommittedLoad committed: Bool) {}
     func browser(_ browser: CraBrowser, didFailLoadingURL url: String, errorCode: Int) {}
 
@@ -324,8 +326,25 @@ public final class CraBrowser: NSObject {
             native.api.downloads.watch(native.page, token: native.token)
             native.api.translation?.watch(native.page, token: native.token)
         }
+        probeBackgroundColor()
         requestNavigation(url, restoring: history)
         syncViewport()
+    }
+
+    private static var pageCanvasIsDark: Bool {
+        let mode = CraCEFRuntime.websiteAppearance()
+        return mode == 2 || (mode == 0 && NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+    }
+
+    public static var pageCanvasColor: NSColor { pageCanvasIsDark ? .black : .white }
+
+    public static var pageScrollbarWidth: Double {
+        Double(NativeHostedPages.api?.scrollbarWidth?() ?? 0)
+    }
+
+    public func probeBackgroundColor() {
+        guard !isWindowless, !isClosed, !closing, let native else { return }
+        native.api.probeBackgroundColor?(native.page, Self.pageCanvasIsDark ? 1 : 0)
     }
 
     public func loadURL(_ url: String) {
@@ -817,6 +836,7 @@ public final class CraBrowser: NSObject {
             }
             return true
         }
+        probeBackgroundColor()
         if let audioMuteChoice { _ = api.setAudioMuted?(page, audioMuteChoice ? 1 : 0) }
         if !isSpare {
             api.downloads.watch(page, token: token)
@@ -900,6 +920,11 @@ public final class CraBrowser: NSObject {
             cancelEvaluations()
             lastFinish = nil
             emit("navigate", value: event.url)
+        case .backgroundColorChanged:
+            if !isSpare && !closing && !isClosed {
+                let hex = event.status < 0 ? "" : String(format: "#%06X", UInt32(event.status))
+                delegate?.browser(self, didReportBackgroundColor: hex)
+            }
         case .beganLoading: emit("loading", loading: true)
         case .committed:
             emit("url", value: event.url)

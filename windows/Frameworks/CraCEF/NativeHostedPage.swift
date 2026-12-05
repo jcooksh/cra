@@ -10,7 +10,7 @@ enum NativePageAction: Int32 {
 struct NativeHostedPageEvent: Sendable {
     enum Kind: Int32, Sendable {
         case beganNavigation = 1, beganLoading, committed, changedTitle, stoppedLoading, finished, failed, closed
-        case videoPictureInPictureChanged, audibleChanged, soundPlayingChanged, linkWindowRequested, exclusiveAccessChanged, fullscreenChanged, newTabRequested, mediaCaptureChanged, devToolsChanged
+        case videoPictureInPictureChanged, audibleChanged, soundPlayingChanged, linkWindowRequested, exclusiveAccessChanged, fullscreenChanged, newTabRequested, mediaCaptureChanged, devToolsChanged, backgroundColorChanged
     }
 
     let kind: Kind
@@ -36,6 +36,7 @@ struct NativeHostedPageAPI {
     typealias RunChromeCommand = @convention(c) (OpaquePointer?, UnsafePointer<CChar>?, Int) -> Int32
     typealias Contents = @convention(c) (OpaquePointer?) -> UnsafeMutableRawPointer?
     typealias Navigate = @convention(c) (OpaquePointer?, Int32, UnsafePointer<CChar>?) -> Int32
+    typealias ProbeBackgroundColor = @convention(c) (OpaquePointer?, Int32) -> Void
     typealias Close = @convention(c) (OpaquePointer?) -> Void
     typealias CloseVideoPictureInPicture = @convention(c) (OpaquePointer?, Int32) -> Void
     typealias Observer = @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?, Int32, Int32, Int32) -> Void
@@ -91,6 +92,8 @@ struct NativeHostedPageAPI {
     let translation: NativeHostedTranslation?
     let release: Close
     let observe: Observe
+    let probeBackgroundColor: ProbeBackgroundColor?
+    let scrollbarWidth: (@convention(c) () -> Int32)?
     let setLinkDrop: SetLinkDrop?
     let attach: Attach
     let resize: Resize
@@ -129,6 +132,8 @@ struct NativeHostedPageAPI {
         self.downloads = downloads
         self.root = URL(fileURLWithPath: profileRoot, isDirectory: true).standardizedFileURL
         self.create = create
+        probeBackgroundColor = resolve("CraProbeHostedPageBackgroundColor", as: ProbeBackgroundColor.self)
+        scrollbarWidth = resolve("CraHostedPageScrollbarWidth", as: (@convention(c) () -> Int32).self)
         createWindowless = resolve("CraCreateHostedWindowlessPage", as: CreateWindowless.self)
         observeWindowless = resolve("CraObserveHostedWindowlessPageProtocol", as: ObserveWindowless.self)
         sendWindowless = resolve("CraSendHostedWindowlessPageProtocol", as: SendWindowless.self)

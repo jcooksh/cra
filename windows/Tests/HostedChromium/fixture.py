@@ -21,6 +21,20 @@ def app_icon(size):
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/page-background-color":
+            self.reply_html(b"""<!doctype html><title>Cra fixture background</title>
+<style>html { background: #2468ae; } div { position: fixed; right: 0; top: 0;
+width: 100px; height: 80px; background: #64b574; }</style>
+<h1>Page with an explicit background</h1><div></div>""")
+            return
+        if self.path == "/page-background-white":
+            self.reply_html(b"<!doctype html><title>Cra fixture white</title><h1>No explicit background</h1>")
+            return
+        if self.path == "/page-background-superseded":
+            time.sleep(0.5)
+            self.reply_html(b"""<!doctype html><title>Superseded</title>
+<style>html { background: #FD002A; }</style><h1>Superseded</h1>""")
+            return
         if self.path == "http://cra-pagewatch.example/public":
             self.reply_html(b"""<!doctype html><title>Cra watched release</title>
 <main><h1>Release notice</h1><p>The controlled service reports a new release version.

@@ -53,6 +53,7 @@
 #include "content/public/browser/picture_in_picture_window_controller.h"
 #include "content/public/browser/reload_type.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/ssl_status.h"
 #include "content/public/browser/video_picture_in_picture_window_controller.h"
 #include "content/public/browser/web_contents.h"
@@ -78,7 +79,9 @@
 #include "cra/windows/hosted_translate_win.h"
 #include "net/base/net_errors.h"
 #include "net/cert/x509_util.h"
+#include "third_party/skia/include/core/SkColor.h"
 #include "ui/menus/simple_menu_model.h"
+#include "ui/native_theme/native_theme.h"
 #include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/gfx/geometry/point_f.h"
@@ -107,9 +110,16 @@ struct CraWindowsPage final : public content::WebContentsObserver,
   raw_ptr<find_in_page::FindTabHelper> find_helper = nullptr;
   raw_ptr<void> find_context = nullptr;
   CraHostedFindResult find_callback = nullptr;
+  void ProbeBackgroundColor(bool dark_canvas);
+  void OnBackgroundColorChanged() override;
+  void RenderFrameCreated(content::RenderFrameHost* frame) override;
+  void RenderFrameHostChanged(content::RenderFrameHost* old_host,
+                              content::RenderFrameHost* new_host) override;
+  void RenderViewReady() override;
   void DidStartNavigation(content::NavigationHandle* handle) override;
   void DidFinishNavigation(content::NavigationHandle* handle) override;
   void DidStartLoading() override;
+  void DidFirstVisuallyNonEmptyPaint() override;
   void DidStopLoading() override;
   void DidFinishLoad(content::RenderFrameHost* frame, const GURL& url) override;
   void TitleWasSet(content::NavigationEntry* entry) override;
@@ -138,18 +148,24 @@ struct CraWindowsPage final : public content::WebContentsObserver,
     bool can_back;
     bool can_forward;
     int status;
+    uint64_t background_epoch;
   };
 
   void Notify(CraPageEvent kind, const GURL* target = nullptr, int status = 0);
   void Deliver(Event event);
   void NotifyVideoPictureInPicture();
   void NotifyMediaCapture(content::WebContents* page);
+  void ReportBackgroundColor();
+  void ApplyPageCanvas(content::RenderWidgetHostView* view) const;
   bool IsHostedFullscreen() const;
   void NotifyExclusiveAccess(bool force_update);
 
   int exclusive_access_notice_ = EXCLUSIVE_ACCESS_BUBBLE_TYPE_NONE;
   bool announced_fullscreen_ = false;
   bool announced_devtools_ = false;
+  std::optional<SkColor> page_canvas_;
+  std::optional<int64_t> background_navigation_;
+  uint64_t background_epoch_ = 0;
 
   std::set<content::MediaPlayerId> sounding_;
   CraPageVideoPictureInPictureState picture_in_picture_ =
@@ -439,6 +455,7 @@ void CraWindowsPage::SetObserver(void* context, CraPageObserver callback) {
       NotifyExclusiveAccess(false);
     }
     NotifyVideoPictureInPicture();
+    ReportBackgroundColor();
     if (contents && contents->IsCurrentlyAudible()) {
       Notify(CraPageAudibleChanged, nullptr, 1);
     }
@@ -448,9 +465,63 @@ void CraWindowsPage::SetObserver(void* context, CraPageObserver callback) {
   }
 }
 
+void CraWindowsPage::ApplyPageCanvas(content::RenderWidgetHostView* view) const {
+  if (view && page_canvas_) {
+    view->SetBackgroundColor(*page_canvas_);
+  }
+}
+
+void CraWindowsPage::ProbeBackgroundColor(bool dark_canvas) {
+  if (agent || !contents || contents->IsBeingDestroyed()) {
+    return;
+  }
+  page_canvas_ = dark_canvas ? SK_ColorBLACK : SK_ColorWHITE;
+  ApplyPageCanvas(contents->GetRenderWidgetHostView());
+  ReportBackgroundColor();
+}
+
+void CraWindowsPage::RenderFrameCreated(content::RenderFrameHost* frame) {
+  if (!frame->GetParent()) {
+    ApplyPageCanvas(frame->GetView());
+  }
+}
+
+void CraWindowsPage::RenderFrameHostChanged(content::RenderFrameHost*,
+                                            content::RenderFrameHost* frame) {
+  if (frame && !frame->GetParent()) {
+    ApplyPageCanvas(frame->GetView());
+  }
+}
+
+void CraWindowsPage::RenderViewReady() {
+  if (contents) {
+    ApplyPageCanvas(contents->GetRenderWidgetHostView());
+  }
+}
+
+void CraWindowsPage::OnBackgroundColorChanged() {
+  ReportBackgroundColor();
+}
+
+void CraWindowsPage::ReportBackgroundColor() {
+  if (agent || background_navigation_ || !contents || contents->IsBeingDestroyed()) {
+    return;
+  }
+  // GetBackgroundColor reads the primary Page's renderer metadata. The widget
+  // can still show the startup fallback without a renderer background report.
+  const auto color = contents->GetBackgroundColor();
+  Notify(CraPageBackgroundColorChanged, nullptr,
+         color ? static_cast<int>(*color & 0x00FFFFFFu) : -1);
+}
+
 void CraWindowsPage::DidStartNavigation(content::NavigationHandle* handle) {
   if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument()) {
+    background_navigation_ = handle->GetNavigationId();
+    ++background_epoch_;
     Notify(CraPageNavigationStarted, &handle->GetURL());
+    if (!agent) {
+      Notify(CraPageBackgroundColorChanged, nullptr, -1);
+    }
   }
 }
 
@@ -465,10 +536,20 @@ void CraWindowsPage::DidFinishNavigation(content::NavigationHandle* handle) {
   if (error != net::OK && error != net::ERR_ABORTED) {
     Notify(CraPageLoadFailed, &handle->GetURL(), error);
   }
+  if (!handle->IsSameDocument() && background_navigation_ == handle->GetNavigationId()) {
+    background_navigation_.reset();
+    ReportBackgroundColor();
+  }
 }
 
 void CraWindowsPage::DidStartLoading() {
   Notify(CraPageLoadingStarted);
+}
+
+void CraWindowsPage::DidFirstVisuallyNonEmptyPaint() {
+  // Chromium may suppress its color-change notification when the next page
+  // paints the same color as the previous one.
+  ReportBackgroundColor();
 }
 
 void CraWindowsPage::DidStopLoading() {
@@ -563,7 +644,7 @@ void CraWindowsPage::Notify(CraPageEvent kind,
   if (!observer_ || !base::SequencedTaskRunner::HasCurrentDefault()) {
     return;
   }
-  Event event{kind, {}, {}, false, false, status};
+  Event event{kind, {}, {}, false, false, status, background_epoch_};
   if (kind != CraPageClosed) {
     if (!contents || contents->IsBeingDestroyed()) {
       return;
@@ -582,6 +663,9 @@ void CraWindowsPage::Notify(CraPageEvent kind,
 }
 
 void CraWindowsPage::Deliver(Event event) {
+  if (event.kind == CraPageBackgroundColorChanged && event.background_epoch != background_epoch_) {
+    return;
+  }
   if (observer_ && (contents || event.kind == CraPageClosed)) {
     observer_(context_.get(), event.kind, event.url.empty() ? nullptr : event.url.c_str(),
               event.title.empty() ? nullptr : event.title.c_str(), event.can_back,
@@ -1347,6 +1431,28 @@ int __cdecl CraNavigateHostedWebContents(CraWindowsPage* page,
       return 1;
   }
   return 0;
+}
+
+int __cdecl CraHostedPageScrollbarWidth() {
+  if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)) {
+    return 0;
+  }
+  const auto* theme = ui::NativeTheme::GetInstanceForWeb();
+  if (!theme || theme->use_overlay_scrollbar()) {
+    return 0;
+  }
+  // Blink's Windows scrollbar uses this same web theme metric in DIPs.
+  return theme->GetPartSize(ui::NativeTheme::kScrollbarVerticalTrack,
+                            ui::NativeTheme::kNormal,
+                            ui::NativeTheme::ScrollbarTrackExtraParams{})
+      .width();
+}
+
+void __cdecl CraProbeHostedPageBackgroundColor(CraWindowsPage* page,
+                                                int dark_canvas) {
+  if (page && content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)) {
+    page->ProbeBackgroundColor(dark_canvas != 0);
+  }
 }
 
 int __cdecl CraObserveHostedWebContents(CraWindowsPage* page,

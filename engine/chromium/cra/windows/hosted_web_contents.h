@@ -198,6 +198,7 @@ enum CraPageEvent {
   CraPageNewTabRequested = 15,  // status = open in background
   CraPageMediaCaptureChanged = 16,  // status = capturing camera or microphone
   CraPageDevToolsChanged = 17,      // status = visible undocked frontend
+  CraPageBackgroundColorChanged = 18,  // status = 0xRRGGBB, or -1 if unknown
 };
 
 enum CraHostedLinkWindow {
@@ -231,6 +232,14 @@ __declspec(dllexport) int __cdecl CraObserveHostedWebContents(
     CraWindowsPage* page,
     void* context,
     CraPageObserver callback);
+
+// Sets the fallback before the renderer paints and asks the primary page
+// for its current reported color. The fallback is not itself a page report.
+__declspec(dllexport) void __cdecl CraProbeHostedPageBackgroundColor(
+    CraWindowsPage* page, int dark_canvas);
+
+// The default Chromium classic scrollbar width in DIPs, or zero for overlay.
+__declspec(dllexport) int __cdecl CraHostedPageScrollbarWidth(void);
 
 // Only a Chromium-approved HTTP(S) drop. Coordinates are in page DIPs from
 // the top left. The callback must defer mutations to the browser or its views.
