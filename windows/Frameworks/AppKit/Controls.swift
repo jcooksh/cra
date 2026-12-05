@@ -310,13 +310,40 @@ open class NSButton: NSControl {
     public weak var target: AnyObject?
     public var action: Selector?
 
+    public convenience init(title: String, target: AnyObject?, action: Selector?) {
+        self.init(frame: .zero)
+        self.title = title
+        self.target = target
+        self.action = action
+        frame.size = fittingSize
+    }
+
+    public convenience init(image: NSImage, target: AnyObject?, action: Selector?) {
+        self.init(title: "Button", target: target, action: action)
+        self.image = image
+        imagePosition = .imageOnly
+        showsTitle = false
+        frame.size = fittingSize
+    }
+
     public var font: NSFont? { didSet { needsDisplay = true } }
     private var buttonFont: NSFont { font ?? .systemFont(ofSize: NSFont.systemFontSize(for: controlSize)) }
     private var tracking = false
     private var pressed = false { didSet { if oldValue != pressed { needsDisplay = true } } }
 
     open override var fittingSize: NSSize {
-        if imagePosition == .imageOnly { return image?.size ?? .zero }
+        if imagePosition == .imageOnly {
+            let size = image?.size ?? .zero
+            guard isBordered else { return size }
+            let bezel: CGFloat
+            switch controlSize {
+            case .mini: bezel = 16
+            case .small: bezel = 20
+            case .regular: bezel = 24
+            case .large: bezel = 28
+            }
+            return NSSize(width: bezel + min(bezel, size.width), height: bezel)
+        }
         let textSize = measured(showsTitle ? title : "", using: buttonFont)
         if buttonType == .switch {
             return NSSize(width: textSize.width + 20, height: max(15, textSize.height))
@@ -370,9 +397,11 @@ open class NSButton: NSControl {
     }
 
     open func performClick(_ sender: Any?) {
-        guard isEnabled, let target else { return }
+        guard isEnabled else { return }
         if buttonType == .switch { state = state == .on ? .off : .on }
-        action?.perform(on: target, sender: self)
+        if let action {
+            _ = MainActor.assumeIsolated { NSApplication.shared.sendAction(action, to: target, from: self) }
+        }
     }
 }
 

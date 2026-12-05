@@ -73,6 +73,14 @@ func matchApplicationAction(_ selector: MacroExpansionExprSyntax) -> Application
 }
 
 private func isButtonAction(_ selector: MacroExpansionExprSyntax, in owner: ClassDeclSyntax) -> Bool {
+    if let action = selector.parent?.as(LabeledExprSyntax.self), action.label?.text == "action",
+       let call = action.parent?.parent?.as(FunctionCallExprSyntax.self),
+       ["NSButton", "AppKit.NSButton"].contains(call.calledExpression.trimmedDescription) {
+        let arguments = Array(call.arguments)
+        return arguments.count == 3 && ["image", "title"].contains(arguments[0].label?.text ?? "")
+            && arguments[1].label?.text == "target" && arguments[1].expression.trimmedDescription == "self"
+            && arguments[2].id == action.id
+    }
     guard let assignment = selector.parent?.parent?.as(SequenceExprSyntax.self),
           let (lhs, value) = assigned(assignment), value.id == selector.id,
           let item = assignment.parent?.as(CodeBlockItemSyntax.self),
