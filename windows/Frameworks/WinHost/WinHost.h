@@ -43,6 +43,9 @@ void craWindowShow(CraWindow *window, int maximized);
 void craWindowOrderFront(CraWindow *window, int activate);
 void craWindowHide(CraWindow *window);
 void craWindowFocus(CraWindow *window);
+/* Both handles must belong to WinHost on this thread. Order is 1 above, -1
+   below, or 0 to detach (parent must then be NULL). */
+int craWindowSetAttachment(void *window, void *parent, int order);
 void craWindowSetTitle(CraWindow *window, const uint16_t *title);
 typedef struct { uint32_t width, height; } CraIconSize;
 CraIconSize craApplicationIconSize(int smallIcon);

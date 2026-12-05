@@ -24,7 +24,10 @@ public final class PlatformWindow {
     }
 
     public func open(title: String, maximized: Bool = false) -> Bool {
-        create(title: title, contentFrame: nil) { craWindowShow($0, maximized ? 1 : 0) }
+        create(title: title, contentFrame: nil) {
+            if window.parent == nil { craWindowShow($0, maximized ? 1 : 0) }
+            else { craWindowOrderFront($0, 1) }
+        }
     }
 
     func open(title: String, contentFrame: NSRect, activate: Bool) -> Bool {
@@ -75,6 +78,7 @@ public final class PlatformWindow {
         #if os(Windows)
         MainActor.assumeIsolated { NSApplication.shared.scheduleSystemAppearanceRefresh() }
         #endif
+        window.platformWindowReadyForAttachments()
         show(host)
         return true
     }
@@ -231,6 +235,7 @@ public final class PlatformWindow {
         case CraWillClose:
             window.notifyWillClose()
         case CraClosed:
+            window.platformWindowClosed()
             MainActor.assumeIsolated {
                 // Win32 releases the menu still attached to a destroyed HWND.
                 applicationMenu?.attachedWindowDestroyed()

@@ -16,6 +16,11 @@ struct CraWindow {
     BOOL tracking;
     BOOL creating;
     BOOL closing;
+    BOOL orderingAttached;
+    BOOL hasScreenOrigin;
+    POINT screenOrigin;
+    HWND attachedParent;
+    int attachedOrder;
     CraWindow *next;
 };
 
@@ -124,6 +129,72 @@ static CraWindow *findApplicationWindow(HWND hwnd) {
         if (window->hwnd == hwnd) return window;
     }
     return NULL;
+}
+
+static void orderAttachedWindows(CraWindow *parent, int dx, int dy) {
+    if (!parent || parent->closing || parent->orderingAttached) return;
+    const HWND owner = parent->hwnd;
+    size_t count = 0;
+    for (CraWindow *w = windows; w; w = w->next)
+        if (w->attachedParent == owner) ++count;
+    if (!count) return;
+    HWND *children = calloc(count, sizeof(*children));
+    if (!children) return;
+    size_t index = 0;
+    for (CraWindow *w = windows; w; w = w->next)
+        if (w->attachedParent == owner) children[index++] = w->hwnd;
+    parent->orderingAttached = TRUE;
+
+    /* Position changes call our window procedure synchronously. Resolve each
+       handle again in case the AppKit callback detached or closed a sibling. */
+    for (index = 0; index < count; ++index) {
+        CraWindow *anchor = findApplicationWindow(owner);
+        CraWindow *child = findApplicationWindow(children[index]);
+        if (anchor != parent || anchor->closing) break;
+        if (!child || child->closing || child->attachedParent != owner) continue;
+
+        HWND hwnd = child->hwnd;
+        UINT flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        const BOOL visible = IsWindowVisible(owner) && !IsIconic(owner);
+        if (visible != !!IsWindowVisible(hwnd))
+            flags |= visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW;
+
+        RECT frame = {0};
+        if ((!dx && !dy) || !GetWindowRect(hwnd, &frame)) flags |= SWP_NOMOVE;
+        HWND after = child->attachedOrder < 0 ? owner : GetWindow(owner, GW_HWNDPREV);
+        if (after == hwnd || GetWindow(hwnd, GW_HWNDPREV) == after)
+            flags |= SWP_NOZORDER;
+        if ((flags & SWP_NOMOVE) && (flags & SWP_NOZORDER) &&
+            !(flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))) continue;
+        SetWindowPos(hwnd, after ? after : HWND_TOP, frame.left + dx, frame.top + dy, 0, 0, flags);
+    }
+    if (findApplicationWindow(owner) == parent) parent->orderingAttached = FALSE;
+    free(children);
+}
+
+int craWindowSetAttachment(void *window, void *parent, int order) {
+    HWND hwnd = (HWND)window, owner = (HWND)parent;
+    CraWindow *child = findApplicationWindow(hwnd);
+    CraWindow *parentWindow = findApplicationWindow(owner);
+    if (!child || (owner && (!parentWindow || parentWindow->closing)) ||
+        (owner && order != 1 && order != -1) || (!owner && order != 0)) return 0;
+    for (CraWindow *w = parentWindow; w; w = findApplicationWindow(w->attachedParent))
+        if (w == child) return 0;
+
+    /* Windows constrains HWND-owned popups to the front of their owner. A
+       below attachment uses the desktop z-order with the same lifecycle. */
+    HWND nativeOwner = order > 0 ? owner : NULL;
+    if (GetWindow(hwnd, GW_OWNER) != nativeOwner) {
+        SetLastError(ERROR_SUCCESS);
+        if (!SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, (LONG_PTR)nativeOwner) &&
+            GetLastError() != ERROR_SUCCESS) return 0;
+    }
+    child = findApplicationWindow(hwnd);
+    if (!child) return 0;
+    child->attachedParent = owner;
+    child->attachedOrder = order;
+    orderAttachedWindows(findApplicationWindow(owner), 0, 0);
+    return 1;
 }
 
 struct ApplicationWindowVisit {
@@ -313,6 +384,34 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         CraHostEvent e = eventFor(hwnd, msg == WM_ACTIVATE ? CraActive : CraGeometry);
         if (msg == WM_ACTIVATE) e.active = e.visible && LOWORD(wp) != WA_INACTIVE;
         w->callback(w, &e, w->context);
+        break;
+    }
+    case WM_WINDOWPOSCHANGED: {
+        const WINDOWPOS *position = (const WINDOWPOS *)lp;
+        RECT bounds;
+        int dx = 0, dy = 0;
+        if (!IsIconic(hwnd) && GetWindowRect(hwnd, &bounds)) {
+            if (w->hasScreenOrigin) {
+                dx = bounds.left - w->screenOrigin.x;
+                dy = bounds.top - w->screenOrigin.y;
+            }
+            w->screenOrigin = (POINT){bounds.left, bounds.top};
+            w->hasScreenOrigin = TRUE;
+        }
+        if (dx || dy || !(position->flags & SWP_NOZORDER) ||
+            (position->flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW)) ||
+            !(position->flags & SWP_NOSIZE)) {
+            orderAttachedWindows(w, dx, dy);
+            w = findApplicationWindow(hwnd);
+            if (!w) break;
+        }
+        if (!(position->flags & SWP_NOZORDER) && w->attachedParent)
+            orderAttachedWindows(findApplicationWindow(w->attachedParent), 0, 0);
+        w = findApplicationWindow(hwnd);
+        if (w && (position->flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))) {
+            CraHostEvent e = eventFor(hwnd, CraGeometry);
+            w->callback(w, &e, w->context);
+        }
         break;
     }
     case WM_DISPLAYCHANGE:
@@ -512,6 +611,13 @@ void craWindowShow(CraWindow *w, int maximized) {
     UpdateWindow(w->hwnd);
 }
 void craWindowOrderFront(CraWindow *w, int activate) {
+    if (w->attachedParent) {
+        const HWND hwnd = w->hwnd;
+        const int order = w->attachedOrder;
+        orderAttachedWindows(findApplicationWindow(w->attachedParent), 0, 0);
+        if (activate && order > 0) craActivateApplicationWindow(hwnd);
+        return;
+    }
     if (activate) {
         ShowWindow(w->hwnd, IsIconic(w->hwnd) ? SW_RESTORE : SW_SHOW);
         SetForegroundWindow(w->hwnd);

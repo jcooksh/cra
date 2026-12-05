@@ -23,6 +23,87 @@ open class NSWindow: NSResponder {
         public static let fullSizeContentView = Self(rawValue: 1 << 15)
     }
 
+    public enum OrderingMode: Int {
+        case below = -1, out = 0, above = 1
+    }
+
+    private weak var attachedParent: NSWindow?
+    private var attachedWindows: [NSWindow] = []
+    private var attachmentOrder: OrderingMode = .out
+    private var closingAttachment = false
+
+    open var parent: NSWindow? {
+        get { attachedParent }
+        set {
+            guard newValue !== attachedParent else { return }
+            if let newValue { newValue.addChildWindow(self, ordered: .above) }
+            else { attachedParent?.removeChildWindow(self) }
+        }
+    }
+
+    open var childWindows: [NSWindow]? {
+        attachedWindows.isEmpty ? nil : attachedWindows
+    }
+
+    open func addChildWindow(_ child: NSWindow, ordered place: OrderingMode) {
+        guard !closingAttachment, !child.closingAttachment, place != .out else { return }
+        var ancestor: NSWindow? = self
+        while let current = ancestor {
+            guard current !== child else { return }
+            ancestor = current.attachedParent
+        }
+        if child.attachedParent !== self || child.attachmentOrder != place {
+            child.attachedParent?.removeChildWindow(child)
+            child.attachedParent = self
+            child.attachmentOrder = place
+            attachedWindows.append(child)
+        }
+        if nativeWindowHandle == nil {
+            child.platformHost?.hide()
+        } else {
+            child.attachToPlatformParent()
+            child.show(activate: false)
+        }
+    }
+
+    open func removeChildWindow(_ child: NSWindow) {
+        guard child.attachedParent === self else { return }
+        attachedWindows.removeAll { $0 === child }
+        child.attachedParent = nil
+        child.attachmentOrder = .out
+        if let handle = child.nativeWindowHandle {
+            _ = craWindowSetAttachment(handle, nil, 0)
+        }
+    }
+
+    func platformWindowReadyForAttachments() {
+        attachToPlatformParent()
+        for child in attachedWindows where child.attachedParent === self {
+            child.attachToPlatformParent()
+            child.show(activate: false)
+        }
+    }
+
+    private func attachToPlatformParent() {
+        if let child = nativeWindowHandle, let owner = attachedParent?.nativeWindowHandle {
+            _ = craWindowSetAttachment(child, owner, Int32(attachmentOrder.rawValue))
+        }
+    }
+
+    func closeWindowAttachments() {
+        attachedParent?.removeChildWindow(self)
+        for child in attachedWindows where child.attachedParent === self {
+            removeChildWindow(child)
+            child.close()
+        }
+    }
+
+    func platformWindowClosed() {
+        closingAttachment = true
+        closeWindowAttachments()
+        closingAttachment = false
+    }
+
     public private(set) var frame: NSRect
     public private(set) var backingScaleFactor: CGFloat = 1
     public private(set) var isVisible = false
@@ -83,6 +164,7 @@ open class NSWindow: NSResponder {
     open var canBecomeMain: Bool { styleMask.contains(.titled) || styleMask.contains(.resizable) }
 
     open func makeKey() {
+        guard attachmentOrder != .below else { return }
         if let handle = nativeWindowHandle { _ = craActivateApplicationWindow(handle) }
     }
 
@@ -90,11 +172,18 @@ open class NSWindow: NSResponder {
 
     open func orderFront(_ sender: Any?) { show(activate: false) }
 
-    open func orderOut(_ sender: Any?) { platformHost?.hide() }
+    open func orderOut(_ sender: Any?) {
+        attachedParent?.removeChildWindow(self)
+        platformHost?.hide()
+    }
 
-    open func close() { platformHost?.close() }
+    open func close() {
+        if let platformHost { platformHost.close() }
+        else { closeWindowAttachments() }
+    }
 
     private func show(activate: Bool) {
+        guard !closingAttachment, attachedParent == nil || attachedParent?.nativeWindowHandle != nil else { return }
         if let platformHost {
             platformHost.orderFront(activate: activate)
         } else {
@@ -163,9 +252,11 @@ open class NSWindow: NSResponder {
     }
 
     func notifyWillClose() {
+        closingAttachment = true
         let notification = Notification(name: Self.willCloseNotification, object: self)
         if let delegate { MainActor.assumeIsolated { delegate.windowWillClose(notification) } }
         NotificationCenter.default.post(notification)
+        closeWindowAttachments()
     }
 
     private func sizeContentView() {
