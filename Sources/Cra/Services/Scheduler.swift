@@ -1,4 +1,7 @@
 import Foundation
+#if os(Windows)
+import Dispatch
+#endif
 
 /// The clock behind every decision Cra makes from time: auto-archive, tab sleep, live folder
 /// expiry, the command file poll. The app runs on `LiveScheduler`; a test host passes a manual
@@ -40,6 +43,23 @@ final class LiveScheduler: Scheduler {
     }
 
     private func timer(_ interval: TimeInterval, repeats: Bool, _ work: @escaping @MainActor () -> Void) -> ScheduledWork {
+        #if os(Windows)
+        // Chromium drains the main dispatch queue on Windows. Its native message
+        // loop does not drive Foundation's RunLoop timers.
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        let handle = ScheduledWork { timer.cancel() }
+        let delay = max(0.0001, interval)
+        if repeats {
+            timer.schedule(deadline: .now() + delay, repeating: delay)
+        } else {
+            timer.schedule(deadline: .now() + delay)
+        }
+        timer.setEventHandler { [weak handle] in
+            Task { @MainActor in if handle?.isCancelled == false { work() } }
+        }
+        timer.activate()
+        return handle
+        #else
         var timer: Timer?
         let handle = ScheduledWork { timer?.invalidate() }
         // A fire already queued on the main actor when the work is cancelled does not run. The
@@ -49,5 +69,6 @@ final class LiveScheduler: Scheduler {
             Task { @MainActor in if handle?.isCancelled != true { work() } }
         }
         return handle
+        #endif
     }
 }
