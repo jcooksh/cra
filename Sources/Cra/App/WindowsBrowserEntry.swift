@@ -17,7 +17,10 @@ public func craStartWindowsBrowser(_ startup: UnsafePointer<CraWindowsBrowserSta
     }
     guard let arguments = WindowsLaunchArguments(programName: CommandLine.arguments.first ?? "CraHost.exe",
                                                  projection: projection) else { return 1 }
-    return CraWindowsBrowserHost.run(startup, launchURLs: arguments.webURLs, didBecomeReady: { NSApplication.shared.finishLaunching() }) {
+    return CraWindowsBrowserHost.run(startup, launchURLs: arguments.webURLs, didBecomeReady: {
+        WindowsHostedPointer.install()
+        NSApplication.shared.finishLaunching()
+    }) {
         runCraApplication(arguments: arguments.commandLine, launchURLs: arguments.webURLs)
     }
 }

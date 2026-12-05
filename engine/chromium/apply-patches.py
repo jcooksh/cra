@@ -113,7 +113,8 @@ WINDOWS_SOURCES = {
     "cra/windows/page_screenshot_win.h": "cra/windows/page_screenshot_win.h",
     "cra/windows/page_viewport_win.cc": "cra/windows/page_viewport_win.cc",
     "cra/windows/page_viewport_win.h": "cra/windows/page_viewport_win.h",
-    "cra/windows/viewport_first_mouse_win.h": "cra/windows/viewport_first_mouse_win.h",
+    "content/public/browser/cra_viewport_input_win.h": "hooks/cra_viewport_input_win.h",
+    "content/browser/renderer_host/cra_viewport_input_impl_win.h": "hooks/cra_viewport_input_impl_win.h",
     "cra/windows/profile_lock_win.h": "cra/windows/profile_lock_win.h",
     "cra/windows/extension_startup_win.h": "cra/windows/extension_startup_win.h",
 }

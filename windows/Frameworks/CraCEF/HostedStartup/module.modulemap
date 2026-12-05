@@ -1,5 +1,6 @@
 module CraWindowsBrowserEntry {
     header "../../../../engine/chromium/cra/windows/browser_entry_win.h"
     header "../../../../engine/chromium/cra/windows/engine_startup_win.h"
+    header "../../../../engine/chromium/cra/windows/page_viewport_win.h"
     export *
 }

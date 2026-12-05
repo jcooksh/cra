@@ -2,6 +2,11 @@ import Foundation
 import WinHost
 
 public extension NSEvent {
+    /// Runs the original local monitors over a native Chromium viewport event.
+    /// Chromium owns normal dispatch after this returns.
+    @MainActor
+    static func filterHostedMouseEvent(_ event: NSEvent) -> NSEvent? { filterLocal(event) }
+
     @MainActor
     static func mouseEvent(with type: EventType, location: NSPoint, modifierFlags: ModifierFlags,
                            timestamp: TimeInterval, windowNumber: Int, context: NSGraphicsContext?,

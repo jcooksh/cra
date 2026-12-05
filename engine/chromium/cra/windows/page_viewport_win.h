@@ -16,6 +16,10 @@
 // page. A zero reply consumes the activating press. Null removes the callback.
 typedef int(__cdecl* CraHostedFirstMouseFn)();
 typedef int(__cdecl* CraConfigureHostedFirstMouseFn)(CraHostedFirstMouseFn);
+typedef int(__cdecl* CraHostedPointerFn)(void* window, int* type, double* x,
+                                        double* y, unsigned* modifiers,
+                                        double event_age, int event_number);
+typedef int(__cdecl* CraConfigureHostedPointerFn)(CraHostedPointerFn);
 
 typedef int(__cdecl* CraAttachWindowsViewportFn)(void* web_contents,
                                                  void* parent_hwnd,
