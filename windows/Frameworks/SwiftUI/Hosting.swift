@@ -361,6 +361,7 @@ private final class HostedMount {
         if case .shape = description.content { return true }
         if case .divider = description.content { return horizontal }
         if let button = view as? HostingButton { return button.expands(horizontal: horizontal) }
+        if let progress = view as? HostingProgressView { return horizontal && progress.fillsWidth }
         if let overlay = view as? HostingOverlayView { return overlay.expands(horizontal: horizontal) }
         return (view as? HostingStackView)?.expands(horizontal: horizontal) == true
     }
@@ -431,6 +432,10 @@ private final class HostedMount {
         let isDisabled = disabled || description?.disabled == true
         buttonTarget.invoke = nil
         switch description?.content {
+        case .progress(let progress):
+            let view = self.view as? HostingProgressView ?? HostingProgressView()
+            view.update(progress, size: description?.controlSize ?? .regular)
+            mount(view, in: parent)
         case .image(let image):
             let view = self.view as? HostingImageView ?? HostingImageView()
             view.image = image.image

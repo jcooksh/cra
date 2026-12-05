@@ -127,6 +127,7 @@ long Role(CraAXRole role) {
     case CraAXScrollArea: return ROLE_SYSTEM_PANE;
     case CraAXGroup: return ROLE_SYSTEM_GROUPING;
     case CraAXToolbar: return ROLE_SYSTEM_TOOLBAR;
+    case CraAXProgressIndicator: return ROLE_SYSTEM_PROGRESSBAR;
     }
     return ROLE_SYSTEM_CLIENT;
 }

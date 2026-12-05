@@ -863,6 +863,7 @@ struct HostedPresentation {
         case group([HostedChild])
         case stack(HostedStack, [HostedChild])
         case spacer(CGFloat)
+        case progress(ProgressView)
         case image(Image)
         case text(Text)
         case textField(TextField, value: String)
@@ -1003,6 +1004,12 @@ private func stackChildren(_ content: some View, at identity: HostedIdentity, in
 extension HStack: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         HostedPresentation(content: .stack(.horizontal(alignment, spacing), stackChildren(content, at: identity)))
+    }
+}
+
+extension ProgressView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        HostedPresentation(content: .progress(self))
     }
 }
 

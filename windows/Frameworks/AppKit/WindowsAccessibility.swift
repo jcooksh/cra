@@ -3,7 +3,7 @@ import WinHost
 
 public enum NSAccessibility {
     public enum Role: String {
-        case group, button, checkBox, popUpButton, staticText, textField, image, link, row, scrollArea, toolbar
+        case group, button, checkBox, popUpButton, staticText, textField, image, link, row, scrollArea, toolbar, progressIndicator
 
         var native: CraAXRole {
             switch self {
@@ -18,6 +18,7 @@ public enum NSAccessibility {
             case .row: CraAXRow
             case .scrollArea: CraAXScrollArea
             case .toolbar: CraAXToolbar
+            case .progressIndicator: CraAXProgressIndicator
             }
         }
 
