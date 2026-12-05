@@ -12,11 +12,12 @@ private enum HostedTabAdoption {
     static var stray: Handler?
     static var sourceProfile: String?
 
-    static func apply() {
+    @discardableResult
+    static func apply() -> Bool {
         guard let module = NativeHostedPages.api?.module,
-              let address = GetProcAddress(module, "CraConfigureHostedTabAdoption") else { return }
+              let address = GetProcAddress(module, "CraConfigureHostedTabAdoption") else { return false }
         let configure = unsafeBitCast(address, to: Configure.self)
-        _ = configure(extensionTab != nil || stray != nil ? dispatch : nil)
+        return configure(extensionTab != nil || stray != nil ? dispatch : nil) == 1
     }
 
     private static let dispatch: Callback = { page, opener, nativeURL, nativeFolder, offTheRecord, background, route in
@@ -52,14 +53,16 @@ extension CraCEFRuntime {
     /// the original regular profile behind an off-the-record request.
     public static var adoptingProfileFolder: String? { HostedTabAdoption.sourceProfile }
 
-    public static func setExtensionTabHandler(_ callback: ((String, String?, Bool, CraBrowser?) -> CraBrowser?)?) {
+    @discardableResult
+    public static func setExtensionTabHandler(_ callback: ((String, String?, Bool, CraBrowser?) -> CraBrowser?)?) -> Bool {
         HostedTabAdoption.extensionTab = callback
-        HostedTabAdoption.apply()
+        return HostedTabAdoption.apply()
     }
 
-    public static func setStrayPageHandler(_ callback: ((String, String?, Bool, CraBrowser?) -> CraBrowser?)?) {
+    @discardableResult
+    public static func setStrayPageHandler(_ callback: ((String, String?, Bool, CraBrowser?) -> CraBrowser?)?) -> Bool {
         HostedTabAdoption.stray = callback
-        HostedTabAdoption.apply()
+        return HostedTabAdoption.apply()
     }
 
     static func applyHostedTabAdoption() { HostedTabAdoption.apply() }

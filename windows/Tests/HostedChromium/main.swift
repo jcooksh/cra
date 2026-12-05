@@ -50,7 +50,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, editing, commands, pageScript, zoom, relaunch, updating, quitting }
+    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, editing, commands, pageScript, zoom, adoption, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -105,6 +105,8 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var changedAppearance: [Int] = []
     private var checkAppearance: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_APPEARANCE_CHECK"] == "1" }
     #if !CRA_INSTALLED_UPGRADE
+    private var adoptionProof: HostedAdoptionProof?
+    private var adoptionVerified = false
     private var translationStateVerified = false
     private var translationMenuStarted = false
     private var translationVerified = false
@@ -130,10 +132,24 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         self.version = version
     }
 
+    #if !CRA_INSTALLED_UPGRADE
+    func browser(_ browser: CraBrowser, popupHostForURL url: String, inBackground: Bool) -> CraBrowser? {
+        adoptionProof?.popup(source: browser, url: url, inBackground: inBackground)
+    }
+    #endif
+
     func start() {
         #if CRA_INSTALLED_UPGRADE
         guard let upgrade else { exit(2) }
         upgrade.initialize(quit: { [weak self] in self?.finishUpgrade() }, fail: { [weak self] in self?.fail($0) })
+        #endif
+        #if !CRA_INSTALLED_UPGRADE
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_ADOPTION_CHECK"] == "1" {
+            let proof = HostedAdoptionProof(first: first)
+            do { try proof.prepareExtension(in: root) }
+            catch { note("FAIL Could not stage the isolated adoption extension: \(error)"); exit(2) }
+            adoptionProof = proof
+        }
         #endif
         write(String(GetCurrentProcessId()), to: "browser.pid")
         if checkAppearance {
@@ -187,6 +203,15 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             outer.addSubview(frame)
             let page = CraBrowser(frame: frame.bounds, url: first.absoluteString, delegate: self)
             browser = page
+            #if !CRA_INSTALLED_UPGRADE
+            if let adoptionProof {
+                guard adoptionProof.install(original: page, delegate: self, viewport: frame) else {
+                    fail("The linked Chromium engine rejected original Swift tab adoption callbacks")
+                    return
+                }
+                note("PASS Chromium accepted the original Swift tab adoption handlers")
+            }
+            #endif
             let popup = CraBrowser(frame: .zero, url: nil, delegate: nil)
             guard CraCEFRuntime.liveBrowserCount() == 2 else { fail("Waiting popup and live page were not counted"); return }
             popup.close()
@@ -334,7 +359,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 phase = .quitting
                 quit()
             }
-        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .updating, .quitting: break
+        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .adoption, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
@@ -385,6 +410,18 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         if ProcessInfo.processInfo.environment["CRA_HOSTED_WEB_APPS_CHECK"] == "1", !installedWebAppsVerified {
             phase = .installedWebApps
             Task { await verifyInstalledWebApps() }
+            return
+        }
+        if let adoptionProof, !adoptionVerified {
+            phase = .adoption
+            Task {
+                if let error = await adoptionProof.check(note: note, clickPopup: { self.clickFixture(x: 0.85, y: 0.60, right: false) }) {
+                    fail(error)
+                    return
+                }
+                adoptionVerified = true
+                completeChecks()
+            }
             return
         }
         if ProcessInfo.processInfo.environment["CRA_HOSTED_WEBSITE_RULES_CHECK"] == "1", !websiteRulesVerified, let browser {

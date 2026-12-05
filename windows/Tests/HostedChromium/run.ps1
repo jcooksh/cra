@@ -29,6 +29,7 @@ param(
     [switch] $Zoom,
     [switch] $IncognitoSession,
     [switch] $Translation,
+    [switch] $Adoption,
     [switch] $OnDesktop
 )
 
@@ -69,6 +70,7 @@ if (!$OnDesktop) {
     if ($WebsiteRules) { $args += ' -WebsiteRules' }
     if ($InstalledWebApps) { $args += ' -InstalledWebApps' }
     if ($Translation) { $args += ' -Translation' }
+    if ($Adoption) { $args += ' -Adoption' }
     if ($ProfileLoads -and !$Privacy) { $args += ' -ProfileLoads' }
     $action = New-ScheduledTaskAction -Execute $pwsh -Argument $args -WorkingDirectory $app
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
@@ -242,7 +244,7 @@ try {
     }
     $profile = Join-Path $result 'profile'
     if (Test-Path -LiteralPath $profile) { throw 'The component requires a fresh isolated profile.' }
-    if ($ProfileLoads -or $Privacy -or $PluginFetch -or $Appearance -or $Translation -or $History -or $WebsiteRules -or $InstalledWebApps) {
+    if ($ProfileLoads -or $Privacy -or $PluginFetch -or $Appearance -or $Translation -or $History -or $WebsiteRules -or $InstalledWebApps -or $Adoption) {
         $cache = Join-Path $profile 'Chromium'
         $named = Join-Path $cache 'Profile 1'
         $null = New-Item -ItemType Directory -Path $named -Force
@@ -274,6 +276,7 @@ try {
     if ($History) { $env:CRA_HOSTED_HISTORY_CHECK = '1' }
     if ($WebsiteRules) { $env:CRA_HOSTED_WEBSITE_RULES_CHECK = '1' }
     if ($InstalledWebApps) { $env:CRA_HOSTED_WEB_APPS_CHECK = '1' }
+    if ($Adoption) { $env:CRA_HOSTED_ADOPTION_CHECK = '1' }
     if ($Translation) {
         $env:CRA_HOSTED_TRANSLATION_CHECK = '1'
         # Chromium suppresses the menu without a configured key. This fixture

@@ -96,6 +96,10 @@ nous lisons une histoire sur un village au bord de la mer, puis nous parlons
 des voyages que nous aimerions faire pendant les vacances.</p>
 </main></body></html>""".encode())
             return
+        if self.path in ("/adopt-tab", "/adopt-stray", "/adopt-tab-final", "/adopt-stray-final",
+                         "/adopt-regular-popup", "/adopt-named-popup", "/adopt-private-popup"):
+            self.reply_html(("<!doctype html><title>Cra adoption " + self.path[1:] + "</title>").encode())
+            return
         if self.path == "/script-landing":
             time.sleep(0.7)
         if self.path not in ("/first", "/second", "/external", "/script-landing"):
