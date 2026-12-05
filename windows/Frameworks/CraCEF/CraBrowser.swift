@@ -25,6 +25,7 @@ public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didFindMatches count: Int, activeMatch: Int, generation: UUID, quote: Bool, identifier: Int, finalUpdate: Bool)
     func browser(_ browser: CraBrowser, didChangeFullscreen fullscreen: Bool)
     func browser(_ browser: CraBrowser, exclusiveAccessNotice notice: CraExclusiveAccessNotice, force: Bool)
+    func browser(_ browser: CraBrowser, requestsNewTabWithURL url: String, inBackground background: Bool)
     func browser(_ browser: CraBrowser, requestsWindowWithURL url: String, kind: CraLinkWindow)
     func browser(_ browser: CraBrowser, didChangeTranslateState state: String)
     func browserRequestsPageTranslation(_ browser: CraBrowser)
@@ -41,6 +42,7 @@ public extension CraBrowserDelegate {
     func browser(_ browser: CraBrowser, didChangeTranslateState state: String) {}
     func browserRequestsPageTranslation(_ browser: CraBrowser) {}
     func browser(_ browser: CraBrowser, exclusiveAccessNotice notice: CraExclusiveAccessNotice, force: Bool) {}
+    func browser(_ browser: CraBrowser, requestsNewTabWithURL url: String, inBackground background: Bool) {}
     func browser(_ browser: CraBrowser, requestsWindowWithURL url: String, kind: CraLinkWindow) {}
 
     func browser(_ browser: CraBrowser, didFindMatches count: Int, activeMatch: Int, generation: UUID, quote: Bool, identifier: Int, finalUpdate: Bool) {}
@@ -689,6 +691,10 @@ public final class CraBrowser: NSObject {
         case .exclusiveAccessChanged:
             if let notice = CraExclusiveAccessNotice(rawValue: Int(event.status >> 1)) {
                 delegate?.browser(self, exclusiveAccessNotice: notice, force: event.status & 1 != 0)
+            }
+        case .newTabRequested:
+            if let url = event.url {
+                delegate?.browser(self, requestsNewTabWithURL: url, inBackground: event.status != 0)
             }
         case .linkWindowRequested:
             if let url = event.url, let kind = CraLinkWindow(rawValue: Int(event.status)) {

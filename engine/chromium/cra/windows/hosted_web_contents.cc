@@ -60,6 +60,7 @@
 #include "components/prefs/pref_change_registrar.h"
 #include "components/history/core/browser/history_service.h"
 #include "cra/page_find.h"
+#include "cra/page_menu_labels.h"
 #include "components/find_in_page/find_result_observer.h"
 #include "cra/windows/hosted_document_start_win.h"
 #include "cra/windows/hosted_translate_win.h"
@@ -77,6 +78,7 @@ struct CraWindowsPage final : public content::WebContentsObserver,
   ~CraWindowsPage() override;
 
   void SetObserver(void* context, CraPageObserver callback);
+  void RequestNewTab(const GURL& url, bool background) { Notify(CraPageNewTabRequested, &url, background); }
   void RequestLinkWindow(const GURL& url, CraHostedLinkWindow kind);
   void ReportExclusiveAccess(int notice, bool force_update);
   void OnFindResultAvailable(content::WebContents* page) override;
@@ -158,11 +160,41 @@ bool CanOpenLinkWindow(const content::ContextMenuParams& params) {
   return params.link_url.is_valid() && params.link_url.SchemeIsHTTPOrHTTPS();
 }
 
+struct PageMenuSettings {
+  std::u16string tab_title = u"Open Link in New Tab";
+  bool background = true;
+  CraHostedImageTitle image_title = nullptr;
+};
+
+PageMenuSettings& MenuSettings() {
+  static base::NoDestructor<PageMenuSettings> settings;
+  return *settings;
+}
+
+std::optional<std::u16string> ImageSearchTitle(const std::u16string& lens) {
+  std::optional<std::u16string> title;
+  MenuSettings().image_title(base::UTF16ToUTF8(lens).c_str(), &title, [](void* context, const char* text) {
+    if (text) {
+      *static_cast<std::optional<std::u16string>*>(context) = base::UTF8ToUTF16(text);
+    }
+  });
+  return title;
+}
+
 void BuildHostedLinkMenu(content::WebContents* contents,
                          const content::ContextMenuParams& params,
                          ui::SimpleMenuModel* model) {
-  if (!FindHostedPage(contents) || contents->GetBrowserContext()->IsOffTheRecord() ||
-      !CanOpenLinkWindow(params)) {
+  if (!FindHostedPage(contents)) {
+    return;
+  }
+  if (MenuSettings().image_title) {
+    cra::SetImageSearchMenuItem(model, &ImageSearchTitle);
+  }
+  if (!CanOpenLinkWindow(params)) {
+    return;
+  }
+  cra::SetNewTabMenuItem(model, MenuSettings().tab_title);
+  if (contents->GetBrowserContext()->IsOffTheRecord()) {
     return;
   }
   if (const auto row = model->GetIndexOfCommandId(IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW)) {
@@ -179,6 +211,11 @@ bool RunHostedPageMenuCommand(content::WebContents* contents,
   }
   CraHostedLinkWindow kind;
   switch (command) {
+    case cra::kOpenLinkNewTabCommand:
+      if (CanOpenLinkWindow(params)) {
+        page->RequestNewTab(params.link_url, MenuSettings().background);
+      }
+      return true;
     case IDC_CONTENT_CONTEXT_TRANSLATE:
       return cra::RequestHostedPageTranslation(contents);
     case IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW:
@@ -781,6 +818,26 @@ void __cdecl CraObserveHostedSecureDNS(CraHostedDNSObserver observer) {
   if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)) return;
   static base::NoDestructor<HostedDNSChanges> changes;
   changes->Set(HostedProfileManager(), observer);
+}
+
+void __cdecl CraVisitHostedPageMenuString(int string_id, void* context, CraHostedMenuText reply) {
+  if (!reply || !HostedProfileManager() || string_id < 0 || string_id > 2) {
+    return;
+  }
+  auto title = cra::LocalizedPageMenuString(static_cast<cra::PageMenuString>(string_id));
+  if (title) {
+    reply(context, base::UTF16ToUTF8(*title).c_str());
+  }
+}
+
+void __cdecl CraConfigureHostedPageMenu(const char* title, int background, CraHostedImageTitle image_title) {
+  if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)) {
+    return;
+  }
+  auto& settings = MenuSettings();
+  settings.tab_title = title ? base::UTF8ToUTF16(title) : u"Open Link in New Tab";
+  settings.background = background != 0;
+  settings.image_title = image_title;
 }
 
 int __cdecl CraVisitHostedSecureDNS(int templates, void* context, CraHostedPreferenceVisit visit) {

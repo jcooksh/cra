@@ -96,6 +96,7 @@ WINDOWS_SOURCES = {
     "cra/hosted_browser.cc": "cra/hosted_browser.cc",
     "cra/hosted_browser.h": "cra/hosted_browser.h",
     "cra/page_find.h": "cra/page_find.h",
+    "cra/page_menu_labels.h": "cra/page_menu_labels.h",
     "cra/page_translate.h": "cra/page_translate.h",
     "cra/page_history.cc": "cra/page_history.cc",
     "cra/page_history.h": "cra/page_history.h",

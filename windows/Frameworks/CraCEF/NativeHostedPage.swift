@@ -10,7 +10,7 @@ enum NativePageAction: Int32 {
 struct NativeHostedPageEvent: Sendable {
     enum Kind: Int32, Sendable {
         case beganNavigation = 1, beganLoading, committed, changedTitle, stoppedLoading, finished, failed, closed
-        case videoPictureInPictureChanged, audibleChanged, soundPlayingChanged, linkWindowRequested, exclusiveAccessChanged, fullscreenChanged
+        case videoPictureInPictureChanged, audibleChanged, soundPlayingChanged, linkWindowRequested, exclusiveAccessChanged, fullscreenChanged, newTabRequested
     }
 
     let kind: Kind
@@ -238,6 +238,7 @@ extension CraCEFRuntime {
             applyHostedWebsiteAppearance()
             observeHostedWebsiteAppearance()
             startProfileNotificationsIfRequested()
+            applyHostedPageMenu()
             observeHostedDNS()
             api.downloads.registerDestinationPolicy()
         }
@@ -250,6 +251,7 @@ extension CraCEFRuntime {
         NativeHostedPluginFetch.stop()
         setProfileLoadedHandler(nil)
         setSecureDNSChangeHandler(nil)
+        setImageSearchTitle(nil)
         NativeHostedPages.api?.downloads.stop()
         NativeHostedDownloads.withoutPage = nil
         NativeHostedDownloads.destinationPolicy = nil

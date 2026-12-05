@@ -40,6 +40,12 @@ __declspec(dllexport) int __cdecl CraSetHostedPrivacySettings(int https_first,
 // Read and update a loaded regular profile from the browser UI thread. JSON
 // is UTF-8 and is borrowed only during the synchronous visit.
 typedef void(__cdecl* CraHostedPreferenceVisit)(void*, const char*, size_t);
+// Menu strings are UTF-8 and borrowed only during synchronous UI-thread calls.
+typedef void(__cdecl* CraHostedMenuText)(void* context, const char* text);
+typedef void(__cdecl* CraHostedImageTitle)(const char* lens, void* context, CraHostedMenuText reply);
+__declspec(dllexport) void __cdecl CraVisitHostedPageMenuString(int string_id, void* context, CraHostedMenuText reply);
+__declspec(dllexport) void __cdecl CraConfigureHostedPageMenu(const char* title, int background, CraHostedImageTitle image_title);
+
 // Chromium Local State on the browser UI sequence. A null observer unregisters.
 typedef void(__cdecl* CraHostedDNSObserver)(void);
 __declspec(dllexport) void __cdecl CraObserveHostedSecureDNS(CraHostedDNSObserver observer);
@@ -124,6 +130,7 @@ enum CraPageEvent {
   CraPageLinkWindowRequested = 12,
   CraPageExclusiveAccessChanged = 13,
   CraPageFullscreenChanged = 14,
+  CraPageNewTabRequested = 15,  // status = open in background
 };
 
 enum CraHostedLinkWindow {

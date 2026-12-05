@@ -64,6 +64,7 @@
 #include "components/custom_handlers/protocol_handler_registry.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/grit/generated_resources.h"
+#include "cra/page_menu_labels.h"
 #include "components/renderer_context_menu/render_view_context_menu_base.h"
 #include "content/public/browser/context_menu_params.h"
 #include "third_party/blink/public/mojom/context_menu/context_menu.mojom.h"
@@ -309,7 +310,7 @@ BOOL g_link_menu_background = YES;
 int g_next_page_menu_command = -1;
 
 // Cra's own page menu items (cra_engine_hooks.h's range).
-constexpr int kMenuOpenLinkNewTab = cra::kCraMenuFirst;
+constexpr int kMenuOpenLinkNewTab = cra::kOpenLinkNewTabCommand;
 constexpr int kMenuOpenLinkSplitView = cra::kCraMenuFirst + 1;
 constexpr int kMenuOpenLinkLittleWindow = cra::kCraMenuFirst + 2;
 constexpr int kMenuCaptureImage = cra::kCraMenuFirst + 3;
@@ -1436,10 +1437,7 @@ void BuildArcMenu(content::WebContents* contents, const content::ContextMenuPara
   if (!page) {
     return;
   }
-  if (std::optional<size_t> new_tab = model->GetIndexOfCommandId(IDC_CONTENT_CONTEXT_OPENLINKNEWTAB)) {
-    model->RemoveItemAt(*new_tab);
-    model->InsertItemAt(*new_tab, kMenuOpenLinkNewTab, base::SysNSStringToUTF16(g_link_menu_title));
-  }
+  cra::SetNewTabMenuItem(model, base::SysNSStringToUTF16(g_link_menu_title));
   // Under New Window: Split View, then Little Window (Arc's order, #276); no Little Window from incognito.
   if (std::optional<size_t> new_window = model->GetIndexOfCommandId(IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW)) {
     size_t at = *new_window;
@@ -1479,12 +1477,13 @@ void BuildArcMenu(content::WebContents* contents, const content::ContextMenuPara
     model->InsertItemAt(*copy, IDC_CONTENT_CONTEXT_SEARCHWEBFOR, label);
   }
   // "Search Image with Google" becomes Chrome's own "Search <engine> for Image" (CraCore's PageMenuLabels).
-  if (std::optional<size_t> lens = model->GetIndexOfCommandId(IDC_CONTENT_CONTEXT_SEARCHLENSFORIMAGE);
-      lens && g_image_search_title) {
-    if (NSString* title = g_image_search_title(base::SysUTF16ToNSString(model->GetLabelAt(*lens)))) {
-      model->RemoveItemAt(*lens);
-      model->InsertItemAt(*lens, IDC_CONTENT_CONTEXT_SEARCHWEBFORIMAGE, base::SysNSStringToUTF16(title));
-    }
+  if (g_image_search_title) {
+    cra::SetImageSearchMenuItem(model, [](const std::u16string& lens) -> std::optional<std::u16string> {
+      if (NSString* title = g_image_search_title(base::SysUTF16ToNSString(lens))) {
+        return base::SysNSStringToUTF16(title);
+      }
+      return std::nullopt;
+    });
   }
   if (std::optional<size_t> save_image = model->GetIndexOfCommandId(IDC_CONTENT_CONTEXT_SAVEIMAGEAS);
       save_image && params.media_type == blink::mojom::ContextMenuDataMediaType::kImage &&
@@ -4578,15 +4577,8 @@ class RendererReuseOnExit : public content::RenderProcessHostObserver {
   if (!g_ready) {
     return nil;
   }
-  if (string == CraChromiumStringSearchWebForImage) {
-    // Chrome 159 dropped "Search $1 for Image" (IDS_CONTENT_CONTEXT_SEARCHWEBFORIMAGE) and its translations: Chrome
-    // labels every image search with the Lens string now. Arc's English label stays; in another language Cra
-    // keeps Chrome's own label (nil).
-    return base::StartsWith(g_browser_process->GetApplicationLocale(), "en") ? @"&Search $1 for Image" : nil;
-  }
-  int ids = string == CraChromiumStringOpenLinkInNewTab ? IDS_CONTENT_CONTEXT_OPENLINKNEWTAB
-                                                        : IDS_CONTENT_CONTEXT_SEARCHLENSFORIMAGE;
-  return base::SysUTF16ToNSString(l10n_util::GetStringUTF16(ids));
+  auto title = cra::LocalizedPageMenuString(static_cast<cra::PageMenuString>(string));
+  return title ? base::SysUTF16ToNSString(*title) : nil;
 }
 + (void)setImageSearchTitle:(NSString* _Nullable (^)(NSString*))block {
   g_image_search_title = [block copy];
