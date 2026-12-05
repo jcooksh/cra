@@ -50,7 +50,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, translation, appearance, editing, commands, relaunch, updating, quitting }
+    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, translation, appearance, editing, commands, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -89,6 +89,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var linkMenuStarted = false
     private var linkMenuVerified = false
     private var historyVerified = false
+    private var websiteRulesVerified = false
     private var tabMenuCount = 0
     private var tabMenuShowing = false
     private var editingVerified = false
@@ -326,7 +327,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 phase = .quitting
                 quit()
             }
-        case .finding, .screenshot, .fetching, .appearance, .editing, .history, .commands, .updating, .quitting: break
+        case .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .commands, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
@@ -359,6 +360,11 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         phase = .updating
         upgrade?.activate(note: note, quit: finishUpgrade, fail: fail)
         #else
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_WEBSITE_RULES_CHECK"] == "1", !websiteRulesVerified, let browser {
+            phase = .websiteRules
+            Task { await verifyWebsiteRules(browser) }
+            return
+        }
         if ProcessInfo.processInfo.environment["CRA_HOSTED_HISTORY_CHECK"] == "1", !historyVerified {
             phase = .history
             Task { await verifyHistory() }
@@ -590,6 +596,56 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     }
 
     #if !CRA_INSTALLED_UPGRADE
+    private func verifyWebsiteRules(_ browser: CraBrowser) async {
+        let named = DataFolderPath.craChromiumDirectory.appendingPathComponent("Profile 1").path
+        let missing = DataFolderPath.craChromiumDirectory.appendingPathComponent("Missing").path
+        let approved = "https://allowed.example.invalid/handle?url=%s"
+        let ignored = "https://ignored.example.invalid/handle?url=%s"
+        let rows = CraCEFRuntime.linkHandlers(forProfile: named)
+        guard CraCEFRuntime.supportsLinkHandlers, rows.contains(where: {
+            ($0["url"] as? String) == approved && ($0["isDefault"] as? Bool) == true && ($0["blocked"] as? Bool) == false
+        }), rows.contains(where: {
+            ($0["url"] as? String) == ignored && ($0["blocked"] as? Bool) == true
+        }), !CraCEFRuntime.linkHandlers(forProfile: nil).contains(where: { ($0["url"] as? String) == approved }),
+              !CraCEFRuntime.removeLinkHandler("web+cra", url: approved, blocked: true, profilePath: named),
+              !CraCEFRuntime.removeLinkHandler("web+cra", url: approved, blocked: false, profilePath: missing),
+              CraCEFRuntime.removeLinkHandler("web+cra", url: approved, blocked: false, profilePath: named),
+              CraCEFRuntime.removeLinkHandler("web+cra", url: ignored, blocked: true, profilePath: named),
+              !CraCEFRuntime.linkHandlers(forProfile: named).contains(where: { ($0["scheme"] as? String) == "web+cra" }),
+              CraCEFRuntime.loadState(ofProfile: missing) == 0 else {
+            fail("Registered and ignored websites did not round-trip in the correct profile: \(rows)")
+            return
+        }
+        note("PASS Original Websites settings listed and removed real registered and ignored Chromium protocol handlers")
+        CraCEFRuntime.setBlockedDomains(["tracker.localhost"])
+        defer {
+            CraCEFRuntime.setContentBlockingEnabled(false)
+            CraCEFRuntime.setContentBlockingPausedHosts([])
+            CraCEFRuntime.setBlockedDomains([])
+        }
+        let trials = [(false, false, true), (true, false, false), (true, true, true),
+                      (true, false, false), (false, false, true)]
+        for (step, trial) in trials.enumerated() {
+            let (enabled, paused, allowed) = trial
+            CraCEFRuntime.setContentBlockingEnabled(enabled)
+            CraCEFRuntime.setContentBlockingPausedHosts(paused ? ["127.0.0.1"] : [])
+            let page = first.deletingLastPathComponent().appendingPathComponent("filter-page-\(step)")
+            browser.loadURL(page.absoluteString)
+            let expected = "Cra resource \(allowed ? "loaded" : "blocked") \(step)"
+            for _ in 0..<60 {
+                if browser.currentTitle == expected { break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard browser.currentTitle == expected else {
+                fail("Original request blocker expected \(expected), saw \(browser.currentTitle)")
+                return
+            }
+        }
+        websiteRulesVerified = true
+        note("PASS Original domain blocker toggled live third-party requests and honored the paused top-level site")
+        completeChecks()
+    }
+
     private func verifyHistory() async {
         func search(_ path: String?, limit: Int = 20) async -> [[String: Any]] {
             await withCheckedContinuation { continuation in

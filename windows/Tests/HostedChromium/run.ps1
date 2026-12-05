@@ -20,6 +20,7 @@ param(
     [switch] $LinkMenu,
     [switch] $TabMenu,
     [switch] $History,
+    [switch] $WebsiteRules,
     [switch] $Appearance,
     [switch] $Editing,
     [switch] $Commands,
@@ -58,6 +59,7 @@ if (!$OnDesktop) {
     if ($Commands) { $args += ' -Commands' }
     if ($TabMenu) { $args += ' -TabMenu' }
     if ($History) { $args += ' -History' }
+    if ($WebsiteRules) { $args += ' -WebsiteRules' }
     if ($Translation) { $args += ' -Translation' }
     if ($ProfileLoads -and !$Privacy) { $args += ' -ProfileLoads' }
     $action = New-ScheduledTaskAction -Execute $pwsh -Argument $args -WorkingDirectory $app
@@ -232,14 +234,21 @@ try {
     }
     $profile = Join-Path $result 'profile'
     if (Test-Path -LiteralPath $profile) { throw 'The component requires a fresh isolated profile.' }
-    if ($ProfileLoads -or $Privacy -or $PluginFetch -or $Appearance -or $Translation -or $History) {
+    if ($ProfileLoads -or $Privacy -or $PluginFetch -or $Appearance -or $Translation -or $History -or $WebsiteRules) {
         $cache = Join-Path $profile 'Chromium'
         $named = Join-Path $cache 'Profile 1'
         $null = New-Item -ItemType Directory -Path $named -Force
         $entry = @{ name = 'Cra profile fixture'; avatar_icon = 'chrome://theme/IDR_PROFILE_AVATAR_0' }
         @{profile = @{ last_used = 'Default'; info_cache = @{ 'Profile 1' = $entry } }} |
             ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $cache 'Local State') -Encoding utf8NoBOM
-        '{}' | Set-Content -LiteralPath (Join-Path $named 'Preferences') -Encoding utf8NoBOM
+        $preferences = @{}
+        if ($WebsiteRules) {
+            $preferences.custom_handlers = @{
+                registered_protocol_handlers = @(@{ protocol = 'web+cra'; url = 'https://allowed.example.invalid/handle?url=%s'; default = $true })
+                ignored_protocol_handlers = @(@{ protocol = 'web+cra'; url = 'https://ignored.example.invalid/handle?url=%s' })
+            }
+        }
+        ConvertTo-Json -InputObject $preferences -Depth 5 | Set-Content -LiteralPath (Join-Path $named 'Preferences') -Encoding utf8NoBOM
         $env:CRA_HOSTED_PROFILE_LOAD_CHECK = '1'
     }
     if ($Privacy) { $env:CRA_HOSTED_PRIVACY_CHECK = '1' }
@@ -252,6 +261,7 @@ try {
     if ($Commands) { $env:CRA_HOSTED_COMMAND_CHECK = '1' }
     if ($TabMenu) { $env:CRA_HOSTED_TAB_MENU_CHECK = '1' }
     if ($History) { $env:CRA_HOSTED_HISTORY_CHECK = '1' }
+    if ($WebsiteRules) { $env:CRA_HOSTED_WEBSITE_RULES_CHECK = '1' }
     if ($Translation) {
         $env:CRA_HOSTED_TRANSLATION_CHECK = '1'
         # Chromium suppresses the menu without a configured key. This fixture
@@ -362,6 +372,17 @@ try {
     }
     if ($Fullscreen -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Original tab-leave exitFullscreen restored' -Quiet)) {
         throw 'The browser did not report an actual HTML fullscreen entry and native tab-leave exit.'
+    }
+    if ($WebsiteRules) {
+        foreach ($marker in 'PASS Original Websites settings', 'PASS Original domain blocker') {
+            if (!(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch $marker -Quiet)) {
+                throw "Missing website rules verification: $marker"
+            }
+        }
+        foreach ($step in 0..4) {
+            $request = Select-String -LiteralPath (Join-Path $result 'fixture.log') -SimpleMatch "GET /filter-resource-$step HTTP" -Quiet
+            if ($request -ne ($step -in @(0, 2, 4))) { throw "Unexpected request at domain blocker trial $step" }
+        }
     }
     if ($History -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Shared command bar history query' -Quiet)) {
         throw 'Live history search and deletion did not pass on both isolated profiles.'

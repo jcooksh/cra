@@ -10,6 +10,18 @@ import time
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path in {f"/filter-page-{step}" for step in range(5)}:
+            step = int(self.path[-1])
+            self.reply_html(f"""<!doctype html><title>Loading filter trial</title><script>
+const resource = 'http://tracker.localhost:' + location.port + '/filter-resource-{step}';
+fetch(resource, {{mode:'no-cors', cache:'no-store'}}).then(
+    () => document.title = 'Cra resource loaded {step}',
+    () => document.title = 'Cra resource blocked {step}');
+</script>""".encode())
+            return
+        if self.path in {f"/filter-resource-{step}" for step in range(5)}:
+            self.reply(200, b"loopback tracker trial", "text/plain")
+            return
         if self.path == "/plugin-authenticated":
             authenticated = ("cra_plugin_fixture=selected" in self.headers.get("Cookie", "")
                              and self.headers.get("X-Cra-Fixture") == "original")
