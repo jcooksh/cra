@@ -253,9 +253,13 @@ class Report:
 
 
 def patched_bugs(patches: Path) -> dict:
-    """Bug number -> the patch in `patches`/series whose header (the lines above its diff) names it on a Bug: line."""
+    """Bug number -> an active backport whose header names it on a Bug: line."""
     carried = {}
-    for name in (line.strip() for line in (patches / "series").read_text().splitlines()):
+    names = (patches / "series").read_text().splitlines()
+    security = patches / "series-security"
+    if security.is_file():
+        names += security.read_text().splitlines()
+    for name in map(str.strip, names):
         if not name or name.startswith("#"):
             continue
         for line in (patches / name).read_text(errors="replace").splitlines():

@@ -23,6 +23,9 @@ HERE = pathlib.Path(__file__).resolve().parent
 
 def series(patches: pathlib.Path, filename: str) -> list[pathlib.Path]:
     names = [line.strip() for line in (patches / filename).read_text().splitlines()]
+    security = patches / "series-security"
+    if security.is_file():
+        names += [line.strip() for line in security.read_text().splitlines()]
     return [patches / n for n in names if n and not n.startswith("#")]
 
 

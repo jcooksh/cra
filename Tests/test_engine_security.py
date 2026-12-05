@@ -218,6 +218,14 @@ class CraPatches(unittest.TestCase):
         self.assertIn("fix-it.patch", fix.why)
         self.assertFalse(report.behind)
 
+    def test_shared_security_series_counts_toward_the_engine(self):
+        f, patches = self.fixture()
+        (patches / "series").write_text("")
+        self.write(patches, "fix-it.patch", "Bug: 111\n", listed=False)
+        (patches / "series-security").write_text("fix-it.patch\n")
+        report = es.assess(es.Source(f.dir), (159, 0, 8154, 13), es.patched_bugs(patches))
+        self.assertEqual([fix.status for fix in report.fixes], [es.IN_ENGINE])
+
     def test_a_patch_left_out_of_the_series_carries_nothing(self):
         f, patches = self.fixture()
         (patches / "series").write_text("")

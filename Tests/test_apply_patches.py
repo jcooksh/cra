@@ -121,9 +121,11 @@ class ApplyPatches(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((SCRIPT.parent / source).read_bytes())
         want = SERVICE.replace("line 10\n", "line 10 hosted page\n")
-        self.series({"windows.patch": diff("chrome/service.cc", SERVICE, want)})
+        self.series({"windows.patch": diff("chrome/service.cc", SERVICE, want),
+                     "shared.patch": diff("chrome/shared.cc", "", "fixed\n")})
         (self.patches / "series").write_text("not-a-Windows-patch.patch\n")
         (self.patches / "series-windows").write_text("windows.patch\n")
+        (self.patches / "series-security").write_text("shared.patch\n")
         command = [sys.executable, "-I", str(script), str(self.src), "--windows", "--patches", str(self.patches)]
         pin.write_text("0" * 40)
         wrong = subprocess.run(command, capture_output=True, text=True)
@@ -135,6 +137,7 @@ class ApplyPatches(unittest.TestCase):
         applied = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(applied.returncode, 0, applied.stderr)
         self.assertEqual((self.src / "chrome/service.cc").read_text(), want)
+        self.assertEqual((self.src / "chrome/shared.cc").read_text(), "fixed\n")
         browser_source = (self.src / browser_main).read_text()
         self.assertIn("cra::g_extra_parts_factory()", browser_source)
         for destination, source in windows_sources.items():

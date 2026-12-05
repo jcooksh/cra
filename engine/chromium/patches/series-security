@@ -1,0 +1,4 @@
+# Chromium security backports consumed by both Mac and Windows.
+blink-webxr-swap-chain-uaf.patch
+blink-xr-camera-update-uaf.patch
+blink-replaced-selection-resource-subtree.patch

@@ -4,6 +4,10 @@ The Windows compatibility build uses Cra’s original Swift source with Windows 
 
 ## How an upstream change reaches Windows
 
+Both engine builds include the Chromium backports listed in
+`engine/chromium/patches/series-security`. Add shared security fixes there so
+both binaries receive them from the same source commit.
+
 Both builds read the same application and CraCore source trees. On this branch, merging eight upstream commits through `37dd8d5c` brought across the four-pane split grid. The same 35 upstream tests for seven affected features passed on macOS and on a physical Windows desktop. The new power-saving option also added an IOKit dependency. Cra’s original power service now uses Windows AC/DC notifications through a framework adapter. The Windows test observed AC power and an actual system notification. [Split grid](../Packages/CraCore/Sources/CraCore/SplitGridLayout.swift), [original power service](../Sources/Cra/Services/PowerSource.swift)
 
 An update that uses an additional macOS API needs a Windows implementation and tests. An installed browser also needs a release built from that revision, a signed package and a successful upgrade from the preceding version. These are separate checks from compiling shared Swift.
