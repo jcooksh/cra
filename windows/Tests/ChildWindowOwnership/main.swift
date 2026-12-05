@@ -15,6 +15,7 @@ final class ChildWindowChecks: NSApplicationDelegate {
     private let below = NSWindow(contentRect: NSRect(x: 65, y: 65, width: 600, height: 435),
                                  styleMask: [], backing: .buffered, defer: false)
     private var results: [String] = []
+    private var mainChanges: [String] = []
 
     private func hwnd(_ window: NSWindow) -> HWND? {
         window.nativeWindowHandle?.assumingMemoryBound(to: HWND__.self)
@@ -44,6 +45,24 @@ final class ChildWindowChecks: NSApplicationDelegate {
         func order() -> [Int] { (NSWindow.windowNumbers(options: []) ?? []).map(\.intValue) }
         if let handle = hwnd(probe), let foreground = order().firstIndex(of: root.windowNumber),
            let background = order().firstIndex(of: probe.windowNumber) {
+            let center = NotificationCenter.default
+            let became = center.addObserver(forName: NSWindow.didBecomeMainNotification, object: nil, queue: nil) { [weak self] note in
+                MainActor.assumeIsolated { if let w = note.object as? NSWindow { self?.mainChanges.append("+\(w.windowNumber)") } }
+            }
+            let resigned = center.addObserver(forName: NSWindow.didResignMainNotification, object: nil, queue: nil) { [weak self] note in
+                MainActor.assumeIsolated { if let w = note.object as? NSWindow { self?.mainChanges.append("-\(w.windowNumber)") } }
+            }
+            root.makeMain()
+            mainChanges.removeAll()
+            probe.makeMain()
+            probe.makeMain()
+            check(app.mainWindow === probe && probe.isMainWindow && app.keyWindow === root && GetForegroundWindow() == rootHandle,
+                  "makeMain changes the document window without taking keyboard focus")
+            root.makeMain()
+            check(mainChanges == ["-\(root.windowNumber)", "+\(probe.windowNumber)", "-\(probe.windowNumber)", "+\(root.windowNumber)"],
+                  "resign and become-main notifications follow actual document transitions exactly once")
+            center.removeObserver(became)
+            center.removeObserver(resigned)
             var opacity: BYTE = 0
             var flags: DWORD = 0
             check(foreground < background && GetForegroundWindow() == rootHandle,

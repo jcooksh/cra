@@ -273,7 +273,6 @@ public final class PlatformWindow {
             if e.kind == CraActive {
                 MainActor.assumeIsolated {
                     let app = NSApplication.shared
-                    if handle != nil, e.active != 0, window.canBecomeMain { app.lastMainWindow = window }
                     app.checkActivationSoon()
                 }
             }

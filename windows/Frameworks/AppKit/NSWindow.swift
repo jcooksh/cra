@@ -6,6 +6,8 @@ import CoreGraphics
 
 open class NSWindow: NSResponder {
     public static let willCloseNotification = Notification.Name("NSWindowWillCloseNotification")
+    public static let didBecomeMainNotification = Notification.Name("NSWindowDidBecomeMainNotification")
+    public static let didResignMainNotification = Notification.Name("NSWindowDidResignMainNotification")
     public static let didBecomeKeyNotification = Notification.Name("NSWindowDidBecomeKeyNotification")
     public static let didResignKeyNotification = Notification.Name("NSWindowDidResignKeyNotification")
     public static let didMiniaturizeNotification = Notification.Name("NSWindowDidMiniaturizeNotification")
@@ -266,6 +268,13 @@ open class NSWindow: NSResponder {
     open var canBecomeKey: Bool { styleMask.contains(.titled) || styleMask.contains(.resizable) }
     open var canBecomeMain: Bool { styleMask.contains(.titled) || styleMask.contains(.resizable) }
 
+    @MainActor public var isMainWindow: Bool { NSApp.mainWindow === self }
+
+    @MainActor open func makeMain() {
+        guard canBecomeMain, isVisible, !isMiniaturized else { return }
+        NSApp.setMainWindow(self)
+    }
+
     open func makeKey() {
         guard canBecomeKey, attachmentOrder != .below else { return }
         if let handle = nativeWindowHandle { _ = craActivateApplicationWindow(handle) }
@@ -389,6 +398,13 @@ open class NSWindow: NSResponder {
                 let name = minimized ? Self.didMiniaturizeNotification : Self.didDeminiaturizeNotification
                 NotificationCenter.default.post(name: name, object: self)
             }
+        }
+        #endif
+        #if os(Windows)
+        MainActor.assumeIsolated {
+            let app = NSApplication.shared
+            if isVisible, isKeyWindow, canBecomeMain, keyChanged { app.setMainWindow(self) }
+            else if app.lastMainWindow === self && (!isVisible || isMiniaturized) { app.setMainWindow(app.mainWindow) }
         }
         #endif
         if keyChanged {

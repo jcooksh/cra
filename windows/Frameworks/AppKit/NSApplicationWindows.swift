@@ -23,9 +23,9 @@ public extension NSApplication {
     }
 
     var mainWindow: NSWindow? {
-        if let keyWindow, keyWindow.canBecomeMain { return keyWindow }
-        if let lastMainWindow, lastMainWindow.isVisible { return lastMainWindow }
-        return orderedWindows.first { $0.canBecomeMain }
+        if let lastMainWindow, lastMainWindow.isVisible, !lastMainWindow.isMiniaturized { return lastMainWindow }
+        if let keyWindow, keyWindow.isVisible, keyWindow.canBecomeMain, !keyWindow.isMiniaturized { return keyWindow }
+        return orderedWindows.first { $0.isVisible && $0.canBecomeMain && !$0.isMiniaturized }
     }
 
     func activationPolicy() -> ActivationPolicy { currentPolicy }
@@ -75,13 +75,29 @@ public extension NSApplication {
 }
 
 extension NSApplication {
+    func setMainWindow(_ next: NSWindow?) {
+        let previous = lastMainWindow
+        guard previous !== next else { return }
+        lastMainWindow = next
+        if let previous {
+            let note = Notification(name: NSWindow.didResignMainNotification, object: previous)
+            previous.delegate?.windowDidResignMain(note)
+            NotificationCenter.default.post(note)
+        }
+        if let next, lastMainWindow === next {
+            let note = Notification(name: NSWindow.didBecomeMainNotification, object: next)
+            next.delegate?.windowDidBecomeMain(note)
+            NotificationCenter.default.post(note)
+        }
+    }
+
     func checkActivationSoon() {
         guard !activationCheckPending else { return }
         activationCheckPending = true
         DispatchQueue.main.async {
             self.activationCheckPending = false
             let active = self.isActive
-            if let key = self.keyWindow, key.canBecomeMain { self.lastMainWindow = key }
+            self.setMainWindow(self.mainWindow)
             guard self.lastReportedActivation != active else { return }
             self.lastReportedActivation = active
             for window in self.windows { window.platformHost?.updateWindowActivation(active) }
