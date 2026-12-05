@@ -5,6 +5,7 @@ import Foundation
 @MainActor
 final class HostedPageBackgroundProof {
     var reports: [String] = []
+    private var sampledToolbar: String?
 
     func run(browser: CraBrowser, first: URL, note: (String) -> Void) async -> String? {
         let originalMode = CraCEFRuntime.websiteAppearance()
@@ -21,6 +22,7 @@ final class HostedPageBackgroundProof {
         NSApplication.shared.appearance = NSAppearance(named: .aqua)
         CraCEFRuntime.setWebsiteAppearance(2)
         guard canvas(red: 0) else { return "Dark websites did not override the application's light canvas" }
+        browser.probeBackgroundColor()
 
         let base = first.deletingLastPathComponent()
         browser.loadURL(base.appendingPathComponent("page-background-color").absoluteString)
@@ -36,6 +38,14 @@ final class HostedPageBackgroundProof {
         guard await wait(until: { self.reports.count > beforeProbe && self.reports.last == "#A53C71" }) else {
             return "The original probe did not re-emit the live document's background"
         }
+
+        ToolbarSampler.sample(browser, background: { [weak self] in self?.reports.last }) { [weak self] color in
+            self?.sampledToolbar = color
+        }
+        guard await wait(until: { self.sampledToolbar != nil }), sampledToolbar == "#64B574" else {
+            return "The original toolbar sampled \(sampledToolbar ?? "no pixels") for the green page corner"
+        }
+        note("PASS The original toolbar captured and cropped the live Chromium page's green corner")
 
         let beforeNavigation = reports.count
         browser.loadURL(base.appendingPathComponent("page-background-superseded").absoluteString)

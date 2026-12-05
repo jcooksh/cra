@@ -48,7 +48,9 @@ foreach ($include in 'WinHost', 'Darwin/SocketSupport', 'SwiftUI/Drawing/include
          'AppKit/Drawing/include', 'FoundationSupport/LocaleSupport', 'UniformTypeIdentifiers/Native', 'CraCEF/Transport/include', 'CraCEF/HostedStartup') {
     $flags += '-I', (Join-Path $frameworks $include)
 }
-$objects = @(foreach ($module in 'CoreFoundation', 'CoreGraphics', 'UniformTypeIdentifiers', 'AppKit', 'CraCEF') {
+$modules = @('CoreFoundation', 'CoreGraphics', 'UniformTypeIdentifiers', 'AppKit', 'CraCEF')
+if ($CheckPageBackground) { $modules += 'ImageIO' }
+$objects = @(foreach ($module in $modules) {
     $files = @(Get-ChildItem -LiteralPath (Join-Path $frameworks $module) -Recurse -Filter '*.swift' -File |
         Sort-Object FullName | ForEach-Object FullName)
     $obj = Join-Path $work "$module.obj"
@@ -93,6 +95,9 @@ if ($CheckPreferences) {
 if ($CheckPageBackground) {
     $flags += '-D', 'CRA_VERIFY_PAGE_BACKGROUND'
     $inputs += Join-Path $PSScriptRoot 'PageBackgroundProof.swift'
+    $inputs += 'Sources/Cra/Services/ToolbarSampler.swift',
+        'Packages/CraCore/Sources/CraCore/ToolbarColor.swift',
+        'Packages/CraCore/Sources/CraCore/SpaceTheme.swift' | ForEach-Object { Join-Path $source $_ }
 }
 if ($CheckWindowlessPageWatch) {
     $flags += '-D', 'CRA_VERIFY_WINDOWLESS_PAGE_WATCH'

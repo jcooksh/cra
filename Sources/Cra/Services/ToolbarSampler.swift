@@ -11,7 +11,11 @@ import CraCEF
 enum ToolbarSampler {
     /// Chromium's classic scroll bar, the capture's right edge while "Show scroll bars" is Always.
     static var scrollbarWidth: Double {
+        #if os(Windows)
+        CraBrowser.pageScrollbarWidth
+        #else
         NSScroller.preferredScrollerStyle == .legacy ? Double(NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)) : 0
+        #endif
     }
 
     /// `completion` gets "#RRGGBB", on the main thread; it isn't called when nothing could be read
