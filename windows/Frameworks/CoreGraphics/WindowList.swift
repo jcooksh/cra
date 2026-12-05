@@ -22,8 +22,8 @@ public struct CGWindowListOption: OptionSet, Sendable {
 }
 
 public extension CGRect {
-    var dictionaryRepresentation: [String: CGFloat] {
-        ["X": origin.x, "Y": origin.y, "Width": size.width, "Height": size.height]
+    var dictionaryRepresentation: [String: Double] {
+        ["X": Double(origin.x), "Y": Double(origin.y), "Width": Double(size.width), "Height": Double(size.height)]
     }
 }
 #endif

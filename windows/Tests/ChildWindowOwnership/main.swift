@@ -51,7 +51,7 @@ final class ChildWindowChecks: NSApplicationDelegate {
             check(GetLayeredWindowAttributes(handle, nil, &opacity, &flags) && flags & DWORD(LWA_ALPHA) != 0 && opacity == 128,
                   "pre-show fractional opacity reached the Windows compositor")
             let own = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(probe.windowNumber))
-            let frame = own?.first?[kCGWindowBounds] as? [String: CGFloat]
+            let frame = own?.first?[kCGWindowBounds] as? [String: Double]
             check(own?.count == 1 && own?.first?[kCGWindowOwnerPID] as? Int == Int(GetCurrentProcessId()) &&
                   (own?.first?[kCGWindowAlpha] as? Double).map { abs($0 - 0.5) < 0.01 } == true &&
                   (frame?["Width"] ?? 0) > 0 && (frame?["Height"] ?? 0) > 0,
