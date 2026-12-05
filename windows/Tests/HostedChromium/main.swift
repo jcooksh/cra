@@ -118,16 +118,21 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         }
         CraCEFRuntime.whenReady { [self] in
             ready = true
-            let locales = EngineFramework.localizations
-            guard EngineFramework.isChromiumEngine, EngineFramework.binaryURL?.lastPathComponent.lowercased() == "chrome.dll",
-                  locales.contains("en-US"), ChromiumLocale.pick(available: locales, preferredLanguages: ["en-US"]) == "en-US",
-                  EngineVersion.label(chromium: CraCEFRuntime.chromiumVersion(), cef: CraCEFRuntime.cefVersion()) == "Chromium " + version,
-                  CraCEFRuntime.liveBrowserCount() == 0 else { fail("Original engine identity, language or startup count is incorrect"); return }
-            note("PASS Original engine selection resolved the loaded Chromium DLL, installed locales and About version")
             guard ChromiumQuitCancel.install({ [weak self] _ in self?.fail("Chromium refused the normal quit") }) else {
                 note("FAIL The original quit bridge could not register")
                 exit(4)
             }
+            let locales = EngineFramework.localizations
+            let selectedLocale = ChromiumLocale.pick(available: locales, preferredLanguages: ["en-US"])
+            let label = EngineVersion.label(chromium: CraCEFRuntime.chromiumVersion(), cef: CraCEFRuntime.cefVersion())
+            guard EngineFramework.isChromiumEngine, EngineFramework.binaryURL?.lastPathComponent.lowercased() == "chrome.dll",
+                  locales.contains("en-US"), selectedLocale == "en-US",
+                  label == "Chromium " + version,
+                  CraCEFRuntime.liveBrowserCount() == 0 else {
+                fail("Engine module=\(EngineFramework.binaryURL?.path ?? "missing") locales=\(locales.count) en-US=\(locales.contains("en-US")) selected=\(selectedLocale ?? "nil") label=\(label) open=\(CraCEFRuntime.liveBrowserCount())")
+                return
+            }
+            note("PASS Original engine selection resolved the loaded Chromium DLL, installed locales and About version")
             guard CraCEFRuntime.chromiumVersion() == version, let engine = CraWindowsBrowserHost.chromeModule,
                   CraCEFRuntime.configureNativePages(chromeModule: engine, profileRoot: cache.path) else {
                 fail("The pinned Chromium version or its required hosted exports did not match")
