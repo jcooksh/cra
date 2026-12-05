@@ -371,6 +371,17 @@ $builtExecutable = Join-Path $work 'CraFrameworkTests.exe'
     @sources @coreArguments @objects @frameworkObjects @system
 Copy-Item -LiteralPath $builtExecutable -Destination $executable -Force
 
+$imageRoundTripSources = @(
+    (Join-Path $repo 'Sources/Cra/UI/Windows/CaptureImageComposition.swift')
+    (Join-Path $PSScriptRoot 'Tests/ImageRoundTrip/Checks.swift')
+    (Join-Path $PSScriptRoot 'Tests/ImageRoundTrip/main.swift')
+)
+$imageRoundTripProof = Join-Path $appOutput 'CraImageRoundTripTests.exe'
+& $swift @common -whole-module-optimization -emit-executable -module-name CraImageRoundTripTests `
+    -o $imageRoundTripProof @imageRoundTripSources @coreArguments @objects @frameworkObjects @system
+Copy-CraSwiftRuntime $swift $imageRoundTripProof $appOutput
+Write-Host "Built $imageRoundTripProof using the original Capture Editor image composition."
+
 $brand = Join-Path $appOutput 'brand'
 $null = New-Item -ItemType Directory -Path $brand -Force
 foreach ($name in 'cra-mark@2x.png', 'cra-mark-mono.png') {

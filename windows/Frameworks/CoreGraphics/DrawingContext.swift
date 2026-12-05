@@ -118,10 +118,19 @@ public final class CGContext {
                              bytesPerRow: Int, space: CGColorSpace, bitmapInfo: UInt32) {
         guard let bitmap = WindowsBitmapContext(data: data, width: width, height: height, bitsPerComponent: bitsPerComponent,
                                                 bytesPerRow: bytesPerRow, space: space, bitmapInfo: bitmapInfo) else { return nil }
+        self.init(bitmap: bitmap)
+    }
+
+    private convenience init(bitmap: WindowsBitmapContext) {
         self.init(output: bitmap.consume)
         self.bitmap = bitmap
         // Quartz starts in lower-left user coordinates. The native surface is top-down.
-        concatenate(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGFloat(height)))
+        concatenate(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGFloat(bitmap.height)))
+    }
+
+    /// Shares pixel storage with a fresh graphics state.
+    @_spi(WindowsDrawing) public func bitmapDrawingContext() -> CGContext? {
+        bitmap.map(CGContext.init(bitmap:))
     }
 
     public func makeImage() -> CGImage? { bitmap?.makeImage() }

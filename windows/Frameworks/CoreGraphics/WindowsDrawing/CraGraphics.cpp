@@ -401,6 +401,9 @@ int craGraphicsBeginPath(CraGraphicsCanvas *canvas) {
         auto graphics = std::make_unique<Graphics>(canvas->layers.back().bitmap.get());
         if (graphics->GetLastStatus() != Ok) return 0;
         configure(*graphics);
+        // A CGContext bitmap blends its stored color components. Native
+        // window canvases retain their display-oriented gamma correction.
+        if (!canvas->dc && graphics->SetCompositingQuality(CompositingQualityAssumeLinear) != Ok) return 0;
         if (graphics->TranslateTransform(-REAL(canvas->x), -REAL(canvas->y)) != Ok) return 0;
         canvas->drawing = std::move(graphics);
         return 1;

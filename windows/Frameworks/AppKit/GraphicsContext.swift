@@ -59,7 +59,12 @@ public final class NSGraphicsContext {
 
     #if os(Windows)
     public convenience init?(bitmapImageRep: NSBitmapImageRep) {
-        guard let context = bitmapImageRep.context else { return nil }
+        guard let context = bitmapImageRep.context?.bitmapDrawingContext() else { return nil }
+        let size = bitmapImageRep.size
+        if size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite {
+            context.scaleBy(x: CGFloat(bitmapImageRep.pixelsWide) / size.width,
+                            y: CGFloat(bitmapImageRep.pixelsHigh) / size.height)
+        }
         self.init(context)
     }
 
