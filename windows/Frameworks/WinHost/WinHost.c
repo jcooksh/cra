@@ -302,6 +302,10 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (!w) return DefWindowProcW(hwnd, msg, wp, lp);
     switch (msg) {
+    case WM_NCCALCSIZE:
+    case WM_NCPAINT:
+        if (GetPropW(hwnd, L"CraHostedContentFullscreen")) return 0;
+        break;
     case WM_SIZE:
     case WM_MOVE:
     case WM_SHOWWINDOW:

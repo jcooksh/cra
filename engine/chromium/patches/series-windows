@@ -14,3 +14,4 @@ cra-page-link-drop-win.patch
 cra-hosted-relaunch-win.patch
 cra-page-screenshot-win.patch
 cra-viewport-input-win.patch
+cra-hosted-fullscreen-win.patch

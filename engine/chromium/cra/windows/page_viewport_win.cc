@@ -2,13 +2,24 @@
 
 #include <windows.h>
 
+#include <iterator>
 #include <memory>
+#include <string_view>
 #include <utility>
 
+#include "base/functional/bind.h"
+#include "base/location.h"
 #include "base/supports_user_data.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
+#include "chrome/browser/cra_engine_hooks.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/cra_viewport_input_win.h"
+#include "content/public/browser/render_widget_host.h"
+#include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
+#include "ui/display/types/display_constants.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/controls/webview/cra_hosted_page.h"
 #include "ui/views/controls/webview/webview.h"
@@ -16,12 +27,15 @@
 #include "ui/views/widget/desktop_aura/desktop_native_widget_aura.h"
 #include "ui/views/widget/desktop_aura/desktop_window_tree_host_win.h"
 #include "ui/views/widget/widget.h"
+#include "ui/views/win/fullscreen_handler.h"
 #include "ui/views/win/hwnd_util.h"
 
 namespace {
 
 const int kViewportKey = 0;
 content::CraViewportInput viewport_input = {};
+// WinHost retains its menu during the native fullscreen frame transition.
+constexpr wchar_t kFullscreenProperty[] = L"CraHostedContentFullscreen";
 
 bool IsCurrentUiWindow(HWND window) {
   DWORD process_id = 0;
@@ -66,21 +80,151 @@ bool ReleaseViewportFocus(HWND viewport) {
   return !ContainsFocus(viewport);
 }
 
+HWND FullscreenRoot(HWND child) {
+  if (!child) {
+    return nullptr;
+  }
+  const HWND root = ::GetParent(child);
+  wchar_t name[32];
+  const int length =
+      ::GetClassNameW(root, name, static_cast<int>(std::size(name)));
+  if (!IsAppParent(root) || root != ::GetAncestor(child, GA_ROOT) ||
+      length == 0 ||
+      std::wstring_view(name, static_cast<size_t>(length)) !=
+          L"CraFrameworkWindow") {
+    return nullptr;
+  }
+  return root;
+}
+
+class FullscreenPlacement {
+ public:
+  FullscreenPlacement(HWND root, HWND child) : root_(root), child_(child) {
+    handler_.set_hwnd(root);
+  }
+
+  bool Enter(int64_t display_id);
+  void Exit();
+  bool IsCurrent() const {
+    return IsCurrentUiWindow(root_) &&
+           ::GetPropW(root_, kFullscreenProperty) == child_;
+  }
+  bool Resize() const;
+
+ private:
+  void HideNotice();
+
+  const HWND root_;
+  const HWND child_;
+  views::FullscreenHandler handler_;
+  HWND notice_ = nullptr;
+  base::OneShotTimer notice_timer_;
+};
+
+bool FullscreenPlacement::Enter(int64_t display_id) {
+  if (::GetPropW(root_, kFullscreenProperty) ||
+      !::SetPropW(root_, kFullscreenProperty, child_)) {
+    return false;
+  }
+
+  // Keep the exit instruction in an app-owned HWND above the renderer.
+  notice_ = ::CreateWindowExW(
+      0, L"STATIC", L"Cra fullscreen  -  Press Esc to exit",
+      WS_CHILD | WS_DISABLED | WS_BORDER | SS_CENTER | SS_CENTERIMAGE,
+      0, 0, 0, 0, root_, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+  if (!notice_) {
+    Exit();
+    return false;
+  }
+  ::SendMessageW(notice_, WM_SETFONT,
+                 reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)),
+                 FALSE);
+  handler_.SetFullscreen(true, display_id);
+  MONITORINFO monitor = {};
+  monitor.cbSize = sizeof(monitor);
+  RECT frame = {};
+  if (!IsCurrent() || !::GetWindowRect(root_, &frame) ||
+      !::GetMonitorInfoW(::MonitorFromWindow(root_, MONITOR_DEFAULTTONEAREST),
+                         &monitor) ||
+      !::EqualRect(&frame, &monitor.rcMonitor) || !Resize()) {
+    Exit();
+    return false;
+  }
+  ::ShowWindow(notice_, SW_SHOWNOACTIVATE);
+  if (IsCurrent()) {
+    notice_timer_.Start(
+        FROM_HERE, base::Seconds(4),
+        base::BindOnce(&FullscreenPlacement::HideNotice,
+                       base::Unretained(this)));
+  }
+  return true;
+}
+
+void FullscreenPlacement::Exit() {
+  notice_timer_.Stop();
+  if (!IsCurrent()) {
+    return;
+  }
+  ::RemovePropW(root_, kFullscreenProperty);
+  if (const HWND notice = std::exchange(notice_, nullptr);
+      notice && ::GetParent(notice) == root_) {
+    ::DestroyWindow(notice);
+  }
+  if (handler_.fullscreen()) {
+    const bool was_visible = (::GetWindowLongPtrW(root_, GWL_STYLE) & WS_VISIBLE);
+    handler_.SetFullscreen(false, display::kInvalidDisplayId);
+    if (!was_visible && IsCurrentUiWindow(root_) &&
+        !::GetPropW(root_, kFullscreenProperty)) {
+      ::ShowWindow(root_, SW_HIDE);
+    }
+  }
+}
+
+void FullscreenPlacement::HideNotice() {
+  if (IsCurrent() && notice_ && ::GetParent(notice_) == root_) {
+    ::ShowWindow(notice_, SW_HIDE);
+  }
+}
+
+bool FullscreenPlacement::Resize() const {
+  RECT rect = {};
+  if (!IsCurrent() || ::GetParent(child_) != root_ ||
+      !::GetClientRect(root_, &rect) || rect.right <= 0 || rect.bottom <= 0 ||
+      !::SetWindowPos(child_, HWND_TOP, 0, 0, rect.right, rect.bottom,
+                      SWP_NOACTIVATE)) {
+    return false;
+  }
+  if (!IsCurrent() || !notice_ || ::GetParent(notice_) != root_) {
+    return false;
+  }
+  const int dpi = ::GetDpiForWindow(root_);
+  const int width = ::MulDiv(275, dpi, USER_DEFAULT_SCREEN_DPI);
+  const int height = ::MulDiv(32, dpi, USER_DEFAULT_SCREEN_DPI);
+  return ::SetWindowPos(notice_, HWND_TOP, (rect.right - width) / 2, height,
+                        width, height, SWP_NOACTIVATE);
+}
+
 class Viewport final : public base::SupportsUserData::Data {
  public:
   explicit Viewport(HWND parent);
   ~Viewport() override;
 
-  static Viewport* Get(content::WebContents& page);
+  static Viewport* Get(const content::WebContents& page);
 
   HWND Window() const;
   bool Resize(int32_t x, int32_t y, int32_t width, int32_t height);
   bool Show(bool visible);
   void Attach(content::WebContents& page);
+  bool CanEnterFullscreen() const;
+  bool EnterFullscreen(content::WebContents& page, int64_t display_id);
+  void ExitFullscreen(content::WebContents& page);
+  bool IsFullscreen() const;
 
  private:
   std::unique_ptr<views::Widget> widget_;
   views::ViewTracker view_;
+  gfx::Rect normal_bounds_;
+  std::shared_ptr<FullscreenPlacement> fullscreen_;
 };
 
 Viewport::Viewport(HWND parent) : widget_(std::make_unique<views::Widget>()) {
@@ -101,12 +245,15 @@ Viewport::Viewport(HWND parent) : widget_(std::make_unique<views::Widget>()) {
 }
 
 Viewport::~Viewport() {
+  if (fullscreen_) {
+    fullscreen_->Exit();
+  }
   if (view_.view()) {
     static_cast<views::WebView*>(view_.view())->SetWebContents(nullptr);
   }
 }
 
-Viewport* Viewport::Get(content::WebContents& page) {
+Viewport* Viewport::Get(const content::WebContents& page) {
   return static_cast<Viewport*>(page.GetUserData(&kViewportKey));
 }
 
@@ -123,8 +270,14 @@ HWND Viewport::Window() const {
 
 bool Viewport::Resize(int32_t x, int32_t y, int32_t width, int32_t height) {
   const HWND child = Window();
-  return child && width > 0 && height > 0 &&
-         ::SetWindowPos(child, nullptr, x, y, width, height,
+  if (!child || width <= 0 || height <= 0) {
+    return false;
+  }
+  if (auto fullscreen = fullscreen_; fullscreen && fullscreen->IsCurrent()) {
+    return fullscreen->Resize();
+  }
+  normal_bounds_.SetRect(x, y, width, height);
+  return ::SetWindowPos(child, nullptr, x, y, width, height,
                         SWP_NOACTIVATE | SWP_NOZORDER);
 }
 
@@ -146,6 +299,107 @@ void Viewport::Attach(content::WebContents& page) {
   static_cast<views::WebView*>(view_.view())->SetWebContents(&page);
 }
 
+bool Viewport::CanEnterFullscreen() const {
+  const HWND child = Window();
+  const HWND root = FullscreenRoot(child);
+  return root && root == ::GetForegroundWindow() && !::IsIconic(root) &&
+         ::IsWindowEnabled(root) && ::IsWindowEnabled(child) &&
+         ::IsWindowVisible(child) && ContainsFocus(child) &&
+         (!::GetPropW(root, kFullscreenProperty) || IsFullscreen());
+}
+
+bool Viewport::EnterFullscreen(content::WebContents& page,
+                               int64_t display_id) {
+  if (IsFullscreen()) {
+    return true;
+  }
+  if (!CanEnterFullscreen()) {
+    return false;
+  }
+  const HWND child = Window();
+  const HWND root = FullscreenRoot(child);
+  auto placement = std::make_shared<FullscreenPlacement>(root, child);
+  auto live_page = page.GetWeakPtr();
+  fullscreen_ = placement;
+  if (!placement->Enter(display_id)) {
+    if (live_page && Viewport::Get(*live_page) == this &&
+        fullscreen_ == placement) {
+      fullscreen_.reset();
+    }
+    return false;
+  }
+  return live_page && Viewport::Get(*live_page) == this &&
+         placement->IsCurrent();
+}
+
+void Viewport::ExitFullscreen(content::WebContents& page) {
+  auto placement = std::exchange(fullscreen_, nullptr);
+  if (!placement) {
+    return;
+  }
+  auto live_page = page.GetWeakPtr();
+  placement->Exit();
+  if (live_page && Viewport::Get(*live_page) == this) {
+    const gfx::Rect bounds = normal_bounds_;
+    Resize(bounds.x(), bounds.y(), bounds.width(), bounds.height());
+  }
+}
+
+bool Viewport::IsFullscreen() const {
+  return fullscreen_ && fullscreen_->IsCurrent();
+}
+
+int CanEnterHostedFullscreen(content::WebContents* page) {
+  if (!page || !page->GetUserData(views::CraHostedPageKey())) {
+    return -1;
+  }
+  auto* viewport = Viewport::Get(*page);
+  return viewport && viewport->CanEnterFullscreen();
+}
+
+int HostedFullscreenState(const content::WebContents* page) {
+  if (!page || !page->GetUserData(views::CraHostedPageKey())) {
+    return -1;
+  }
+  auto* viewport = Viewport::Get(*page);
+  return viewport && viewport->IsFullscreen();
+}
+
+bool SetHostedFullscreen(content::WebContents* page,
+                         bool enter,
+                         int64_t display_id) {
+  if (HostedFullscreenState(page) < 0) {
+    return false;
+  }
+  auto* viewport = Viewport::Get(*page);
+  if (!enter) {
+    if (viewport) {
+      viewport->ExitFullscreen(*page);
+    }
+    return true;
+  }
+
+  auto live_page = page->GetWeakPtr();
+  const bool entered = viewport && viewport->EnterFullscreen(*page, display_id);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+          [](base::WeakPtr<content::WebContents> page, bool entered) {
+            if (!page || page->IsBeingDestroyed() ||
+                HostedFullscreenState(page.get()) != (entered ? 1 : 0)) {
+              return;
+            }
+            if (!entered) {
+              page->ExitFullscreen(false);
+            } else if (auto* view = page->GetRenderWidgetHostView()) {
+              if (auto* host = view->GetRenderWidgetHost()) {
+                host->SynchronizeVisualProperties();
+              }
+            }
+          },
+          std::move(live_page), entered));
+  return true;
+}
+
 }  // namespace
 
 extern "C" __declspec(dllexport) int __cdecl CraConfigureHostedFirstMouse(
@@ -165,6 +419,16 @@ extern "C" __declspec(dllexport) int __cdecl CraConfigureHostedPointer(
   viewport_input.pointer = callback;
   return 1;
 }
+
+namespace cra {
+
+void InstallWindowsHostedFullscreenHooks() {
+  g_can_enter_hosted_fullscreen = &CanEnterHostedFullscreen;
+  g_hosted_fullscreen_state = &HostedFullscreenState;
+  g_set_hosted_fullscreen = &SetHostedFullscreen;
+}
+
+}  // namespace cra
 
 extern "C" __declspec(dllexport) int __cdecl CraAttachWindowsViewport(
     void* web_contents,
@@ -219,7 +483,14 @@ extern "C" __declspec(dllexport) int __cdecl CraShowWindowsViewport(
     void* web_contents,
     int visible) {
   auto* page = LivePage(web_contents);
-  auto* viewport = page ? Viewport::Get(*page) : nullptr;
+  if (!page) {
+    return 0;
+  }
+  auto live_page = page->GetWeakPtr();
+  if (!visible && HostedFullscreenState(page) == 1) {
+    page->ExitFullscreen(false);
+  }
+  auto* viewport = live_page ? Viewport::Get(*live_page) : nullptr;
   return viewport && viewport->Show(visible != 0);
 }
 
@@ -229,8 +500,24 @@ extern "C" __declspec(dllexport) int __cdecl CraDetachWindowsViewport(
   if (!page) {
     return 0;
   }
-  page->RemoveUserData(&kViewportKey);
+  auto live_page = page->GetWeakPtr();
+  if (HostedFullscreenState(page) == 1) {
+    page->ExitFullscreen(false);
+  }
+  if (live_page) {
+    live_page->RemoveUserData(&kViewportKey);
+  }
   return 1;
+}
+
+extern "C" __declspec(dllexport) int __cdecl CraExitWindowsViewportFullscreen(
+    void* web_contents) {
+  auto* page = LivePage(web_contents);
+  if (page && HostedFullscreenState(page) == 1) {
+    page->ExitFullscreen(false);
+    return 1;
+  }
+  return 0;
 }
 
 extern "C" __declspec(dllexport) int __cdecl CraFocusWindowsViewport(
@@ -246,7 +533,10 @@ extern "C" __declspec(dllexport) int __cdecl CraFocusWindowsViewport(
     return ReleaseViewportFocus(child);
   }
   const HWND root = ::GetAncestor(child, GA_ROOT);
-  if (!root || root != ::GetForegroundWindow() || !::IsWindowVisible(child) ||
+  const HWND fullscreen_child =
+      root ? static_cast<HWND>(::GetPropW(root, kFullscreenProperty)) : nullptr;
+  if (!root || (fullscreen_child && fullscreen_child != child) ||
+      root != ::GetForegroundWindow() || !::IsWindowVisible(child) ||
       !::IsWindowEnabled(child) || !::IsWindowEnabled(root)) {
     return 0;
   }

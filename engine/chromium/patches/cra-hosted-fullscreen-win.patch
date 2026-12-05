@@ -1,0 +1,177 @@
+diff --git a/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn b/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
+index 7dbf9fb..4aed628 100644
+--- a/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
++++ b/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
+@@ -46,6 +46,14 @@ if (!is_android) {
+       "//content/public/browser",
+       "//ui/base",
+     ]
++    if (is_win) {
++      deps += [
++        "//chrome/browser:primitives",
++        "//components/input",
++        "//ui/display/types",
++        "//ui/events:events_base",
++      ]
++    }
+     if (use_aura) {
+       deps += [ "//chrome/browser/ui:overscroll_pref_manager" ]
+     }
+diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+index f36f7bd..d65bb6a 100644
+--- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+@@ -125,6 +125,16 @@
+ #include "ui/display/types/display_constants.h"
+ #endif  // BUILDFLAG(IS_MAC)
+
++#if BUILDFLAG(IS_WIN)
++#include "chrome/browser/cra_engine_hooks.h"
++#include "components/input/native_web_keyboard_event.h"
++#include "content/public/browser/permission_controller.h"
++#include "content/public/browser/permission_descriptor_util.h"
++#include "content/public/browser/render_frame_host.h"
++#include "ui/display/types/display_constants.h"
++#include "ui/events/keycodes/keyboard_codes.h"
++#endif
++
+ DEFINE_USER_DATA(BrowserWebContentsDelegate);
+
+ namespace {
+@@ -393,6 +403,16 @@ BrowserWebContentsDelegate::PreHandleKeyboardEvent(
+     return content::KeyboardEventProcessingResult::HANDLED;
+   }
+
++#if BUILDFLAG(IS_WIN)
++  if (event.windows_key_code == ui::VKEY_ESCAPE &&
++      event.GetType() == input::NativeWebKeyboardEvent::Type::kRawKeyDown &&
++      cra::g_hosted_fullscreen_state &&
++      cra::g_hosted_fullscreen_state(source) == 1) {
++    source->ExitFullscreen(false);
++    return content::KeyboardEventProcessingResult::HANDLED;
++  }
++#endif
++
+   return window_->PreHandleKeyboardEvent(event);
+ }
+
+@@ -817,6 +837,14 @@ content::WebContents* BrowserWebContentsDelegate::AddNewContents(
+
+ void BrowserWebContentsDelegate::ActivateContents(
+     content::WebContents* contents) {
++#if BUILDFLAG(IS_WIN)
++  // The Cra viewport already has focus. WebContentsImpl activates contents
++  // immediately before fullscreen, when showing the hidden host would steal it.
++  if (cra::g_can_enter_hosted_fullscreen &&
++      cra::g_can_enter_hosted_fullscreen(contents) == 1) {
++    return;
++  }
++#endif
+   // A WebContents can ask to activate after it's been removed from the
+   // TabStripModel. See https://crbug.com/40679349
+   int index = browser_->GetTabStripModel()->GetIndexOfWebContents(contents);
+@@ -1271,12 +1299,39 @@ bool BrowserWebContentsDelegate::CanEnterFullscreenModeForTab(
+ void BrowserWebContentsDelegate::EnterFullscreenModeForTab(
+     content::RenderFrameHost* requesting_frame,
+     const blink::mojom::FullscreenOptions& options) {
++#if BUILDFLAG(IS_WIN)
++  auto* contents = content::WebContents::FromRenderFrameHost(requesting_frame);
++  if (cra::g_set_hosted_fullscreen && cra::g_hosted_fullscreen_state &&
++      cra::g_hosted_fullscreen_state(contents) >= 0) {
++    int64_t display_id = options.display_id;
++    if (display_id != display::kInvalidDisplayId &&
++        requesting_frame->GetBrowserContext()
++                ->GetPermissionController()
++                ->GetPermissionStatusForCurrentDocument(
++                    content::PermissionDescriptorUtil::
++                        CreatePermissionDescriptorForPermissionType(
++                            blink::PermissionType::WINDOW_MANAGEMENT),
++                    requesting_frame) !=
++            blink::mojom::PermissionStatus::GRANTED) {
++      display_id = display::kInvalidDisplayId;
++    }
++    cra::g_set_hosted_fullscreen(contents, true, display_id);
++    return;
++  }
++#endif
+   exclusive_access_manager_->fullscreen_controller()->EnterFullscreenModeForTab(
+       requesting_frame, FullscreenTabParams{options.display_id});
+ }
+
+ void BrowserWebContentsDelegate::ExitFullscreenModeForTab(
+     content::WebContents* web_contents) {
++#if BUILDFLAG(IS_WIN)
++  if (cra::g_set_hosted_fullscreen &&
++      cra::g_set_hosted_fullscreen(web_contents, false,
++                                  display::kInvalidDisplayId)) {
++    return;
++  }
++#endif
+   exclusive_access_manager_->fullscreen_controller()->ExitFullscreenModeForTab(
+       web_contents);
+ }
+@@ -1290,6 +1345,19 @@ bool BrowserWebContentsDelegate::IsFullscreenForTabOrPending(
+
+ content::FullscreenState BrowserWebContentsDelegate::GetFullscreenState(
+     const content::WebContents* web_contents) const {
++#if BUILDFLAG(IS_WIN)
++  if (int fullscreen = cra::g_hosted_fullscreen_state
++                           ? cra::g_hosted_fullscreen_state(web_contents)
++                           : -1;
++      fullscreen >= 0) {
++    content::FullscreenState state;
++    if (fullscreen) {
++      state.target_mode = content::FullscreenMode::kContent;
++      state.target_display_id = FullscreenController::GetDisplayId(*web_contents);
++    }
++    return state;
++  }
++#endif
+   return exclusive_access_manager_->fullscreen_controller()->GetFullscreenState(
+       web_contents);
+ }
+diff --git a/chrome/browser/ui/exclusive_access/BUILD.gn b/chrome/browser/ui/exclusive_access/BUILD.gn
+index 2e85f89..6567a63 100644
+--- a/chrome/browser/ui/exclusive_access/BUILD.gn
++++ b/chrome/browser/ui/exclusive_access/BUILD.gn
+@@ -63,6 +63,9 @@ source_set("exclusive_access") {
+     "//ui/display",
+     "//ui/events:events_base",
+   ]
++  if (is_win) {
++    deps += [ "//chrome/browser:primitives" ]
++  }
+   if (enable_extensions) {
+     deps += [
+       "//extensions/browser",
+diff --git a/chrome/browser/ui/exclusive_access/fullscreen_controller.cc b/chrome/browser/ui/exclusive_access/fullscreen_controller.cc
+index 1675ed7..959127a 100644
+--- a/chrome/browser/ui/exclusive_access/fullscreen_controller.cc
++++ b/chrome/browser/ui/exclusive_access/fullscreen_controller.cc
+@@ -16,6 +16,9 @@
+ #include "base/notimplemented.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "build/build_config.h"
++#if BUILDFLAG(IS_WIN)
++#include "chrome/browser/cra_engine_hooks.h"
++#endif
+ #include "chrome/browser/app_mode/app_mode_utils.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/history/history_service_factory.h"
+@@ -189,6 +192,16 @@ bool FullscreenController::CanEnterFullscreenModeForTab(
+   auto* web_contents = WebContents::FromRenderFrameHost(requesting_frame);
+   CHECK(web_contents, base::NotFatalUntil::M162);
+
++#if BUILDFLAG(IS_WIN)
++  if (int eligible = cra::g_can_enter_hosted_fullscreen
++                         ? cra::g_can_enter_hosted_fullscreen(web_contents)
++                         : -1;
++      eligible >= 0) {
++    return eligible &&
++           IsFullscreenAllowedByPref(exclusive_access_manager()->context());
++  }
++#endif
++
+   if (web_contents != exclusive_access_manager()
+                           ->context()
+                           ->GetWebContentsForExclusiveAccess()) {

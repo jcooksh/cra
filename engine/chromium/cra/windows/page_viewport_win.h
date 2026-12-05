@@ -38,4 +38,10 @@ typedef int(__cdecl* CraDetachWindowsViewportFn)(void* web_contents);
 // Release focus to the parent only when the focus belongs to this viewport.
 typedef int(__cdecl* CraFocusWindowsViewportFn)(void* web_contents, int focused);
 
+typedef int(__cdecl* CraExitWindowsViewportFullscreenFn)(void* web_contents);
+
+namespace cra {
+void InstallWindowsHostedFullscreenHooks();
+}
+
 #endif  // CRA_WINDOWS_PAGE_VIEWPORT_WIN_H_

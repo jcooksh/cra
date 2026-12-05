@@ -1,3 +1,4 @@
+#include "cra/windows/page_viewport_win.h"
 #include "cra/windows/engine_startup_win.h"
 
 #include <windows.h>
@@ -715,6 +716,7 @@ bool PrepareWindowsEngineStartup(base::CommandLine& command_line,
     g_format_hosted_relaunch = &FormatHostedRelaunch;
     g_receive_hosted_relaunch = &ReceiveHostedRelaunch;
   }
+  InstallWindowsHostedFullscreenHooks();
   g_extra_parts_factory = &MakeWindowsParts;
   return true;
 }

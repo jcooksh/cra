@@ -3,6 +3,8 @@
 #ifndef CHROME_BROWSER_CRA_ENGINE_HOOKS_H_
 #define CHROME_BROWSER_CRA_ENGINE_HOOKS_H_
 
+#include <stdint.h>
+
 #include <memory>
 #include <optional>
 #include <string>
@@ -106,6 +108,16 @@ using PageFullscreenHook = bool (*)(content::WebContents* contents, bool enter);
 inline PageFullscreenHook g_page_fullscreen = nullptr;
 using PageIsFullscreenHook = int (*)(const content::WebContents* contents);
 inline PageIsFullscreenHook g_page_is_fullscreen = nullptr;
+
+// Windows presents an eligible hosted page in the live Cra HWND. The queries
+// return -1 for Chromium pages, 0 for a windowed or ineligible Cra page, and
+// 1 for a fullscreen or eligible Cra page.
+using HostedCanEnterFullscreen = int (*)(content::WebContents*);
+inline HostedCanEnterFullscreen g_can_enter_hosted_fullscreen = nullptr;
+inline PageIsFullscreenHook g_hosted_fullscreen_state = nullptr;
+using HostedSetFullscreen =
+    bool (*)(content::WebContents*, bool enter, int64_t display_id);
+inline HostedSetFullscreen g_set_hosted_fullscreen = nullptr;
 
 // The link under the pointer in a page of Cra's (empty when none), for Cra's own status line. False for a page
 // that isn't Cra's.
