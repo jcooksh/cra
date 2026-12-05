@@ -936,7 +936,15 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         let scope = URL(string: "/pwa/", relativeTo: first)!.absoluteURL
         let page = CraBrowser(frame: frame.bounds, url: start.absoluteString, delegate: nil,
                               incognito: false, profilePath: profile)
-        defer { page.close() }
+        let originalView = browser?.containerView
+        originalView?.isHidden = true
+        frame.addSubview(page.containerView)
+        page.containerView.autoresizingMask = [.width, .height]
+        defer {
+            page.containerView.removeFromSuperview()
+            page.close()
+            originalView?.isHidden = false
+        }
         for _ in 0..<60 {
             if page.hasCommittedLoad, page.currentTitle == "Cra Loopback PWA" { break }
             try? await Task.sleep(nanoseconds: 100_000_000)
@@ -977,20 +985,26 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         let wrongProfileLaunch = CraCEFRuntime.launchApp(id, profilePath: nil)
         let wrongProfileRemoval = await remove(id, profile: nil)
         let launch = CraCEFRuntime.launchApp(id, profilePath: profile)
-        var visibleApp = false
+        var openedWindows = Set<HWND>()
         if launch {
             for _ in 0..<50 {
-                if !appWindows().subtracting(visibleBefore).isEmpty { visibleApp = true; break }
+                openedWindows = appWindows().subtracting(visibleBefore)
+                if !openedWindows.isEmpty { break }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
         }
 
         let removed = await remove(id, profile: profile)
+        var appClosed = false
+        for _ in 0..<30 {
+            if appWindows().isDisjoint(with: openedWindows) { appClosed = true; break }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
         let leftNamed = matchingApps(profile, id: id)
         let leftDefault = matchingApps(nil, id: id)
-        guard correct, !wrongProfileLaunch, !wrongProfileRemoval, launch, visibleApp,
-              removed, leftNamed.isEmpty, leftDefault.isEmpty else {
-            fail("Installed app check failed: registry=\(correct), wrong profile=\(wrongProfileLaunch)/\(wrongProfileRemoval), launched=\(launch)/\(visibleApp), removed=\(removed)")
+        guard correct, !wrongProfileLaunch, !wrongProfileRemoval, launch, !openedWindows.isEmpty,
+              removed, appClosed, leftNamed.isEmpty, leftDefault.isEmpty else {
+            fail("Installed app check failed: registry=\(correct), wrong profile=\(wrongProfileLaunch)/\(wrongProfileRemoval), launched=\(launch)/\(!openedWindows.isEmpty), removed=\(removed), closed=\(appClosed)")
             return
         }
         installedWebAppsVerified = true
