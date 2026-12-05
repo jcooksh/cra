@@ -481,6 +481,15 @@ if ($IncludeTranslatedControls) {
         Copy-CraSwiftRuntime $swift $dragSessionProof $appOutput
         Write-Host "Built $dragSessionProof with the original sidebar drag payload and reorder policies."
 
+        $sidebarSymbolSources = @('FolderIconPickImages', 'FolderSymbolImages' |
+            ForEach-Object { Join-Path $repo "Sources/Cra/UI/Sidebar/$_.swift" })
+        $sidebarSymbolSources += Join-Path $PSScriptRoot 'Tests/SidebarSymbols/main.swift'
+        $sidebarSymbolProof = Join-Path $appOutput 'CraSidebarSymbolTests.exe'
+        & $swift @common -whole-module-optimization -emit-executable -module-name CraSidebarSymbolTests `
+            -o $sidebarSymbolProof @sidebarSymbolSources @coreArguments @objects @frameworkObjects @system
+        Copy-CraSwiftRuntime $swift $sidebarSymbolProof $appOutput
+        Write-Host "Built $sidebarSymbolProof with the original folder icon and Favorites artwork."
+
         $airTrafficSources = @('App/CraCoreExports', 'UI/SpaceMenuTitle',
             'UI/Settings/AirTrafficControlView', 'UI/Settings/AirTrafficControlRouteField' |
             ForEach-Object { Join-Path $repo "Sources/Cra/$_.swift" })
