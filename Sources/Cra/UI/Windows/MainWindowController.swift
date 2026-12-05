@@ -1983,19 +1983,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// Overlay panel above the page windows (and the floating sidebar), the find bar above it.
     private func raiseOverlayPanels() {
         guard let window else { return }
-        var panels: [NSPanel?] = [overlayPanel]
-        if let ringPanel, ringPanel.parent != nil { panels.insert(ringPanel, at: 0) }
-        if overlay.findVisible { panels.append(findPanel) }
+        var wanted: [NSWindow] = []
+        if let ringPanel, ringPanel.parent != nil { wanted.append(ringPanel) }
+        if let overlayPanel { wanted.append(overlayPanel) }
+        if overlay.findVisible, let findPanel { wanted.append(findPanel) }
         // A Peek (and its dimming) stays above everything else in the window but the hidden sidebar
         // slid out at the edge: that one is the sidebar, whose rows stay in reach of a Peek (#242, #295).
-        // The command bar ⌘T opened from a Peek stays above the Peek (#379).
-        let bar: [NSWindow] = commandBar.isOpen && commandPanel.parent === window ? [commandPanel] : []
-        var wanted = panels.compactMap { $0 } + peeks.flatMap(\.peekWindows) + (floatingSidebar?.attachedPanels ?? [])
-            + AgentGlow.panels(over: window) + AgentCursor.panels(over: window) + AgentPill.panels(over: window)
+        for peek in peeks { wanted.append(contentsOf: peek.peekWindows) }
+        wanted.append(contentsOf: floatingSidebar?.attachedPanels ?? [])
+        wanted.append(contentsOf: AgentGlow.panels(over: window))
+        wanted.append(contentsOf: AgentCursor.panels(over: window))
+        wanted.append(contentsOf: AgentPill.panels(over: window))
         #if os(macOS)
-        wanted += ChromiumDialogs.dialogs(over: window)
+        wanted.append(contentsOf: ChromiumDialogs.dialogs(over: window))
         #endif
-        wanted += PermissionPopover.panels(over: window) + bar
+        wanted.append(contentsOf: PermissionPopover.panels(over: window))
+        // The command bar ⌘T opened from a Peek stays above the Peek (#379).
+        if commandBar.isOpen, commandPanel.parent === window { wanted.append(commandPanel) }
         // Already the last children, in order, and showing: re-adding each one rebuilt the
         // window's ordering group, a window server round trip, on every tab switch.
         let children = window.childWindows ?? []
