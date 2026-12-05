@@ -77,7 +77,8 @@ $inputs = @((Join-Path $PSScriptRoot 'main.swift'), $locale)
 $inputs += 'Sources/Cra/App/WindowsBrowserEntry.swift', 'Sources/Cra/App/WindowsLaunchArguments.swift',
     'Sources/Cra/Services/ChromiumQuitCancel.swift', 'Packages/CraCore/Sources/CraCore/DataFolderPath.swift',
     'Sources/Cra/App/EngineFramework.swift', 'windows/Frameworks/FoundationSupport/Compatibility.swift',
-    'Packages/CraCore/Sources/CraCore/EngineVersion.swift', 'windows/Frameworks/Darwin/Files.swift' | ForEach-Object { Join-Path $source $_ }
+    'Packages/CraCore/Sources/CraCore/EngineVersion.swift', 'Packages/CraCore/Sources/CraCore/PageTranslation.swift',
+    'windows/Frameworks/Darwin/Files.swift' | ForEach-Object { Join-Path $source $_ }
 $pointer = Join-Path $source 'Sources/Cra/App/WindowsHostedPointer.swift'
 if (Test-Path -LiteralPath $pointer) { $inputs += $pointer }
 if ($CheckPreferences) {

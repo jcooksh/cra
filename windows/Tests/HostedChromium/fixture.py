@@ -45,6 +45,19 @@ for (let i = 0; i < data.length; i++) hash = Math.imul(hash ^ data.charCodeAt(i)
 document.title = 'Cra canvas ' + (hash >>> 0);
 </script>""")
             return
+        if self.path == "/translation":
+            self.reply_html("""<!doctype html><html lang="fr"><meta charset="utf-8">
+<title>Cra French translation fixture</title>
+<body><main id="translation-target" tabindex="0">
+<h1>Une promenade dans le jardin</h1>
+<p>Ce matin, le soleil éclaire les arbres et les fleurs du jardin. Les oiseaux
+chantent près de la fenêtre. Nous marchons tranquillement vers le vieux pont
+et regardons les nuages qui passent au-dessus des maisons.</p>
+<p>Après la promenade, nous retrouvons nos amis à la bibliothèque. Ensemble,
+nous lisons une histoire sur un village au bord de la mer, puis nous parlons
+des voyages que nous aimerions faire pendant les vacances.</p>
+</main></body></html>""".encode())
+            return
         if self.path not in ("/first", "/second", "/external"):
             self.send_error(404)
             return

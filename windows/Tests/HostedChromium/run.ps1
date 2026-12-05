@@ -19,6 +19,7 @@ param(
     [switch] $Fullscreen,
     [switch] $LinkMenu,
     [switch] $Appearance,
+    [switch] $Translation,
     [switch] $OnDesktop
 )
 
@@ -49,6 +50,7 @@ if (!$OnDesktop) {
     if ($Fullscreen) { $args += ' -Fullscreen' }
     if ($LinkMenu) { $args += ' -LinkMenu' }
     if ($Appearance) { $args += ' -Appearance' }
+    if ($Translation) { $args += ' -Translation' }
     if ($ProfileLoads -and !$Privacy) { $args += ' -ProfileLoads' }
     $action = New-ScheduledTaskAction -Execute $pwsh -Argument $args -WorkingDirectory $app
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
@@ -212,6 +214,12 @@ try {
     if ($Fullscreen) { $env:CRA_HOSTED_FULLSCREEN_CHECK = '1' }
     if ($LinkMenu) { $env:CRA_HOSTED_LINK_MENU_CHECK = '1' }
     if ($Appearance) { $env:CRA_HOSTED_APPEARANCE_CHECK = '1' }
+    if ($Translation) {
+        $env:CRA_HOSTED_TRANSLATION_CHECK = '1'
+        # Chromium suppresses the menu without a configured key. This fixture
+        # only checks local state and command delivery, so it needs no credential.
+        $env:GOOGLE_API_KEY = 'cra-local-translation-ui-proof'
+    }
     if ($Relaunch) { $env:CRA_HOSTED_RELAUNCH_CHECK = '1' }
     $env:CRA_DATA_DIR = $profile
     $env:CRA_HOSTED_COMPONENT_ROOT = $result
@@ -222,6 +230,7 @@ try {
     $sandboxVerified = $false
     $focused = $false
     $linkMenuInvoked = $false
+    $translationMenuInvoked = $false
     while ((Get-Date) -lt $deadline) {
         if (!$browser) {
             $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($launcher.Id) AND Name = 'CraHost.exe'"
@@ -268,6 +277,12 @@ try {
                 (Test-Path -LiteralPath (Join-Path $result 'link-menu.request'))) {
             & powershell.exe -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'invoke-link-menu.ps1') -BrowserPid $browser.Id
             $linkMenuInvoked = $true
+        }
+        if ($Translation -and !$translationMenuInvoked -and $browser -and !$browser.HasExited -and
+                (Test-Path -LiteralPath (Join-Path $result 'translation-menu.request'))) {
+            $menu = Join-Path $PSScriptRoot 'invoke-link-menu.ps1'
+            & powershell.exe -NoProfile -NonInteractive -File $menu -BrowserPid $browser.Id -ItemName 'Translate to English'
+            $translationMenuInvoked = $true
         }
         Start-Sleep -Milliseconds 350
     }

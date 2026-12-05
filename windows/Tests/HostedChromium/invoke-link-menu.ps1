@@ -1,11 +1,14 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][int] $BrowserPid)
+param(
+    [Parameter(Mandatory)][int] $BrowserPid,
+    [string] $ItemName = 'Open Link in Little Window'
+)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $automation = [Windows.Automation.AutomationElement]
 $owned = New-Object Windows.Automation.PropertyCondition($automation::ProcessIdProperty, $BrowserPid)
-$title = New-Object Windows.Automation.PropertyCondition($automation::NameProperty, 'Open Link in Little Window')
+$title = New-Object Windows.Automation.PropertyCondition($automation::NameProperty, $ItemName)
 $root = $automation::RootElement
 $deadline = (Get-Date).AddSeconds(6)
 do {
@@ -18,4 +21,4 @@ do {
     }
     Start-Sleep -Milliseconds 120
 } while ((Get-Date) -lt $deadline)
-throw 'The exact owned Chromium link menu item did not become visible.'
+throw "The exact owned Chromium menu item did not become visible: $ItemName"

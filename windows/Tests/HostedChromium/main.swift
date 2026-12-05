@@ -47,7 +47,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, appearance, relaunch, updating, quitting }
+    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, translation, appearance, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -88,6 +88,12 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var appearanceVerified = false
     private var changedAppearance: [Int] = []
     private var checkAppearance: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_APPEARANCE_CHECK"] == "1" }
+    #if !CRA_INSTALLED_UPGRADE
+    private var translationMenuStarted = false
+    private var translationVerified = false
+    private var sawFrenchTranslationState = false
+    private var translationURL: URL { first.deletingLastPathComponent().appendingPathComponent("translation") }
+    #endif
     #if CRA_INSTALLED_UPGRADE
     var upgrade: InstalledUpgrade?
     var deadline = Date().addingTimeInterval(240)
@@ -286,6 +292,12 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             verifyFullscreen(browser)
         case .linkMenu:
             showLinkMenu(browser)
+        case .translation:
+            #if CRA_INSTALLED_UPGRADE
+            break
+            #else
+            verifyTranslation(browser)
+            #endif
         case .relaunch:
             let url = first.deletingLastPathComponent().appendingPathComponent("external").absoluteString
             let receipt = try? String(contentsOf: root.appendingPathComponent("secondary.pid"), encoding: .utf8)
@@ -318,6 +330,11 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         phase = .updating
         upgrade?.activate(note: note, quit: finishUpgrade, fail: fail)
         #else
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_TRANSLATION_CHECK"] == "1", !translationVerified {
+            phase = .translation
+            browser?.loadURL(translationURL.absoluteString)
+            return
+        }
         if checkRelaunch {
             phase = .relaunch
             write("ready", to: "relaunch.request")
@@ -435,6 +452,74 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             self.write("ready", to: "link-menu.request")
         }
     }
+
+    #if !CRA_INSTALLED_UPGRADE
+    private func translationCommand(_ browser: CraBrowser, _ method: String,
+                                    parameters: String = "{}") -> PageTranslation? {
+        var result: PageTranslation?
+        browser.sendDevToolsMethod(method, params: parameters) { value, error in
+            if let error { self.fail("Native \(method) failed: \(error)") }
+            result = value.flatMap(PageTranslation.init(json:))
+        }
+        return result
+    }
+
+    private func verifyTranslation(_ browser: CraBrowser) {
+        let address = translationURL.absoluteString
+        guard !translationMenuStarted, successfulURLs.contains(address), browser.currentURL == address,
+              let hwnd = host.handle?.assumingMemoryBound(to: HWND__.self), viewport() != nil else { return }
+        guard let state = translationCommand(browser, "Cra.getTranslateState") else {
+            if !failed { fail("Chromium returned no translation state") }
+            return
+        }
+        // Language detection and the translate offer arrive after navigation.
+        guard sawFrenchTranslationState, state.source == "fr", state.offersTranslation else { return }
+        guard state.url == address, state.target == "en", state.languages.contains("en"), state.languages.contains("fr"),
+              !state.neverSite, !state.translated, !state.pending else {
+            fail("Unexpected native translation state for the French fixture"); return
+        }
+        translationMenuStarted = true
+        guard translationCommand(browser, "Cra.neverTranslateSite")?.neverSite == true,
+              translationCommand(browser, "Cra.getTranslateState")?.neverSite == true,
+              translationCommand(browser, "Cra.neverTranslateSite", parameters: #"{"never":false}"#)?.neverSite == false,
+              let reverted = translationCommand(browser, "Cra.revertTranslation"),
+              reverted.url == address, !reverted.pending, !reverted.translated else {
+            fail("Native translation did not set and clear the site preference or handle revert"); return
+        }
+        browser.sendDevToolsMethod("Cra.getTranslateState", params: "[]") { value, error in
+            guard value == nil, error?.contains("-32602") == true else {
+                self.fail("Native translation did not reject non-object parameters"); return
+            }
+        }
+        guard !failed else { return }
+        note("PASS Native Chromium reported French translation state and target languages, round-tripped the site preference, handled baseline revert and rejected invalid parameters")
+        browser.setFocused(true)
+        browser.evaluate(inIsolatedWorld: "cra", params: #"{"expression":"document.getElementById('translation-target').focus(); document.activeElement.id","returnByValue":true}"#) {
+            [weak self] result, error in
+            guard let self else { return }
+            guard error == nil, result?.contains("translation-target") == true,
+                  self.postKey(UINT(VK_APPS), owner: hwnd) else {
+                self.fail("Could not open the native Chromium page context menu"); return
+            }
+            self.write("ready", to: "translation-menu.request")
+        }
+    }
+
+    func browser(_ browser: CraBrowser, didChangeTranslateState json: String) {
+        guard phase == .translation, browser === self.browser,
+              let state = PageTranslation(json: json), state.url == translationURL.absoluteString else { return }
+        if state.source == "fr", state.offersTranslation { sawFrenchTranslationState = true }
+    }
+
+    func browserRequestsPageTranslation(_ browser: CraBrowser) {
+        guard phase == .translation, translationMenuStarted, browser === self.browser,
+              browser.currentURL == translationURL.absoluteString else { return }
+        note("PASS Native Chromium Translate context command reached Cra's page delegate")
+        note("SKIP External translation service and translated DOM were not exercised")
+        translationVerified = true
+        completeChecks()
+    }
+    #endif
 
     func browser(_ browser: CraBrowser, requestsWindowWithURL url: String, kind: CraLinkWindow) {
         guard phase == .linkMenu, browser === self.browser else { return }
