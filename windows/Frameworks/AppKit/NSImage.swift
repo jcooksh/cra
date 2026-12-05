@@ -60,9 +60,40 @@ public final class NSImage {
         return NSImage(bitmap: bitmap)
     }
 
-    public func draw(in rect: NSRect) {
-        guard let pixels, let context = NSGraphicsContext.current else { return }
-        context.cgContext.drawWindowsBGRA(pixels, width: Int(size.width), height: Int(size.height), in: rect)
+    public func draw(in rect: NSRect) { draw(in: rect, tint: nil) }
+
+    func draw(in rect: NSRect, tint: NSColor?) {
+        guard let context = NSGraphicsContext.current?.cgContext, !rect.isEmpty else { return }
+        if var pixels {
+            if isTemplate, let color = tint {
+                let count = pixels.count
+                pixels.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+                    for index in stride(from: 0, to: count, by: 4) {
+                        let alpha = CGFloat(buffer[index + 3]) * color.alpha
+                        buffer[index] = UInt8((color.blue * alpha).rounded())
+                        buffer[index + 1] = UInt8((color.green * alpha).rounded())
+                        buffer[index + 2] = UInt8((color.red * alpha).rounded())
+                        buffer[index + 3] = UInt8(alpha.rounded())
+                    }
+                }
+            }
+            context.drawWindowsBGRA(pixels, width: Int(size.width), height: Int(size.height), in: rect)
+        } else if systemSymbolName == "xmark" {
+            let side = min(rect.width, rect.height)
+            let arm = side * 0.29
+            let path = CGMutablePath()
+            path.move(to: NSPoint(x: rect.midX - arm, y: rect.midY - arm))
+            path.addLine(to: NSPoint(x: rect.midX + arm, y: rect.midY + arm))
+            path.move(to: NSPoint(x: rect.midX + arm, y: rect.midY - arm))
+            path.addLine(to: NSPoint(x: rect.midX - arm, y: rect.midY + arm))
+            context.saveGState()
+            defer { context.restoreGState() }
+            context.setStrokeColor((tint ?? .labelColor).cgColor)
+            context.setLineWidth(side * 0.15)
+            context.setLineCap(.round)
+            context.addPath(path)
+            context.strokePath()
+        }
     }
     #else
     public init?(contentsOf url: URL) {
@@ -79,7 +110,7 @@ public final class NSImage {
         sourceURL = nil
         self.systemSymbolName = systemSymbolName
         self.accessibilityDescription = accessibilityDescription
-        size = .zero
+        size = NSSize(width: 12, height: 12)
         #if os(Windows)
         pixels = nil
         #endif

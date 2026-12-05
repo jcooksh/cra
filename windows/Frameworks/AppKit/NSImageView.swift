@@ -1,0 +1,66 @@
+#if os(Windows)
+import Foundation
+
+public enum NSImageScaling: Equatable {
+    case scaleProportionallyDown, scaleAxesIndependently, scaleProportionallyUpOrDown, scaleNone
+}
+
+public enum NSImageAlignment {
+    case alignCenter, alignTop, alignTopLeft, alignTopRight, alignLeft, alignBottom, alignBottomLeft, alignBottomRight, alignRight
+}
+
+open class NSImageView: NSControl {
+    public var image: NSImage? { didSet { needsDisplay = true } }
+    public var imageScaling: NSImageScaling = .scaleProportionallyDown { didSet { needsDisplay = true } }
+    public var imageAlignment: NSImageAlignment = .alignCenter { didSet { needsDisplay = true } }
+    public var contentTintColor: NSColor? { didSet { needsDisplay = true } }
+
+    public convenience init(image: NSImage) {
+        self.init(frame: NSRect(origin: .zero, size: image.size))
+        self.image = image
+    }
+
+    open override var fittingSize: NSSize { image?.size ?? .zero }
+
+    @MainActor open override func draw(_ dirtyRect: NSRect) {
+        guard let image, image.size.width > 0, image.size.height > 0,
+              !bounds.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
+        let size = destinationSize(for: image.size)
+        var x = bounds.midX - size.width / 2
+        var y = bounds.midY - size.height / 2
+        switch imageAlignment {
+        case .alignLeft, .alignTopLeft, .alignBottomLeft:
+            x = bounds.minX
+        case .alignRight, .alignTopRight, .alignBottomRight:
+            x = bounds.maxX - size.width
+        default:
+            break
+        }
+        switch imageAlignment {
+        case .alignTop, .alignTopLeft, .alignTopRight:
+            y = isFlipped ? bounds.minY : bounds.maxY - size.height
+        case .alignBottom, .alignBottomLeft, .alignBottomRight:
+            y = isFlipped ? bounds.maxY - size.height : bounds.minY
+        default:
+            break
+        }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.clip(to: bounds)
+        image.draw(in: NSRect(origin: NSPoint(x: x, y: y), size: size), tint: contentTintColor ?? .labelColor)
+    }
+
+    private func destinationSize(for size: NSSize) -> NSSize {
+        switch imageScaling {
+        case .scaleNone:
+            return size
+        case .scaleAxesIndependently:
+            return bounds.size
+        case .scaleProportionallyDown, .scaleProportionallyUpOrDown:
+            let fit = min(bounds.width / size.width, bounds.height / size.height)
+            let scale = imageScaling == .scaleProportionallyDown ? min(1, fit) : fit
+            return NSSize(width: size.width * scale, height: size.height * scale)
+        }
+    }
+}
+#endif
