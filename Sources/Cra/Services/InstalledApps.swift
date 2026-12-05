@@ -30,8 +30,8 @@ final class InstalledApps {
                                  profilePath: path))
             }
         }
-        let order = InstalledWebApp.sorted(found.map(\.app)).map(\.id)
-        apps = found.sorted { (order.firstIndex(of: $0.app.id) ?? 0) < (order.firstIndex(of: $1.app.id) ?? 0) }
+        let order = InstalledWebApp.sorted(found.map(\.app))
+        apps = found.sorted { (order.firstIndex(of: $0.app) ?? 0) < (order.firstIndex(of: $1.app) ?? 0) }
         #if os(Windows)
         CraLog.note("installed apps: \(apps.map { "\($0.app.name) (\($0.app.profile))" }.joined(separator: ", "))")
         #else

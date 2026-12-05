@@ -33,7 +33,7 @@ struct LinksPane: View {
                         SettingsCardDivider()
                         // Not in Arc (Discussion #470): sites installed with File ▸ Install Page as App….
                         SettingsPlainRow("Sites installed as apps",
-                                         detail: "Each has its own window and Dock icon. Open or remove them here.") {
+                                         detail: installedAppsDetail) {
                             Button("Apps…") { showsApps = true }
                         }
                         SettingsCardDivider()
@@ -169,6 +169,14 @@ struct LinksPane: View {
     }
 
     private var shortcut: String { KeyBindingRegistry.shared.action("newLittleWindow")?.primary?.display ?? "⌥⌘N" }
+
+    private var installedAppsDetail: String {
+        #if os(Windows)
+        "Each has its own window. Open or remove them here."
+        #else
+        "Each has its own window and Dock icon. Open or remove them here."
+        #endif
+    }
 
     private var routesDetail: String {
         let lead = "Send links from other apps to the space you choose, by what their address contains."
