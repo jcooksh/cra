@@ -2,6 +2,9 @@ import AppKit
 import Carbon.HIToolbox
 import CraCEF
 import SwiftUI
+#if os(Windows)
+import Sparkle
+#endif
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
@@ -26,6 +29,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var settingsWindow: NSWindow?
     private var settingsController: SettingsWindowController?
     private var isRelaunching = false
+    #if os(Windows)
+    private var isUpdateRelaunching = false
+    #endif
     private lazy var extensionsMenu = ExtensionsMenu(app: self)
     private lazy var extensionInstallPrompts = ExtensionInstallPrompts(clock: composition.clock)
     private lazy var spacesMenu = SpacesMenu(app: self)
@@ -787,6 +793,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Sparkle quits Cra to install an update and starts it again: no quit confirmation.
     func prepareForUpdateRelaunch() {
         isRelaunching = true
+        #if os(Windows)
+        isUpdateRelaunching = true
+        #endif
         for w in mainWindows { w.saveFrameNow() }
         store.saveAll()
     }
@@ -976,6 +985,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func quitWasCancelled(byBrowser: Bool = true) {
         #if os(Windows)
         CraLog.note(byBrowser ? "quit: cancelled by Chromium" : "quit: Chromium could not start shutdown")
+        if isUpdateRelaunching {
+            isUpdateRelaunching = false
+            isRelaunching = false
+            SPUWindowsLifecycle.applicationDeclinedUpdateRelaunch()
+        }
         #else
         CraLog.note("quit: cancelled by a page")
         #endif

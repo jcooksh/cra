@@ -19,9 +19,10 @@ before initializing the application or opening user data. Wire its quit request
 to the application’s usual quit flow. After any window or download blocker
 declines the request, call `applicationDeclinedUpdateRelaunch()`. After the app
 accepts termination, call `applyApprovedUpdateBeforeTermination()` and keep the
-process alive until that call returns. This uses the signed package and the
-existing Velopack installation’s updater. The browser host still needs to connect
-these hooks, its version metadata, and the updater’s window/idle/download logic.
+process alive until that call returns. Cra's shared startup and quit flow calls
+these hooks on Windows. The installed browser still needs to report its package
+version and verify the updater's restart behavior against its own windows,
+idle status and downloads.
 
 Use `windows/package-release.ps1` with Velopack CLI 1.2.161 to package the staged
 Windows browser. Pass the release tag’s numeric version and the package ID,
@@ -30,7 +31,9 @@ to the matching base64 PKCS#8 P-256 key. `CRA_WINDOWS_SIGN_PARAMS` can supply
 SignTool parameters for Authenticode. The script writes the installer, full
 package, signed `Cra-updates-<channel>.json` and SHA-256 checksums into a new
 directory. Publish the package and signed feed into the configured HTTPS release
-directory together.
+directory together. `windows/build-launcher.ps1` stages `Cra.exe` and its
+Velopack dependencies. The package also needs the Swift `CraApp.dll` and
+Chromium's patched `CraHost.exe`, DLLs and resources.
 
 `windows/build-sparkle-probe.ps1` builds an isolated console check. It verifies a
 signed fixture and package bytes through native CNG, compiles Cra’s original

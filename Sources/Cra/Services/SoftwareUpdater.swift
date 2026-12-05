@@ -165,8 +165,12 @@ final class SoftwareUpdater: NSObject {
         }
         // Dev builds carry no feed (scripts/build.sh drops SUFeedURL outside releases), so they
         // never replace themselves with a release.
+        #if os(Windows)
+        guard SPUWindowsLifecycle.hasConfiguredFeed else { return }
+        #else
         guard !ProcessInfo.processInfo.arguments.contains("--disable-software-updater"),
               feedOverride != nil || Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil else { return }
+        #endif
         let u = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
         do {
             try u.start()

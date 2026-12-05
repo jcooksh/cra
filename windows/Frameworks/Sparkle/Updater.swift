@@ -22,7 +22,7 @@ public struct SPUUserUpdateState: Sendable {
 
 public enum SPUUserUpdateChoice: Sendable { case install, dismiss, skip }
 public struct SPUUpdatePermissionRequest: Sendable {}
-public struct SPUUpdatePermissionResponse: Sendable {
+public struct SUUpdatePermissionResponse: Sendable {
     public let automaticUpdateChecks: Bool
     public let sendSystemProfile: Bool
 
@@ -63,10 +63,18 @@ public protocol SPUUserDriver: AnyObject {
 public enum SPUWindowsLifecycle {
     static var requestQuit: (() -> Void)?
     static var updater: SPUUpdater?
+    private static var allowsUpdates = false
 
-    public static func initialize(requestApplicationQuit: @escaping () -> Void) {
+    public static var hasConfiguredFeed: Bool {
+        allowsUpdates && !WindowsUpdateBuildConfiguration.baseURL.isEmpty &&
+            !WindowsUpdateBuildConfiguration.packageID.isEmpty &&
+            !WindowsUpdateBuildConfiguration.publicKey.isEmpty
+    }
+
+    public static func initialize(allowsUpdates: Bool = true, requestApplicationQuit: @escaping () -> Void) {
         guard requestQuit == nil else { return }
         CraUpdateInitialize()
+        self.allowsUpdates = allowsUpdates
         requestQuit = requestApplicationQuit
     }
 

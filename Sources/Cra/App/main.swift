@@ -1,5 +1,8 @@
 import AppKit
 import CraCEF
+#if os(Windows)
+import Sparkle
+#endif
 
 func runCraApplication(arguments: [String] = CommandLine.arguments) {
     if arguments.dropFirst().first == ChromiumFilterLists.origin { ChromiumFilterLists.watch() }
@@ -16,6 +19,11 @@ func runCraApplication(arguments: [String] = CommandLine.arguments) {
     }
 
     MainActor.assumeIsolated {
+        #if os(Windows)
+        SPUWindowsLifecycle.initialize(allowsUpdates: !arguments.contains("--disable-software-updater")) {
+            NSApp.terminate(nil)
+        }
+        #endif
         // Start-up phases count from here, before AppDelegate decodes the data folder's files.
         Perf.launch()
         // Order matters: the CefAppProtocol NSApplication must exist before Chromium
@@ -161,6 +169,9 @@ func runCraApplication(arguments: [String] = CommandLine.arguments) {
         CraLog.flush()
         delegate.applicationWillShutdown()
         CraCEFRuntime.shutdown()
+        #if os(Windows)
+        SPUWindowsLifecycle.applyApprovedUpdateBeforeTermination()
+        #endif
     }
 }
 
