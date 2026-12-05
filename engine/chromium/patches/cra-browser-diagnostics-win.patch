@@ -1,0 +1,10 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -440,4 +440,6 @@ if (is_win) {
+       "//cra/windows/hosted_audio_win.cc",
+       "//cra/windows/hosted_audio_win.h",
++      "//cra/windows/hosted_browser_diagnostics.cc",
++      "//cra/windows/hosted_browser_diagnostics.h",
+       "//cra/windows/hosted_document_start_win.cc",
+       "//cra/windows/hosted_document_start_win.h",

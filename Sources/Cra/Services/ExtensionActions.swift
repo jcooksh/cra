@@ -19,13 +19,21 @@ final class ExtensionActions {
     /// Tab session → callback with the page target that auto-attaches under it.
     private var childWaiters: [String: (String?) -> Void] = [:]
 
-    var isAvailable: Bool { CraCEFRuntime.hasBrowserDevTools() }
+    var isAvailable: Bool {
+        #if os(Windows)
+        false
+        #else
+        CraCEFRuntime.hasBrowserDevTools()
+        #endif
+    }
 
     private init() {
+        #if !os(Windows)
         // The pipe delivers on the main queue.
         CraCEFRuntime.setBrowserDevToolsEventHandler { [weak self] method, params, sessionID in
             MainActor.assumeIsolated { self?.handleEvent(method, params: params, sessionID: sessionID) }
         }
+        #endif
     }
 
     /// Where a popup Cra did not ask for hangs (screen top-right point) for an extension ID, nil

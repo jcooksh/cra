@@ -278,6 +278,7 @@ extension CraCEFRuntime {
 
     public static func stopNativePages() {
         NativeHostedPages.stopping = true
+        stopNativeBrowserDiagnostics()
         stopHostedTabAdoption()
         NativeHostedPluginFetch.stop()
         setProfileLoadedHandler(nil)

@@ -50,7 +50,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, editing, commands, pageScript, zoom, printing, devTools, adoption, relaunch, updating, quitting }
+    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, editing, commands, pageScript, zoom, printing, devTools, browserDiagnostics, adoption, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -98,6 +98,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var zoomVerified = false
     private var printingVerified = false
     private var devToolsVerified = false
+    private var browserDiagnosticsVerified = false
     private var devToolsOpened: Set<ObjectIdentifier> = []
     private var devToolsClosed: Set<ObjectIdentifier> = []
     private var zoomLabels: [String] = []
@@ -175,7 +176,22 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         }
         CraWindowsBrowserHost.whenStopping { [self] in
             stopped = true
+            var stoppedDiagnostics = 0
+            if browserDiagnosticsVerified {
+                CraCEFRuntime.sendBrowserDevToolsMethod("SystemInfo.getInfo", params: "{}") { result, error in
+                    if result == nil, error == "Browser diagnostics stopped with Chromium" {
+                        stoppedDiagnostics += 1
+                    }
+                }
+            }
             CraCEFRuntime.stopNativePages()
+            if browserDiagnosticsVerified {
+                if stoppedDiagnostics == 1, !CraCEFRuntime.hasBrowserDevTools() {
+                    note("PASS Chromium shutdown cancelled pending browser diagnostics once")
+                } else {
+                    fail("Browser diagnostics could not cancel a pending request during shutdown")
+                }
+            }
             host.close()
             note("PASS Chromium invoked its production stopping callback")
         }
@@ -363,12 +379,17 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 phase = .quitting
                 quit()
             }
-        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .printing, .devTools, .adoption, .updating, .quitting: break
+        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .printing, .devTools, .browserDiagnostics, .adoption, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
 
     private func completeChecks() {
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_BROWSER_DIAGNOSTICS_CHECK"] == "1", !browserDiagnosticsVerified {
+            phase = .browserDiagnostics
+            Task { await verifyBrowserDiagnostics() }
+            return
+        }
         if ProcessInfo.processInfo.environment["CRA_HOSTED_DEVTOOLS_CHECK"] == "1", !devToolsVerified, let browser {
             phase = .devTools
             Task { await verifyDevTools(browser) }
@@ -465,6 +486,45 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             quit()
         }
         #endif
+    }
+
+    private func verifyBrowserDiagnostics() async {
+        func send(_ method: String, params: String = "{}", session: String? = nil) async -> (String?, String?) {
+            await withCheckedContinuation { continuation in
+                CraCEFRuntime.sendBrowserDevToolsMethod(method, params: params, sessionID: session) { result, error in
+                    continuation.resume(returning: (result, error))
+                }
+            }
+        }
+        func decode(_ result: String?) -> [String: Any]? {
+            result.flatMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
+        }
+        guard CraCEFRuntime.hasBrowserDevTools() else {
+            fail("The production browser diagnostics target is unavailable")
+            return
+        }
+        let (versionJSON, versionError) = await send("Browser.getVersion")
+        let versionFields = decode(versionJSON)
+        let (systemJSON, systemError) = await send("SystemInfo.getInfo", params: "")
+        let devices = (decode(systemJSON)?["gpu"] as? [String: Any])?["devices"] as? [[String: Any]]
+        guard versionError == nil, systemError == nil,
+              (versionFields?["product"] as? String)?.hasSuffix("/" + version) == true,
+              (versionFields?["protocolVersion"] as? String)?.isEmpty == false,
+              let devices, !devices.isEmpty, devices.allSatisfy({ $0["vendorId"] is NSNumber }) else {
+            fail("Chromium did not return its pinned browser version and real GPU devices: \(versionError ?? ""), \(systemError ?? "")")
+            return
+        }
+        note("PASS The original browser method received Chromium version and \(devices.count) native GPU device(s)")
+        let unsupported = await send("Target.getTargets")
+        let invalidSession = await send("Browser.getVersion", session: "fixture")
+        let invalidParams = await send("SystemInfo.getInfo", params: #"{"unknown":1}"#)
+        guard [unsupported, invalidSession, invalidParams].allSatisfy({ $0.0 == nil && $0.1 != nil }) else {
+            fail("Browser diagnostics accepted an unsupported method, session or parameters")
+            return
+        }
+        note("PASS Browser diagnostics rejected target enumeration, a foreign session and extra parameters")
+        browserDiagnosticsVerified = true
+        completeChecks()
     }
 
     private func verifyEditing(_ browser: CraBrowser) async {

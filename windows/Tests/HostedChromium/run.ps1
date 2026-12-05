@@ -29,6 +29,7 @@ param(
     [switch] $Zoom,
     [switch] $Print,
     [switch] $DevTools,
+    [switch] $BrowserDiagnostics,
     [switch] $IncognitoSession,
     [switch] $Translation,
     [switch] $Adoption,
@@ -68,6 +69,7 @@ if (!$OnDesktop) {
     if ($Zoom) { $args += ' -Zoom' }
     if ($Print) { $args += ' -Print' }
     if ($DevTools) { $args += ' -DevTools' }
+    if ($BrowserDiagnostics) { $args += ' -BrowserDiagnostics' }
     if ($IncognitoSession) { $args += ' -IncognitoSession' }
     if ($TabMenu) { $args += ' -TabMenu' }
     if ($History) { $args += ' -History' }
@@ -295,6 +297,7 @@ try {
     if ($Zoom) { $env:CRA_HOSTED_ZOOM_CHECK = '1' }
     if ($Print) { $env:CRA_HOSTED_PRINT_CHECK = '1' }
     if ($DevTools) { $env:CRA_HOSTED_DEVTOOLS_CHECK = '1' }
+    if ($BrowserDiagnostics) { $env:CRA_HOSTED_BROWSER_DIAGNOSTICS_CHECK = '1' }
     if ($IncognitoSession) { $env:CRA_HOSTED_INCOGNITO_SESSION_CHECK = '1' }
     if ($TabMenu) { $env:CRA_HOSTED_TAB_MENU_CHECK = '1' }
     if ($History) { $env:CRA_HOSTED_HISTORY_CHECK = '1' }
