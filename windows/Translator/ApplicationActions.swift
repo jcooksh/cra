@@ -1,5 +1,28 @@
 import SwiftSyntax
 
+/// A field editor reports standard command selectors by name. Only translate
+/// identity comparisons here. An invocation needs a real target and action.
+func comparedTextCommand(_ selector: MacroExpansionExprSyntax) -> String? {
+    guard selector.arguments.count == 1, let argument = selector.arguments.first, argument.label == nil,
+          let reference = argument.expression.as(MemberAccessExprSyntax.self),
+          let base = reference.base?.trimmedDescription, ["NSResponder", "AppKit.NSResponder"].contains(base),
+          reference.declName.argumentNames?.arguments.map({ $0.name.text }) == ["_"] else { return nil }
+    let command = reference.declName.baseName.text
+    let commands = ["cancelOperation", "complete", "deleteBackward", "insertBacktab", "insertLineBreak",
+                    "insertNewline", "insertNewlineIgnoringFieldEditor", "insertTab", "moveDown", "moveRight",
+                    "moveToEndOfLine", "moveUp"]
+    guard commands.contains(command) else { return nil }
+    if let pattern = selector.parent?.as(ExpressionPatternSyntax.self), pattern.parent?.is(SwitchCaseItemSyntax.self) == true {
+        return command + ":"
+    }
+    guard let comparison = selector.parent?.parent?.as(SequenceExprSyntax.self) else { return nil }
+    let elements = Array(comparison.elements)
+    guard elements.count == 3, elements.first?.id == selector.id || elements.last?.id == selector.id,
+          let operation = elements[1].as(BinaryOperatorExprSyntax.self), ["==", "!="].contains(operation.operator.text)
+    else { return nil }
+    return command + ":"
+}
+
 struct ApplicationActionMatch {
     let attribute: AttributeSyntax?
     let replacement: String

@@ -135,7 +135,9 @@ private final class CompatibilityEdits: SyntaxVisitor {
 
     override func visit(_ node: MacroExpansionExprSyntax) -> SyntaxVisitorContinueKind {
         guard node.macroName.text == "selector" else { return .visitChildren }
-        if let match = matchApplicationAction(node), prepareApplication || match.attribute != nil {
+        if prepareApplication, let name = comparedTextCommand(node) {
+            edits.append(Edit(node, "AppKit.Selector(\"\(name)\")"))
+        } else if let match = matchApplicationAction(node), prepareApplication || match.attribute != nil {
             if let attribute = match.attribute {
                 usedAttributes.insert(attribute.positionAfterSkippingLeadingTrivia.utf8Offset)
             }

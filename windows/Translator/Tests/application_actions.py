@@ -40,6 +40,16 @@ final class MenuTarget: NSObject {
     }
     #endif
 
+    func isCommit(_ selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)): return true
+        default: return selector != #selector(AppKit.NSResponder.cancelOperation(_:))
+        }
+    }
+    func sendUntouched() {
+        NSApp.sendAction(#selector(NSResponder.insertNewline(_:)), to: nil, from: self)
+    }
+
     @objc private func unsupported(_ sender: NSMenuItem) {}
     func observe(button: NSButton) {
         button.target = self
@@ -65,6 +75,9 @@ def main():
 
         assert translate(executable, source, output) == output
         translated = output.read_text(encoding="utf-8")
+        assert 'case AppKit.Selector("insertNewline:")' in translated
+        assert 'selector != AppKit.Selector("cancelOperation:")' in translated
+        assert 'sendAction(#selector(NSResponder.insertNewline(_:))' in translated
         assert translated.startswith("#sourceLocation(file: ")
         assert source.name in translated.splitlines()[0]
         assert "AppKit.Selector(Button.self, sender: AppKit.NSButton.self)" in translated
@@ -85,7 +98,7 @@ def main():
         assert translate(executable, source, output) == output
         assert output.stat().st_mtime_ns == before
 
-        untouched = APP_SOURCE[APP_SOURCE.index("    #if os(macOS)"):APP_SOURCE.index("    @objc private func unsupported")]
+        untouched = APP_SOURCE[APP_SOURCE.index("    #if os(macOS)"):APP_SOURCE.index("    func isCommit")]
         source.write_text("final class CocoaOnly {\n" + untouched + "}\n", encoding="utf-8")
         assert translate(executable, source, output) == source
         assert output.stat().st_mtime_ns == before
