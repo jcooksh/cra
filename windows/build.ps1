@@ -376,6 +376,14 @@ foreach ($name in 'cra-mark@2x.png', 'cra-mark-mono.png') {
     Copy-Item -LiteralPath (Join-Path $repo "resources/brand/$name") -Destination $brand -Force
 }
 if ($FullCore) {
+    $watchSources = @('Sources/Cra/App/CraCoreExports.swift', 'Sources/Cra/Perf/Perf.swift',
+        'Sources/Cra/Services/Persistence.swift', 'Sources/Cra/Services/CraLog.swift', 'Sources/Cra/Services/Scheduler.swift',
+        'Sources/Cra/Services/PageWatchService.swift', 'Sources/Cra/Services/PageWatchNotifier.swift',
+        'Tests/Support/ManualScheduler.swift', 'Tests/PageWatchServiceTests.swift' | ForEach-Object { Join-Path $repo $_ })
+    $watchTest = Join-Path $appOutput 'CraPageWatchServiceTests.exe'
+    & $swift @common -parse-as-library -whole-module-optimization -emit-executable -module-name CraPageWatchServiceTests `
+        -o $watchTest @watchSources @coreArguments @frameworkObjects @objects @system
+    Copy-CraSwiftRuntime $swift $watchTest $appOutput
     $icons = Join-Path $appOutput 'app-icons'
     $null = New-Item -ItemType Directory -Path $icons -Force
     Copy-Item -Path (Join-Path $repo 'resources/app-icons/*.png') -Destination $icons -Force

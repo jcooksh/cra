@@ -1,4 +1,8 @@
 import Foundation
+#if os(Windows)
+import WinSDK
+import ucrt
+#endif
 
 /// Max ▸ Notify Me with the production service and notifier, a manual clock, a scripted site and a scripted model: what
 /// each check leaves in page-watches.json and which notifications go out, never the wall clock or a real page.
@@ -10,7 +14,16 @@ enum PageWatchServiceTests {
     static func main() async {
         let data = FileManager.default.temporaryDirectory.appendingPathComponent("cra-page-watch-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: data) }
+        #if os(Windows)
+        let isolated = data.path.withCString(encodedAs: UTF16.self) { path in
+            "CRA_DATA_DIR".withCString(encodedAs: UTF16.self) { key in
+                _wputenv_s(key, path) == 0 && SetEnvironmentVariableW(key, path)
+            }
+        }
+        guard isolated else { fatalError("Could not isolate the page-watch test data") }
+        #else
         setenv("CRA_DATA_DIR", data.path, 1)
+        #endif
         await nothingRunsWhileOffOrWithoutTheModel()
         await theFirstCheckIsABaselineThatOnlyReadsTheSentence()
         await anUnchangedPageAsksNothing()

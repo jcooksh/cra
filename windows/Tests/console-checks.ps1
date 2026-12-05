@@ -44,6 +44,12 @@ if ($SwiftTesting) {
         Tee-Object -FilePath $Receipt
     if ($status -ne 0 -or $total -eq 0 -or $failed -ne 0) { exit 1 }
     'PASS framework integration finished' | Tee-Object -FilePath $Receipt -Append
+} elseif ([IO.Path]::GetFileName($Executable) -eq 'CraPageWatchServiceTests.exe') {
+    $lines = @(& $Executable)
+    $status = $LASTEXITCODE
+    @($confirmation) + $lines | Tee-Object -FilePath $Receipt
+    if ($status -ne 0 -or !($lines -match '^Page watch: [1-9][0-9]* checks passed$')) { exit 1 }
+    'PASS framework integration finished' | Tee-Object -FilePath $Receipt -Append
 } else {
     & $Executable --self-test --result $Receipt
     $status = $LASTEXITCODE
