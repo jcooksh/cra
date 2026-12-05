@@ -100,3 +100,37 @@ public func IOPSNotificationCreateRunLoopSource(_ callback: IOPowerSourceCallbac
 @MainActor public func CFRunLoopAddSource(_ runLoop: CFRunLoop, _ source: CFRunLoopSource, _ mode: CFRunLoopMode) {
     source.schedule()
 }
+
+/// Windows suspend and resume events delivered on the application's main queue.
+public final class WindowsSystemPowerObservation {
+    public enum Event: Equatable, Sendable { case willSleep, didWake }
+
+    private final class Callback: Sendable {
+        let handler: @MainActor @Sendable (Event) -> Void
+
+        init(_ handler: @escaping @MainActor @Sendable (Event) -> Void) { self.handler = handler }
+    }
+
+    private let callback: Callback
+    private let token: UInt
+
+    public init?(_ handler: @escaping @MainActor @Sendable (Event) -> Void) {
+        let callback = Callback(handler)
+        let token = craSystemPowerSubscribe({ context, value in
+            guard let context else { return }
+            let event: Event
+            switch value {
+            case Int32(CraSystemWillSleep): event = .willSleep
+            case Int32(CraSystemDidWake): event = .didWake
+            default: return
+            }
+            let callback = Unmanaged<Callback>.fromOpaque(context).takeUnretainedValue()
+            DispatchQueue.main.async { [weak callback] in callback?.handler(event) }
+        }, Unmanaged.passUnretained(callback).toOpaque())
+        guard token != 0 else { return nil }
+        self.callback = callback
+        self.token = token
+    }
+
+    deinit { craSystemPowerUnsubscribe(token) }
+}

@@ -431,6 +431,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.systemDidWake() }
         }
+        #if os(Windows)
+        WindowsWorkspacePower.start()
+        #endif
     }
 
     // MARK: "Auto archived N tabs"
@@ -490,18 +493,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
+    #if os(macOS)
     /// Chromium's audio service as the Mac went to sleep: waking says whether it lived (#286).
     private var audioServiceBeforeSleep: pid_t?
+    #endif
 
     private func systemWillSleep() {
+        #if os(macOS)
         audioServiceBeforeSleep = PerfProcessSampler.audioServicePID()
         CraLog.note(AudioServiceWake.sleepLine(pid: audioServiceBeforeSleep))
+        #else
+        CraLog.note("tab sleep: Windows is suspending")
+        #endif
     }
 
     private func systemDidWake() {
+        #if os(macOS)
         CraLog.note("tab sleep: the Mac woke")
         CraLog.note(AudioServiceWake.line(beforeSleep: audioServiceBeforeSleep, now: PerfProcessSampler.audioServicePID()))
         audioServiceBeforeSleep = nil
+        #else
+        CraLog.note("tab sleep: Windows woke")
+        #endif
         for w in mainWindows { w.browsers.systemDidWake() }
         sleepIdleTabs()
     }
@@ -799,7 +812,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                       warnBeforeQuitting: store.settings.warnBeforeQuitting)
     }
 
-    func applicationWillShutdown() { MCPServer.shared.stop(); MCPServer.shared.flushSaves(); store.saveAll() }
+    func applicationWillShutdown() {
+        #if os(Windows)
+        WindowsWorkspacePower.stop()
+        #endif
+        MCPServer.shared.stop()
+        MCPServer.shared.flushSaves()
+        store.saveAll()
+    }
 
     /// Sparkle quits Cra to install an update and starts it again: no quit confirmation.
     func prepareForUpdateRelaunch() {
