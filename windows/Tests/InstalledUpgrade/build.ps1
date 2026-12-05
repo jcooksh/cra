@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)][string] $VelopackAssembly,
     [string] $VelopackArchive,
     [string] $TranslatorExecutable,
+    [string] $SourceCommit,
     [string] $SourceRoot = (Join-Path $PSScriptRoot '../../..')
 )
 
@@ -28,7 +29,7 @@ $env:DOTNET_ROOT=Split-Path $dotnet -Parent
 if ((& $dotnet $vpk --help | Out-String) -notmatch 'Velopack CLI 1\.2\.161\b') { throw 'The production component uses Velopack CLI 1.2.161.' }
 
 $cached=Join-Path $root 'browser-build'
-& (Join-Path $base 'build.ps1') -SourceRoot $source -OutputDirectory $cached -VelopackArchive $VelopackArchive -TranslatorExecutable $TranslatorExecutable
+& (Join-Path $base 'build.ps1') -SourceRoot $source -OutputDirectory $cached -VelopackArchive $VelopackArchive -TranslatorExecutable $TranslatorExecutable -SourceCommit $SourceCommit
 . (Join-Path $windows 'SwiftToolchain.ps1')
 . (Join-Path $windows 'NativeUpdateHost.ps1')
 . (Join-Path $windows 'UpdateConfiguration.ps1')
