@@ -353,6 +353,11 @@ open class NSTextField: NSControl {
     }
     public var maximumNumberOfLines = 0 { didSet { needsDisplay = true } }
     public var preferredMaxLayoutWidth: CGFloat = 0 { didSet { needsDisplay = true } }
+
+    @_spi(WindowsHosting)
+    public var hostedParagraph: (lineLimit: Int, lineSpacing: CGFloat)? {
+        didSet { needsDisplay = true }
+    }
     public var lineBreakMode: NSLineBreakMode {
         get { cell?.lineBreakMode ?? .byClipping }
         set { cell?.lineBreakMode = newValue }
@@ -373,10 +378,24 @@ open class NSTextField: NSControl {
             if !attributedLabel.string.isEmpty { return size }
         }
         let width = proposedWidth ?? (preferredMaxLayoutWidth > 0 ? preferredMaxLayoutWidth : nil)
+        if let paragraph = paragraphStyle(width: width) {
+            let text = Array(stringValue.utf16) + [0]
+            let size = text.withUnsafeBufferPointer { craMeasureParagraph($0.baseAddress, paragraph) }
+            return NSSize(width: ceil(size.width), height: ceil(size.height))
+        }
         let wrapWidth = cell?.wrapsText == true && maximumNumberOfLines != 1 ? width : nil
         let size = measured(stringValue, using: resolvedFont, wrapWidth: wrapWidth)
         let height = maximumLineHeight ?? size.height
         return NSSize(width: size.width, height: min(size.height, height))
+    }
+
+    fileprivate func paragraphStyle(width: CGFloat?) -> CraParagraphStyle? {
+        guard let hostedParagraph else { return nil }
+        return CraParagraphStyle(fontSize: Double(resolvedFont.pointSize),
+                                 width: width.map { $0.isFinite ? min(Double(Int32.max), max(0, Double($0))) : -1 } ?? -1,
+                                 spacing: min(Double(Int32.max), Double(hostedParagraph.lineSpacing)),
+                                 weight: resolvedFont.weight.rawValue, monospaced: resolvedFont.monospaced ? 1 : 0,
+                                 lineLimit: Int32(clamping: hostedParagraph.lineLimit))
     }
 
     fileprivate var maximumLineHeight: CGFloat? {
@@ -554,12 +573,19 @@ public extension NSWindow {
                           alignment: appearance.alignment)
                 return
             }
+            let text = Array(appearance.text.utf16) + [0]
+            if let paragraph = (view as? NSTextField)?.paragraphStyle(width: frame.width) {
+                text.withUnsafeBufferPointer {
+                    craPaintParagraph(dc, pixels(frame), pixels(clip), $0.baseAddress, paragraph,
+                                      Double(scale), appearance.color.nativeRGB, appearance.alignment.rawValue)
+                }
+                return
+            }
             var textFrame = frame
             if let height = (view as? NSTextField)?.maximumLineHeight, height < frame.height {
                 textFrame.origin.y = frame.maxY - height
                 textFrame.size.height = height
             }
-            let text = Array(appearance.text.utf16) + [0]
             text.withUnsafeBufferPointer {
                 craPaintControl(dc, pixels(textFrame), pixels(clip), $0.baseAddress, Int32((appearance.font.pointSize * scale).rounded()),
                                 appearance.color.nativeRGB, appearance.truncate ? 1 : 0, appearance.alignment.rawValue,

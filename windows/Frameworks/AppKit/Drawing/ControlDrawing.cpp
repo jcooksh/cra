@@ -5,6 +5,10 @@
 #include <wrl/client.h>
 #include <mutex>
 #include <cwchar>
+#include <algorithm>
+#include <cmath>
+#include <climits>
+#include <string>
 #include <vector>
 
 #include "include/CraControls.h"
@@ -115,6 +119,108 @@ CraLabelSize craMeasureLabel(const uint16_t *text, int32_t fontPixels, int32_t w
     }
     ReleaseDC(nullptr, dc);
     return result;
+}
+
+namespace {
+class ParagraphLayout {
+public:
+    ParagraphLayout(const uint16_t *text, CraParagraphStyle style) {
+        using Microsoft::WRL::ComPtr;
+        if (!text || style.fontSize < 1) return;
+        const auto *wide = reinterpret_cast<const wchar_t *>(text);
+        const size_t length = wcslen(wide);
+        if (!length || length > INT_MAX) return;
+        static const auto factory = [] {
+            ComPtr<IDWriteFactory> result;
+            DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                reinterpret_cast<IUnknown **>(result.GetAddressOf()));
+            return result;
+        }();
+        if (!factory) return;
+
+        ComPtr<IDWriteTextFormat> format;
+        ComPtr<IDWriteTextLayout> layout;
+        if (FAILED(factory->CreateTextFormat(controlFamily(style.monospaced != 0), nullptr,
+                   static_cast<DWRITE_FONT_WEIGHT>(style.weight), DWRITE_FONT_STYLE_NORMAL,
+                   DWRITE_FONT_STRETCH_NORMAL, static_cast<float>(style.fontSize), L"", format.GetAddressOf()))) return;
+        if (style.lineLimit == 1 || style.width < 0)
+            format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        const float width = style.width < 0 ? static_cast<float>(INT_MAX) : static_cast<float>(std::max(1.0, style.width));
+        if (FAILED(factory->CreateTextLayout(wide, static_cast<UINT32>(length), format.Get(), width,
+                                            static_cast<float>(INT_MAX), layout.GetAddressOf()))) return;
+
+        DWRITE_TEXT_METRICS metrics{};
+        if (FAILED(layout->GetMetrics(&metrics)) || !metrics.lineCount) return;
+        lines.resize(metrics.lineCount);
+        UINT32 count = 0;
+        if (FAILED(layout->GetLineMetrics(lines.data(), metrics.lineCount, &count))) {
+            lines.clear();
+            return;
+        }
+        if (style.lineLimit > 0) count = std::min(count, static_cast<UINT32>(style.lineLimit));
+        truncated = count < lines.size();
+        lines.resize(count);
+        size = {style.width < 0 ? metrics.width : std::min(style.width, static_cast<double>(metrics.width)), 0, count};
+        for (const auto &line : lines) size.height += line.height;
+        if (count > 1) size.height += (count - 1) * style.spacing;
+    }
+
+    CraParagraphSize size{};
+    std::vector<DWRITE_LINE_METRICS> lines;
+    bool truncated = false;
+};
+} // namespace
+
+CraParagraphSize craMeasureParagraph(const uint16_t *text, CraParagraphStyle style) {
+    return ParagraphLayout(text, style).size;
+}
+
+void craPaintParagraph(void *rawDC, CraControlRect frame, CraControlRect clip, const uint16_t *text,
+                       CraParagraphStyle style, double scale, uint32_t foregroundRGB, int32_t alignment) {
+    if (!rawDC || frame.width <= 0 || frame.height <= 0 || clip.width <= 0 || clip.height <= 0) return;
+    const ParagraphLayout layout(text, style);
+    if (layout.lines.empty()) return;
+    HDC dc = static_cast<HDC>(rawDC);
+    const int state = SaveDC(dc);
+    if (!state) return;
+    const RECT bounds = rect(frame);
+    const RECT clipping = rect(clip);
+    IntersectClipRect(dc, clipping.left, clipping.top, clipping.right, clipping.bottom);
+    IntersectClipRect(dc, bounds.left, bounds.top, bounds.right, bounds.bottom);
+    HFONT font = attributedFont(static_cast<int>(std::round(style.fontSize * scale)), style.weight, style.monospaced != 0);
+    if (font) {
+        HGDIOBJ previous = SelectObject(dc, font);
+        if (previous && previous != HGDI_ERROR) {
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, colour(foregroundRGB));
+            const UINT format = DT_SINGLELINE | DT_NOPREFIX |
+                (alignment == 1 ? DT_CENTER : alignment == 2 ? DT_RIGHT : DT_LEFT) |
+                (style.lineLimit > 0 ? DT_END_ELLIPSIS : 0);
+            const auto *wide = reinterpret_cast<const wchar_t *>(text);
+            double y = 0;
+            size_t offset = 0;
+            for (size_t index = 0; index < layout.lines.size(); ++index) {
+                const auto &line = layout.lines[index];
+                if (y * scale >= frame.height) break;
+                const long top = frame.y + static_cast<long>(std::round(y * scale));
+                const long bottom = frame.y + static_cast<long>(std::round((y + line.height) * scale));
+                RECT box{bounds.left, top, bounds.right, bottom};
+                const int chars = static_cast<int>(line.length - line.trailingWhitespaceLength);
+                if (layout.truncated && index + 1 == layout.lines.size()) {
+                    std::wstring tail(wide + offset, chars);
+                    tail += L'\x2026';
+                    DrawTextW(dc, tail.c_str(), static_cast<int>(tail.size()), &box, format | DT_VCENTER);
+                } else if (chars > 0) {
+                    DrawTextW(dc, wide + offset, chars, &box, format | DT_VCENTER);
+                }
+                offset += line.length;
+                y += line.height + style.spacing;
+            }
+            SelectObject(dc, previous);
+        }
+        DeleteObject(font);
+    }
+    RestoreDC(dc, state);
 }
 
 void craPaintControl(void *rawDC, CraControlRect frame, CraControlRect clip, const uint16_t *text,

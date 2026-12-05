@@ -31,6 +31,20 @@ enum CraControlColor {
 
 uint32_t craControlColor(enum CraControlColor role);
 CraLabelSize craMeasureLabel(const uint16_t *text, int32_t fontPixels, int32_t wrapWidth, int32_t weight);
+typedef struct {
+    double fontSize, width, spacing;
+    int32_t weight, monospaced, lineLimit;
+} CraParagraphStyle;
+
+typedef struct {
+    double width, height;
+    uint32_t lines;
+} CraParagraphSize;
+
+CraParagraphSize craMeasureParagraph(const uint16_t *text, CraParagraphStyle style);
+void craPaintParagraph(void *dc, CraControlRect frame, CraControlRect clip, const uint16_t *text,
+                       CraParagraphStyle style, double scale, uint32_t foregroundRGB, int32_t alignment);
+
 enum CraControlButton {
     CraNotAButton,
     CraPushButton,
