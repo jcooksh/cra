@@ -18,6 +18,7 @@ void CraUpdateInitialize(void);
 CraUpdateManager *CraUpdateCreate(const char *baseURL, const char *packageID,
                                   const char *channel, CraUpdateDecodeFeed decode, void *context);
 void CraUpdateDestroy(CraUpdateManager *manager);
+const char *CraUpdateInstalledVersion(const CraUpdateManager *manager);
 
 // -1 error, 0 up to date, 1 verified offer, 2 already staged.
 int CraUpdateDiscover(CraUpdateManager *manager);

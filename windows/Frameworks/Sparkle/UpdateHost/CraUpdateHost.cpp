@@ -67,6 +67,7 @@ struct CraUpdateManager {
     fs::path packages;
     std::string baseURL;
     std::string channel;
+    std::string installedVersion;
     std::string error;
     CraUpdateDecodeFeed decode = nullptr;
     void *context = nullptr;
@@ -255,6 +256,11 @@ CraUpdateManager *CraUpdateCreate(const char *baseURL, const char *packageID, co
         std::array<char, 256> id{};
         const size_t idLength = vpkc_get_app_id(manager->native, id.data(), id.size());
         if (idLength == 0 || idLength > id.size() || _stricmp(id.data(), packageID) != 0) return nullptr;
+        std::array<char, 256> version{};
+        const size_t versionLength = vpkc_get_current_version(manager->native, version.data(), version.size());
+        if (versionLength == 0 || versionLength > version.size() ||
+            version.front() == '\0' || version.back() != '\0') return nullptr;
+        manager->installedVersion = version.data();
         return manager.release();
     } catch (...) {
         return nullptr;
@@ -262,6 +268,10 @@ CraUpdateManager *CraUpdateCreate(const char *baseURL, const char *packageID, co
 }
 
 void CraUpdateDestroy(CraUpdateManager *manager) { delete manager; }
+
+const char *CraUpdateInstalledVersion(const CraUpdateManager *manager) {
+    return manager ? manager->installedVersion.c_str() : nullptr;
+}
 
 int CraUpdateDiscover(CraUpdateManager *manager) {
     if (!manager) return -1;

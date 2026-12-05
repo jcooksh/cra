@@ -161,12 +161,13 @@ final class SoftwareUpdater: NSObject {
         let d = UserDefaults.standard
         launchedByAutoUpdate = d.bool(forKey: Keys.autoRelaunch)
         d.removeObject(forKey: Keys.autoRelaunch)
-        if let build = d.string(forKey: Keys.pendingBuild) {
-            d.removeObject(forKey: Keys.pendingBuild)
-            if build == Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
-                updatedTo = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-            }
+        let pendingBuild = d.string(forKey: Keys.pendingBuild)
+        d.removeObject(forKey: Keys.pendingBuild)
+        #if !os(Windows)
+        if let pendingBuild, pendingBuild == Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+            updatedTo = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         }
+        #endif
         // Dev builds carry no feed (scripts/build.sh drops SUFeedURL outside releases), so they
         // never replace themselves with a release.
         #if os(Windows)
@@ -183,6 +184,9 @@ final class SoftwareUpdater: NSObject {
             return
         }
         updater = u
+        #if os(Windows)
+        if let version = u.installedVersion, version == pendingBuild { updatedTo = version }
+        #endif
         isAvailable = true
         automaticallyUpdates = u.automaticallyDownloadsUpdates
         let nc = NotificationCenter.default

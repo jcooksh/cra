@@ -20,8 +20,8 @@ to the application’s usual quit flow. After any window or download blocker
 declines the request, call `applicationDeclinedUpdateRelaunch()`. After the app
 accepts termination, call `applyApprovedUpdateBeforeTermination()` and keep the
 process alive until that call returns. Cra's shared startup and quit flow calls
-these hooks on Windows. The installed browser still needs to report its package
-version and verify the updater's restart behavior against its own windows,
+these hooks on Windows, and the updater gets the installed version from Velopack.
+The browser release still needs an installed upgrade check with its own windows,
 idle status and downloads.
 
 Use `windows/package-release.ps1` with Velopack CLI 1.2.161 to package the staged

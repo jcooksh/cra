@@ -15,10 +15,15 @@ enum WindowsUpdateResult: Sendable {
 }
 
 protocol WindowsUpdateWorking: Sendable {
+    var installedVersion: String? { get }
     func discover() async -> WindowsUpdateResult
     func stage(progress: @escaping @Sendable (UInt64) -> Void) async -> String?
     func discard() async
     @MainActor func applyOnExit(relaunch: Bool) -> Bool
+}
+
+extension WindowsUpdateWorking {
+    var installedVersion: String? { nil }
 }
 
 final class WindowsUpdateWorker: WindowsUpdateWorking, @unchecked Sendable {
@@ -26,6 +31,7 @@ final class WindowsUpdateWorker: WindowsUpdateWorking, @unchecked Sendable {
     private let lock = NSLock()
     private let feed: SignedCraFeed
     private var manager: OpaquePointer?
+    private(set) var installedVersion: String?
 
     init?() {
         let config = WindowsUpdateBuildConfiguration.self
@@ -36,12 +42,18 @@ final class WindowsUpdateWorker: WindowsUpdateWorking, @unchecked Sendable {
               config.channel.range(of: #"\A[A-Za-z0-9._-]+\z"#, options: .regularExpression) != nil else { return nil }
 
         feed = SignedCraFeed(channel: config.channel, packageID: config.packageID, publicKey: key)
-        manager = CraUpdateCreate(config.baseURL, config.packageID, config.channel, { context, bytes, count in
+        guard let opened = CraUpdateCreate(config.baseURL, config.packageID, config.channel, { context, bytes, count in
             guard let context, let bytes else { return nil }
             return Unmanaged<WindowsUpdateWorker>.fromOpaque(context).takeUnretainedValue()
                 .feed.decode(bytes, count: count)
-        }, Unmanaged.passUnretained(self).toOpaque())
-        if manager == nil { return nil }
+        }, Unmanaged.passUnretained(self).toOpaque()) else { return nil }
+        guard let version = CraUpdateInstalledVersion(opened),
+              let installed = String(validatingCString: version) else {
+            CraUpdateDestroy(opened)
+            return nil
+        }
+        manager = opened
+        installedVersion = installed
     }
 
     deinit { if let manager { CraUpdateDestroy(manager) } }

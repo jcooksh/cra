@@ -106,6 +106,7 @@ public final class SPUUpdater {
     private var relaunch = false
     private var queuedInstaller = false
     public private(set) var lastUpdateCheckDate: Date?
+    public var installedVersion: String? { worker?.installedVersion }
 
     public var automaticallyDownloadsUpdates: Bool {
         get { preferences.object(forKey: "SUAutomaticallyUpdate") as? Bool ?? true }
