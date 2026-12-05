@@ -744,9 +744,11 @@ open class NSView: NSResponder {
         let intersection = rect.intersection(clip)
         let layer = self.layer
         func sublayerClip(_ sublayer: CALayer) -> CGRect {
-            guard sublayer is CAGradientLayer, layer?.masksToBounds != true, !clipsToBounds else { return intersection }
-            // The capture bubble's radial glows deliberately extend beyond its NSView.
-            let rect = sublayer.presentationFrame
+            guard layer?.masksToBounds != true, !clipsToBounds else { return intersection }
+            let castsShadow = sublayer.hasShadowInTree
+            guard castsShadow || sublayer is CAGradientLayer else { return intersection }
+            // Shadows and the capture bubble's glows can extend beyond the owning view.
+            let rect = castsShadow ? NSGraphicsContext.layerPaintBounds(sublayer) : sublayer.presentationFrame
             if let layer, let transform = layer.sublayerPlacement(in: layoutBounds.size, transform: layer.presentationSublayerTransform) {
                 return clip.intersection(visualRect(rect.applying(transform)))
             }
@@ -768,9 +770,9 @@ open class NSView: NSResponder {
         defer { if let maskState { popLayerMask?(maskState) } }
         if !intersection.isEmpty, opacity > 0 {
             drawMaterial?(self, rect, intersection, opacity)
-            if let layer, layer.backgroundColor != nil || layer.borderColor != nil {
-                if visualTransform != nil || layer.usesCustomCornerPath, let drawBacking {
-                    drawBacking(self, intersection, opacity)
+            if let layer, layer.backgroundColor != nil || layer.borderColor != nil || layer.hasShadow {
+                if visualTransform != nil || layer.usesCustomCornerPath || layer.hasShadow, let drawBacking {
+                    drawBacking(self, layer.hasShadow && !clipsToBounds ? clip : intersection, opacity)
                 } else {
                     drawLayer(NSViewLayerSnapshot(rect: rect, clip: clip, fill: layer.backgroundColor.map(NSColor.init(cgColor:)),
                                                  border: layer.borderColor.map(NSColor.init(cgColor:)), borderWidth: layer.borderWidth,

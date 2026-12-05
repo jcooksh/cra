@@ -21,6 +21,7 @@ typedef struct { double a, b, c, d, tx, ty; } CraGraphicsTransform;
 typedef struct {
     double offsetX, offsetY, blur;
     uint32_t color;
+    int32_t projectsSourceOnly;
 } CraGraphicsShadow;
 typedef struct {
     CraGraphicsTransform transform;

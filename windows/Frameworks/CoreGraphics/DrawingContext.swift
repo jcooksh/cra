@@ -66,6 +66,7 @@ struct CGShadow: Sendable {
     let offset: CGSize
     let blur: CGFloat
     let color: CGColor
+    var projectsSourceOnly = false
 }
 
 public struct CGGraphicsState: Sendable {
@@ -172,6 +173,14 @@ public final class CGContext {
         // native raster is top-down, so a positive Quartz Y goes up.
         state.shadow = CGShadow(offset: CGSize(width: offset.width, height: -offset.height),
                                 blur: max(0, blur), color: color)
+    }
+
+    /// Projects the next draw's coverage without also painting the source.
+    /// The caller supplies a local-to-device offset and Gaussian standard deviation.
+    @_spi(WindowsDrawing)
+    public func projectShadow(offset: CGSize, blur: CGFloat, color: CGColor) {
+        guard offset.width.isFinite, offset.height.isFinite, blur.isFinite else { return }
+        state.shadow = CGShadow(offset: offset, blur: max(0, blur), color: color, projectsSourceOnly: true)
     }
 
     public func setFillColor(_ color: CGColor) { state.fillColor = color }

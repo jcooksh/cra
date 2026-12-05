@@ -24,6 +24,21 @@ open class CALayer {
     public var cornerRadius: CGFloat = 0 { didSet { invalidate() } }
     public var cornerCurve: CornerCurve = .circular { didSet { invalidate() } }
     public var maskedCorners: CACornerMask = .all { didSet { if maskedCorners != oldValue { invalidate() } } }
+    public var shadowColor: CGColor? = CGColor(gray: 0, alpha: 1) { didSet { invalidate() } }
+    public var shadowOpacity: Float = 0 { didSet { invalidate() } }
+    public var shadowRadius: CGFloat = 3 { didSet { invalidate() } }
+    public var shadowOffset = CGSize(width: 0, height: -3) { didSet { invalidate() } }
+    private var modelShadowPath: CGPath?
+    public var shadowPath: CGPath? {
+        get { modelShadowPath }
+        set {
+            modelShadowPath = newValue?.copy()
+            cachedShadow = nil
+            invalidate()
+        }
+    }
+    var cachedShadow: LayerShadowRaster?
+
     public var masksToBounds = false { didSet { invalidate() } }
     private var modelBounds: CGRect = .zero
     private var modelPosition: CGPoint = .zero

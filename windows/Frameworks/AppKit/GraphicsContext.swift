@@ -97,7 +97,15 @@ public final class NSGraphicsContext {
                              windowHeight: CGFloat, scale: CGFloat) {
         guard let layer = view.layer, !layer.isHidden,
               let transform = deviceTransform(of: view, windowHeight: windowHeight, scale: scale) else { return }
-        WindowsCoreGraphics.draw(in: dc, clip: deviceClip(clip, windowHeight: windowHeight, scale: scale), transform: transform) { context in
+        let bounds = view.drawnBounds
+        var footprint = bounds
+        if let style = LayerShadowStyle(layer) {
+            let source = shadowSource(layer, bounds: bounds)
+            footprint = footprint.union(style.projection(of: source))
+        }
+        let deviceArea = deviceClip(clip, windowHeight: windowHeight, scale: scale).intersection(footprint.applying(transform))
+        WindowsCoreGraphics.draw(in: dc, clip: deviceArea, transform: transform) { context in
+            paintLayerShadow(layer, bounds: bounds, opacity: opacity, flipped: view.isFlipped, context: context)
             context.setAlpha(opacity)
             if let color = layer.backgroundColor {
                 context.setFillColor(color)
@@ -137,7 +145,7 @@ public final class NSGraphicsContext {
     }
 
     private static func paintLayers(_ layer: CALayer, in context: CGContext, opacity: CGFloat, flipped: Bool,
-                                    frame: CGRect? = nil) {
+                                    frame: CGRect? = nil, castsShadows: Bool = true) {
         guard !layer.isHidden, layer.presentationOpacity.isFinite, opacity > 0 else { return }
         let opacity = opacity * CGFloat(max(0, min(1, layer.presentationOpacity)))
         guard opacity > 0 else { return }
@@ -149,14 +157,23 @@ public final class NSGraphicsContext {
         let transform = frame == nil ? layer.presentationTransform : CATransform3DIdentity
         guard let placement = layer.placement(in: layout, transform: transform) else { return }
         context.concatenate(placement)
+        if castsShadows { paintLayerShadow(layer, bounds: bounds, opacity: opacity, flipped: flipped, context: context) }
+        paintLayerContent(layer, bounds: bounds, opacity: opacity, flipped: flipped, castsShadows: castsShadows, context: context)
+    }
+
+    private static func paintLayerContent(_ layer: CALayer, bounds: CGRect, opacity: CGFloat, flipped: Bool,
+                                          castsShadows: Bool, context: CGContext) {
         if let mask = layer.mask {
-            paintMaskedLayer(layer, mask: mask, bounds: bounds, opacity: opacity, flipped: flipped, context: context)
+            paintMaskedLayer(layer, mask: mask, bounds: bounds, opacity: opacity, flipped: flipped,
+                             castsShadows: castsShadows, context: context)
         } else {
-            paintLayerBody(layer, bounds: bounds, opacity: opacity, flipped: flipped, context: context)
+            paintLayerBody(layer, bounds: bounds, opacity: opacity, flipped: flipped,
+                           castsShadows: castsShadows, context: context)
         }
     }
 
-    private static func paintLayerBody(_ layer: CALayer, bounds: CGRect, opacity: CGFloat, flipped: Bool, context: CGContext) {
+    private static func paintLayerBody(_ layer: CALayer, bounds: CGRect, opacity: CGFloat, flipped: Bool,
+                                       castsShadows: Bool, context: CGContext) {
         context.setAlpha(opacity)
         let rounded = layer.cornerPath(in: bounds)
         if layer.masksToBounds {
@@ -190,14 +207,14 @@ public final class NSGraphicsContext {
         }
         if let sublayers = layer.sublayerPlacement(in: bounds.size, transform: layer.presentationSublayerTransform) {
             context.concatenate(sublayers)
-            for child in layer.orderedSublayers { paintLayers(child, in: context, opacity: opacity, flipped: flipped) }
+            for child in layer.orderedSublayers { paintLayers(child, in: context, opacity: opacity, flipped: flipped, castsShadows: castsShadows) }
         }
         context.restoreGState()
         paintBorder(layer, bounds: bounds, context: context)
     }
 
     private static func paintMaskedLayer(_ layer: CALayer, mask: CALayer, bounds: CGRect, opacity: CGFloat,
-                                         flipped: Bool, context: CGContext) {
+                                         flipped: Bool, castsShadows: Bool, context: CGContext) {
         guard let size = LayerRasterSize(bounds.size, transform: context.ctm) else { return }
         func surface() -> CGContext? {
             guard let bitmap = CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: 8,
@@ -210,9 +227,9 @@ public final class NSGraphicsContext {
         }
         guard let coverage = surface(), let content = surface() else { return }
         coverage.translateBy(x: -layer.bounds.minX, y: -layer.bounds.minY)
-        paintLayers(mask, in: coverage, opacity: 1, flipped: flipped)
+        paintLayers(mask, in: coverage, opacity: 1, flipped: flipped, castsShadows: false)
         guard let maskImage = coverage.makeImage() else { return }
-        paintLayerBody(layer, bounds: bounds, opacity: 1, flipped: flipped, context: content)
+        paintLayerBody(layer, bounds: bounds, opacity: 1, flipped: flipped, castsShadows: castsShadows, context: content)
         guard let image = content.makeImage() else { return }
         var pixels = image.windowsBGRA
         maskImage.windowsBGRA.withUnsafeBytes { (mask: UnsafeRawBufferPointer) in
@@ -226,6 +243,117 @@ public final class NSGraphicsContext {
             }
         }
         drawLayerPixels(pixels, size: size, bounds: bounds, flipped: flipped, opacity: opacity, context: context)
+    }
+
+    private static func shadowSource(_ layer: CALayer, bounds: CGRect) -> CGRect {
+        if let path = layer.shadowPath {
+            return path.boundingBoxOfPath.offsetBy(dx: bounds.minX - layer.bounds.minX,
+                                                    dy: bounds.minY - layer.bounds.minY)
+        }
+        return layerContentBounds(layer, bounds: bounds, includesShadows: false)
+    }
+
+    static func layerPaintBounds(_ layer: CALayer) -> CGRect {
+        let layout = layer.presentationLayoutFrame
+        let bounds = CGRect(origin: .zero, size: layout.size)
+        guard let placement = layer.placement(in: layout, transform: layer.presentationTransform) else { return .null }
+        var area = layerContentBounds(layer, bounds: bounds, includesShadows: true)
+        if !layer.masksToBounds, let style = LayerShadowStyle(layer) {
+            area = area.union(style.projection(of: shadowSource(layer, bounds: bounds)))
+        }
+        return area.applying(placement)
+    }
+
+    private static func layerContentBounds(_ layer: CALayer, bounds: CGRect, includesShadows: Bool) -> CGRect {
+        guard !layer.masksToBounds, layer.mask == nil else { return bounds }
+        var area = bounds.isEmpty ? CGRect.null : bounds
+        if let shape = layer as? CAShapeLayer, let path = shape.path {
+            let width = shape.strokeColor == nil || !shape.lineWidth.isFinite ? 0 : max(0, shape.lineWidth) / 2
+            let art = path.boundingBoxOfPath.insetBy(dx: -width, dy: -width)
+                .offsetBy(dx: bounds.minX - layer.bounds.minX, dy: bounds.minY - layer.bounds.minY)
+            area = area.union(art)
+        }
+        if let transform = layer.sublayerPlacement(in: bounds.size, transform: layer.presentationSublayerTransform) {
+            let intoBounds = CGAffineTransform(translationX: bounds.minX - layer.bounds.minX,
+                                               y: bounds.minY - layer.bounds.minY)
+            for child in layer.orderedSublayers where !child.isHidden && child.presentationOpacity > 0 {
+                let layout = child.presentationLayoutFrame
+                guard let placement = child.placement(in: layout, transform: child.presentationTransform) else { continue }
+                let childBounds = CGRect(origin: .zero, size: layout.size)
+                var art = layerContentBounds(child, bounds: childBounds, includesShadows: includesShadows)
+                if includesShadows, !child.masksToBounds, let style = LayerShadowStyle(child) {
+                    art = art.union(style.projection(of: shadowSource(child, bounds: childBounds)))
+                }
+                area = area.union(art.applying(placement.concatenating(transform).concatenating(intoBounds)))
+            }
+        }
+        return area
+    }
+
+    private static func paintLayerShadow(_ layer: CALayer, bounds: CGRect, opacity: CGFloat, flipped: Bool, context: CGContext) {
+        guard let style = LayerShadowStyle(layer), opacity > 0 else { return }
+        let source = shadowSource(layer, bounds: bounds)
+        let rect = style.projection(of: source)
+        guard !rect.isNull, !rect.isEmpty else { return }
+        let ratio = max(hypot(context.ctm.a, context.ctm.b), hypot(context.ctm.c, context.ctm.d))
+        guard ratio.isFinite, ratio > 0 else { return }
+        let scale = max(1, min(4, ratio))
+
+        let image: CGImage
+        if layer.shadowPath != nil, let cached = layer.cachedShadow, cached.style == style,
+           cached.rect == rect, cached.scale == scale, cached.flipped == flipped {
+            image = cached.image
+        } else {
+            guard let raster = rasterizeShadow(layer, bounds: bounds, source: source, rect: rect,
+                                               style: style, scale: scale, flipped: flipped) else { return }
+            image = raster
+            if layer.shadowPath != nil {
+                layer.cachedShadow = LayerShadowRaster(style: style, rect: rect, scale: scale, flipped: flipped, image: image)
+            }
+        }
+        context.saveGState()
+        defer { context.restoreGState() }
+        if layer.masksToBounds {
+            if let corner = layer.cornerPath(in: bounds) { context.clip(to: corner) }
+            else { context.clip(to: bounds) }
+        }
+        orientBitmap(in: context, bounds: rect, flipped: flipped)
+        context.setAlpha(opacity)
+        context.drawWindowsBGRA(image.windowsBGRA, width: image.width, height: image.height, in: rect)
+    }
+
+    private static func rasterizeShadow(_ layer: CALayer, bounds: CGRect, source: CGRect, rect: CGRect,
+                                        style: LayerShadowStyle, scale: CGFloat, flipped: Bool) -> CGImage? {
+        func surface(_ area: CGRect) -> CGContext? {
+            let scaling = CGAffineTransform(scaleX: scale, y: scale)
+            guard let size = LayerRasterSize(area.size, transform: scaling),
+                  let bitmap = CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: 8,
+                                         bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            if flipped { bitmap.translateBy(x: 0, y: CGFloat(size.height)) }
+            bitmap.scaleBy(x: CGFloat(size.width) / area.width,
+                           y: CGFloat(size.height) / area.height * (flipped ? -1 : 1))
+            bitmap.translateBy(x: -area.minX, y: -area.minY)
+            return bitmap
+        }
+        guard let target = surface(rect) else { return nil }
+        let deviceOffset = style.offset.applying(target.ctm)
+        target.projectShadow(offset: deviceOffset, blur: style.radius * abs(target.ctm.a), color: style.color)
+        if let path = layer.shadowPath {
+            target.translateBy(x: bounds.minX - layer.bounds.minX, y: bounds.minY - layer.bounds.minY)
+            target.setFillColor(CGColor(gray: 1, alpha: 1))
+            target.addPath(path)
+            target.fillPath()
+        } else {
+            guard let coverage = surface(source) else { return nil }
+            coverage.translateBy(x: bounds.minX, y: bounds.minY)
+            paintLayerContent(layer, bounds: CGRect(origin: .zero, size: bounds.size), opacity: 1,
+                              flipped: flipped, castsShadows: false, context: coverage)
+            guard let image = coverage.makeImage() else { return nil }
+            orientBitmap(in: target, bounds: source, flipped: flipped)
+            target.drawWindowsBGRA(image.windowsBGRA, width: image.width, height: image.height, in: source)
+        }
+        return target.makeImage()
     }
 
     private static func paintGradient(_ layer: CALayer, in bounds: CGRect, flipped: Bool, opacity: CGFloat, context: CGContext) {

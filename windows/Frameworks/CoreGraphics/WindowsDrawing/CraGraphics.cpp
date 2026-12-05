@@ -442,7 +442,7 @@ int craGraphicsDrawPath(CraGraphicsCanvas *canvas, const CraGraphicsElement *ele
             return copy && paintPath(mask, *copy, style, x, y);
         })) return 0;
     }
-    return paintPath(*graphics, path, style, canvas->x, canvas->y);
+    return style.shadow.projectsSourceOnly || paintPath(*graphics, path, style, canvas->x, canvas->y);
 }
 
 int craGraphicsDrawBGRA(CraGraphicsCanvas *canvas, const void *pixels, int width, int height,
@@ -460,5 +460,5 @@ int craGraphicsDrawBGRA(CraGraphicsCanvas *canvas, const void *pixels, int width
             return paintImage(mask, pixels, width, height, destination, alpha, interpolation);
         })) return 0;
     }
-    return paintImage(*graphics, pixels, width, height, destination, alpha, interpolation);
+    return shadow.projectsSourceOnly || paintImage(*graphics, pixels, width, height, destination, alpha, interpolation);
 }

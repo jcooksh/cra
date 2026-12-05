@@ -652,6 +652,15 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $cardShadowProof $appOutput
     Write-Host "Built $cardShadowProof from the original pane-card shadow."
 
+    $linkSummaryLayout = Join-Path $repo 'Packages/CraCore/Sources/CraCore/LinkSummaryCard.swift'
+    $linkSummaryShadow = Join-Path $repo 'Sources/Cra/UI/LinkSummaryShellView.swift'
+    $layerShadowTest = Join-Path $PSScriptRoot 'Tests/LayerShadow/main.swift'
+    $layerShadowProof = Join-Path $appOutput 'CraLayerShadowTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraLayerShadowTests `
+        -o $layerShadowProof $linkSummaryLayout $linkSummaryShadow $layerShadowTest @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $layerShadowProof $appOutput
+    Write-Host "Built $layerShadowProof from the original link preview shell."
+
     $sidebarPlusMark = Join-Path $repo 'Sources/Cra/UI/Sidebar/SidebarPlusMark.swift'
     $layerTransformTest = Join-Path $PSScriptRoot 'Tests/LayerTransforms/main.swift'
     $layerTransformProof = Join-Path $appOutput 'CraLayerTransformTests.exe'

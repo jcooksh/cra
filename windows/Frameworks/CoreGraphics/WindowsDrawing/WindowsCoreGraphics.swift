@@ -118,7 +118,8 @@ public enum WindowsCoreGraphics {
         private static func shadow(_ state: CGGraphicsState) -> CraGraphicsShadow {
             guard state.blendMode != .clear, let value = state.shadow else { return CraGraphicsShadow() }
             return CraGraphicsShadow(offsetX: Double(value.offset.width), offsetY: Double(value.offset.height),
-                                     blur: Double(value.blur), color: argb(value.color, alpha: 1))
+                                     blur: Double(value.blur), color: argb(value.color, alpha: 1),
+                                     projectsSourceOnly: value.projectsSourceOnly ? 1 : 0)
         }
 
         private static func argb(_ color: CGColor, alpha: CGFloat) -> UInt32 {
