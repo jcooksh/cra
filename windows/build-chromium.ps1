@@ -13,7 +13,9 @@ $root = (Get-Item -LiteralPath $CheckoutRoot).FullName
 $repo = Split-Path $PSScriptRoot -Parent
 $source = Join-Path $root 'src'
 $patcher = Join-Path $repo 'engine/chromium/apply-patches.py'
-$python = (Get-Command python.exe -ErrorAction Stop).Source
+$pythonCommand = Get-Command python3.bat -ErrorAction SilentlyContinue
+if (!$pythonCommand) { $pythonCommand = Get-Command python.exe -ErrorAction Stop }
+$python = $pythonCommand.Source
 
 $configuration = & (Join-Path $PSScriptRoot 'check-chromium.ps1') -CheckoutRoot $root -VerifyCheckout
 if ($Plan) {
