@@ -306,7 +306,7 @@ final class CommandBarController: CommandTextEditingModel {
 
     func commit() {
         guard let (selected, typed) = committed() else { return }
-        close()
+        close(for: .pick)
         onCommit(selected, typed, mode)
     }
 
@@ -317,10 +317,10 @@ final class CommandBarController: CommandTextEditingModel {
         if let onInstantLinks, InstantLinksService.shared.isAvailable(store), let phrase = instantLinksPhrase(selected) {
             // Before close(): the row needs to know whether the New Tab row is the open one.
             onInstantLinks(phrase, engine.searchEngine)
-            close()
+            close(for: .pick)
             return
         }
-        close()
+        close(for: .pick)
         onCommit(selected, typed, mode)
     }
 
@@ -346,7 +346,7 @@ final class CommandBarController: CommandTextEditingModel {
     func commitInBackground() {
         guard let (selected, typed) = committed() else { return }
         if onOpenInBackground(selected, typed) { return }
-        close()
+        close(for: .pick)
         onCommit(selected, typed, mode)
     }
 
@@ -354,7 +354,7 @@ final class CommandBarController: CommandTextEditingModel {
     /// hosts with no split to make (a Little Window, an empty tab), take it as Return.
     func commitInSplit() {
         guard let (selected, typed) = committed() else { return }
-        close()
+        close(for: .pick)
         if !onOpenInSplit(selected, typed) { onCommit(selected, typed, mode) }
     }
 
@@ -498,8 +498,16 @@ final class CommandBarController: CommandTextEditingModel {
                           faviconKey: s.faviconKey, symbol: s.symbol, trailing: nil, score: s.score, loose: s.loose)
     }
 
-    func close() {
+    /// How the bar is closing, read by `onClose`: a pick, or a dismissal (Esc, its ✕, a click past it). Add Split
+    /// View's empty pane goes with a dismissed bar (EmptyPaneBar, #1226).
+    private(set) var closing: EmptyPaneBar.Closing = .dismissed
+
+    func close() { close(for: .dismissed) }
+
+    private func close(for how: EmptyPaneBar.Closing) {
         guard isOpen else { return }
+        closing = how
+        defer { closing = .dismissed }
         isOpen = false
         scope = nil
         searchEngineWatcher?.cancel()

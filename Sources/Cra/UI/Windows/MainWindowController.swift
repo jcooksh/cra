@@ -84,6 +84,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     private var commandBarAnchor: NSRect?
     /// ⌘L opened Arc's panel over the focused page's developer bar (#663 follow-up).
     private var commandBarOverDeveloperBar = false
+    /// The empty split pane the open bar is filling (Add Split View): it closes with the bar when nothing is picked (#1226).
+    private var commandBarEmptyPane: UUID?
     private var commandBarClosingClick = DismissingClick()
     /// The window that took the keys from the bar and closed it (#429); nil when the bar closed itself.
     private var commandBarLostKeysTo: CommandBarClosing.KeyHolder?
@@ -188,6 +190,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         statusBubble.peekOnShiftClick = { [weak self] in
             guard let self else { return false }
             return self.app.store.settings.peekOnShiftClick
+        }
+        // ⌥⇧ says "in a new tab" where "⌥⇧-click opens tab in group" takes the click (BrowserManager, GroupLinkClick).
+        statusBubble.optionShiftOpensTab = { [weak self] in
+            guard let self, self.app.store.settings.optionShiftClickOpensTabInGroup, let id = self.browsers.visibleTabID else { return false }
+            return GroupLinkClick.groupSlot(of: id, atTop: self.app.store.settings.newTabsAtTop, item: { self.app.store.item($0) }) != nil
         }
         shell.sidebarWidth = CGFloat(store.prefs.sidebarWidth)
         shell.sidebarVisible = sidebarVisible
@@ -669,6 +676,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 self?.openTabInSplit(uuid)
             } else if id.hasPrefix("castTab:"), let uuid = UUID(uuidString: String(id.dropFirst(8))) {
                 self?.castTab(uuid)
+            } else if id.hasPrefix("notifyMe:"), let uuid = UUID(uuidString: String(id.dropFirst(9))) {
+                self?.showNotifyMe(for: uuid)
             } else if id.hasPrefix("muteTab:"), let uuid = UUID(uuidString: String(id.dropFirst(8))) {
                 let muted = self?.store.item(uuid)?.tab?.muted ?? false
                 self?.app.runtime(for: uuid)?.browser.setAudioMuted(muted)
@@ -5149,6 +5158,56 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
         if state.languages.isEmpty { browsers.refreshTranslation(id, then: show) } else { show() }
     }
+    let notifyMePopover = NotifyMePopover()
+
+    /// Notify Me's popover (Max ▸ Notify Me) for a tab's page, the one in front by default: what to look for and how
+    /// often, or, on a page already watched, the same to change and Stop Watching. A tab that isn't in front comes to
+    /// the front first, as Cast… does, so the popover hangs under the page it is about.
+    func showNotifyMe(for id: UUID? = nil) {
+        guard let tabID = id ?? selectedTabID, let tab = store.item(tabID)?.tab,
+              PageWatchCommand.offered(url: tab.url, incognito: store.isIncognito(item: tabID)) else { return }
+        if selectedTabID != tabID {
+            store.selectTab(tabID, window: windowID)
+            refresh()
+        }
+        DispatchQueue.main.async { [weak self] in self?.presentNotifyMe(tabID) }
+    }
+
+    private func presentNotifyMe(_ tabID: UUID) {
+        guard let window, let content = window.contentView, let item = store.item(tabID), let tab = item.tab,
+              let y = urlBarBottomOnScreen() else { return }
+        let service = PageWatchService.shared
+        let profileID = store.profileID(item: tabID)
+        let incognito = store.isIncognito(item: tabID)
+        let existing = service.watch(url: tab.url, profileID: profileID)
+        // Under the site controls' button, where the Site Control Center hangs.
+        let button = (shell.focusedCard?.toolbarHost as? PaneToolbarView)?.siteControlsButtonFrameOnScreen()
+            ?? (shell.sidebarHost as? SidebarView)?.siteControlsButtonFrameOnScreen
+        let midX = button.map(\.midX) ?? ((toolbarBottomOnScreen()?.cardMaxX ?? window.frame.maxX) - 40)
+        let rect = content.convert(window.convertFromScreen(NSRect(x: midX - 16, y: y + 4, width: 32, height: 28)), from: nil)
+        func told(_ interval: PageWatchInterval) { showToast("Cra will check this page " + interval.title.lowercased()) }
+        var model = NotifyMeModel(host: URL(string: tab.url)?.host(percentEncoded: false) ?? "", pageTitle: item.displayTitle,
+                                  watch: existing, notificationsOff: PageWatchNotifier.shared.permission == .denied)
+        model.confirm = { lookFor, interval in
+            if let existing {
+                service.edit(id: existing.id, lookFor: lookFor, interval: interval)
+                told(interval)
+                return nil
+            }
+            switch service.add(url: tab.url, title: item.displayTitle, profileID: profileID, lookFor: lookFor, interval: interval,
+                               incognito: incognito) {
+            case .failure(let refusal): return refusal
+            case .success: told(interval); return nil
+            }
+        }
+        model.stopWatching = { [weak self] in
+            guard let existing else { return }
+            service.remove(id: existing.id)
+            self?.showToast("Cra stopped watching this page")
+        }
+        notifyMePopover.show(relativeTo: rect, of: content, model: model)
+    }
+
     /// The blocked pop-ups menu (#357) under the button that was pressed (screen rect): the
     /// toolbar's, or the sidebar URL field's "Pop-ups Blocked".
     func showBlockedPopups(_ id: UUID, from anchor: NSRect?) {
@@ -6156,6 +6215,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
         // An empty split pane gets Arc's "Search or Enter URL…" bar; the result fills the pane.
         let fillingEmptyPane = selectedTab?.isEmptyTab == true
+        commandBarEmptyPane = fillingEmptyPane ? selectedTabID : nil
         // A Chromium page's address is shown as cra:// (#944); Return opens it again as chrome://.
         let prefill = mode == .editURL && !fillingEmptyPane ? selectedTab?.tab.map { ChromePageAddress.display($0.url) } : nil
         let effectiveMode: CommandBarMode = (mode == .editURL && (selectedTab == nil || fillingEmptyPane)) ? .newTab : mode
@@ -6245,6 +6305,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // Let CommandBarView's fade-out (0.08 s) play before the panel goes away.
         panel.orderOut(nil)
         panel.setFloatsAboveRegularWindows(true)
+        // Add Split View's empty pane goes with a bar dismissed without a pick, as in Arc (#1226); a pick fills it.
+        let emptyPane = commandBarEmptyPane
+        commandBarEmptyPane = nil
+        let stillEmpty = emptyPane.map { store.item($0)?.isEmptyTab == true && store.splitContaining($0) != nil } ?? false
+        if let pane = EmptyPaneBar.paneToClose(openedFor: emptyPane, closing: commandBar.closing, stillEmpty: stillEmpty) {
+            closeSplitPane(pane)
+            refresh()
+        }
         // Lost to another window (a click in window 2 while ⌘L was open in window 1), the keys stay
         // there: taking them back went on sending typing to this window's page (#429).
         let lostTo = commandBarLostKeysTo

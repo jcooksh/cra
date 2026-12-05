@@ -155,6 +155,31 @@ needs until it quits; the Library brings a tab back alone, as before, and a page
 drops the group's record (`ReopenClosedGroup`, StoreTests `reopenAndUndoBringBackAClosedGroup` and
 `reopenAndUndoBringBackACommandClickGroupThatWentWithItsTab`, scenario link-group-reopen).
 
+Cra's own, not in Arc (after Dia, pending Victor): Settings ▸ Links ▸ "⌥⇧-click opens tab in group", off by default. A
+link ⌥⇧-clicked in a tab of a group opens as a tab in that group, behind the page, as a ⌘-clicked one opens, and no
+Peek opens. It goes where new tabs go: the group's top with Settings ▸ Tabs ▸ "New tabs at the top" on, its end with it
+off. Every kind of group counts, pinned ones too and at any depth; a split's pane opens it in the split's group. From a tab in no group, a favorite or a live folder's tab, a ⌥⇧-click stays a Shift-click (a Peek, as
+in Arc), and ⇧ alone is always one. Chromium reports a ⌥⇧-click as a Shift-click with no keys, so the keys are the
+click's own (`GroupLinkClick`, scenario tab-group-option-shift-click). The rule works with "Open folders on cards" on or
+off.
+
+Max ▸ Notify Me (Cra's own, not in Arc; Safari has one), off by default: "Notify Me When This Page Changes..." in the
+command bar and a tab's context menu asks what to look for and how often (every hour,
+day or week). Cra loads the page unseen in the tab's profile (so a page behind a sign-in works), compares its text with the
+last snapshot in plain code, and only a changed page goes to the Mac's Apple Intelligence model. A sentence about a price or
+another number crossing an amount or moving one way is decided by comparing the number the model copies from the change; for
+any other sentence the model picks the changed line that shows it and is asked about that line alone; with nothing in particular
+to look for it tells new content from noise. A limit the page already meets when the watch begins ("below $300" at $280) is said
+at once, and so is one the sentence is edited to. The price and availability a shop states for machines (schema.org offers in JSON-LD or microdata, OpenGraph product
+tags) are watched as lines above the text, and an amount that appears beside the price's own unchanged line (an instalment) is not
+taken for the price. Of a change too long to show the model whole, it sees the lines that have most to do with the sentence. A
+change judged not to be it is remembered, so a page flipping between two states is asked about once per state. A match is a system notification (the page's own line or the amounts compared, or
+for any change the model's sentence; a click opens the page), the unread dot on the page's sidebar row
+and, with Cra in front, a toast; a change that isn't a match is kept in the watch's history, shown with the others in
+Settings ▸ Max ▸ Watched Pages. A watch that fails six checks in a row (over two hours on its backoff) says so once, the same way,
+with why: the page asks to sign in, answers with an error, no longer loads; its row says the same. It runs only while Cra does, and never for pages in Incognito or on this Mac or the local
+network (`PageWatch`, `PageWatchPolicy`, `PageWatchJudging`, `PageWatchStructured`, `PageWatchService`, scripts/test-page-watch.sh, scenario page-watch).
+
 Cra's own, not in Arc (GitHub #1015, Victor 30 Nov 2026): Settings ▸ Tabs ▸ "Switch tabs from behind other apps", off by
 default, lets the click on a sidebar row that brings Cra forward from behind another app open that row too, every time
 (the row takes the first mouse, `PageFirstClick.sidebarRowTakesClick`). Off, Cra does what Arc 1.174.3 does: that click
@@ -209,8 +234,13 @@ panel, and under Recent the last 3 custom colors picked, newest first, the group
 group's and a Tidy Tabs group's too, and its tones are derived from it by the rules Dia's 8 follow: its box is the color
 at full brightness at the median share of Dia's boxes, its name 88 % of it on a light space and 11.6 % of the way to
 white on a dark one (`GroupColor.derived`). The ring never removes a color; a second click on the group's own color
-under Recent does. Off, folders stay Arc's flat rows and a Tidy Tabs group Arc's name over its tabs, always open, with
-no preview and in no color; a color saved stays for when cards are back.
+under Recent does. A link that a tab in a group in Today opens behind the page (⌘-click, middle click) goes into that
+group, as Dia opens it (2 Dec 2026), from a group a person made, a group in it, a ⌘-click group and a Tidy Tabs group
+alike: to its top with "New tabs at the top" on, to its end with it off. A link opened in front still goes right below its source (#1106), and with
+"Open background tabs below the current tab" on so does one behind the page; a pinned group's links keep #999's rule
+(`LinkTabPlacement.inGroup`, scenario tab-group-link-end). Off, folders stay Arc's flat rows and a Tidy Tabs group
+Arc's name over its tabs, always open, with no preview and in no color; a color saved stays for when cards are back,
+and only a Tidy Tabs group keeps a link from its tab, where new tabs go in it.
 
 Cra's own, not in Arc (Discussion #1031): Settings ▸ General ▸ "Show loaded tabs in closed folders", off by default. Arc
 and Dia keep only the open tab of a closed folder in sight. With it on, a closed folder or Tidy Tabs group keeps every tab

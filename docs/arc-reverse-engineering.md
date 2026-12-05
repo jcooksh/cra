@@ -1386,6 +1386,10 @@ File ▸ Open Command Bar on an open tab, its field set over AX, the `commandBar
   command bar, as with nothing picked; the picks stay picked, and Esc closes the bar and the empty pane. Arc has no
   key for the picks: Open in Split View in their menu is the only way to split them. Esc doesn't clear Arc's picks.
   Cra: ⌃⇧= unchanged; the menu row is pinned by Tests/Scenarios/picked-tabs-split.scenario.
+- [O live] Arc 1.175, 5 Dec 2026 (issue #1226, a Blank Window with example.com): View ▸ Add Split View, then one real click
+  on the example.com pane closes the command bar and the empty pane together; Esc does the same. Cra closed only the
+  bar. Cra: a bar dismissed without a pick closes its empty pane (EmptyPaneBar), pinned by
+  Tests/Scenarios/split-empty-pane-escape.scenario and split-empty-pane-click.scenario.
 - [O strings] The warning is Arc's Dialogs.SheetWindow (`showDialogSheetDeprecated(message:buttonTitle:icon:
   cancelButtonText:suppressionButtonText:informativeText:)`), "Alert title on privacy confirmation window for sharing
   tab collections": "Send this <type> to anyone, on any browser." with the type "Folder" for a folder and for picked
@@ -4597,6 +4601,9 @@ Apple Intelligence is on, so it's free and nothing leaves the Mac).
   that group where new tabs go, its top, while "Open background tabs below the current tab" is off; it went to the top
   of Today before, out of the group. Arc opens a link's tab right below its source (#532), so it stays in the group
   there too. `LinkTabPlacement.inTabGroup`, scenario `tidy-group-links`.
+  With Settings ▸ Tabs ▸ "Open folders on cards" on (Cra's own, after Dia, 2 Dec 2026) a link behind the page goes into
+  any group in Today it came from, a group a person made or a ⌘-click group too, at any depth, as Dia opens it: its top
+  or its end, as "New tabs at the top" says; `LinkTabPlacement.inGroup`, scenario `tab-group-link-end`.
 - [?] Not seen: Arc's real grouping (the server is gone), what Arc does with a model answer naming an existing
   group, whether a header can be dragged, and the arrow Arc sometimes draws before "Clear" (offline copy).
 - [O static, Arc 1.173.1, 16 Nov 2026, `strings` on the arm64 binary] Next to `createUnpinnedTabGroups()` sit the

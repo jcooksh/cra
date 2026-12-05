@@ -128,6 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             TidyTitlesService.shared.cancelAll()
             TidyGroupNamesService.shared.cancelAll()
         }
+        TidyTabsService.shared.notifyMeUnavailable = { PageWatchService.shared.cancelAll() }
         // Max ▸ Tidy Group Names: a ⌘-click link group named from its tabs (LinkGroupNames).
         store.linkGroupChanged = { [unowned self] in TidyGroupNamesService.shared.groupChanged($0, store: self.store) }
         store.tidyGroupNamesChanged = { enabled in if !enabled { TidyGroupNamesService.shared.cancelAll() } }
@@ -217,6 +218,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         observeSystemWake()
         logSidebarProblems()
         LiveFolderManager.shared.start(store: store)
+        // Max ▸ Notify Me: watched pages checked in the background, whether or not Cra is in front.
+        startNotifyMe()
         store.attributeHistoryProfiles()
         // A restart into an update while the user was away leaves the front app alone.
         if HitchMonitor.background {
@@ -872,6 +875,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         for w in littleWindows { w.archivePage() }
         for w in mainWindows { w.saveFrameNow() }
         store.saveAll()
+        PageWatchService.shared.flush()
         // Each page's back and forward list, scroll positions included, as it is now (PageHistory,
         // #273). A page that doesn't answer in time keeps what was saved after its last load.
         let group = DispatchGroup()
@@ -909,6 +913,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         MCPServer.shared.stop()
         MCPServer.shared.flushSaves()
         store.saveAll()
+        PageWatchService.shared.flush()
     }
 
     /// Sparkle quits Cra to install an update and starts it again: no quit confirmation.
@@ -919,6 +924,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         #endif
         for w in mainWindows { w.saveFrameNow() }
         store.saveAll()
+        PageWatchService.shared.flush()
     }
 
     /// Why an automatic update restart should wait (Arc: downloads in progress,
@@ -2191,6 +2197,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             // folderCardsOn=1|0: Settings ▸ Tabs ▸ "Open folders on cards" switched (#971). folderCards=<label>: "folder
             // cards <label>: <folder> L<level> x,y wxh | … rows: <row>+<inset>, …", the cards as drawn in the shown list.
             if let v = dict["folderCardsOn"] { store.settings.folderCards = v == "1"; return }
+            // optionShiftClickInGroupOn=1|0: Settings ▸ Links ▸ "⌥⇧-click opens tab in group" switched.
+            if let v = dict["optionShiftClickInGroupOn"] { store.settings.optionShiftClickOpensTabInGroup = v == "1"; return }
+            // newTabsAtTopOn=1|0: Settings ▸ Tabs ▸ "New tabs at the top" switched.
+            if let v = dict["newTabsAtTopOn"] { store.settings.newTabsAtTop = v == "1"; return }
             if let label = dict["folderCards"] {
                 CraLog.note("folder cards \(label): \(SpaceListView.debugFolderCards(ui: main.sidebarUI) ?? "no list")")
                 return
@@ -2699,7 +2709,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 }
                 return
             }
-            if let js = dict["pageJS"] { main.currentBrowser?.executeJavaScript(js); return }
+            // Use the page's own script without counting a click in either engine (#1228).
+            if let js = dict["pageJS"] {
+                #if os(macOS)
+                if let page = main.currentBrowser as? WebKitBrowser {
+                    page.executeJavaScriptWithoutClick(js)
+                    return
+                }
+                #endif
+                main.currentBrowser?.executeJavaScript(js)
+                return
+            }
             #if os(macOS)
             // reader=<label>: the selected tab's Reader (#1202), "reader <label>: offered=… open=…".
             if let label = dict["reader"] { CraLog.note("reader \(label): \(main.readerReadout())"); return }
@@ -3187,6 +3207,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 let hit = frame.hitTest(frame.convert(inWindow, from: nil))
                 CraLog.note("sidebar empty hit: \(hit.map { String(describing: type(of: $0)) } ?? "nil")")
                 CraLog.note("sidebar empty point: \(Int(onScreen.x)) \(Int(top - onScreen.y))")
+                return
+            }
+            // paneMiddle=<n> (#1226): where scenario.sh's `click pane <n>` presses, the middle of the n-th pane's page (from 1, left
+            // to right): "pane middle point: <x> <y>", top-left screen points.
+            if let n = dict["paneMiddle"].flatMap(Int.init) {
+                let cards = main.shell.paneCards
+                guard cards.indices.contains(n - 1), let w = main.window, let top = NSScreen.screens.first?.frame.maxY else {
+                    CraLog.note("pane middle point: none"); return
+                }
+                let area = cards[n - 1].webArea.convert(cards[n - 1].webArea.bounds, to: nil)
+                let onScreen = w.convertPoint(toScreen: NSPoint(x: area.midX, y: area.midY))
+                CraLog.note("pane middle point: \(Int(onScreen.x)) \(Int(top - onScreen.y))")
                 return
             }
             if dict["pageTop"] == "point" {
@@ -4949,6 +4981,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
             // Arc's translate UI (#310): what shows, and a press on its parts.
             if let step = dict["translate"] { main.debugTranslate(step); return }
+            // Notify Me's popover, checks and what they found (Tests/Scenarios/page-watch.scenario; NotifyMeDebug.swift).
+            if let step = dict["pageWatch"] { main.debugPageWatch(step, label: dict["label"] ?? "now"); return }
             // The n-th space icon's tip, without a pointer.
             if let n = dict["spaceTip"].flatMap({ Int($0) }), let content = main.window?.contentView {
                 ArcTooltipController.shared.debugShowSpaceTip(n, in: content)
@@ -6451,6 +6485,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             pasteAndGo(clipboard: Self.pasteboard.string(forType: .string), in: main)
         case "savePageAs": main.savePageAs()
         case "installApp": main.installPageAsApp()
+        case PageWatchCommand.id: main.showNotifyMe()
         case "captureFullPage": main.captureFullPage()
         case "capturePortrait": main.capturePortrait()
         case "collapsePinned": if !main.isStandalone { store.togglePinnedCollapsed(main.focusedSpaceID) }
@@ -6925,19 +6960,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         help.addItem(withTitle: EngineVersion.label(chromium: CraCEFRuntime.chromiumVersion(), cef: CraCEFRuntime.cefVersion()), action: nil, keyEquivalent: "")
         help.addItem(.separator())
         help.addItem(item("essentialShortcuts"))
-        for (title, url) in [("Cra Help", "https://crabrowser.app/help"), ("Release Notes", nil),
-                             ("Report an Issue…", "https://github.com/VictorKildahl/cra/issues"),
-                             ("Star Cra on GitHub", UpdatedCardRow.starLink), ("Support Cra…", "https://crabrowser.app/support")] {
+        for entry in HelpMenuLinks.all {
             // Release Notes is a command, so the ⌘T bar finds it too (#1025).
-            guard let url else { help.addItem(item("releaseNotes")); continue }
+            guard let url = entry.url else { help.addItem(item("releaseNotes")); continue }
             #if os(Windows)
             let action = Selector(AppDelegate.self, sender: NSMenuItem.self) { app, sender in app.openHelpLink(sender) }
-            let link = NSMenuItem(title: title, action: action, keyEquivalent: "")
             #else
-            let link = NSMenuItem(title: title, action: #selector(openHelpLink(_:)), keyEquivalent: "")
+            let action = #selector(openHelpLink(_:))
             #endif
+            let link = NSMenuItem(title: entry.title, action: action, keyEquivalent: "")
             link.target = self
-            link.representedObject = SiteLinks.tagged(url, from: .helpMenu)
+            link.representedObject = url
             help.addItem(link)
         }
         help.addItem(.separator())
