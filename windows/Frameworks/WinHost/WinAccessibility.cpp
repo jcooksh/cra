@@ -427,7 +427,9 @@ private:
         if (FAILED(status)) return status;
         const auto *row = host_->Find(id);
         if (!row || !(row->flags & (focus ? CraAXFocusable : CraAXPressable))) return E_NOTIMPL;
-        if ((row->flags & CraAXDisabled) || !IsWindowEnabled(host_->window)) return E_ACCESSDENIED;
+        if ((row->flags & CraAXDisabled) || !IsWindowEnabled(host_->window) || !IsWindowVisible(host_->window)) {
+            return E_ACCESSDENIED;
+        }
         return host_->action(host_->context, id, focus ? 1 : 0) ? S_OK : E_FAIL;
     }
 
