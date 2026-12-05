@@ -3,10 +3,16 @@
 param(
     [string] $OutputDirectory,
     [switch] $CheckApplication,
+    [switch] $BuildApplication,
     [switch] $FullCore,
     [string] $TranslatorExecutable,
     [switch] $IncludeTranslatedControls,
-    [string] $TranslatorBuildDirectory
+    [string] $TranslatorBuildDirectory,
+    [string] $ReleaseBaseURL,
+    [string] $ReleasePackageID,
+    [string] $ReleasePublicKey,
+    [ValidatePattern('^[A-Za-z0-9._-]+$')][string] $ReleaseChannel = 'win-x64',
+    [string] $VelopackArchive
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,13 +36,41 @@ $sqlite = Join-Path $frameworks 'SQLite3'
 $rawLZ4 = Join-Path $frameworks 'Compression'
 $syncIdentity = Join-Path $frameworks 'AppSupport/SyncIdentityNative'
 $support = Join-Path $test 'Support'
-if ($CheckApplication -and $IncludeTranslatedControls) {
-    throw 'The complete original-source audit and translated-control harness are separate builds.'
+if ($CheckApplication -and $BuildApplication) {
+    throw 'Choose either -CheckApplication or -BuildApplication.'
 }
-if (!$OutputDirectory) { $OutputDirectory = Join-Path $repo 'build/windows-frameworks' }
+$application = $CheckApplication -or $BuildApplication
+if ($application -and $IncludeTranslatedControls) {
+    throw 'The original application and translated-control harness are separate builds.'
+}
+if ($BuildApplication) {
+    if (!$ReleaseBaseURL -or !$ReleasePackageID -or !$ReleasePublicKey) {
+        throw '-BuildApplication requires -ReleaseBaseURL, -ReleasePackageID, and -ReleasePublicKey for signed updates.'
+    }
+    $FullCore = $true
+}
+if (!$OutputDirectory) {
+    $buildDirectory = if ($BuildApplication) { 'build/windows-application' } else { 'build/windows-frameworks' }
+    $OutputDirectory = Join-Path $repo $buildDirectory
+}
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 $work = Join-Path $output 'intermediate'
 $null = New-Item -ItemType Directory -Path $work -Force
+
+if ($application) {
+    $audit = Join-Path $work 'application-audit'
+    $null = New-Item -ItemType Directory -Path $audit -Force
+    if ($FullCore) {
+        . (Join-Path $PSScriptRoot 'UpdateConfiguration.ps1')
+        $updateConfig = Join-Path $audit 'WindowsUpdateBuildConfiguration.swift'
+        if ($BuildApplication) {
+            Write-CraUpdateConfiguration -Path $updateConfig -ReleaseBaseURL $ReleaseBaseURL `
+                -ReleasePackageID $ReleasePackageID -ReleasePublicKey $ReleasePublicKey -ReleaseChannel $ReleaseChannel
+        } else {
+            Write-CraUpdateConfiguration -Path $updateConfig
+        }
+    }
+}
 
 if (!(Get-Command cl.exe -ErrorAction SilentlyContinue) -or !(Get-Command dumpbin.exe -ErrorAction SilentlyContinue)) {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
@@ -99,13 +133,8 @@ if ($FullCore) {
     & $TranslatorExecutable --adapt-main-loop-observer $loopSource $loopObserver
 }
 
-if ($CheckApplication) {
-    # Build the real CraCore module then typecheck the complete browser target,
-    # even if CraCore has errors. No test harness or fabricated modules enter this check.
-    $PSNativeCommandUseErrorActionPreference = $false
-    $audit = Join-Path $work 'application-audit'
-    $null = New-Item -ItemType Directory -Path $audit -Force
-    $core = Get-SwiftSources (Join-Path $repo 'Packages/CraCore/Sources/CraCore')
+if ($application) {
+    # Prepare one canonical source list for both typechecking and linking Cra.
     $app = Get-SwiftSources (Join-Path $repo 'Sources/Cra')
     if ($FullCore) {
         $security = Join-Path $frameworks 'Security/Native'
@@ -113,27 +142,19 @@ if ($CheckApplication) {
             '-I', (Join-Path $frameworks 'CraCEF/Transport/include'), '-I', (Join-Path $frameworks 'CraCEF/HostedStartup'),
             '-I', (Join-Path $frameworks 'Carbon/Native'),
             '-I', (Join-Path $frameworks 'IOKitPowerSources/Native'), '-I', $security)
-        $PSNativeCommandUseErrorActionPreference = $true
         . (Join-Path $PSScriptRoot 'CryptoCompatibility.ps1')
-        $cryptoModules = Build-CraCryptoCompatibility -Compiler $swift -ScratchDirectory (Join-Path $work 'crypto')
-        $common += '-I', $cryptoModules, '-module-alias', 'CryptoKit=Crypto'
+        $crypto = Build-CraCryptoCompatibility -Compiler $swift -ScratchDirectory (Join-Path $work 'crypto')
+        $common += '-I', $crypto.ModuleDirectory, '-module-alias', 'CryptoKit=Crypto'
         . (Join-Path $PSScriptRoot 'SecurityCompatibility.ps1')
-        $null = Build-CraSecurityCompatibility -Compiler $swift -CompilerFlags $common -IntermediateDirectory $work
+        $securityObjects = Build-CraSecurityCompatibility -Compiler $swift -CompilerFlags $common -IntermediateDirectory $work
         Build-Framework 'Carbon'
         Build-Framework 'IOKitPowerSources'
         Build-Framework 'CraCEF'
-        . (Join-Path $PSScriptRoot 'UpdateConfiguration.ps1')
-        $updateConfig = Join-Path $audit 'WindowsUpdateBuildConfiguration.swift'
-        Write-CraUpdateConfiguration -Path $updateConfig
         Build-Framework 'Sparkle' @($updateConfig)
-        $PSNativeCommandUseErrorActionPreference = $false
     }
-    $coreList = Join-Path $audit 'core-sources.rsp'
     $appList = Join-Path $audit 'app-sources.rsp'
-    ($core + $foundationSupport) | ForEach-Object { '"{0}"' -f $_ } | Set-Content -LiteralPath $coreList -Encoding utf8
     $appInputs = @($app)
     if ($FullCore) {
-        $PSNativeCommandUseErrorActionPreference = $true
         $appInputs = @(foreach ($file in $app) {
             $adaptation = if (Select-String -LiteralPath $file -Pattern '^\s*import\s+Carbon\.HIToolbox\s*$' -Quiet) {
                 '--adapt-carbon-import'
@@ -153,12 +174,21 @@ if ($CheckApplication) {
             } elseif ($file -eq $loopSource) { $loopObserver } else { $file }
         })
         $appInputs += Get-SwiftSources (Join-Path $frameworks 'AppSupport')
-        $PSNativeCommandUseErrorActionPreference = $false
     }
     $appInputs += Join-Path $frameworks 'FoundationSupport/RectangleIntersection.swift'
-    $appInputs | ForEach-Object { '"{0}"' -f $_ } | Set-Content -LiteralPath $appList -Encoding utf8
+    $appInputs | ForEach-Object { '"{0}"' -f ($_.Replace('\', '/')) } |
+        Set-Content -LiteralPath $appList -Encoding utf8
+}
+
+if ($CheckApplication) {
+    # Report both compiler statuses even if the original core has errors.
+    $PSNativeCommandUseErrorActionPreference = $false
     $coreStatus = 0
     if (!$FullCore) {
+        $core = Get-SwiftSources (Join-Path $repo 'Packages/CraCore/Sources/CraCore')
+        $coreList = Join-Path $audit 'core-sources.rsp'
+        ($core + $foundationSupport) | ForEach-Object { '"{0}"' -f ($_.Replace('\', '/')) } |
+            Set-Content -LiteralPath $coreList -Encoding utf8
         Write-Host "Checking the original CraCore module ($($core.Count) Swift files)."
         & $swift @common -parse-as-library -emit-module -module-name CraCore `
             -emit-module-path (Join-Path $audit 'CraCore.swiftmodule') "@$coreList"
@@ -214,8 +244,16 @@ $nativeSources = @(
     @{ Directory = $localeSupport; File = 'LocaleSupport.cpp'; Standard = '/std:c++17' }
     @{ Directory = $commonCrypto; File = 'CommonCrypto.c'; Standard = '/std:c17' }
     @{ Directory = $syncIdentity; File = 'SyncIdentity.cpp'; Standard = '/std:c++17' }
-    @{ Directory = $support; File = 'TestSupport.c'; Standard = '/std:c17' }
 )
+if ($BuildApplication) {
+    $nativeSources += @(
+        @{ Directory = (Join-Path $frameworks 'Carbon/Native'); File = 'CarbonKeyboard.c'; Standard = '/std:c17' }
+        @{ Directory = (Join-Path $frameworks 'IOKitPowerSources/Native'); File = 'PowerSource.c'; Standard = '/std:c17' }
+        @{ Directory = (Join-Path $frameworks 'CraCEF/Transport'); File = 'CraCefTransport.cpp'; Standard = '/std:c++17' }
+    )
+} else {
+    $nativeSources += @{ Directory = $support; File = 'TestSupport.c'; Standard = '/std:c17' }
+}
 $nativeSources += @('adler32.c', 'crc32.c', 'deflate.c', 'inffast.c', 'inflate.c', 'inftrees.c', 'trees.c', 'zutil.c' |
     ForEach-Object { @{ Directory = $zlib; File = $_; Standard = '/std:c17' } })
 $objects = $nativeSources | ForEach-Object {
@@ -225,6 +263,35 @@ $objects = $nativeSources | ForEach-Object {
     if ($_.Standard -eq '/std:c++17') { $flags += '/EHsc' }
     & $cl @flags "/I$native" "/I$drawing/include" "/I$zlib" "/I$lz4" "/Fo$object" $source | Out-Host
     $object
+}
+
+$frameworkObjects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'AppKit', 'QuartzCore', 'SwiftUI', 'UniformTypeIdentifiers', 'QuickLookThumbnailing', 'ImageIO' | ForEach-Object { Join-Path $work "$_.obj" })
+$system = @('user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32', 'icu', 'shell32', 'bcrypt', 'runtimeobject', 'advapi32' |
+    ForEach-Object { '-Xlinker'; "$_.lib" })
+
+if ($BuildApplication) {
+    . (Join-Path $PSScriptRoot 'NativeUpdateHost.ps1')
+    $updateHost = Build-CraNativeUpdateHost $work $cl $VelopackArchive
+    $appFrameworkObjects = @('AVFoundation', 'os', 'Carbon', 'IOKitPowerSources', 'CraCEF', 'Sparkle' |
+        ForEach-Object { Join-Path $work "$_.obj" })
+    $appNativeObjects = @($displayProjection.Objects) + @($updateHost.Objects)
+    $builtDLL = Join-Path $audit 'CraApp.dll'
+    Write-Host "Building the original Cra application ($($app.Count) Swift files)."
+    & $swift @common -parse-as-library -whole-module-optimization -emit-library -module-name Cra -o $builtDLL `
+        "@$appList" $coreLibrary $crypto.Library @frameworkObjects @appFrameworkObjects @objects `
+        @securityObjects @appNativeObjects @system `
+        -Xlinker $updateHost.Library -Xlinker winhttp.lib -Xlinker powrprof.lib -Xlinker comctl32.lib `
+        -Xlinker /EXPORT:CraStartWindowsBrowser
+    $exports = & dumpbin.exe /nologo /exports $builtDLL
+    if (!($exports -match '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+CraStartWindowsBrowser\s*$')) {
+        throw "CraApp.dll is missing the CraStartWindowsBrowser export."
+    }
+    $appOutput = Join-Path $output 'app'
+    $null = New-Item -ItemType Directory -Path $appOutput -Force
+    $dll = Join-Path $appOutput 'CraApp.dll'
+    [IO.File]::Move($builtDLL, $dll, $true)
+    Write-Host "Built $dll from the original Cra application."
+    return
 }
 
 $sourcePaths = @(
@@ -262,10 +329,6 @@ else { $sources += $foundationSupport }
 $sources += Join-Path $test 'CompressionChecks.swift'
 $sources += Join-Path $test 'LibraryDrawingChecks.swift'
 $sources += Join-Path $test 'main.swift'
-$frameworkObjects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'AppKit', 'QuartzCore', 'SwiftUI', 'UniformTypeIdentifiers', 'QuickLookThumbnailing', 'ImageIO' | ForEach-Object { Join-Path $work "$_.obj" })
-$system = @('user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32', 'icu', 'shell32', 'bcrypt', 'runtimeobject', 'advapi32' |
-    ForEach-Object { '-Xlinker'; "$_.lib" })
-
 $appOutput = Join-Path $output 'app'
 $null = New-Item -ItemType Directory -Path $appOutput -Force
 $executable = Join-Path $appOutput 'CraFrameworkTests.exe'

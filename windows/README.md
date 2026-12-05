@@ -76,6 +76,18 @@ The build requires CMake 3.21 or newer and verifies the download against the pin
 ./windows/Tests/run-on-desktop.ps1 -Executable ./build/windows-cef-probe/app/CraCefLinkSummaryTests.exe -ResultDirectory ./build/windows-receipts
 ```
 
+## Build the hosted application DLL
+
+Run the product build from the repository root on Windows. The same original-source list drives `-CheckApplication -FullCore` and the product build.
+
+```powershell
+./windows/build.ps1 -BuildApplication -OutputDirectory ./build/windows-application `
+    -ReleaseBaseURL $releaseBaseURL -ReleasePackageID $releasePackageID `
+    -ReleasePublicKey $releasePublicKey
+```
+
+The update inputs are the HTTPS feed directory, Velopack package ID, and base64 DER P-256 public key used to verify feed signatures. A successful build puts `app/CraApp.dll` in the output directory after verifying its `CraStartWindowsBrowser` export. Build the launcher and assemble the matching Chromium and updater dependencies separately.
+
 ## Engine and installation
 
 Apply the Windows engine patch series after verifying the pinned Chromium 159 checkout. Pass the Chromium `src` directory to the patch command. Run with `--dry-run` first to see the paths it would change.
