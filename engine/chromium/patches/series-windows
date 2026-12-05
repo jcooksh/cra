@@ -8,3 +8,4 @@ cra-browser-entry-win.patch
 cra-page-viewport-win.patch
 cra-extension-startup-win.patch
 cra-download-destination-win.patch
+cra-filter-native-messaging-win.patch

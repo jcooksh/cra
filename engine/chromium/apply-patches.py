@@ -89,6 +89,7 @@ BUILD_GN = "chrome/BUILD.gn"
 
 WINDOWS_SOURCES = {
     "chrome/browser/cra_engine_hooks.h": "hooks/cra_engine_hooks.h",
+    "chrome/browser/cra_filter_host_win.h": "hooks/cra_filter_host_win.h",
     "cra/engine_lifecycle.cc": "cra/engine_lifecycle.cc",
     "cra/engine_lifecycle.h": "cra/engine_lifecycle.h",
     "cra/hosted_browser.cc": "cra/hosted_browser.cc",

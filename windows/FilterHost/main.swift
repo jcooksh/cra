@@ -21,13 +21,16 @@ func isFullyQualified(_ path: String) -> Bool {
 // parent window second. This helper only accepts the bundled filter protocol.
 let arguments = CommandLine.arguments
 let windowArgument = "--parent-window="
-guard arguments.count == 3, arguments[1] == ChromiumFilterMessageHost.origin,
+let rulesArgument = "--cra-rules-dir="
+guard arguments.count == 4, arguments[1] == ChromiumFilterMessageHost.origin,
       arguments[2].hasPrefix(windowArgument),
       Int(arguments[2].dropFirst(windowArgument.count)) != nil,
       GetFileType(GetStdHandle(STD_INPUT_HANDLE)) == FILE_TYPE_PIPE,
       GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_PIPE,
-      let directory = ProcessInfo.processInfo.environment["CRA_NETWORK_FILTER_DIR"],
-      !directory.isEmpty, !directory.utf16.contains(0),
+      arguments[3].hasPrefix(rulesArgument) else { exit(1) }
+
+let directory = String(arguments[3].dropFirst(rulesArgument.count))
+guard !directory.utf16.contains(0),
       isFullyQualified(directory),
       _setmode(0, _O_BINARY) != -1, _setmode(1, _O_BINARY) != -1 else { exit(1) }
 

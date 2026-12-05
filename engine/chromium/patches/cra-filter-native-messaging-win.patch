@@ -1,0 +1,441 @@
+diff --git a/chrome/browser/extensions/api/messaging/launch_context.cc b/chrome/browser/extensions/api/messaging/launch_context.cc
+index 267e798..d48a23a 100644
+--- a/chrome/browser/extensions/api/messaging/launch_context.cc
++++ b/chrome/browser/extensions/api/messaging/launch_context.cc
+@@ -39,6 +39,11 @@
+ #include "components/app_launch_prefetch/app_launch_prefetch.h"
+ #include "net/base/file_stream.h"
+
++#if BUILDFLAG(IS_WIN)
++#include "chrome/browser/cra_engine_hooks.h"  // nogncheck
++#include "chrome/browser/cra_filter_host_win.h"  // nogncheck
++#endif
++
+ namespace extensions {
+
+ namespace {
+@@ -112,7 +117,8 @@ std::unique_ptr<LaunchContext> LaunchContext::Start(
+     GURL origin,
+     std::string native_host_name,
+     scoped_refptr<base::TaskRunner> background_task_runner,
+-    NativeProcessLauncher::LaunchedCallback callback) {
++    NativeProcessLauncher::LaunchedCallback callback,
++    base::FilePath cra_filter_profile) {
+   // Must run on the IO thread.
+   CHECK(base::CurrentIOThread::IsSet());
+
+@@ -125,7 +131,8 @@ std::unique_ptr<LaunchContext> LaunchContext::Start(
+                      native_hosts_executables_launch_directly, window_handle,
+                      std::move(profile_directory), std::move(connect_id),
+                      std::move(error_arg), std::move(origin),
+-                     std::move(native_host_name)),
++                     std::move(native_host_name),
++                     std::move(cra_filter_profile)),
+       base::BindOnce(&OnProcessLaunched, instance->GetWeakPtr()));
+   return instance;
+ }
+@@ -177,7 +184,50 @@ LaunchContext::BackgroundLaunchResult LaunchContext::LaunchInBackground(
+     const std::string& connect_id,
+     const std::string& error_arg,
+     const GURL& origin,
+-    const std::string& native_host_name) {
++    const std::string& native_host_name,
++    const base::FilePath& cra_filter_profile) {
++#if BUILDFLAG(IS_WIN)
++  if (cra::g_extra_parts_factory && native_host_name == cra::kFilterHostName) {
++    // This name is reserved in hosted Cra, including when the filter is
++    // inactive. Never consult a machine- or user-wide host registration.
++    if (cra_filter_profile.empty() ||
++        origin.spec() != cra::kFilterExtensionOrigin ||
++        require_native_initiated_connections || !connect_id.empty() ||
++        !error_arg.empty() || !native_hosts_executables_launch_directly) {
++      return BackgroundLaunchResult(NativeProcessLauncher::RESULT_FORBIDDEN);
++    }
++
++    base::FilePath executable_dir;
++    if (!base::PathService::Get(base::DIR_EXE, &executable_dir)) {
++      return BackgroundLaunchResult(NativeProcessLauncher::RESULT_NOT_FOUND);
++    }
++    const auto executable = cra::BundledFilterHostPath(executable_dir);
++    const auto rules = cra::FilterRulesDirectory(cra_filter_profile);
++    base::FilePath resolved;
++    auto is_exact_path = [&](const base::FilePath& requested) {
++      return requested.IsAbsolute() && !requested.ReferencesParent() &&
++             base::NormalizeFilePath(requested, &resolved) &&
++             base::FilePath::CompareEqualIgnoreCase(requested.value(),
++                                                    resolved.value());
++    };
++    if (!is_exact_path(executable) || base::DirectoryExists(executable) ||
++        !is_exact_path(rules) || !base::DirectoryExists(rules)) {
++      return BackgroundLaunchResult(NativeProcessLauncher::RESULT_NOT_FOUND);
++    }
++
++    base::CommandLine command(executable);
++    command.AppendArg(origin.spec());
++    command.AppendArg(base::StringPrintf("--parent-window=%" PRIdPTR,
++                                         window_handle));
++    command.AppendArgNative(L"--cra-rules-dir=" + rules.value());
++    if (auto state = LaunchNativeProcess(command, /*direct=*/true,
++                                         /*cra_filter_host=*/true)) {
++      return BackgroundLaunchResult(*std::move(state));
++    }
++    return BackgroundLaunchResult(NativeProcessLauncher::RESULT_FAILED_TO_START);
++  }
++#endif
++
+   if (!NativeMessagingHostManifest::IsValidName(native_host_name)) {
+     return BackgroundLaunchResult(NativeProcessLauncher::RESULT_INVALID_NAME);
+   }
+diff --git a/chrome/browser/extensions/api/messaging/launch_context.h b/chrome/browser/extensions/api/messaging/launch_context.h
+index f915cf3..aa488d9 100644
+--- a/chrome/browser/extensions/api/messaging/launch_context.h
++++ b/chrome/browser/extensions/api/messaging/launch_context.h
+@@ -61,7 +61,8 @@ class LaunchContext
+       GURL origin,
+       std::string native_host_name,
+       scoped_refptr<base::TaskRunner> background_task_runner,
+-      NativeProcessLauncher::LaunchedCallback callback);
++      NativeProcessLauncher::LaunchedCallback callback,
++      base::FilePath cra_filter_profile);
+ #if BUILDFLAG(IS_WIN)
+   ~LaunchContext() override;
+ #else
+@@ -108,9 +109,16 @@ class LaunchContext
+   // `native_hosts_executables_launch_directly` is true and the host is an .exe,
+   // the host is launched directly; otherwise, it is launched via cmd.exe. On
+   // success, returns the launched process and the out/in pipes.
++#if BUILDFLAG(IS_WIN)
++  static std::optional<ProcessState> LaunchNativeProcess(
++      const base::CommandLine& command_line,
++      bool native_hosts_executables_launch_directly,
++      bool cra_filter_host = false);
++#else
+   static std::optional<ProcessState> LaunchNativeProcess(
+       const base::CommandLine& command_line,
+       bool native_hosts_executables_launch_directly);
++#endif
+
+   // The result of a background process launch.
+   struct BackgroundLaunchResult {
+@@ -139,7 +147,8 @@ class LaunchContext
+       const std::string& connect_id,
+       const std::string& error_arg,
+       const GURL& origin,
+-      const std::string& native_host_name);
++      const std::string& native_host_name,
++      const base::FilePath& cra_filter_profile);
+
+   // Continues processing on the IO thread following `LaunchInBackground`. If
+   // the launch was cancelled (via deletion of the context), the host process
+diff --git a/chrome/browser/extensions/api/messaging/launch_context_win.cc b/chrome/browser/extensions/api/messaging/launch_context_win.cc
+index bde1be5..fbd3ffd 100644
+--- a/chrome/browser/extensions/api/messaging/launch_context_win.cc
++++ b/chrome/browser/extensions/api/messaging/launch_context_win.cc
+@@ -97,7 +97,8 @@ bool GetManifestPath(HKEY root_key,
+ base::Process LaunchNativeExeDirectly(const std::wstring& command,
+                                       base::LaunchOptions& options,
+                                       const std::wstring& in_pipe_name,
+-                                      const std::wstring& out_pipe_name) {
++                                      const std::wstring& out_pipe_name,
++                                      bool cra_filter_host) {
+   // When calling the Host executable directly, we must first wrap our Named
+   // Pipes into HANDLEs returned from CreateFileW(). We must configure the
+   // handle's security attributes to allow the file handle to be inherited
+@@ -125,7 +126,9 @@ base::Process LaunchNativeExeDirectly(const std::wstring& command,
+
+   options.stdin_handle = stdin_file.get();
+   options.stdout_handle = stdout_file.get();
+-  options.stderr_handle = ::GetStdHandle(STD_ERROR_HANDLE);
++  if (!cra_filter_host) {
++    options.stderr_handle = ::GetStdHandle(STD_ERROR_HANDLE);
++  }
+   options.handles_to_inherit.push_back(options.stdin_handle);
+   options.handles_to_inherit.push_back(options.stdout_handle);
+
+@@ -214,7 +217,8 @@ base::FilePath LaunchContext::FindManifest(const std::string& host_name,
+ // static
+ std::optional<LaunchContext::ProcessState> LaunchContext::LaunchNativeProcess(
+     const base::CommandLine& command_line,
+-    bool native_hosts_executables_launch_directly) {
++    bool native_hosts_executables_launch_directly,
++    bool cra_filter_host) {
+   // Timeout for the IO pipes.
+   const DWORD kTimeoutMs = 5000;
+
+@@ -236,12 +240,15 @@ std::optional<LaunchContext::ProcessState> LaunchContext::LaunchNativeProcess(
+   const std::wstring in_pipe_name =
+       L"\\\\.\\pipe\\chrome.nativeMessaging.in." + pipe_name_token_str;
+
++  // The Cra helper only exchanges local binary pipes with its browser.
++  const DWORD pipe_mode =
++      PIPE_TYPE_BYTE | (cra_filter_host ? PIPE_REJECT_REMOTE_CLIENTS : 0);
+   // Create the pipes to read and write from.
+   base::win::ScopedHandle stdout_pipe(::CreateNamedPipeW(
+       out_pipe_name.c_str(),
+       PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED |
+           FILE_FLAG_FIRST_PIPE_INSTANCE,
+-      PIPE_TYPE_BYTE, 1, kBufferSize, kBufferSize, kTimeoutMs, NULL));
++      pipe_mode, 1, kBufferSize, kBufferSize, kTimeoutMs, NULL));
+   if (!stdout_pipe.is_valid()) {
+     NM_LOG(ERROR) << "Failed to create pipe " << out_pipe_name;
+     return std::nullopt;
+@@ -251,7 +258,7 @@ std::optional<LaunchContext::ProcessState> LaunchContext::LaunchNativeProcess(
+       in_pipe_name.c_str(),
+       PIPE_ACCESS_OUTBOUND | FILE_FLAG_OVERLAPPED |
+           FILE_FLAG_FIRST_PIPE_INSTANCE,
+-      PIPE_TYPE_BYTE, 1, kBufferSize, kBufferSize, kTimeoutMs, NULL));
++      pipe_mode, 1, kBufferSize, kBufferSize, kTimeoutMs, NULL));
+   if (!stdin_pipe.is_valid()) {
+     NM_LOG(ERROR) << "Failed to create pipe " << in_pipe_name;
+     return std::nullopt;
+@@ -274,12 +281,14 @@ std::optional<LaunchContext::ProcessState> LaunchContext::LaunchNativeProcess(
+     // have a non-Zero HIWORD while a console executable will have a 0 HIWORD.
+     uintptr_t exe_type = ::SHGetFileInfoW(
+         command_line.GetProgram().value().c_str(), 0, NULL, 0, SHGFI_EXETYPE);
+-    if ((LOWORD(exe_type) == 0x4550) && (HIWORD(exe_type) != 0)) {
++    if (!cra_filter_host && (LOWORD(exe_type) == 0x4550) &&
++        (HIWORD(exe_type) != 0)) {
+       options.start_hidden = false;
+     }
+
+     launched_process =
+-        LaunchNativeExeDirectly(command, options, in_pipe_name, out_pipe_name);
++        LaunchNativeExeDirectly(command, options, in_pipe_name, out_pipe_name,
++                                cra_filter_host);
+   } else {
+     launched_process =
+         LaunchNativeHostViaCmd(command, options, in_pipe_name, out_pipe_name);
+diff --git a/chrome/browser/extensions/api/messaging/native_message_process_host.cc b/chrome/browser/extensions/api/messaging/native_message_process_host.cc
+index 14562bb..425a25d 100644
+--- a/chrome/browser/extensions/api/messaging/native_message_process_host.cc
++++ b/chrome/browser/extensions/api/messaging/native_message_process_host.cc
+@@ -7,6 +7,7 @@
+ #include <stddef.h>
+ #include <stdint.h>
+
++#include <algorithm>
+ #include <memory>
+ #include <utility>
+
+@@ -38,6 +39,15 @@
+ #include "net/base/net_errors.h"
+ #include "url/gurl.h"
+
++#if BUILDFLAG(IS_WIN)
++#include "base/base_paths.h"
++#include "base/path_service.h"
++#include "chrome/browser/cra_engine_hooks.h"  // nogncheck
++#include "chrome/browser/cra_filter_host_win.h"  // nogncheck
++#include "extensions/browser/extension_registry.h"
++#include "extensions/common/extension.h"
++#endif
++
+ namespace {
+
+ // Maximum message size in bytes for messages received from Native Messaging
+@@ -61,6 +71,43 @@ base::FilePath GetProfilePathIfEnabled(
+              : base::FilePath();
+ }
+
++#if BUILDFLAG(IS_WIN)
++base::FilePath AuthorizeCraFilterProfile(
++    Profile* profile,
++    const extensions::ExtensionId& extension_id) {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  if (extension_id != cra::kFilterExtensionId || !profile->IsRegularProfile() ||
++      profile->IsOffTheRecord() || !cra::g_hosted_extension_paths ||
++      !cra::g_hosted_filter_expected ||
++      !cra::g_hosted_filter_expected(profile->GetPath())) {
++    return {};
++  }
++
++  const auto* extension = extensions::ExtensionRegistry::Get(profile)
++                              ->enabled_extensions()
++                              .GetByID(extension_id);
++  base::FilePath executable_dir;
++  if (!extension ||
++      extension->location() !=
++          extensions::mojom::ManifestLocation::kCommandLine ||
++      !base::PathService::Get(base::DIR_EXE, &executable_dir)) {
++    return {};
++  }
++
++  const auto bundled = cra::BundledFilterExtensionPath(executable_dir);
++  const auto scoped = cra::g_hosted_extension_paths(profile->GetPath());
++  if (!base::FilePath::CompareEqualIgnoreCase(extension->path().value(),
++                                             bundled.value()) ||
++      std::ranges::none_of(scoped, [&](const base::FilePath& path) {
++        return base::FilePath::CompareEqualIgnoreCase(path.value(),
++                                                      bundled.value());
++      })) {
++    return {};
++  }
++  return profile->GetPath();
++}
++#endif
++
+ }  // namespace
+
+ namespace extensions {
+@@ -109,15 +156,31 @@ std::unique_ptr<NativeMessageHost> NativeMessageHost::Create(
+     const std::string& native_host_name,
+     bool allow_user_level,
+     std::string* error_message) {
++  Profile* profile = Profile::FromBrowserContext(browser_context);
++#if BUILDFLAG(IS_WIN)
++  if (cra::g_extra_parts_factory && native_host_name == cra::kFilterHostName) {
++    auto filter_profile = AuthorizeCraFilterProfile(profile, source_extension_id);
++    if (filter_profile.empty()) {
++      *error_message = std::string(NativeMessageHost::kForbiddenError);
++      return nullptr;
++    }
++    return NativeMessageProcessHost::CreateWithLauncher(
++        source_extension_id, native_host_name,
++        NativeProcessLauncher::CreateDefault(
++            allow_user_level, native_view, /*profile_directory=*/{},
++            /*require_native_initiated_connections=*/false, /*connect_id=*/"",
++            /*error_arg=*/"", profile, std::move(filter_profile)));
++  }
++#endif
+   return NativeMessageProcessHost::CreateWithLauncher(
+       source_extension_id, native_host_name,
+       NativeProcessLauncher::CreateDefault(
+           allow_user_level, native_view,
+-          GetProfilePathIfEnabled(Profile::FromBrowserContext(browser_context),
+-                                  source_extension_id, native_host_name),
++          GetProfilePathIfEnabled(profile, source_extension_id,
++                                  native_host_name),
+           /* require_native_initiated_connections = */ false,
+           /* connect_id = */ "", /* error_arg = */ "",
+-          Profile::FromBrowserContext(browser_context)));
++          profile));
+ }
+
+ // static
+diff --git a/chrome/browser/extensions/api/messaging/native_process_launcher.cc b/chrome/browser/extensions/api/messaging/native_process_launcher.cc
+index e67315a..f464cdd 100644
+--- a/chrome/browser/extensions/api/messaging/native_process_launcher.cc
++++ b/chrome/browser/extensions/api/messaging/native_process_launcher.cc
+@@ -37,7 +37,8 @@ class NativeProcessLauncherImpl : public NativeProcessLauncher {
+                             intptr_t window_handle,
+                             const base::FilePath& profile_directory,
+                             const std::string& connect_id,
+-                            const std::string& error_arg);
++                            const std::string& error_arg,
++                            base::FilePath cra_filter_profile);
+
+   NativeProcessLauncherImpl(const NativeProcessLauncherImpl&) = delete;
+   NativeProcessLauncherImpl& operator=(const NativeProcessLauncherImpl&) =
+@@ -63,6 +64,7 @@ class NativeProcessLauncherImpl : public NativeProcessLauncher {
+   const base::FilePath profile_directory_;
+   const std::string connect_id_;
+   const std::string error_arg_;
++  const base::FilePath cra_filter_profile_;
+
+   // An in-progress launch.
+   mutable std::unique_ptr<LaunchContext> context_;
+@@ -75,7 +77,8 @@ NativeProcessLauncherImpl::NativeProcessLauncherImpl(
+     intptr_t window_handle,
+     const base::FilePath& profile_directory,
+     const std::string& connect_id,
+-    const std::string& error_arg)
++    const std::string& error_arg,
++    base::FilePath cra_filter_profile)
+     : allow_user_level_hosts_(allow_user_level_hosts),
+       require_native_initiated_connections_(
+           require_native_initiated_connections),
+@@ -84,7 +87,8 @@ NativeProcessLauncherImpl::NativeProcessLauncherImpl(
+       window_handle_(window_handle),
+       profile_directory_(profile_directory),
+       connect_id_(connect_id),
+-      error_arg_(error_arg) {}
++      error_arg_(error_arg),
++      cra_filter_profile_(std::move(cra_filter_profile)) {}
+
+ void NativeProcessLauncherImpl::Launch(const GURL& origin,
+                                        const std::string& native_host_name,
+@@ -100,7 +104,8 @@ void NativeProcessLauncherImpl::Launch(const GURL& origin,
+       // `Unretained` is safe here, as `LaunchContext` guarantees that it will
+       // never run this callback after the context is destroyed.
+       base::BindOnce(&NativeProcessLauncherImpl::OnComplete,
+-                     base::Unretained(this), std::move(callback)));
++                     base::Unretained(this), std::move(callback)),
++      cra_filter_profile_);
+ }
+
+ void NativeProcessLauncherImpl::OnComplete(
+@@ -126,7 +131,8 @@ std::unique_ptr<NativeProcessLauncher> NativeProcessLauncher::CreateDefault(
+     bool require_native_initiated_connections,
+     const std::string& connect_id,
+     const std::string& error_arg,
+-    Profile* profile) {
++    Profile* profile,
++    base::FilePath cra_filter_profile) {
+   intptr_t window_handle = 0;
+   bool native_hosts_executables_launch_directly = false;
+ #if BUILDFLAG(IS_WIN)
+@@ -138,15 +144,19 @@ std::unique_ptr<NativeProcessLauncher> NativeProcessLauncher::CreateDefault(
+     native_hosts_executables_launch_directly = profile->GetPrefs()->GetBoolean(
+         prefs::kNativeHostsExecutablesLaunchDirectly);
+   } else {
+-    native_hosts_executables_launch_directly = base::FeatureList::IsEnabled(
+-        extensions_features::kLaunchWindowsNativeHostsDirectly);
++    // The verified Cra helper has no shell fallback. Preserve the feature
++    // default for ordinary hosts and the managed preference for all hosts.
++    native_hosts_executables_launch_directly =
++        !cra_filter_profile.empty() ||
++        base::FeatureList::IsEnabled(
++            extensions_features::kLaunchWindowsNativeHostsDirectly);
+   }
+ #endif  // BUILDFLAG(IS_WIN)
+
+   return std::make_unique<NativeProcessLauncherImpl>(
+       allow_user_level_hosts, require_native_initiated_connections,
+       native_hosts_executables_launch_directly, window_handle,
+-      profile_directory, connect_id, error_arg);
++      profile_directory, connect_id, error_arg, std::move(cra_filter_profile));
+ }
+
+ }  // namespace extensions
+diff --git a/chrome/browser/extensions/api/messaging/native_process_launcher.h b/chrome/browser/extensions/api/messaging/native_process_launcher.h
+index 84db790..2c3393a 100644
+--- a/chrome/browser/extensions/api/messaging/native_process_launcher.h
++++ b/chrome/browser/extensions/api/messaging/native_process_launcher.h
+@@ -8,6 +8,7 @@
+ #include <memory>
+ #include <string>
+
++#include "base/files/file_path.h"
+ #include "base/files/platform_file.h"
+ #include "base/functional/callback_forward.h"
+ #include "base/process/process.h"
+@@ -15,10 +16,6 @@
+
+ class GURL;
+
+-namespace base {
+-class FilePath;
+-}
+-
+ namespace net {
+ class FileStream;
+ }
+@@ -56,6 +53,8 @@ class NativeProcessLauncher {
+   // "supports_native_initiated_connections" to true in its manifest.
+   // If `error_arg` is non-empty, the reconnect args are omitted, and instead
+   // the error value is passed as a command line argument to the host.
++  // `cra_filter_profile` is supplied only by the hosted Windows extension
++  // entry point after verifying the target profile and enabled extension.
+   static std::unique_ptr<NativeProcessLauncher> CreateDefault(
+       bool allow_user_level_hosts,
+       gfx::NativeView native_view,
+@@ -63,7 +62,8 @@ class NativeProcessLauncher {
+       bool require_native_initiated_connections,
+       const std::string& connect_id,
+       const std::string& error_arg,
+-      Profile* profile);
++      Profile* profile,
++      base::FilePath cra_filter_profile = {});
+
+   NativeProcessLauncher(const NativeProcessLauncher&) = delete;
+   NativeProcessLauncher& operator=(const NativeProcessLauncher&) = delete;

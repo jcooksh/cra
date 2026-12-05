@@ -51,6 +51,12 @@ using HostedExtensionPaths = std::vector<base::FilePath> (*)(
     const base::FilePath& profile_path);
 inline HostedExtensionPaths g_hosted_extension_paths = nullptr;
 
+// The Windows filter's demand controller must provision the requested profile
+// and keep its filter current. Until it installs this UI-thread hook, the
+// bundled native host remains unavailable.
+using HostedFilterExpected = bool (*)(const base::FilePath& profile_path);
+inline HostedFilterExpected g_hosted_filter_expected = nullptr;
+
 // Cra's app made NSApp, its delegate and its main menu before ChromeMain: Chrome's AppController
 // (NSApp's delegate in Chrome) and Chrome's main menu are never made (chrome_browser_main_mac.mm).
 inline bool g_embedder_owns_app = false;
