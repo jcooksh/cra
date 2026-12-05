@@ -18,8 +18,16 @@ open class NSMenuItem: NSObject {
     public var keyEquivalentModifierMask: NSEvent.ModifierFlags = .command
     public var isHidden = false
     public var allowsKeyEquivalentWhenHidden = false
-    public weak var target: AnyObject?
-    public var isEnabled = true
+    fileprivate var hasExplicitTarget = false
+    public weak var target: AnyObject? {
+        didSet { hasExplicitTarget = target != nil }
+    }
+    fileprivate var explicitlyEnabled = true
+    fileprivate var validationAllowsAction = true
+    public var isEnabled: Bool {
+        get { explicitlyEnabled && (menu?.autoenablesItems != true || validationAllowsAction) }
+        set { explicitlyEnabled = newValue }
+    }
     public var representedObject: Any?
     public var state: NSControl.StateValue = .off
     public private(set) var isSeparatorItem = false
@@ -67,8 +75,16 @@ public final class NSMenu: NSObject {
     public var title: String
     public weak var delegate: (any NSMenuDelegate)?
     public var autoenablesItems = true
+    @MainActor private var updating = false
+    @MainActor private var performingEquivalent = false
     public private(set) var items: [NSMenuItem] = []
     public var numberOfItems: Int { items.count }
+
+    private var rootMenu: NSMenu {
+        var root = self
+        while let parent = root.supermenu { root = parent }
+        return root
+    }
 
     public override convenience init() { self.init(title: "") }
 
@@ -81,6 +97,7 @@ public final class NSMenu: NSObject {
         guard item.menu == nil else { return }
         if let child = item.submenu, descends(from: child) { return }
         items.append(item)
+        item.validationAllowsAction = true
         item.menu = self
     }
 
@@ -131,10 +148,8 @@ public final class NSMenu: NSObject {
               GetForegroundWindow() == owner || SetForegroundWindow(owner) else { return false }
 
         guard let (menu, selected) = track(at: point, owner: owner), IsWindow(owner),
-              selected.menu === menu, selected.submenu == nil, selected.isEnabled,
-              menu.descends(from: self, enabledOnly: true),
-              let target = selected.target, let action = selected.action else { return false }
-        return action.perform(on: target, sender: selected)
+              menu.descends(from: self, enabledOnly: true) else { return false }
+        return menu.perform(selected, window: view?.window)
     }
 
     @MainActor public func cancelTracking() {
@@ -151,7 +166,7 @@ public final class NSMenu: NSObject {
         var current = self
         while current !== root {
             guard let parent = current.parentItem,
-                  !enabledOnly || parent.isEnabled, let parentMenu = parent.menu else { return false }
+                  !enabledOnly || (parent.isEnabled && !parent.isHidden), let parentMenu = parent.menu else { return false }
             current = parentMenu
         }
         return true
@@ -172,7 +187,7 @@ public final class NSMenu: NSObject {
 
     @MainActor
     private func makeNativeMenu(commands: inout [Selection]) -> HMENU? {
-        delegate?.menuNeedsUpdate(self)
+        update()
         guard let native = CreatePopupMenu() else { return nil }
         var completed = false
         // A parent HMENU destroys its attached submenus, including on partial construction failure.
@@ -198,7 +213,7 @@ public final class NSMenu: NSObject {
             } else {
                 guard commands.count < Int(Int32.max) else { return nil }
                 commands.append((self, item))
-                let enabled = item.isEnabled && (!autoenablesItems || validatesAction(of: item))
+                let enabled = item.isEnabled
                 let flags = UInt32(MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED) | (item.state == .on ? MF_CHECKED : MF_UNCHECKED))
                 let appended = text.withUnsafeBufferPointer {
                     AppendMenuW(native, flags, UINT_PTR(commands.count), $0.baseAddress)
@@ -210,9 +225,106 @@ public final class NSMenu: NSObject {
         return native
     }
 
-    @MainActor func validatesAction(of item: NSMenuItem) -> Bool {
-        guard item.action != nil, let target = item.target else { return false }
-        return (target as? any NSMenuItemValidation)?.validateMenuItem(item) ?? true
+    @MainActor public func update() {
+        guard !updating else { return }
+        updating = true
+        defer { updating = false }
+        delegate?.menuNeedsUpdate(self)
+        let window = NSApplication.shared.currentEvent?.window ?? NSApplication.shared.keyWindow
+        for item in items where item.submenu == nil && !item.isSeparatorItem && !item.isHidden {
+            _ = validate(item, target: resolveTarget(of: item, window: window))
+        }
+    }
+
+    @MainActor @discardableResult
+    public func performActionForItem(at index: Int) -> Bool {
+        guard items.indices.contains(index) else { return false }
+        return perform(items[index], window: NSApplication.shared.currentEvent?.window)
+    }
+
+    @MainActor public func performKeyEquivalent(with event: NSEvent) -> Bool {
+        performKeyEquivalent(with: event, matching: nil)
+    }
+
+    @MainActor public func performKeyEquivalent(with event: NSEvent, matching item: NSMenuItem?) -> Bool {
+        guard event.type == .keyDown else { return false }
+        let keys = [event.nativeMenuKey, event.charactersIgnoringModifiers, event.characters]
+            .compactMap { $0?.lowercased() }
+        guard keys.contains(where: { !$0.isEmpty }) else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control, .function])
+        return NSApplication.shared.withCurrentEvent(event) {
+            performEquivalent(keys: keys, modifiers: modifiers, window: event.window, root: rootMenu, matching: item)
+        }
+    }
+
+    @MainActor private func performEquivalent(keys: [String], modifiers: NSEvent.ModifierFlags,
+                                               window: NSWindow?, root: NSMenu, matching candidate: NSMenuItem?) -> Bool {
+        guard !performingEquivalent, !updating, descends(from: root, enabledOnly: true) else { return false }
+        performingEquivalent = true
+        defer { performingEquivalent = false }
+        if candidate == nil, let delegate {
+            updating = true
+            delegate.menuNeedsUpdate(self)
+            updating = false
+        }
+        guard descends(from: root, enabledOnly: true) else { return false }
+        for item in items where item.menu === self && item.explicitlyEnabled && (candidate == nil || candidate === item) {
+            if let submenu = item.submenu {
+                if !item.isHidden, submenu.performEquivalent(keys: keys, modifiers: modifiers, window: window, root: root, matching: nil) { return true }
+                continue
+            }
+            let key = item.keyEquivalent.lowercased()
+            guard !key.isEmpty, keys.contains(key) else { continue }
+            var mask = item.keyEquivalentModifierMask
+            if key != item.keyEquivalent { mask.insert(.shift) }
+            if mask == modifiers, perform(item, window: window, allowHidden: item.allowsKeyEquivalentWhenHidden) {
+                return true
+            }
+        }
+        return false
+    }
+
+    @MainActor @discardableResult
+    func perform(_ item: NSMenuItem, window: NSWindow?, allowHidden: Bool = false) -> Bool {
+        let root = rootMenu
+        guard item.menu === self, !item.isSeparatorItem, item.submenu == nil, item.explicitlyEnabled,
+              !item.isHidden || allowHidden, descends(from: root, enabledOnly: true),
+              let action = item.action, let target = resolveTarget(of: item, window: window),
+              validate(item, target: target), descends(from: root, enabledOnly: true),
+              item.menu === self, item.isEnabled, item.submenu == nil,
+              !item.isHidden || (allowHidden && item.allowsKeyEquivalentWhenHidden),
+              resolveTarget(of: item, window: window) === target else { return false }
+        return action.perform(on: target, sender: item)
+    }
+
+    @MainActor private func validate(_ item: NSMenuItem, target: AnyObject?) -> Bool {
+        if !autoenablesItems { return item.explicitlyEnabled }
+        guard item.menu === self else { return false }
+        let valid = target.map { ($0 as? any NSMenuItemValidation)?.validateMenuItem(item) ?? true } ?? false
+        guard item.menu === self else { return false }
+        item.validationAllowsAction = valid
+        return valid && item.explicitlyEnabled
+    }
+
+    @MainActor private func resolveTarget(of item: NSMenuItem, window: NSWindow?) -> AnyObject? {
+        guard let action = item.action else { return nil }
+        if item.hasExplicitTarget {
+            guard let target = item.target, action.accepts(target, item) else { return nil }
+            return target
+        }
+        let app = NSApplication.shared
+        let targetWindow = window ?? app.keyWindow ?? app.mainWindow
+        var responder = targetWindow?.firstResponder
+        var visited = Set<ObjectIdentifier>()
+        while let current = responder, visited.insert(ObjectIdentifier(current)).inserted {
+            if action.accepts(current, item) { return current }
+            responder = current.nextResponder
+        }
+        let candidates: [AnyObject?] = [targetWindow?.windowController, targetWindow?.delegate, app, app.delegate]
+        for target in candidates {
+            if let target, action.accepts(target, item) { return target }
+        }
+        return nil
     }
 }
 

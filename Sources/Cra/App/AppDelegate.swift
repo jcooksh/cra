@@ -3927,6 +3927,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
             if let title = dict["menuRows"] {
                 let menu = NSApp.mainMenu?.items.first { $0.title == title }?.submenu
+                #if os(Windows)
+                menu?.update()
+                #else
                 if let menu { menu.delegate?.menuNeedsUpdate?(menu) }
                 menu?.update()
                 // A delegate may have inserted new rows after AppKit's validation pass. Validate
@@ -3936,6 +3939,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                         item.isEnabled = validator.validateMenuItem(item)
                     }
                 }
+                #endif
                 let marks = dict["marks"] == "1"
                 let icons = dict["icons"] == "1"
                 let tips = dict["tips"] == "1"
@@ -6104,6 +6108,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// that shortcut's, with its own priority (Settings ▸ Shortcuts, #374).
     private func performNativePageShortcut(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, bindings.action(for: event) == nil else { return false }
+        #if os(Windows)
+        return nativePageShortcuts.contains { shortcut in
+            shortcut.menu?.performKeyEquivalent(with: event, matching: shortcut) == true
+        }
+        #else
         let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control, .function])
         guard !modifiers.isEmpty else { return false }
         let key = event.charactersIgnoringModifiers?.lowercased()
@@ -6145,6 +6154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         menu.update()
         guard shortcut.isEnabled else { return false }
         return menu.performKeyEquivalent(with: event)
+        #endif
     }
 
     /// Use Both: a press the page hasn't handed back by UseBothPresses.answerTime was the page's. Cra
@@ -6181,9 +6191,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // the keys it shows, which AppKit fits to the keyboard layout (Turkish Q: Zoom In ⌘.,
         // Stop ⌘ç, Back ⌘ğ), the way the sidebar's keys go (GitHub #212). ⌃, ⌥ and F-keys too:
         // a System Settings App Shortcut such as ⌃` for Hide/Show Sidebar is a menu key (#253).
-        if !event.modifierFlags.intersection([.command, .control, .option, .function]).isEmpty,
-           let window = event.window ?? NSApp.keyWindow,
-           !window.responds(to: NSSelectorFromString("commandDispatcher")),
+        let window = event.window ?? NSApp.keyWindow
+        #if os(Windows)
+        let usesAppMenu = window != nil
+        #else
+        let usesAppMenu = window?.responds(to: NSSelectorFromString("commandDispatcher")) == false
+        #endif
+        if usesAppMenu, !event.modifierFlags.intersection([.command, .control, .option, .function]).isEmpty,
            NSApp.mainMenu?.performKeyEquivalent(with: event) == true {
             return true
         }
@@ -6703,8 +6717,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         appMenu.addItem(.separator())
         appMenu.addItem(std("Quit Cra", #selector(NSApplication.terminate(_:)), "q", beforePage: true))
         #else
-        let quit = Selector(NSApplication.self) { app in app.terminate(nil) }
-        appMenu.addItem(withTitle: "Quit Cra", action: quit, keyEquivalent: "q").target = NSApp
+        let quit = std("Quit Cra", Selector(NSApplication.self) { app in app.terminate(nil) }, "q", beforePage: true)
+        quit.target = NSApp
+        appMenu.addItem(quit)
         #endif
         menubar.addItem(submenu: appMenu, title: "Cra")
 

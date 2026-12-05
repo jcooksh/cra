@@ -5,8 +5,10 @@ import CraControls
 /// checked against the original declaring type before the method is called.
 public struct Selector {
     private let action: (AnyObject, AnyObject?) -> Bool
+    let accepts: (AnyObject, AnyObject?) -> Bool
 
     public init<Target: AnyObject>(_ target: Target.Type, invoke: @escaping (Target) -> Void) {
+        accepts = { object, _ in object is Target }
         action = { object, _ in
             guard let receiver = object as? Target else { return false }
             invoke(receiver)
@@ -16,6 +18,7 @@ public struct Selector {
 
     public init<Target: AnyObject, Sender: AnyObject>(_ target: Target.Type, sender: Sender.Type,
                                                     invoke: @escaping (Target, Sender) -> Void) {
+        accepts = { object, sender in object is Target && sender is Sender }
         action = { object, sender in
             guard let receiver = object as? Target, let sender = sender as? Sender else { return false }
             invoke(receiver, sender)

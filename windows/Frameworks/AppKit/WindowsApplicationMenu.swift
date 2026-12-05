@@ -48,37 +48,10 @@ final class WindowsApplicationMenu {
         return true
     }
 
-    func perform(_ handle: HMENU, at index: Int) -> Bool {
-        guard let branch = branches[handle], branch.rows.indices.contains(index) else { return false }
-        return perform(branch.rows[index], in: branch.source)
-    }
-
-    func performKeyEquivalent(_ key: String, modifiers: NSEvent.ModifierFlags) -> Bool {
-        performKeyEquivalent(key.lowercased(), modifiers: modifiers, in: source)
-    }
-
-    private func performKeyEquivalent(_ key: String, modifiers: NSEvent.ModifierFlags, in menu: NSMenu) -> Bool {
-        for item in menu.items where item.isEnabled {
-            if let child = item.submenu {
-                if !item.isHidden, performKeyEquivalent(key, modifiers: modifiers, in: child) { return true }
-                continue
-            }
-            let equivalent = item.keyEquivalent.lowercased()
-            guard !equivalent.isEmpty, equivalent == key else { continue }
-            var mask = item.keyEquivalentModifierMask
-            if equivalent != item.keyEquivalent { mask.insert(.shift) }
-            if mask == modifiers, perform(item, in: menu, allowHidden: item.allowsKeyEquivalentWhenHidden) { return true }
-        }
-        return false
-    }
-
-    private func perform(_ item: NSMenuItem, in menu: NSMenu, allowHidden: Bool = false) -> Bool {
-        guard item.menu === menu, menu.descends(from: source, enabledOnly: true),
-              item.submenu == nil, allowHidden || !item.isHidden, item.isEnabled,
-              !menu.autoenablesItems || menu.validatesAction(of: item),
-              item.menu === menu, !item.isHidden || (allowHidden && item.allowsKeyEquivalentWhenHidden), item.isEnabled,
-              let target = item.target, let action = item.action else { return false }
-        return action.perform(on: target, sender: item)
+    func perform(_ handle: HMENU, at index: Int, window: NSWindow) -> Bool {
+        guard let branch = branches[handle], branch.rows.indices.contains(index),
+              branch.source.descends(from: source, enabledOnly: true) else { return false }
+        return branch.source.perform(branch.rows[index], window: window)
     }
 
     private func forget(_ handle: HMENU) {
@@ -92,7 +65,7 @@ final class WindowsApplicationMenu {
         info.fMask = DWORD(MIM_STYLE)
         info.dwStyle = DWORD(MNS_NOTIFYBYPOS)
         guard SetMenuInfo(handle, &info) else { return false }
-        if validate { source.delegate?.menuNeedsUpdate(source) }
+        if validate { source.update() }
         var branch = Branch(source: source)
         defer { branches[handle] = branch }
 
@@ -114,9 +87,8 @@ final class WindowsApplicationMenu {
                 }
                 branch.children.append(child)
             } else {
-                let valid = !validate || !source.autoenablesItems || source.validatesAction(of: item)
                 if item.isHidden { continue }
-                let enabled = item.isEnabled && valid
+                let enabled = item.isEnabled
                 let flags = UInt32(MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED) |
                                    (item.state == .on ? MF_CHECKED : MF_UNCHECKED))
                 guard item.nativeTitle.withUnsafeBufferPointer({ AppendMenuW(handle, flags, 0, $0.baseAddress) }) else {

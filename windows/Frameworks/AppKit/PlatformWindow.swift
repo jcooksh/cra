@@ -188,10 +188,9 @@ public final class PlatformWindow {
         }
     }
 
-    @MainActor func performMenuEquivalent(_ event: NSEvent, nativeKey: String? = nil) -> Bool {
-        guard let key = nativeKey ?? event.charactersIgnoringModifiers else { return false }
-        let modifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
-        return applicationMenu?.performKeyEquivalent(key, modifiers: modifiers) == true
+    @MainActor func performMenuEquivalent(_ event: NSEvent) -> Bool {
+        guard applicationMenu != nil else { return false }
+        return NSApplication.shared.mainMenu?.performKeyEquivalent(with: event) == true
     }
 
     @MainActor func dispatchScroll(_ incoming: NSEvent) {
@@ -212,17 +211,18 @@ public final class PlatformWindow {
                                 modifiers: modifiers, keyCode: e.keyCode,
                                 characters: e.keyCharacters.map { String(decodingCString: $0, as: UTF16.self) },
                                 charactersIgnoringModifiers: e.keyUnmodified.map { String(decodingCString: $0, as: UTF16.self) },
+                                nativeMenuKey: UnicodeScalar(e.menuKey).flatMap { e.menuKey == 0 ? nil : String($0) },
                                 isARepeat: e.keyRepeat != 0, timestamp: eventTimestamp(e))
             return window.dispatchKeyboard(event) { routed in
-                guard e.menuKey != 0, let base = UnicodeScalar(e.menuKey) else { return false }
-                return performMenuEquivalent(routed, nativeKey: routed === event ? String(base) : nil)
+                guard !routed.isARepeat, !routed.modifierFlags.intersection([.command, .control, .option, .function]).isEmpty else { return false }
+                return performMenuEquivalent(routed)
             } ? 1 : 0
         case CraMenuPopup, CraMenuCommand:
             guard let menu = e.menu else { return 0 }
             let nativeMenu = menu.assumingMemoryBound(to: HMENU__.self)
             return MainActor.assumeIsolated {
                 if e.kind == CraMenuPopup { return applicationMenu?.refresh(nativeMenu) == true ? 1 : 0 }
-                return applicationMenu?.perform(nativeMenu, at: Int(e.menuIndex)) == true ? 1 : 0
+                return applicationMenu?.perform(nativeMenu, at: Int(e.menuIndex), window: window) == true ? 1 : 0
             }
         case CraApplicationActivation:
             MainActor.assumeIsolated { NSApplication.shared.checkActivationSoon() }

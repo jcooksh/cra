@@ -465,18 +465,20 @@ open class NSWindow: NSResponder {
     }
 
     @MainActor func dispatchKeyboard(_ incoming: NSEvent, menuEquivalent: (NSEvent) -> Bool) -> Bool {
-        guard let event = NSEvent.filterLocal(incoming) else { return true }
-        guard event.window === self else { return false }
-        return NSApplication.shared.withCurrentEvent(event) {
-            switch event.type {
-            case .keyDown:
-                if performKeyEquivalent(with: event) || menuEquivalent(event) { return true }
-                (firstResponder ?? self).keyDown(with: event)
-            case .keyUp: (firstResponder ?? self).keyUp(with: event)
-            case .flagsChanged: (firstResponder ?? self).flagsChanged(with: event)
-            default: break
+        NSApplication.shared.withCurrentEvent(incoming) {
+            guard let event = NSEvent.filterLocal(incoming) else { return true }
+            guard event.window === self else { return false }
+            return NSApplication.shared.withCurrentEvent(event) {
+                switch event.type {
+                case .keyDown:
+                    if performKeyEquivalent(with: event) || menuEquivalent(event) { return true }
+                    (firstResponder ?? self).keyDown(with: event)
+                case .keyUp: (firstResponder ?? self).keyUp(with: event)
+                case .flagsChanged: (firstResponder ?? self).flagsChanged(with: event)
+                default: break
+                }
+                return false
             }
-            return false
         }
     }
 
