@@ -8,6 +8,7 @@ import SwiftUI
 /// picked this design from four on 2 Dec 2026.
 struct AgentsPane: View {
     let actions: SettingsActions
+    @Environment(SidebarStore.self) private var store
     private var server: MCPServer { MCPServer.shared }
 
     var body: some View {
@@ -18,6 +19,7 @@ struct AgentsPane: View {
                     SettingsBlurb("Let the AI agents you already use, like Claude, Codex and Cursor, work in Cra: they open tabs, read pages and act in them, signed in as you. Pick yours and Cra adds itself to it.")
                         .padding(.top, 20)
                     statusCard.padding(.top, 16)
+                    profilesNote
                     SettingsHeader("Connect an agent").padding(.top, 20)
                     SettingsCard { MCPAgentTiles() }
                     SettingsHeader("What agents may do").padding(.top, 20)
@@ -52,6 +54,8 @@ struct AgentsPane: View {
                             : "Pick your agent below and Cra turns this on.")
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
+                AgentProfilesLine(model: AgentProfilesModel(store: store, server: server)).padding(.top, 3)
+                    .settingsSearchTarget("Profiles agents can access")
                 if !allowed.isEmpty {
                     HStack(spacing: 6) {
                         ForEach(allowed.prefix(4)) { agent in
@@ -77,6 +81,17 @@ struct AgentsPane: View {
             .strokeBorder(on ? Color.green.opacity(0.35) : Color.settingsHairline, lineWidth: 1))
     }
 
+    /// What a limited choice of profiles agents can access means (Discussion #1183), under the card whose Profiles line
+    /// (AgentProfilesLine) makes the choice.
+    @ViewBuilder private var profilesNote: some View {
+        let access = server.profileAccess
+        if access.isLimited && !access.allowsAny(of: [nil] + store.profiles.map(\.id)) {
+            SettingsFootnote("Agents can’t use any profile until you choose one.")
+        } else if access.isLimited {
+            SettingsFootnote("Agents can’t see or use the tabs, history and site notes of the other profiles. Claude in Chrome is paused until All Profiles is checked again; agents connected to Cra keep working.")
+        }
+    }
+
     /// JavaScript, history, auto-approval, how long an agent stays on screen and the glow on its page, each with its
     /// picture. They wait for the switch.
     @ViewBuilder private var access: some View {
@@ -89,7 +104,7 @@ struct AgentsPane: View {
             }
             SettingsCardDivider()
             SettingsSwitchRow("Let agents read your history",
-                              detail: "Agents can search the pages you visited, not only the tabs that are open.",
+                              detail: "Agents can search the pages you visited in the profiles they can access, not only the tabs that are open.",
                               isOn: Binding(get: { server.allowsHistory }, set: { server.allowsHistory = $0 }), enabled: on) {
                 AgentsArt.history
             }

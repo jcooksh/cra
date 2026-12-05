@@ -100,6 +100,102 @@ struct SidebarMergeTests {
         #expect(Set(children) == [f.today.id, here.id, there.id] && children.count == 3)
     }
 
+    /// ⇧⌘T after a ⌘-click group's ✕ builds the group again with its old id (ReopenClosedGroup). Sync keeps no list of
+    /// deleted ids: an item is gone when the bundle both Macs were written from has it and one Mac has not. So a group
+    /// built again is new against a bundle written after the ✕, and unchanged against one written before it. Either way it
+    /// is there once, holding its links in its place, and the other Mac's changes stay; a group the other Mac closed stays
+    /// gone, as any item does. No change to sync is needed; this test pins it.
+    @Test(.bug("https://github.com/VictorKildahl/cra/discussions/1104"))
+    func aGroupBuiltAgainByReopenSyncsOnce() {
+        var original = SidebarDocument.fresh()
+        let today = original.spaces[0].todayContainerID, pinned = original.spaces[0].pinnedContainerID
+        let loose = SidebarItem.tab("https://example.com/loose", title: "Loose", parent: today)
+        var group = SidebarItem.folder("Group 1", parent: today)
+        group.linkGroup = true
+        let l1 = SidebarItem.tab("https://example.com/l1", title: "L1", parent: group.id)
+        let l2 = SidebarItem.tab("https://example.com/l2", title: "L2", parent: group.id)
+        group.children = [l1.id, l2.id]
+        original.items += [loose, group, l1, l2]
+        original.items = original.items.map { it in
+            var it = it
+            if it.id == today { it.children = [loose.id, group.id] }
+            return it
+        }
+        func lookup(_ doc: SidebarDocument) -> (UUID) -> SidebarItem? {
+            let table = Dictionary(doc.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            return { table[$0] }
+        }
+
+        // The ✕ on Group 1: its links go, the group with them, and the record ⇧⌘T builds it from. ⇧⌘T: Group 1 back in
+        // its place, with both links.
+        guard let record = ReopenClosedGroup.closing(group.id, item: lookup(original), isOpen: { _ in true }) else {
+            Issue.record("set up: the ✕ on Group 1 keeps a record")
+            return
+        }
+        let closed = without(group.id, without(l2.id, without(l1.id, original)))
+        guard let back = ReopenClosedGroup.reopened(record, today: today, pinned: pinned, item: lookup(closed), inSpace: { _ in true },
+                                                    inArchive: { _ in true }) else {
+            Issue.record("set up: ⇧⌘T builds Group 1 again")
+            return
+        }
+        var reopened = closed
+        reopened.items += back.frames + [l1, l2].map { link in
+            var link = link
+            link.parentID = back.rows[link.id]
+            return link
+        }
+        reopened.items = reopened.items.map { it in
+            var it = it
+            if it.id == back.parent { it.children.insert(contentsOf: back.top, at: back.index) }
+            return it
+        }
+        #expect(item(group.id, in: reopened) == group && item(today, in: reopened)?.children == [loose.id, group.id],
+                "set up: Group 1 as it was, with its id, in its place")
+
+        func once(_ merged: SidebarDocument, _ label: String) {
+            #expect(merged.items.filter { $0.id == group.id }.count == 1, "\(label): Group 1 once")
+            #expect(item(group.id, in: merged)?.children == [l1.id, l2.id] && item(l1.id, in: merged)?.parentID == group.id,
+                    "\(label): its links in it")
+            let listed = item(today, in: merged)?.children ?? []
+            #expect(listed.filter { $0 == group.id }.count == 1, "\(label): Today lists Group 1 once")
+            #expect((listed.firstIndex(of: group.id) ?? -1) > (listed.firstIndex(of: loose.id) ?? .max),
+                    "\(label): Group 1 after Loose")
+        }
+        let n = SidebarItem.tab("https://example.com/n", title: "N", parent: today)
+        let opened = added(n, under: today, closed)
+
+        // This Mac wrote a bundle between the ✕ and ⇧⌘T; the other Mac applied it and opened N. Against that bundle
+        // Group 1 is new, on the other Mac and here.
+        var merged = SidebarMerge.merge(base: closed, local: opened, remote: reopened)
+        once(merged, "the other Mac")
+        #expect(item(n.id, in: merged) != nil && item(group.id, in: merged)?.isLinkGroup == true,
+                "the other Mac: N stays, and Group 1 is still a ⌘-click group")
+        merged = SidebarMerge.merge(base: closed, local: reopened, remote: opened)
+        once(merged, "here")
+        #expect(item(n.id, in: merged) != nil, "here: N comes")
+
+        // The other Mac never had that bundle and renamed Group 1, which keeps it as a plain folder: against the bundle
+        // before the ✕, Group 1 built again is unchanged, and the other Mac's name stays, either way round.
+        var renamed = original
+        renamed.items = renamed.items.map { it in
+            var it = it
+            if it.id == group.id { it.title = "Research"; it.linkGroup = nil }
+            return it
+        }
+        for (local, remote) in [(renamed, reopened), (reopened, renamed)] {
+            merged = SidebarMerge.merge(base: original, local: local, remote: remote)
+            once(merged, "renamed")
+            #expect(item(group.id, in: merged)?.title == "Research", "renamed: Research")
+        }
+
+        // Both Macs built Group 1 again: once.
+        once(SidebarMerge.merge(base: closed, local: reopened, remote: reopened), "both")
+
+        // The other Mac closed Group 1 while ⇧⌘T built it here, both from the bundle before the ✕: it stays gone.
+        merged = SidebarMerge.merge(base: original, local: reopened, remote: closed)
+        #expect(item(group.id, in: merged) == nil && item(l1.id, in: merged) == nil, "closed there: gone")
+    }
+
     /// Both Macs changed the same tab: the other Mac's bundle, the later one, wins.
     @Test func theOtherMacWinsAnItemBothChanged() {
         let f = Fixture()
@@ -119,6 +215,27 @@ struct SidebarMergeTests {
         let merged = SidebarMerge.merge(base: f.doc, local: local, remote: remote)
         #expect(item(f.folder.id, in: merged)?.children == [f.second.id, here.id, there.id])
         #expect(item(f.first.id, in: merged) == nil)
+    }
+
+    /// A group colored here (Open folders on cards, `GroupColor`), one of Dia's 8 or a custom color, and renamed there
+    /// keeps both changes.
+    @Test(arguments: [GroupColor.blue, .custom(0x12A5A8)])
+    func aGroupColoredHereAndRenamedThereKeepsBoth(color: GroupColor) {
+        let f = Fixture()
+        func edited(_ edit: (inout SidebarItem) -> Void) -> SidebarDocument {
+            var d = f.doc
+            d.items = d.items.map { it in
+                var it = it
+                if it.id == f.folder.id { edit(&it) }
+                return it
+            }
+            return d
+        }
+        let local = edited { $0.groupColor = color }
+        let remote = edited { $0.title = "Office" }
+        let merged = SidebarMerge.merge(base: f.doc, local: local, remote: remote)
+        #expect(item(f.folder.id, in: merged)?.groupColor == color)
+        #expect(item(f.folder.id, in: merged)?.title == "Office")
     }
 
     @Test func nothingChangedHereTakesTheOtherMacsBundleAsItIs() {
@@ -372,5 +489,60 @@ struct SidebarMergeTests {
         #expect(history.base(for: manifest([unseen, olderID, newerID])) == older)
         #expect(history.base(for: manifest([newerID, olderID])) == newer)
         #expect(history.base(for: manifest([unseen])) == nil && history.base(for: manifest(nil)) == nil)
+    }
+
+    /// A Mac in use writes a bundle at every change, so its last few were minutes (#1199). The bundle last applied from
+    /// another Mac, and the newest of this Mac's that the other's manifest names, stay however many it writes, and the
+    /// other Mac's next bundle has its base; a newer one named lets the older go.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1199")) func bundlesAnotherMacIsTiedToOutlastTheLimit() throws {
+        var history = SyncHistory()
+        let doc = SidebarDocument.fresh
+        let theirs = UUID(), mine = UUID(), theirsDoc = doc(), mineDoc = doc()
+        history.remember(theirs, theirsDoc, from: "user-2")
+        history.remember(mine, mineDoc)
+        func manifest(_ parents: [UUID]) -> SyncManifest {
+            SyncManifest(device: "MacBook Pro", deviceID: "user-2", writtenAt: Date(timeIntervalSince1970: 0), files: [:], id: parents[0], parentIDs: parents)
+        }
+        let first = history.saw(manifest([UUID(), mine, theirs])), again = history.saw(manifest([UUID(), mine, theirs]))
+        #expect(first && !again)
+        for _ in 0..<(SyncHistory.limit * 3) { history.remember(UUID(), doc()) }
+        #expect(history.entries.count == SyncHistory.limit + 2)
+        #expect(history.base(for: manifest([UUID(), mine, theirs])) == mineDoc)
+        #expect(history.base(for: manifest([UUID(), theirs])) == theirsDoc)
+        let e = JSONEncoder(), back = try JSONDecoder().decode(SyncHistory.self, from: e.encode(history))
+        #expect(back == history)
+
+        // The other Mac names a newer bundle of this one's: the older goes with the next bundle written here.
+        let newer = history.entries[0].id
+        let named = history.saw(manifest([UUID(), newer, mine, theirs]))
+        #expect(named && history.base(for: manifest([mine])) == mineDoc)
+        history.remember(UUID(), doc())
+        #expect(history.base(for: manifest([mine])) == nil && history.base(for: manifest([newer])) != nil)
+        #expect(history.base(for: manifest([theirs])) == theirsDoc && history.listedBy == ["user-2": newer])
+        let old = Data(#"{"entries":[]}"#.utf8)
+        #expect(try JSONDecoder().decode(SyncHistory.self, from: old).appliedFrom == nil)
+    }
+
+    /// No bundle both Macs had (#1199): the other Mac's put together with this one, nothing deleted. Pinned tabs made
+    /// here stay, so do the other Mac's new tabs, and an item both have is the other Mac's.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1199")) func withoutABaseNothingIsDeleted() {
+        let f = Fixture()
+        let space = f.doc.spaces[0]
+        let pin = SidebarItem.tab("https://example.com/pin", title: "Pin", parent: space.pinnedContainerID)
+        let there = SidebarItem.tab("https://example.com/there", title: "There", parent: space.todayContainerID)
+        let local = without(f.second.id, added(pin, under: space.pinnedContainerID, f.doc))
+        let remote = retitled(f.first.id, "Renamed there", added(there, under: space.todayContainerID, f.doc))
+        let merged = SidebarMerge.mergeWithoutBase(local: local, remote: remote)
+        #expect(ids(merged).isSuperset(of: ids(local).union(ids(remote))))
+        #expect(item(space.pinnedContainerID, in: merged)?.children.contains(pin.id) == true)
+        #expect(item(space.todayContainerID, in: merged)?.children.contains(there.id) == true)
+        #expect(item(f.first.id, in: merged)?.tab?.savedTitle == "Renamed there")
+        #expect(item(f.folder.id, in: merged)?.children.contains(f.second.id) == true)
+
+        var here = AppSettings(), theirs = AppSettings()
+        here.fadeUnloadedPinnedTabs = true
+        theirs.showToolbar = true
+        let settings = SettingsMerge.mergeWithoutBase(local: here, remote: theirs)
+        #expect(settings.fadeUnloadedPinnedTabs && settings.showToolbar)
     }
 }

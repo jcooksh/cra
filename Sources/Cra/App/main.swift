@@ -85,6 +85,8 @@ func runCraApplication(arguments: [String] = CommandLine.arguments, launchURLs: 
             ProfileCleanup.run()
         }
 
+        // Claude in Chrome pauses while only some profiles are open to agents (Discussion #1183).
+        NativeMessagingHosts.setProfileAccess(MCPServer.shared.profileAccess)
         #if os(Windows)
         if profileIsFree { NativeMessagingHosts.link(into: AppPaths.chromiumCache) }
         #else
