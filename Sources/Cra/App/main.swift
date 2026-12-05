@@ -41,6 +41,12 @@ func runCraApplication(arguments: [String] = CommandLine.arguments) {
         // The icon picked in Settings, before the Dock first shows the running app.
         AppIconManager.shared.applyAtLaunch()
 
+        #if os(Windows)
+        let profileMaintenance = WindowsProfileMaintenance(profile: AppPaths.chromiumCache)
+        let profileIsFree = profileMaintenance != nil
+        let perfSessionOwner = profileIsFree // Windows session reports are scoped to this data folder.
+        let useMockKeychain = false // Chromium owns the Windows profile's OS encryption.
+        #else
         // Passwords and cookies staged by the import go into the profile while no
         // Chromium has it open: before initializing, and only when no other Cra runs.
         // The run loop has not started, so the list can still hold a Cra that just quit.
@@ -53,20 +59,31 @@ func runCraApplication(arguments: [String] = CommandLine.arguments) {
         var hostBytes = [CChar](repeating: 0, count: 256)
         let host = gethostname(&hostBytes, hostBytes.count) == 0 ? String(cString: hostBytes) : ""
         let profileIsFree = DataFolderOwner.isFree(lockTarget: lockTarget, host: host, me: me) { kill($0, 0) == 0 }
+        let perfSessionOwner = profileIsFree && noOtherCra
+        #endif
         CraLog.startSession(owner: profileIsFree)
+        #if os(macOS)
         // Cookies and passwords move from the mock keychain to Cra's Keychain item first,
         // staged imports included, so everything below writes with the key Chromium reads.
         SafeStorage.prepare(profileIsFree: profileIsFree && noOtherCra)
+        let useMockKeychain = !SafeStorage.usesKeychain
+        #endif
         if profileIsFree {
+            #if os(macOS)
             let profile = AppPaths.chromiumCache.appendingPathComponent("Default", isDirectory: true)
             if CredentialImport.hasPending { CredentialImport.applyPending(root: AppPaths.chromiumCache) }
             CredentialImport.repairImportedCookies(profileDir: profile)
             // WebKit's data for a deleted profile goes with its Chromium folder (PageEngines).
             ProfileCleanup.removed = { name in MainActor.assumeIsolated { WebKitStores.removeProfile(folderName: name) } }
+            #endif
             ProfileCleanup.run()
         }
 
+        #if os(Windows)
+        if profileIsFree { NativeMessagingHosts.link(into: AppPaths.chromiumCache) }
+        #else
         NativeMessagingHosts.link(into: AppPaths.chromiumCache)
+        #endif
 
         let extensions = ExtensionStore.loadList(profileIsFree: profileIsFree)
         var paths = extensions.paths
@@ -77,6 +94,9 @@ func runCraApplication(arguments: [String] = CommandLine.arguments) {
                 scopes = scopes.map { $0 + ",*" }
             } catch { CraLog.note("network filter setup failed: " + error.localizedDescription) }
         }
+        #if os(Windows)
+        profileMaintenance?.finish()
+        #endif
         CraCEFRuntime.setExtensionPaths(paths, profiles: scopes)
         if let p = extensions.profiles { CraLog.note("extension profiles: \(p)") }
 
@@ -95,7 +115,7 @@ func runCraApplication(arguments: [String] = CommandLine.arguments) {
                                                logPath: AppPaths.log.path,
                                                locale: locale,
                                                useChromeStyle: useChromeStyle,
-                                               useMockKeychain: !SafeStorage.usesKeychain)
+                                               useMockKeychain: useMockKeychain)
         // Chromium didn't start: another Cra is running and got our command line (just activate it), or it failed.
         @MainActor func didNotStart() -> Never {
             if CraCEFRuntime.anotherInstanceWasNotified() {
@@ -136,7 +156,7 @@ func runCraApplication(arguments: [String] = CommandLine.arguments) {
             // Only now: the "another Cra is running" and failed-start exits above leave no session marker.
             Perf.phase("chromiumStarted")
             let info = Bundle.main.infoDictionary
-            PerfRecorder.configure(owner: profileIsFree && noOtherCra,
+            PerfRecorder.configure(owner: perfSessionOwner,
                                    recording: PerfSessionRules.recording(setting: delegate.store.settings.perfRecording,
                                                                          environment: ProcessInfo.processInfo.environment),
                                    config: .init(folder: AppPaths.file("Perf"), chromiumFolder: AppPaths.chromiumCache),
