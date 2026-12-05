@@ -1,4 +1,5 @@
 import AppKit
+import CraCore
 import UniformTypeIdentifiers
 
 extension UTType {

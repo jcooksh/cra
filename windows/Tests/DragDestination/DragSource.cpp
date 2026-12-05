@@ -169,12 +169,37 @@ void Key(WORD key, bool release) {
 }
 
 bool MoveWithin(const Fixture &fixture, POINT point, HWND owner) {
-    return GetForegroundWindow() == fixture.target && WindowFromPoint(point) == owner &&
-        SetCursorPos(point.x, point.y);
+    if (GetForegroundWindow() != fixture.target || WindowFromPoint(point) != owner) return false;
+    const int width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    const int height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if (width < 2 || height < 2) return false;
+    INPUT input{};
+    input.type = INPUT_MOUSE;
+    input.mi.dx = MulDiv(point.x - GetSystemMetrics(SM_XVIRTUALSCREEN), 65535, width - 1);
+    input.mi.dy = MulDiv(point.y - GetSystemMetrics(SM_YVIRTUALSCREEN), 65535, height - 1);
+    input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    return SendInput(1, &input, sizeof(input)) == 1;
 }
 
 bool Drag(const Fixture &fixture, Formats formats, bool cross, bool cancel, bool control, DWORD expected) {
-    if (!MoveWithin(fixture, fixture.start, fixture.source) || !Mouse(MOUSEEVENTF_LEFTDOWN)) return false;
+    if (!MoveWithin(fixture, fixture.start, fixture.source) || !Mouse(MOUSEEVENTF_LEFTDOWN)) {
+        printf("FAIL isolated native source is not under the pointer (owner=%p foreground=%p expected=%p)\n",
+               WindowFromPoint(fixture.start), GetForegroundWindow(), fixture.source);
+        return false;
+    }
+    // Enter the OLE loop from the same input queue that dequeued the press.
+    // Calling it before the queue sees the press makes the source report an
+    // immediate drop when OLE queries its first button state.
+    MSG press{};
+    for (int attempt = 0; attempt < 50; ++attempt) {
+        if (PeekMessageW(&press, fixture.source, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_REMOVE)) break;
+        Sleep(10);
+    }
+    if (press.message != WM_LBUTTONDOWN) {
+        Mouse(MOUSEEVENTF_LEFTUP);
+        printf("FAIL isolated source did not receive its native mouse down\n");
+        return false;
+    }
     ComPtr<IDataObject> data;
     data.Attach(new DataObject(std::move(formats)));
     ComPtr<IDropSource> source;
@@ -193,14 +218,14 @@ bool Drag(const Fixture &fixture, Formats formats, bool cross, bool cancel, bool
             Sleep(100);
         }
         Mouse(MOUSEEVENTF_LEFTUP);
-        if (control) Key(VK_CONTROL, true);
     });
     DWORD effect = DROPEFFECT_NONE;
     const auto result = DoDragDrop(data.Get(), source.Get(), DROPEFFECT_COPY | DROPEFFECT_MOVE, &effect);
     input.join();
+    if (control) Key(VK_CONTROL, true);
     const bool success = moved && effect == expected && result == (cancel ? DRAGDROP_S_CANCEL : DRAGDROP_S_DROP);
-    printf("%s Windows OLE completion HRESULT=0x%08lx effect=%lu\n", success ? "PASS" : "FAIL",
-           static_cast<unsigned long>(result), static_cast<unsigned long>(effect));
+    printf("%s Windows OLE completion HRESULT=0x%08lx effect=%lu pointerMoved=%d\n", success ? "PASS" : "FAIL",
+           static_cast<unsigned long>(result), static_cast<unsigned long>(effect), moved.load());
     fflush(stdout);
     return success;
 }
@@ -216,16 +241,29 @@ HWND VerifyTarget(DWORD process, HWND requested) {
 
 int Drive(DWORD process, HWND requested, const std::wstring &file) {
     const auto target = VerifyTarget(process, requested);
-    if (!target) return 2;
+    if (!target) {
+        printf("FAIL target window verification (window=%p foreground=%p)\n", requested, GetForegroundWindow());
+        return 2;
+    }
     RECT bounds{};
     if (!GetClientRect(target, &bounds) || bounds.right < 300 || bounds.bottom < 120) return 2;
     POINT start{bounds.right / 8, bounds.bottom / 2};
     POINT left{bounds.right * 4 / 10, bounds.bottom / 2};
     POINT right{bounds.right * 8 / 10, bounds.bottom / 2};
     if (!ClientToScreen(target, &start) || !ClientToScreen(target, &left) || !ClientToScreen(target, &right)) return 2;
-    auto source = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, L"STATIC", L"Fixture drag source",
+    WNDCLASSW sourceClass{};
+    sourceClass.lpfnWndProc = [](HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) -> LRESULT {
+        if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+        return DefWindowProcW(hwnd, message, wparam, lparam);
+    };
+    sourceClass.hInstance = GetModuleHandleW(nullptr);
+    sourceClass.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    sourceClass.lpszClassName = L"CraNativeDropFixtureSource";
+    if (!RegisterClassW(&sourceClass)) return 2;
+    auto source = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+                                  sourceClass.lpszClassName, L"Fixture drag source",
                                   WS_POPUP, start.x - 16, start.y - 16, 32, 32,
-                                  nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+                                  nullptr, nullptr, sourceClass.hInstance, nullptr);
     if (!source) return 2;
     ShowWindow(source, SW_SHOWNA);
     POINT pointer{};
@@ -250,8 +288,15 @@ int Drive(DWORD process, HWND requested, const std::wstring &file) {
 } // namespace
 
 int wmain(int argc, wchar_t **argv) {
-    if (argc != 4) return 2;
-    if (FAILED(OleInitialize(nullptr))) return 2;
+    if (argc != 4) {
+        printf("FAIL expected pid, HWND and disposable file (argc=%d)\n", argc);
+        return 2;
+    }
+    const auto apartment = OleInitialize(nullptr);
+    if (FAILED(apartment)) {
+        printf("FAIL OLE source initialization HRESULT=0x%08lx\n", static_cast<unsigned long>(apartment));
+        return 2;
+    }
     const int result = Drive(wcstoul(argv[1], nullptr, 10),
                              reinterpret_cast<HWND>(wcstoull(argv[2], nullptr, 10)), argv[3]);
     OleUninitialize();

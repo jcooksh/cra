@@ -14,6 +14,8 @@ private final class DropZone: NSView {
         registerForDraggedTypes([.URL, .string, .fileURL, .craSidebarItem])
     }
 
+    required init?(coder: NSCoder) { fatalError("Constructed by the native drop fixture") }
+
     override var isFlipped: Bool { label == "right" }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
