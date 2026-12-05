@@ -108,7 +108,7 @@ if ($CheckWindowlessPageWatch) {
     }
     $limit = Select-String -LiteralPath (Join-Path $source 'Sources/Cra/Services/LiveCalendarClient.swift') -Pattern '^    static let runWhileLoadingAfter: TimeInterval = [0-9.]+$'
     if ($limit.Count -ne 1) { throw 'Missing the original HiddenPage load limit.' }
-    @('import Foundation', $linked, 'enum HiddenPage {', $limit.Line, '}') |
+    (@('import Foundation') + @($linked) + @('enum HiddenPage {', $limit.Line, '}')) |
         Set-Content -LiteralPath $extract -Encoding utf8NoBOM
     $inputs += $extract
 }

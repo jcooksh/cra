@@ -6,6 +6,7 @@
 #include "base/location.h"
 #include "base/supports_user_data.h"
 #include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/extensions/chrome_extension_web_contents_observer.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
@@ -25,6 +26,7 @@ HostedWindowlessPage::HostedWindowlessPage(Profile& profile)
   contents_ = content::WebContents::Create(params);
   contents_->SetUserData(&content::kCraWindowlessPage,
                          std::make_unique<base::SupportsUserData::Data>());
+  extensions::ChromeExtensionWebContentsObserver::CreateForWebContents(contents_.get());
   contents_->SetDelegate(this);
   contents_->Resize(gfx::Rect(1280, 800));
   contents_->SetAudioMuted(true);

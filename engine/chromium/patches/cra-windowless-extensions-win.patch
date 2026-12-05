@@ -1,0 +1,88 @@
+diff --git a/extensions/common/mojom/frame.mojom b/extensions/common/mojom/frame.mojom
+--- a/extensions/common/mojom/frame.mojom
++++ b/extensions/common/mojom/frame.mojom
+@@ -99,6 +99,9 @@
+   // Tells the renderer which type this view is.
+   NotifyRenderViewType(ViewType view_type);
+ 
++  // A Cra windowless page never runs extension content scripts.
++  DisableCraWindowlessInjection();
++
+   // Asks the renderer to invoke |function_name| with |args| in |module_name|.
+   // If |extension_id| is non-empty, the function will be invoked only in
+   // contexts owned by the extension. |args| is a list of primitive Value types
+diff --git a/extensions/renderer/extension_frame_helper.h b/extensions/renderer/extension_frame_helper.h
+--- a/extensions/renderer/extension_frame_helper.h
++++ b/extensions/renderer/extension_frame_helper.h
+@@ -107,6 +107,7 @@
+   static bool IsContextForEventPage(const ScriptContext* context);
+ 
+   mojom::ViewType view_type() const { return view_type_; }
++  bool cra_windowless() const { return cra_windowless_; }
+   int tab_id() const { return tab_id_; }
+   int browser_window_id() const { return browser_window_id_; }
+   bool did_create_current_document_element() const {
+@@ -119,6 +120,7 @@
+   void SetTabId(int32_t id) override;
+   void AppWindowClosed(bool send_onclosed) override;
+   void NotifyRenderViewType(mojom::ViewType view_type) override;
++  void DisableCraWindowlessInjection() override { cra_windowless_ = true; }
+   void MessageInvoke(const ExtensionId& extension_id,
+                      const std::string& module_name,
+                      const std::string& function_name,
+@@ -204,6 +206,7 @@
+ 
+   // Type of view associated with the RenderFrame.
+   mojom::ViewType view_type_ = mojom::ViewType::kInvalid;
++  bool cra_windowless_ = false;
+ 
+   // The id of the tab the render frame is attached to.
+   int tab_id_ = -1;
+diff --git a/extensions/renderer/script_injection.cc b/extensions/renderer/script_injection.cc
+--- a/extensions/renderer/script_injection.cc
++++ b/extensions/renderer/script_injection.cc
+@@ -146,6 +146,12 @@
+     mojom::RunLocation current_location,
+     ScriptsRunInfo* scripts_run_info,
+     StatusUpdatedCallback async_updated_callback) {
++  auto* helper = ExtensionFrameHelper::Get(render_frame_);
++  if (helper->cra_windowless()) {
++    NotifyWillNotInject(ScriptInjector::InjectFailureReason::kNotAllowed);
++    return InjectionResult::kFinished;
++  }
++
+   if (current_location == mojom::RunLocation::kUndefined &&
+       render_frame_->IsInFencedFrameTree() && render_frame_->IsMainFrame()) {
+     // Fenced frames do not navigate to about:blank by default the way iframes
+@@ -171,7 +177,7 @@
+   blink::WebLocalFrame* web_frame = render_frame_->GetWebFrame();
+   switch (injector_->CanExecuteOnFrame(
+       injection_host_.get(), web_frame,
+-      ExtensionFrameHelper::Get(render_frame_)->tab_id())) {
++      helper->tab_id())) {
+     case PermissionsData::PageAccess::kDenied:
+       NotifyWillNotInject(ScriptInjector::InjectFailureReason::kNotAllowed);
+       return InjectionResult::kFinished;  // We're done.
+diff --git a/extensions/browser/extension_web_contents_observer.cc b/extensions/browser/extension_web_contents_observer.cc
+--- a/extensions/browser/extension_web_contents_observer.cc
++++ b/extensions/browser/extension_web_contents_observer.cc
+@@ -33,6 +33,7 @@
+ #include "extensions/browser/process_manager.h"
+ #include "extensions/browser/renderer_startup_helper.h"
+ #include "extensions/browser/script_injection_tracker.h"
++#include "content/public/browser/cra_windowless_page.h"
+ #include "extensions/browser/view_type_utils.h"
+ #include "extensions/common/constants.h"
+ #include "extensions/common/extension.h"
+@@ -137,6 +138,11 @@
+   DCHECK(initialized_);
+   DCHECK(render_frame_host);
+   DCHECK(render_frame_host->IsRenderFrameLive());
++
++  if (content::IsCraWindowlessPage(web_contents())) {
++    GetLocalFrameChecked(render_frame_host).DisableCraWindowlessInjection();
++    return;
++  }
+ 
+   // At the initialization of the render frame, the last committed URL is not
+   // reliable, so do not take it into account in determining whether it is an

@@ -5,6 +5,20 @@ import Foundation
 
 @MainActor
 enum WindowlessPageWatchProof {
+    static func prepareExtension(in root: URL) throws {
+        let folder = root.appendingPathComponent("page-watch-extension", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let manifest = """
+            {"name":"Cra Windowless Isolation Fixture","version":"1.0","manifest_version":3,
+             "content_scripts":[{"matches":["http://127.0.0.1/*"],
+                                 "js":["marker.js"],"run_at":"document_end","all_frames":true}]}
+            """
+        try manifest.write(to: folder.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        try #"document.title += " [extension]";"#.write(
+            to: folder.appendingPathComponent("marker.js"), atomically: true, encoding: .utf8)
+        CraCEFRuntime.setExtensionPaths([folder.path], profiles: "Default")
+    }
+
     static func run(regular: CraBrowser, root: URL, first: URL, note: (String) -> Void) async -> String? {
         func wait(_ ready: () -> Bool) async -> Bool {
             let deadline = Date().addingTimeInterval(7)
@@ -31,8 +45,8 @@ enum WindowlessPageWatchProof {
         }
         let base = first.deletingLastPathComponent()
         regular.loadURL(base.appendingPathComponent("page-watch-cookie").absoluteString)
-        guard await wait({ regular.currentTitle == "Cra test signed in" }) else {
-            return "Could not seed the selected profile with a loopback HttpOnly cookie"
+        guard await wait({ regular.currentTitle == "Cra test signed in [extension]" }) else {
+            return "The visible matching page did not receive the test extension marker"
         }
 
         let readURL = base.appendingPathComponent("page-watch-read").absoluteString
@@ -44,7 +58,7 @@ enum WindowlessPageWatchProof {
         }
         let answer = await evaluate(PageWatchContent.script, on: page)
         guard let snapshot = PageWatchContent.page(answer), snapshot.status == 200, snapshot.url == readURL,
-              snapshot.text.contains("Fixture configuration update") else {
+              snapshot.title == "Isolated Windows PageWatch", snapshot.text.contains("Fixture configuration update") else {
             return "The original PageWatch extraction did not read the authenticated document and status"
         }
         let canOpen = await evaluate("window.open('/page-watch-forbidden', '_blank') === null ? 'blocked' : 'opened'", on: page)
@@ -60,7 +74,7 @@ enum WindowlessPageWatchProof {
         guard await wait({ page.isClosed }), page.closedByPage else {
             return "The renderer closed the windowless page without the original closedByPage event"
         }
-        note("PASS Original PageWatch read an authenticated HTTP 200 without a window, suppressed a popup and permission, and observed script close")
+        note("PASS Original PageWatch read an authenticated HTTP 200 without a window or extension injection, refused a popup and permission, and observed script close")
 
         let forbidden = base.appendingPathComponent("page-watch-forbidden").absoluteString
         let blocked = await PageWatchPage.load(url: forbidden, profilePath: regular.profilePath)

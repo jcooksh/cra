@@ -147,6 +147,12 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     #endif
 
     func start() {
+        #if CRA_VERIFY_WINDOWLESS_PAGE_WATCH
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_WINDOWLESS_WATCH_CHECK"] == "1" {
+            do { try WindowlessPageWatchProof.prepareExtension(in: root) }
+            catch { note("FAIL Could not stage the isolated windowless content-script fixture: \(error)"); exit(2) }
+        }
+        #endif
         #if CRA_INSTALLED_UPGRADE
         guard let upgrade else { exit(2) }
         upgrade.initialize(quit: { [weak self] in self?.finishUpgrade() }, fail: { [weak self] in self?.fail($0) })
