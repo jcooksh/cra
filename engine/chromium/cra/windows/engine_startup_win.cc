@@ -31,6 +31,7 @@
 #include "chrome/install_static/user_data_dir.h"
 #include "content/public/common/content_switches.h"
 #include "cra/engine_lifecycle.h"
+#include "cra/windows/profile_lock_win.h"
 #include "ui/base/ui_base_switches.h"
 
 // chrome_elf owns the primary install details. Read its payload before
@@ -295,18 +296,12 @@ extern "C" __declspec(dllexport) int __cdecl CraValidateEngineLaunch() {
                                native_command_line, marker, *details->mode);
 }
 
-extern "C" __declspec(dllexport) int __cdecl CraConfigureHostedStartup(
-    const wchar_t* cache_path,
-    const wchar_t* log_path,
-    const wchar_t* locale) {
-  auto& lifecycle = GetLifecycle();
-  base::AutoLock lock(lifecycle.lock);
-  if (!cache_path || lifecycle.sealed || !lifecycle.ready ||
-      lifecycle.startup || lifecycle.owner_thread != ::GetCurrentThreadId() ||
-      !CraValidateEngineLaunch()) {
-    return 0;
-  }
+namespace {
 
+base::FilePath MatchingHostedProfile(const wchar_t* cache_path) {
+  if (!cache_path || !CraValidateEngineLaunch()) {
+    return {};
+  }
   // Swift's file URL and Win32 may spell separators differently. The actual
   // directory must resolve to the exact existing profile accepted by Chrome.
   const auto expected_profile =
@@ -318,6 +313,44 @@ extern "C" __declspec(dllexport) int __cdecl CraConfigureHostedStartup(
       !base::NormalizeFilePath(expected_profile, &resolved) ||
       !base::FilePath::CompareEqualIgnoreCase(resolved.value(),
                                              native_profile.value())) {
+    return {};
+  }
+  return resolved;
+}
+
+bool MayPrepareHostedProfile(const Lifecycle& lifecycle) {
+  return !lifecycle.sealed && lifecycle.ready &&
+         lifecycle.owner_thread == ::GetCurrentThreadId();
+}
+
+}  // namespace
+
+extern "C" __declspec(dllexport) void* __cdecl
+CraAcquireHostedProfileMaintenance(const wchar_t* cache_path) {
+  auto& lifecycle = GetLifecycle();
+  base::AutoLock lock(lifecycle.lock);
+  if (!MayPrepareHostedProfile(lifecycle)) {
+    return nullptr;
+  }
+  const auto profile = MatchingHostedProfile(cache_path);
+  if (profile.empty()) {
+    return nullptr;
+  }
+  return cra::AcquireProfileMaintenanceLock(
+      profile.AppendASCII("lockfile").value().c_str());
+}
+
+extern "C" __declspec(dllexport) int __cdecl CraConfigureHostedStartup(
+    const wchar_t* cache_path,
+    const wchar_t* log_path,
+    const wchar_t* locale) {
+  auto& lifecycle = GetLifecycle();
+  base::AutoLock lock(lifecycle.lock);
+  if (!MayPrepareHostedProfile(lifecycle) || lifecycle.startup) {
+    return 0;
+  }
+  auto resolved = MatchingHostedProfile(cache_path);
+  if (resolved.empty()) {
     return 0;
   }
 

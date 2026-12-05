@@ -38,6 +38,12 @@ typedef int(__cdecl* CraConfigureEngineLifecycleWithDispatchFn)(
 // lifecycle state; ChromeMain independently validates the final launch.
 typedef int(__cdecl* CraValidateEngineLaunchFn)();
 
+// Returns an owned Win32 handle while the approved profile is free for
+// maintenance, or null on contention or validation failure. Close it before
+// entering ChromeMain so Chromium's ProcessSingleton can take ownership.
+typedef void*(__cdecl* CraAcquireHostedProfileMaintenanceFn)(
+    const wchar_t* cache_path);
+
 // Configure the same canonical profile already selected by the native launcher.
 // Call after registering lifecycle handlers and before ChromeMain on their UI
 // thread. Locale and log file are optional. Returns 1 only on acceptance.

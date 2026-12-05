@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Security
 import SQLite3
@@ -179,3 +180,4 @@ enum SafeStorage {
         return changed
     }
 }
+#endif

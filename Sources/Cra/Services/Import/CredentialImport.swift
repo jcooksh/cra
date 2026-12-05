@@ -231,6 +231,13 @@ enum SQLite {
 // MARK: - Staging and applying
 
 enum CredentialImport {
+    #if os(Windows)
+    /// The macOS staging format cannot be applied to a Windows Chromium profile.
+    @discardableResult
+    static func stage(_ creds: ImportedCredentials, profiles: ImportProfileMap = ImportProfileMap()) -> Bool {
+        creds.isEmpty
+    }
+    #elseif os(macOS)
     /// Staged rows, already encrypted for Cra's profile (SafeStorage.key), so the
     /// file is no easier to read than the databases it feeds.
     private struct Pending: Codable {
@@ -460,4 +467,5 @@ enum CredentialImport {
             return true
         }
     }
+    #endif
 }
