@@ -7,7 +7,8 @@ import CraDrawing
 public final class NSImage {
     public let sourceURL: URL?
     public let systemSymbolName: String?
-    public let accessibilityDescription: String?
+    public var accessibilityDescription: String?
+    public var isTemplate = false
     public let size: NSSize
 
     #if os(Windows)

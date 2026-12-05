@@ -346,6 +346,11 @@ if ($FullCore) {
     $icons = Join-Path $appOutput 'app-icons'
     $null = New-Item -ItemType Directory -Path $icons -Force
     Copy-Item -Path (Join-Path $repo 'resources/app-icons/*.png') -Destination $icons -Force
+    $fonts = Join-Path $appOutput 'fonts'
+    $licenses = Join-Path $appOutput 'licenses'
+    $null = New-Item -ItemType Directory -Path $fonts, $licenses -Force
+    Copy-Item -LiteralPath (Join-Path $repo 'resources/fonts/Ionicons.ttf') -Destination $fonts -Force
+    Copy-Item -LiteralPath (Join-Path $repo 'resources/licenses/Ionicons.txt') -Destination $licenses -Force
 }
 Copy-Item -LiteralPath (Join-Path $zlib 'LICENSE') -Destination (Join-Path $appOutput 'ZLIB-LICENSE.txt') -Force
 Copy-Item -LiteralPath (Join-Path $lz4 'LICENSE') -Destination (Join-Path $appOutput 'LZ4-LICENSE.txt') -Force

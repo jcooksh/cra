@@ -1,5 +1,7 @@
 import AppKit
+#if os(macOS)
 import CoreText
+#endif
 import SwiftUI
 
 /// Arc's space icons with no SF Symbol (planet, pizza, skull), drawn from the Ionicons font Arc draws them from (#944).
@@ -8,20 +10,26 @@ enum IoniconSpaceGlyph {
     private static let characters = ["planet": "\u{f472}", "pizza": "\u{f46f}", "skull": "\u{f52c}"]
     /// Drawn and read on the main thread, as every space icon is.
     nonisolated(unsafe) private static var cache: [String: NSImage] = [:]
+    #if os(macOS)
     nonisolated(unsafe) private static let cgFont: CGFont? = {
         guard let url = Bundle.main.url(forResource: "Ionicons", withExtension: "ttf", subdirectory: "fonts"),
               let provider = CGDataProvider(url: url as CFURL) else { return nil }
         return CGFont(provider)
     }()
+    #endif
 
     /// Arc's glyph for a stored space symbol as a template image the height an SF Symbol of `pointSize` takes; nil
     /// when the symbol is a real SF Symbol.
     static func image(forSymbol name: String, pointSize: CGFloat) -> NSImage? {
-        guard let arc = ArcSpaceIcon.ionicon(forSymbol: name), let character = characters[arc], let cgFont else { return nil }
+        guard let arc = ArcSpaceIcon.ionicon(forSymbol: name), let character = characters[arc] else { return nil }
         let key = "\(arc)@\(pointSize)"
         if let hit = cache[key] { return hit }
         // Ionicons fill their em square; an SF Symbol at `pointSize` is about 1.2 times as tall.
         let side = ceil(pointSize * 1.2)
+        #if os(Windows)
+        guard let image = WindowsIoniconFont.image(character: character, side: side) else { return nil }
+        #else
+        guard let cgFont else { return nil }
         let font = CTFontCreateWithGraphicsFont(cgFont, side, nil, nil) as NSFont
         let text = NSAttributedString(string: character, attributes: [.font: font, .foregroundColor: NSColor.black])
         let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
@@ -30,6 +38,7 @@ enum IoniconSpaceGlyph {
             return true
         }
         image.isTemplate = true
+        #endif
         image.accessibilityDescription = arc
         cache[key] = image
         return image

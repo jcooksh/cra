@@ -1,5 +1,19 @@
 import AppKit
+#if os(macOS)
 import CoreText
+#elseif os(Windows)
+enum WindowsIoniconFont {
+    nonisolated(unsafe) private static let font: NSPrivateFontGlyphs? = Bundle.main
+        .url(forResource: "Ionicons", withExtension: "ttf", subdirectory: "fonts")
+        .flatMap(NSPrivateFontGlyphs.init(contentsOf:))
+
+    static func image(character: String, side: CGFloat) -> NSImage? {
+        guard character.unicodeScalars.count == 1, let scalar = character.unicodeScalars.first,
+              let pixels = Int(exactly: side) else { return nil }
+        return font?.templateImage(for: scalar, side: pixels)
+    }
+}
+#endif
 
 extension FolderSymbol {
     var title: String {
@@ -62,6 +76,14 @@ extension FolderSymbol {
         }
     }
 
+    #if os(Windows)
+    private static let images: [FolderSymbol: NSImage] = Dictionary(uniqueKeysWithValues: allCases.map { symbol in
+        guard let image = WindowsIoniconFont.image(character: symbol.character, side: 16) else {
+            preconditionFailure("Missing Ionicons glyph for \(symbol)")
+        }
+        return (symbol, image)
+    })
+    #else
     private static let font: NSFont = {
         guard let url = Bundle.main.url(forResource: "Ionicons", withExtension: "ttf", subdirectory: "fonts"),
               let provider = CGDataProvider(url: url as CFURL), let font = CGFont(provider) else {
@@ -80,4 +102,5 @@ extension FolderSymbol {
         image.isTemplate = true
         return (symbol, image)
     })
+    #endif
 }

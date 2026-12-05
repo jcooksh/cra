@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <dwrite_2.h>
 #include <objbase.h>
 #include <wincodec.h>
 #include <ocidl.h>
@@ -8,10 +9,18 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <vector>
 
 #include "include/CraDrawing.h"
 
+#pragma comment(lib, "dwrite.lib")
+
 using Microsoft::WRL::ComPtr;
+
+struct CraPrivateFont {
+    ComPtr<IDWriteFactory2> factory;
+    ComPtr<IDWriteFontFace> face;
+};
 
 namespace {
 class Apartment {
@@ -208,6 +217,68 @@ int32_t craDrawImage(void *dc, const uint16_t *path, int32_t x, int32_t y, int32
         top < std::numeric_limits<int>::min() || top > std::numeric_limits<int>::max()) return 0;
     return paint(static_cast<HDC>(dc), source, factory.Get(), static_cast<int>(left), static_cast<int>(top),
                  drawWidth, drawHeight) ? 1 : 0;
+}
+
+CraPrivateFont *craLoadPrivateFont(const uint16_t *path) {
+    if (!path || !*path) return nullptr;
+    auto font = std::make_unique<CraPrivateFont>();
+    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory2),
+                                   reinterpret_cast<IUnknown **>(font->factory.GetAddressOf())))) return nullptr;
+
+    ComPtr<IDWriteFontFile> file;
+    if (FAILED(font->factory->CreateFontFileReference(reinterpret_cast<const wchar_t *>(path), nullptr,
+                                                      file.GetAddressOf()))) return nullptr;
+    BOOL supported = FALSE;
+    DWRITE_FONT_FILE_TYPE fileType;
+    DWRITE_FONT_FACE_TYPE faceType;
+    UINT32 faces = 0;
+    if (FAILED(file->Analyze(&supported, &fileType, &faceType, &faces)) || !supported || faces != 1) return nullptr;
+    IDWriteFontFile *files[] = {file.Get()};
+    if (FAILED(font->factory->CreateFontFace(faceType, 1, files, 0, DWRITE_FONT_SIMULATIONS_NONE,
+                                             font->face.GetAddressOf()))) return nullptr;
+    return font.release();
+}
+
+void craReleasePrivateFont(CraPrivateFont *font) { delete font; }
+
+int32_t craRenderPrivateFontGlyph(CraPrivateFont *font, uint32_t scalar, uint32_t side, CraImagePixels *output) {
+    if (!output) return 0;
+    *output = {};
+    if (!font || !side || side > 512 || scalar > 0x10FFFF || (scalar >= 0xD800 && scalar <= 0xDFFF)) return 0;
+
+    UINT16 index = 0;
+    if (FAILED(font->face->GetGlyphIndices(&scalar, 1, &index)) || !index) return 0;
+    DWRITE_GLYPH_RUN run = {};
+    run.fontFace = font->face.Get();
+    run.fontEmSize = static_cast<FLOAT>(side);
+    run.glyphCount = 1;
+    run.glyphIndices = &index;
+    ComPtr<IDWriteGlyphRunAnalysis> analysis;
+    if (FAILED(font->factory->CreateGlyphRunAnalysis(&run, nullptr, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+                    DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED,
+                    DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, 0, 0, analysis.GetAddressOf()))) return 0;
+
+    // DirectWrite uses its one-byte alpha texture for grayscale coverage too.
+    const auto texture = DWRITE_TEXTURE_ALIASED_1x1;
+    RECT bounds;
+    if (FAILED(analysis->GetAlphaTextureBounds(texture, &bounds)) || IsRectEmpty(&bounds)) return 0;
+    const LONG box = static_cast<LONG>(side);
+    const LONG left = bounds.left - (box - (bounds.right - bounds.left)) / 2;
+    const LONG top = bounds.top - (box - (bounds.bottom - bounds.top)) / 2;
+    const RECT imageBounds{left, top, left + box, top + box};
+    const UINT area = side * side;
+    std::vector<BYTE> coverage(area);
+    if (FAILED(analysis->CreateAlphaTexture(texture, &imageBounds, coverage.data(), area))) return 0;
+
+    ImageBuffer pixels(static_cast<BYTE *>(CoTaskMemAlloc(area * 4)), CoTaskMemFree);
+    if (!pixels) return 0;
+    for (UINT i = 0; i < area; ++i) {
+        auto *pixel = pixels.get() + i * 4;
+        pixel[0] = pixel[1] = pixel[2] = 0;
+        pixel[3] = coverage[i];
+    }
+    *output = {pixels.release(), side, side};
+    return 1;
 }
 
 int32_t craDecodeImageFile(const uint16_t *path, CraImagePixels *output) {

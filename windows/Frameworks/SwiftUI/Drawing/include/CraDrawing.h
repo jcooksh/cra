@@ -18,6 +18,13 @@ typedef struct {
     uint32_t height;
 } CraImagePixels;
 
+/* Loads one face directly from a private, absolute UTF-16 font file. */
+typedef struct CraPrivateFont CraPrivateFont;
+CraPrivateFont *craLoadPrivateFont(const uint16_t *path);
+void craReleasePrivateFont(CraPrivateFont *font);
+int32_t craRenderPrivateFontGlyph(CraPrivateFont *font, uint32_t scalar, uint32_t side,
+                                 CraImagePixels *output);
+
 int32_t craDecodeImageFile(const uint16_t *path, CraImagePixels *output);
 int32_t craDecodeImageData(const uint8_t *bytes, uint32_t size, CraImagePixels *output);
 /* Copies a borrowed HBITMAP, fitting it without enlargement or cropping. */
