@@ -360,14 +360,23 @@ open class NSView: NSResponder {
     }
 
     private func notifyWindowDidChange() {
-        MainActor.assumeIsolated { viewDidMoveToWindow() }
+        MainActor.assumeIsolated {
+            viewDidMoveToWindow()
+            if window != nil { viewDidChangeBackingProperties() }
+        }
         for view in subviews { view.notifyWindowDidChange() }
+    }
+
+    func notifyBackingPropertiesChanged() {
+        MainActor.assumeIsolated { viewDidChangeBackingProperties() }
+        for view in subviews { view.notifyBackingPropertiesChanged() }
     }
 
     open func viewWillMove(toSuperview newSuperview: NSView?) {}
     open func viewDidMoveToSuperview() {}
     open func viewWillMove(toWindow newWindow: NSWindow?) {}
     @MainActor open func viewDidMoveToWindow() {}
+    @MainActor open func viewDidChangeBackingProperties() {}
 
     public func isDescendant(of view: NSView) -> Bool {
         var candidate: NSView? = self

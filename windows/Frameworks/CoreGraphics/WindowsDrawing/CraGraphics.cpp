@@ -10,6 +10,7 @@
 #include <memory>
 #include <vector>
 #include "include/CraGraphics.h"
+#include "GaussianBlur.h"
 
 using namespace Gdiplus;
 
@@ -162,9 +163,9 @@ bool blend(Graphics &graphics, Bitmap &source, Rect rect, REAL alpha) {
     return graphics.DrawImage(&source, rect, 0, 0, rect.Width, rect.Height, UnitPixel, &attrs) == Ok;
 }
 
-bool strokePath(CraGraphicsCanvas &canvas, GraphicsPath &path, const CraGraphicsStyle &style, Color color) {
+bool strokePath(Graphics &graphics, GraphicsPath &path, const CraGraphicsStyle &style, Color color,
+                double originX, double originY) {
     const auto &t = style.transform;
-    auto &graphics = *canvas.drawing;
     const auto cap = lineCap(style.cap);
     Pen pen(color, REAL(style.width == 0 ? 1 : style.width));
     pen.SetStartCap(cap);
@@ -176,11 +177,114 @@ bool strokePath(CraGraphicsCanvas &canvas, GraphicsPath &path, const CraGraphics
         Matrix inverse(REAL(t.a), REAL(t.b), REAL(t.c), REAL(t.d), REAL(t.tx), REAL(t.ty));
         if (!inverse.IsInvertible()) return true;
         Matrix transform(REAL(t.a), REAL(t.b), REAL(t.c), REAL(t.d),
-                         REAL(t.tx - canvas.x), REAL(t.ty - canvas.y));
+                         REAL(t.tx - originX), REAL(t.ty - originY));
         if (inverse.Invert() != Ok || path.Transform(&inverse) != Ok || graphics.SetTransform(&transform) != Ok)
             return false;
     }
     return graphics.DrawPath(&pen, &path) == Ok;
+}
+
+bool paintPath(Graphics &graphics, GraphicsPath &path, const CraGraphicsStyle &style, double originX, double originY) {
+    if (!path.GetPointCount()) return true;
+    if (style.clear) graphics.SetCompositingMode(CompositingModeSourceCopy);
+    if (style.mode != CraGraphicsStroke) {
+        SolidBrush brush(Color(style.clear ? 0 : style.fill));
+        if (graphics.FillPath(&brush, &path) != Ok) return false;
+    }
+    return style.mode == CraGraphicsFill || style.mode == CraGraphicsEvenOddFill ||
+        strokePath(graphics, path, style, Color(style.clear ? 0 : style.stroke), originX, originY);
+}
+
+bool paintImage(Graphics &graphics, const void *pixels, int width, int height, const CraGraphicsTransform &destination,
+                double alpha, int32_t interpolation) {
+    Bitmap source(width, height, width * 4, PixelFormat32bppPARGB,
+                  const_cast<BYTE *>(static_cast<const BYTE *>(pixels)));
+    if (source.GetLastStatus() != Ok) return false;
+    const auto &t = destination;
+    const PointF points[] = {
+        PointF(REAL(t.tx), REAL(t.ty)),
+        PointF(REAL(t.tx + t.a), REAL(t.ty + t.b)),
+        PointF(REAL(t.tx + t.c), REAL(t.ty + t.d))
+    };
+    ColorMatrix matrix{};
+    matrix.m[0][0] = matrix.m[1][1] = matrix.m[2][2] = matrix.m[4][4] = 1.0f;
+    matrix.m[3][3] = REAL(std::clamp(alpha, 0.0, 1.0));
+    ImageAttributes attributes;
+    if (attributes.SetColorMatrix(&matrix) != Ok) return false;
+    InterpolationMode sampling = InterpolationModeNearestNeighbor;
+    switch (interpolation) {
+        case 2: sampling = InterpolationModeBilinear; break;
+        case 3: sampling = InterpolationModeHighQualityBilinear; break;
+        case 4: sampling = InterpolationModeHighQualityBicubic; break;
+    }
+    if (graphics.SetInterpolationMode(sampling) != Ok || attributes.SetWrapMode(WrapModeTileFlipXY) != Ok) return false;
+    return graphics.DrawImage(&source, points, 3, 0, 0, REAL(width), REAL(height), UnitPixel, &attributes) == Ok;
+}
+
+// Project in base space and composite before the source, as in WinObjC's
+// CRenderOpEffectShadow in Frameworks/CoreGraphics/CGContext.mm (MIT).
+// The visible clip applies to the projection; it must not remove an offscreen
+// source whose shifted shadow reaches the destination.
+template <typename Draw>
+bool paintShadow(CraGraphicsCanvas &canvas, Graphics &graphics, const CraGraphicsShadow &shadow,
+                 const RectF &source, Draw draw) {
+    const BYTE shadowAlpha = BYTE(shadow.color >> 24);
+    if (!shadowAlpha) return true;
+    try {
+        // The shared Windows blur kernel is bounded to 64 device pixels.
+        const auto kernel = cra::blur::gaussianKernel(float(std::clamp(shadow.blur, 0.0, 64.0)));
+        const int margin = int(kernel.size() / 2) + 2;
+        const double projectedLeft = source.X + shadow.offsetX;
+        const double projectedTop = source.Y + shadow.offsetY;
+        const double left = std::max<double>(canvas.x, std::floor(projectedLeft) - margin);
+        const double top = std::max<double>(canvas.y, std::floor(projectedTop) - margin);
+        const double right = std::min(double(canvas.x) + canvas.width, std::ceil(projectedLeft + source.Width) + margin);
+        const double bottom = std::min(double(canvas.y) + canvas.height, std::ceil(projectedTop + source.Height) + margin);
+        if (!(left < right && top < bottom)) return true;
+        const double width = right - left + 2 * margin;
+        const double height = bottom - top + 2 * margin;
+        if (!coordinate(width) || !coordinate(height) || width * height > 16777216) return true;
+        const int w = int(width), h = int(height);
+        const double tileX = left - margin;
+        const double tileY = top - margin;
+        const double originX = tileX - shadow.offsetX;
+        const double originY = tileY - shadow.offsetY;
+        Bitmap mask(w, h, PixelFormat32bppPARGB);
+        if (mask.GetLastStatus() != Ok) return false;
+        {
+            Graphics maskGraphics(&mask);
+            configure(maskGraphics);
+            if (maskGraphics.Clear(Color(0, 0, 0, 0)) != Ok ||
+                maskGraphics.TranslateTransform(-REAL(originX), -REAL(originY)) != Ok ||
+                !draw(maskGraphics, originX, originY)) return false;
+        }
+        const Rect rect(0, 0, w, h);
+        BitmapData bits{};
+        std::vector<float> alpha(size_t(w) * h);
+        std::vector<float> temporary(alpha.size());
+        if (mask.LockBits(&rect, ImageLockModeRead, PixelFormat32bppPARGB, &bits) != Ok) return false;
+        for (int y = 0; y < h; ++y) {
+            const auto *row = static_cast<const BYTE *>(bits.Scan0) + std::ptrdiff_t(y) * bits.Stride;
+            for (int x = 0; x < w; ++x) alpha[size_t(y) * w + x] = row[x * 4 + 3];
+        }
+        if (mask.UnlockBits(&bits) != Ok) return false;
+        if (kernel.size() > 1) {
+            cra::blur::transposeRows<1>(alpha.data(), temporary.data(), w, h, kernel, true);
+            cra::blur::transposeRows<1>(temporary.data(), alpha.data(), h, w, kernel, true);
+        }
+        std::vector<BYTE> pixels(alpha.size() * 4);
+        const Color color(shadow.color);
+        for (size_t i = 0; i < alpha.size(); ++i) {
+            const int opacity = int(std::lround(alpha[i] * shadowAlpha / 255));
+            pixels[i * 4] = BYTE((color.GetBlue() * opacity + 127) / 255);
+            pixels[i * 4 + 1] = BYTE((color.GetGreen() * opacity + 127) / 255);
+            pixels[i * 4 + 2] = BYTE((color.GetRed() * opacity + 127) / 255);
+            pixels[i * 4 + 3] = BYTE(opacity);
+        }
+        return paintImage(graphics, pixels.data(), w, h, {width, 0, 0, height, tileX, tileY}, 1, 0);
+    } catch (...) {
+        return false;
+    }
 }
 } // namespace
 
@@ -317,47 +421,39 @@ int craGraphicsDrawPath(CraGraphicsCanvas *canvas, const CraGraphicsElement *ele
     GraphicsPath path(style.mode == CraGraphicsEvenOddFill || style.mode == CraGraphicsEvenOddFillStroke
                       ? FillModeAlternate : FillModeWinding);
     if (!buildPath(path, elements, count)) return 0;
-    auto &graphics = *canvas->drawing;
-    if (style.clear) graphics.SetCompositingMode(CompositingModeSourceCopy);
-    bool painted = true;
-    if (path.GetPointCount() > 0) {
-        if (style.mode != CraGraphicsStroke) {
-            SolidBrush brush(Color(style.clear ? 0 : style.fill));
-            painted = graphics.FillPath(&brush, &path) == Ok;
+    auto graphics = std::move(canvas->drawing);
+    if (style.shadow.color >> 24 && path.GetPointCount()) {
+        RectF bounds;
+        if (path.GetBounds(&bounds) != Ok) return 0;
+        if (style.mode != CraGraphicsFill && style.mode != CraGraphicsEvenOddFill) {
+            // Include transformed caps and miter joins in the mask's extent.
+            const auto &t = style.transform;
+            const double scale = std::hypot(t.a, t.b) + std::hypot(t.c, t.d);
+            const REAL outset = REAL(std::max(1.0, style.width * scale * 5));
+            bounds.Inflate(outset, outset);
         }
-        if (painted && style.mode != CraGraphicsFill && style.mode != CraGraphicsEvenOddFill) {
-            painted = strokePath(*canvas, path, style, Color(style.clear ? 0 : style.stroke));
-        }
+        if (!paintShadow(*canvas, *graphics, style.shadow, bounds, [&](Graphics &mask, double x, double y) {
+            std::unique_ptr<GraphicsPath> copy(path.Clone());
+            return copy && paintPath(mask, *copy, style, x, y);
+        })) return 0;
     }
-    canvas->drawing.reset();
-    return painted;
+    return paintPath(*graphics, path, style, canvas->x, canvas->y);
 }
 
 int craGraphicsDrawBGRA(CraGraphicsCanvas *canvas, const void *pixels, int width, int height,
-                        CraGraphicsTransform destination, double alpha, int32_t interpolation) {
+                        CraGraphicsTransform destination, double alpha, int32_t interpolation,
+                        CraGraphicsShadow shadow) {
     if (!canvas || !canvas->drawing) return 0;
     auto graphics = std::move(canvas->drawing);
     if (!pixels || width < 1 || height < 1 || width > 16777216 / height || !std::isfinite(alpha)) return 0;
-    Bitmap source(width, height, width * 4, PixelFormat32bppPARGB,
-                  const_cast<BYTE *>(static_cast<const BYTE *>(pixels)));
-    if (source.GetLastStatus() != Ok) return 0;
-    const auto &t = destination;
-    const PointF points[] = {
-        PointF(REAL(t.tx), REAL(t.ty)),
-        PointF(REAL(t.tx + t.a), REAL(t.ty + t.b)),
-        PointF(REAL(t.tx + t.c), REAL(t.ty + t.d))
-    };
-    ColorMatrix matrix{};
-    matrix.m[0][0] = matrix.m[1][1] = matrix.m[2][2] = matrix.m[4][4] = 1.0f;
-    matrix.m[3][3] = REAL(std::clamp(alpha, 0.0, 1.0));
-    ImageAttributes attributes;
-    if (attributes.SetColorMatrix(&matrix) != Ok) return 0;
-    InterpolationMode sampling = InterpolationModeNearestNeighbor;
-    switch (interpolation) {
-        case 2: sampling = InterpolationModeBilinear; break;
-        case 3: sampling = InterpolationModeHighQualityBilinear; break;
-        case 4: sampling = InterpolationModeHighQualityBicubic; break;
+    if (shadow.color >> 24) {
+        const auto &t = destination;
+        const auto xs = std::minmax({t.tx, t.tx + t.a, t.tx + t.c, t.tx + t.a + t.c});
+        const auto ys = std::minmax({t.ty, t.ty + t.b, t.ty + t.d, t.ty + t.b + t.d});
+        const RectF bounds(REAL(xs.first), REAL(ys.first), REAL(xs.second - xs.first), REAL(ys.second - ys.first));
+        if (!paintShadow(*canvas, *graphics, shadow, bounds, [&](Graphics &mask, double, double) {
+            return paintImage(mask, pixels, width, height, destination, alpha, interpolation);
+        })) return 0;
     }
-    if (graphics->SetInterpolationMode(sampling) != Ok || attributes.SetWrapMode(WrapModeTileFlipXY) != Ok) return 0;
-    return graphics->DrawImage(&source, points, 3, 0, 0, REAL(width), REAL(height), UnitPixel, &attributes) == Ok;
+    return paintImage(*graphics, pixels, width, height, destination, alpha, interpolation);
 }

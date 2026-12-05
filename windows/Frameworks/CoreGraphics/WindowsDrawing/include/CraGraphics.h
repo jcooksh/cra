@@ -19,7 +19,12 @@ typedef enum { CraGraphicsButt, CraGraphicsRoundCap, CraGraphicsSquare } CraGrap
 typedef enum { CraGraphicsMiter, CraGraphicsRoundJoin, CraGraphicsBevel } CraGraphicsLineJoin;
 typedef struct { double a, b, c, d, tx, ty; } CraGraphicsTransform;
 typedef struct {
+    double offsetX, offsetY, blur;
+    uint32_t color;
+} CraGraphicsShadow;
+typedef struct {
     CraGraphicsTransform transform;
+    CraGraphicsShadow shadow;
     uint32_t fill, stroke;
     double width;
     CraGraphicsLineCap cap;
@@ -43,7 +48,8 @@ int craGraphicsIntersectClip(CraGraphicsCanvas *canvas, const CraGraphicsElement
 int craGraphicsDrawPath(CraGraphicsCanvas *canvas, const CraGraphicsElement *elements, int count,
                         CraGraphicsStyle style);
 int craGraphicsDrawBGRA(CraGraphicsCanvas *canvas, const void *pixels, int width, int height,
-                        CraGraphicsTransform destination, double alpha, int32_t interpolation);
+                        CraGraphicsTransform destination, double alpha, int32_t interpolation,
+                        CraGraphicsShadow shadow);
 
 #ifdef __cplusplus
 }

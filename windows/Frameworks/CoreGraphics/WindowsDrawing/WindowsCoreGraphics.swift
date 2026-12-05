@@ -77,7 +77,8 @@ public enum WindowsCoreGraphics {
                                             c: Double(bl.x - tl.x), d: Double(bl.y - tl.y),
                                             tx: Double(tl.x), ty: Double(tl.y))
             return pixels.withUnsafeBytes {
-                craGraphicsDrawBGRA(handle, $0.baseAddress, Int32(width), Int32(height), dest, Double(state.alpha), state.interpolationQuality.rawValue) != 0
+                craGraphicsDrawBGRA(handle, $0.baseAddress, Int32(width), Int32(height), dest, Double(state.alpha),
+                                    state.interpolationQuality.rawValue, shadow(state)) != 0
             }
         }
 
@@ -87,7 +88,7 @@ public enum WindowsCoreGraphics {
             let t = state.transform
             let transform = CraGraphicsTransform(a: Double(t.a), b: Double(t.b), c: Double(t.c), d: Double(t.d),
                                                  tx: Double(t.tx), ty: Double(t.ty))
-            let style = CraGraphicsStyle(transform: transform, fill: argb(state.fillColor, alpha: state.alpha),
+            let style = CraGraphicsStyle(transform: transform, shadow: shadow(state), fill: argb(state.fillColor, alpha: state.alpha),
                                          stroke: argb(state.strokeColor, alpha: state.alpha),
                                          width: Double(state.lineWidth), cap: cap(state.lineCap), join: join(state.lineJoin),
                                          mode: paintMode(mode), clear: state.blendMode == .clear ? 1 : 0)
@@ -112,6 +113,12 @@ public enum WindowsCoreGraphics {
             }
             guard let count = Int32(exactly: elements.count) else { return false }
             return elements.withUnsafeBufferPointer { draw($0.baseAddress, count) }
+        }
+
+        private static func shadow(_ state: CGGraphicsState) -> CraGraphicsShadow {
+            guard state.blendMode != .clear, let value = state.shadow else { return CraGraphicsShadow() }
+            return CraGraphicsShadow(offsetX: Double(value.offset.width), offsetY: Double(value.offset.height),
+                                     blur: Double(value.blur), color: argb(value.color, alpha: 1))
         }
 
         private static func argb(_ color: CGColor, alpha: CGFloat) -> UInt32 {

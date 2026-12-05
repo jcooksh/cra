@@ -576,6 +576,14 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $bitmapProof $appOutput
     Write-Host "Built $bitmapProof from the original Now Playing cover."
 
+    $cardShadow = Join-Path $repo 'Sources/Cra/UI/SplitView/CardShadowView.swift'
+    $cardShadowTest = Join-Path $PSScriptRoot 'Tests/CardShadow/main.swift'
+    $cardShadowProof = Join-Path $appOutput 'CraCardShadowTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraCardShadowTests `
+        -o $cardShadowProof $cardShadow $cardShadowTest @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $cardShadowProof $appOutput
+    Write-Host "Built $cardShadowProof from the original pane-card shadow."
+
     $menuSource = Join-Path $repo 'Sources/Cra/UI/SiteControlCenterMenu.swift'
     $generatedMenu = Join-Path $work 'SiteControlCenterMenu.windows.swift'
     & $translator $menuSource $generatedMenu

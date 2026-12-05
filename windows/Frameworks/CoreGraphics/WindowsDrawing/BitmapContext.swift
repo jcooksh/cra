@@ -70,6 +70,20 @@ final class WindowsBitmapContext {
         return memory
     }
 
+    func makeImage() -> CGImage? {
+        guard layerDepth == 0, !canvas.failed, let handle = canvas.handle else { return nil }
+        if !dirty && (exposed || !ownsMemory) {
+            guard transfer(intoCanvas: true) else { return nil }
+        }
+        var pixels = Data(count: width * height * 4)
+        let order = CraGraphicsPixelOrder(red: 2, green: 1, blue: 0, alpha: 3, opaque: 0)
+        let copied = pixels.withUnsafeMutableBytes {
+            craGraphicsTransferBitmap(handle, $0.baseAddress, Int32(width * 4), order, 0) != 0
+        }
+        guard copied else { return nil }
+        return CGImage(width: width, height: height, alphaInfo: .premultipliedFirst, windowsBGRA: pixels)
+    }
+
     func consume(_ command: CGDrawingCommand) {
         guard !canvas.failed else { return }
         if layerDepth == 0 && !dirty && (exposed || !ownsMemory) {

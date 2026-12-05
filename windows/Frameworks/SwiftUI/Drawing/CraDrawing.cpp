@@ -16,6 +16,8 @@
 
 #pragma comment(lib, "dwrite.lib")
 
+#include "../../CoreGraphics/WindowsDrawing/GaussianBlur.h"
+
 using Microsoft::WRL::ComPtr;
 
 struct CraPrivateFont {
@@ -100,24 +102,6 @@ ComPtr<IWICBitmapSource> fitBitmap(IWICImagingFactory *factory, IWICBitmapSource
     if (FAILED(factory->CreateBitmapScaler(&scaled)) ||
         FAILED(scaled->Initialize(source, fittedWidth, fittedHeight, WICBitmapInterpolationModeFant))) return nullptr;
     return scaled;
-}
-
-// Each pass filters rows and transposes them so both axes use contiguous input.
-void blurRows(const float *input, float *output, int width, int height,
-              const std::vector<float> &kernel) {
-    const int radius = static_cast<int>(kernel.size() / 2);
-    for (int y = 0; y < height; ++y) {
-        const float *row = input + y * width * 4;
-        for (int x = 0; x < width; ++x) {
-            float sum[4]{};
-            for (int offset = -radius; offset <= radius; ++offset) {
-                const float factor = kernel[offset + radius];
-                const float *pixel = row + std::clamp(x + offset, 0, width - 1) * 4;
-                for (int channel = 0; channel < 4; ++channel) sum[channel] += pixel[channel] * factor;
-            }
-            std::copy_n(sum, 4, output + (x * height + y) * 4);
-        }
-    }
 }
 
 bool alphaChannel(IWICImagingFactory *factory, IWICBitmapFrameDecode *frame) {
@@ -407,21 +391,12 @@ int32_t craCreateBlurredImage(const uint8_t *pixels, uint32_t width, uint32_t he
     ImageBuffer result(image.pixels, CoTaskMemFree);
 
     const float effectiveSigma = sigma * static_cast<float>(smallWidth) / static_cast<float>(targetWidth);
-    const int radius = static_cast<int>(std::ceil(3 * effectiveSigma));
-    std::vector<float> kernel(radius * 2 + 1);
-    float total = 0;
-    for (int x = -radius; x <= radius; ++x) {
-        const float position = static_cast<float>(x) / effectiveSigma;
-        const float weight = std::exp(-0.5f * position * position);
-        kernel[x + radius] = weight;
-        total += weight;
-    }
-    for (auto &weight : kernel) weight /= total;
+    const auto kernel = cra::blur::gaussianKernel(effectiveSigma);
     const size_t count = smallWidth * smallHeight * 4;
     std::vector<float> samples(result.get(), result.get() + count);
     std::vector<float> transposed(count);
-    blurRows(samples.data(), transposed.data(), smallWidth, smallHeight, kernel);
-    blurRows(transposed.data(), samples.data(), smallHeight, smallWidth, kernel);
+    cra::blur::transposeRows<4>(samples.data(), transposed.data(), smallWidth, smallHeight, kernel);
+    cra::blur::transposeRows<4>(transposed.data(), samples.data(), smallHeight, smallWidth, kernel);
     for (size_t i = 0; i < count; ++i) result.get()[i] = static_cast<BYTE>(std::lround(samples[i]));
     *output = {result.release(), smallWidth, smallHeight};
     return 1;

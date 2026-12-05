@@ -62,6 +62,12 @@ public struct CGClip: Sendable {
     public let fillRule: CGPathFillRule
 }
 
+struct CGShadow: Sendable {
+    let offset: CGSize
+    let blur: CGFloat
+    let color: CGColor
+}
+
 public struct CGGraphicsState: Sendable {
     public fileprivate(set) var transform = CGAffineTransform.identity
     public fileprivate(set) var alpha: CGFloat = 1
@@ -73,6 +79,7 @@ public struct CGGraphicsState: Sendable {
     public fileprivate(set) var blendMode = CGBlendMode.normal
     public fileprivate(set) var clips: [CGClip] = []
     public fileprivate(set) var interpolationQuality = CGInterpolationQuality.default
+    fileprivate(set) var shadow: CGShadow?
 }
 
 public enum CGDrawingCommand: Sendable {
@@ -112,6 +119,8 @@ public final class CGContext {
         concatenate(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGFloat(height)))
     }
 
+    public func makeImage() -> CGImage? { bitmap?.makeImage() }
+
     public var data: UnsafeMutableRawPointer? { bitmap?.data }
     public var width: Int { bitmap?.width ?? 0 }
     public var height: Int { bitmap?.height ?? 0 }
@@ -134,6 +143,21 @@ public final class CGContext {
     }
 
     public func setAlpha(_ alpha: CGFloat) { state.alpha = alpha.isFinite ? min(1, max(0, alpha)) : 0 }
+    public func setShadow(offset: CGSize, blur: CGFloat) {
+        setShadow(offset: offset, blur: blur, color: CGColor(gray: 0, alpha: 1.0 / 3.0))
+    }
+
+    public func setShadow(offset: CGSize, blur: CGFloat, color: CGColor?) {
+        guard let color, color.alpha > 0, offset.width.isFinite, offset.height.isFinite, blur.isFinite else {
+            state.shadow = nil
+            return
+        }
+        // Quartz shadow offsets stay in base space when the CTM changes. The
+        // native raster is top-down, so a positive Quartz Y goes up.
+        state.shadow = CGShadow(offset: CGSize(width: offset.width, height: -offset.height),
+                                blur: max(0, blur), color: color)
+    }
+
     public func setFillColor(_ color: CGColor) { state.fillColor = color }
     public func setStrokeColor(_ color: CGColor) { state.strokeColor = color }
     public func setLineWidth(_ width: CGFloat) { if width.isFinite, width >= 0 { state.lineWidth = width } }

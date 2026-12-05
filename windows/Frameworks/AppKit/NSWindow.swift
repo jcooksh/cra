@@ -418,6 +418,7 @@ open class NSWindow: NSResponder {
         frame = contentFrameInScreen
         self.backingScaleFactor = backingScaleFactor.isFinite && backingScaleFactor > 0 ? backingScaleFactor : 1
         if oldSize != frame.size { sizeContentView() }
+        if oldScale != self.backingScaleFactor { content?.notifyBackingPropertiesChanged() }
         if previousFrame != frame || oldScale != self.backingScaleFactor { updatePlatformPresentation() }
         if oldSize != frame.size || oldScale != self.backingScaleFactor {
             invalidateContents(NSRect(origin: .zero, size: frame.size))
