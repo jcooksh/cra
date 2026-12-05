@@ -72,6 +72,14 @@ public struct NSFont: Equatable {
     let weight: Weight
     let monospaced: Bool
 
+    private var metrics: CraFontMetrics { craControlFontMetrics(weight.rawValue, monospaced ? 1 : 0) }
+
+    public var ascender: CGFloat { pointSize * CGFloat(metrics.ascent) }
+    public var descender: CGFloat { pointSize * CGFloat(metrics.descent) }
+    public var leading: CGFloat { pointSize * CGFloat(metrics.lineGap) }
+    public var capHeight: CGFloat { pointSize * CGFloat(metrics.capHeight) }
+    public var xHeight: CGFloat { pointSize * CGFloat(metrics.xHeight) }
+
     private init(pointSize: CGFloat, weight: Weight, monospaced: Bool) {
         self.pointSize = pointSize.isFinite ? min(2048, max(1, pointSize)) : 13
         self.weight = weight

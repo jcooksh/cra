@@ -15,6 +15,12 @@ typedef struct {
     int32_t width, height;
 } CraLabelSize;
 
+typedef struct {
+    double ascent, descent, lineGap, capHeight, xHeight;
+} CraFontMetrics;
+
+CraFontMetrics craControlFontMetrics(int32_t weight, int32_t monospaced);
+
 enum CraControlColor {
     CraWindowBackground,
     CraLabelInk,

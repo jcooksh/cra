@@ -120,3 +120,31 @@ uint64_t testIconPixels(uintptr_t icon) {
     if (info.hbmColor) DeleteObject(info.hbmColor);
     return fingerprint;
 }
+
+// Measure the selected physical font through GDI independently of AppKit's
+// DirectWrite design metrics. A large em minimizes grid-fitting differences.
+int testFontGeometry(int weight, int monospaced, double *ascent, double *descent, double *cap, double *xHeight) {
+    const int em = 1024;
+    HDC dc = CreateCompatibleDC(NULL);
+    if (!dc) return 0;
+    HFONT font = CreateFontW(-em, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
+                             OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH,
+                             monospaced ? L"Consolas" : L"Segoe UI");
+    HGDIOBJ old = font ? SelectObject(dc, font) : NULL;
+    TEXTMETRICW text;
+    GLYPHMETRICS h, x;
+    const MAT2 identity = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };
+    int ok = old && old != HGDI_ERROR && GetTextMetricsW(dc, &text) &&
+        GetGlyphOutlineW(dc, L'H', GGO_METRICS, &h, 0, NULL, &identity) != GDI_ERROR &&
+        GetGlyphOutlineW(dc, L'x', GGO_METRICS, &x, 0, NULL, &identity) != GDI_ERROR;
+    if (ok) {
+        *ascent = (double)text.tmAscent / em;
+        *descent = -(double)text.tmDescent / em;
+        *cap = (double)h.gmptGlyphOrigin.y / em;
+        *xHeight = (double)x.gmptGlyphOrigin.y / em;
+    }
+    if (old && old != HGDI_ERROR) SelectObject(dc, old);
+    if (font) DeleteObject(font);
+    DeleteDC(dc);
+    return ok;
+}

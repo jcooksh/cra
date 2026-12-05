@@ -214,6 +214,19 @@ private final class FrameworkChecks {
                 for (passed, message) in checkColorBridge() { check(passed, message) }
                 check(checkAppKitObservation(), "AppKit exposes Swift Observation and tracks selected item changes")
             }
+            for monospaced in [false, true] {
+                let font = monospaced ? NSFont.monospacedSystemFont(ofSize: 13.5, weight: .regular)
+                                      : NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+                var ascent = 0.0, descent = 0.0, cap = 0.0, xHeight = 0.0
+                let available = testFontGeometry(monospaced ? 400 : 600, monospaced ? 1 : 0,
+                                                 &ascent, &descent, &cap, &xHeight) != 0
+                let actual = [font.ascender, font.descender, font.capHeight, font.xHeight].map { $0 / font.pointSize }
+                let measured = [ascent, descent, cap, xHeight]
+                let matches = zip(actual, measured).allSatisfy { abs($0 - $1) < 0.015 }
+                check(available && matches && font.leading.isFinite,
+                      "AppKit font metrics match the native " + (monospaced ? "Consolas" : "Segoe UI Semibold") +
+                      " baseline and glyph heights at fractional size (\(actual) vs \(measured))")
+            }
             for (passed, message) in checkWeakCollections() { check(passed, message) }
             MainActor.assumeIsolated { checkOverlayInput() }
             check(readsCurrentInput(), "Live Windows Ctrl and middle-button state reaches the original AppKit queries")

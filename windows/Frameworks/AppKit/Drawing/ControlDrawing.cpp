@@ -1,18 +1,47 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <dwrite.h>
+#include <wrl/client.h>
+#include <mutex>
 #include <cwchar>
 #include <vector>
 
 #include "include/CraControls.h"
 
+#pragma comment(lib, "dwrite.lib")
+
 namespace {
 RECT rect(CraControlRect r) { return RECT{r.x, r.y, r.x + r.width, r.y + r.height}; }
+
+const wchar_t* controlFamily(bool monospaced) { return monospaced ? L"Consolas" : L"Segoe UI"; }
 
 HFONT attributedFont(int pixels, int weight, bool monospaced, bool underline = false) {
     return CreateFontW(-pixels, 0, 0, 0, weight, FALSE, underline, FALSE, DEFAULT_CHARSET,
                        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                       DEFAULT_PITCH, monospaced ? L"Consolas" : L"Segoe UI");
+                       DEFAULT_PITCH, controlFamily(monospaced));
+}
+
+CraFontMetrics loadFontMetrics(int weight, bool monospaced) {
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IDWriteFactory> factory;
+    ComPtr<IDWriteGdiInterop> interop;
+    ComPtr<IDWriteFont> face;
+    LOGFONTW request{};
+    request.lfWeight = weight;
+    request.lfCharSet = DEFAULT_CHARSET;
+    wcscpy_s(request.lfFaceName, controlFamily(monospaced));
+    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                   reinterpret_cast<IUnknown**>(factory.GetAddressOf()))) ||
+        FAILED(factory->GetGdiInterop(interop.GetAddressOf())) ||
+        FAILED(interop->CreateFontFromLOGFONT(&request, face.GetAddressOf()))) return {};
+
+    DWRITE_FONT_METRICS metrics{};
+    face->GetMetrics(&metrics);
+    const double em = metrics.designUnitsPerEm;
+    if (!em) return {};
+    return {metrics.ascent / em, -metrics.descent / em, metrics.lineGap / em,
+            metrics.capHeight / em, metrics.xHeight / em};
 }
 
 COLORREF colour(uint32_t rgb) {
@@ -37,6 +66,16 @@ void paintClose(HDC dc, RECT box, bool pressed, COLORREF color) {
     DeleteObject(pen);
 }
 } // namespace
+
+CraFontMetrics craControlFontMetrics(int32_t weight, int32_t monospaced) {
+    // NSFont.Weight uses the seven GDI weights from light (300) to black (900).
+    if (weight < 300 || weight > 900 || weight % 100) return {};
+    struct Face { std::once_flag loaded; CraFontMetrics metrics{}; };
+    static Face faces[2][7];
+    Face& face = faces[monospaced != 0][(weight - 300) / 100];
+    std::call_once(face.loaded, [&] { face.metrics = loadFontMetrics(weight, monospaced != 0); });
+    return face.metrics;
+}
 
 uint32_t craControlColor(enum CraControlColor role) {
     int index = COLOR_WINDOWTEXT;
