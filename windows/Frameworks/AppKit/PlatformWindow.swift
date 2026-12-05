@@ -77,6 +77,7 @@ public final class PlatformWindow {
                 dropDestination.install(on: handle)
                 if let panel = window as? NSPanel { configure(panel: panel) }
                 updateCaption()
+                updateAnimationBehavior()
                 updateShadow()
                 updateMinimumSize()
                 _ = setAccessory(app.activationPolicy() == .accessory)
@@ -178,6 +179,10 @@ public final class PlatformWindow {
         guard let host else { return }
         craWindowConfigureCaption(host, UInt32(window.styleMask.rawValue & 0xf),
                                   window.hiddenCaptionControls, window.disabledCaptionControls)
+    }
+
+    func updateAnimationBehavior() {
+        if let host { craWindowSetTransitionsDisabled(host, window.animationBehavior == .none ? 1 : 0) }
     }
 
     func updateWindowActivation(_ active: Bool) {

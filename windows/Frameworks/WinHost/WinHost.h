@@ -49,6 +49,7 @@ uint32_t craPressedMouseButtons(void);
 int craInputHapticsStatus(void);
 int craPerformInputHaptic(CraHapticPattern pattern);
 void craWindowSetShadow(CraWindow *window, int enabled);
+void craWindowSetTransitionsDisabled(CraWindow *window, int disabled);
 
 /* A snapshot of the window's Swift accessibility tree. Strings are copied while visiting. */
 typedef enum {

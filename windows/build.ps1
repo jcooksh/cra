@@ -506,6 +506,7 @@ if ($IncludeTranslatedControls) {
         $fullscreenWindowProof = Join-Path $appOutput 'CraWindowFullscreenTests.exe'
         & $swift @common -whole-module-optimization -emit-executable -module-name CraWindowFullscreenTests `
             -o $fullscreenWindowProof (Join-Path $PSScriptRoot 'Tests/WindowFullscreen/main.swift') `
+            (Join-Path $repo 'Sources/Cra/UI/TabSwitcher/TabSwitcherPanel.swift') `
             @coreArguments @objects @frameworkObjects @system
         Copy-CraSwiftRuntime $swift $fullscreenWindowProof $appOutput
         Write-Host "Built $fullscreenWindowProof with native placement and Cra's original fullscreen layout."

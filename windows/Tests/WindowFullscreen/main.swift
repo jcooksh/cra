@@ -113,7 +113,48 @@ private final class WindowFullscreenChecks: NSApplicationDelegate, NSWindowDeleg
               notifications.last == NSWindow.willEnterFullScreenNotification &&
               !window.styleMask.contains(.fullScreen) && !layout.fullscreen,
               "a window hidden during entry reports failure without publishing fullscreen (last callbacks \(callbacks.suffix(2)))")
-        finish()
+        checkOriginalTabSwitcherPanel(owner: hwnd)
+    }
+
+    private func checkOriginalTabSwitcherPanel(owner: HWND) {
+        hideDuringWillEnter = false
+        window.makeKeyAndOrderFront(nil)
+        window.toggleFullScreen(nil)
+
+        let panel = TabSwitcherPanel()
+        let frame = window.frame
+        panel.setFrame(NSRect(x: frame.midX - 100, y: frame.midY - 60, width: 200, height: 120), display: true)
+        panel.backgroundColor = .windowBackgroundColor
+        window.addChildWindow(panel, ordered: .above)
+        panel.orderFront(nil)
+        guard let handle = panel.nativeWindowHandle?.assumingMemoryBound(to: HWND__.self) else {
+            check(false, "the original TabSwitcherPanel opened a real HWND")
+            finish()
+            return
+        }
+        check(IsWindowVisible(handle) && GetWindow(handle, UINT(GW_OWNER)) == owner &&
+              GetForegroundWindow() == owner && window.styleMask.contains(.fullScreen),
+              "the original TabSwitcherPanel appears above fullscreen and leaves its browser window foreground")
+        check(panel.animationBehavior == .none, "the original TabSwitcherPanel requests no window animation")
+        panel.animationBehavior = .default
+
+        // MainWindowController detaches and hides its retained panel, then attaches it again next time.
+        window.removeChildWindow(panel)
+        panel.orderOut(nil)
+        let hidden = !IsWindowVisible(handle) && GetWindow(handle, UINT(GW_OWNER)) == nil
+        window.addChildWindow(panel, ordered: .above)
+        panel.orderFront(nil)
+        check(hidden && panel.nativeWindowHandle == UnsafeMutableRawPointer(handle) && IsWindowVisible(handle) &&
+              GetWindow(handle, UINT(GW_OWNER)) == owner && GetForegroundWindow() == owner,
+              "the original tab-switcher workflow hides, detaches and reuses the same nonactivating window")
+        panel.close()
+        // Close is delivered through WinHost's posted UI-thread message.
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
+            self.check(!IsWindow(handle) && panel.nativeWindowHandle == nil && self.window.childWindows == nil,
+                       "closing the retained panel destroys its HWND and clears the owner's attachment")
+            self.window.toggleFullScreen(nil)
+            self.finish()
+        }
     }
 
     func windowWillEnterFullScreen(_ notification: Notification) {
@@ -158,7 +199,7 @@ private final class WindowFullscreenChecks: NSApplicationDelegate, NSWindowDeleg
 
     private func finish() {
         for observer in observation { NotificationCenter.default.removeObserver(observer) }
-        let passed = lines.count == 8 && lines.allSatisfy { $0.hasPrefix("PASS ") }
+        let passed = lines.count == 12 && lines.allSatisfy { $0.hasPrefix("PASS ") }
         if passed { lines.append("PASS framework integration finished") }
         let text = lines.joined(separator: "\n") + "\n"
         print(text)

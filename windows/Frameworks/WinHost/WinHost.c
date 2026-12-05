@@ -174,6 +174,16 @@ void craWindowSetShadow(CraWindow *window, int enabled) {
     FreeLibrary(dwm);
 }
 
+void craWindowSetTransitionsDisabled(CraWindow *window, int disabled) {
+    if (!window || !window->hwnd) return;
+    HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!dwm) return;
+    SetDwmAttribute setAttribute = (SetDwmAttribute)GetProcAddress(dwm, "DwmSetWindowAttribute");
+    const BOOL suppress = disabled != 0;
+    if (setAttribute) setAttribute(window->hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &suppress, sizeof(suppress));
+    FreeLibrary(dwm);
+}
+
 static BOOL setClientComposition(CraWindow *window, BOOL acrylic, BOOL transparent) {
     if (!window || !window->hwnd) return FALSE;
     if (!window->compositionNeedsRefresh && window->desktopBackdrop == acrylic &&

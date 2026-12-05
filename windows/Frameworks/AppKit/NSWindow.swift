@@ -230,6 +230,16 @@ open class NSWindow: NSResponder {
         }
     }
 
+    public enum AnimationBehavior {
+        case `default`, none
+    }
+
+    open var animationBehavior: AnimationBehavior = .default {
+        didSet {
+            if oldValue != animationBehavior { platformHost?.updateAnimationBehavior() }
+        }
+    }
+
     private var requestedShadow: Bool?
     open var hasShadow: Bool {
         get { requestedShadow ?? (styleMask.contains(.titled) || styleMask.contains(.resizable)) }
