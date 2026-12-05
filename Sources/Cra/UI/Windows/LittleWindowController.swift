@@ -3600,7 +3600,7 @@ struct BrowserWindowsBehind {
 
     /// Each goes back behind its window. `clickedIfKey`: the Little Window has had the keys, so a browser window that has
     /// them now was clicked meanwhile and stays in front (LittleWindowRaise.goesBack).
-    func putBack(clickedIfKey: Bool) {
+    @MainActor func putBack(clickedIfKey: Bool) {
         guard !pairs.isEmpty else { return }
         let stack = StackedWindow.onScreen()
         for (w, anchor) in pairs where w.isVisible
