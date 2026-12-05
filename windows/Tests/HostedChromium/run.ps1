@@ -10,6 +10,7 @@ param(
     [Parameter(Mandatory)][string] $ApplicationDirectory,
     [Parameter(Mandatory)][string] $ResultDirectory,
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+\.\d+$')][string] $EngineVersion,
+    [switch] $Relaunch,
     [switch] $ProfileLoads,
     [switch] $OnDesktop
 )
@@ -33,6 +34,7 @@ if (!$OnDesktop) {
     $pwsh = (Get-Process -Id $PID).Path
     $args = '-NoProfile -NonInteractive -WindowStyle Hidden -File "{0}" -OnDesktop -ApplicationDirectory "{1}" -ResultDirectory "{2}" -EngineVersion {3}' `
         -f $PSCommandPath, $app, $result, $EngineVersion
+    if ($Relaunch) { $args += ' -Relaunch' }
     if ($ProfileLoads) { $args += ' -ProfileLoads' }
     $action = New-ScheduledTaskAction -Execute $pwsh -Argument $args -WorkingDirectory $app
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
@@ -177,11 +179,13 @@ try {
         '{}' | Set-Content -LiteralPath (Join-Path $named 'Preferences') -Encoding utf8NoBOM
         $env:CRA_HOSTED_PROFILE_LOAD_CHECK = '1'
     }
+    if ($Relaunch) { $env:CRA_HOSTED_RELAUNCH_CHECK = '1' }
     $env:CRA_DATA_DIR = $profile
     $env:CRA_HOSTED_COMPONENT_ROOT = $result
     $env:CRA_HOSTED_COMPONENT_VERSION = $EngineVersion
     $launcher = Start-Process -FilePath $launcherPath -WorkingDirectory $app -ArgumentList "$base/first" -PassThru
     $deadline = (Get-Date).AddSeconds(85)
+    $relaunchSent = $false
     $sandboxVerified = $false
     $focused = $false
     while ((Get-Date) -lt $deadline) {
@@ -220,6 +224,11 @@ try {
                     $sandboxVerified = $true
                 }
             }
+        }
+        if ($Relaunch -and !$relaunchSent -and (Test-Path -LiteralPath (Join-Path $result 'relaunch.request'))) {
+            $secondary = Start-Process -FilePath $launcherPath -WorkingDirectory $app -ArgumentList "$base/external" -PassThru
+            $secondary.Dispose()
+            $relaunchSent = $true
         }
         Start-Sleep -Milliseconds 350
     }

@@ -661,8 +661,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func installURLEventHandler() {
+        // Windows delivers the first launch to application(_:open:) and later
+        // launches through Chromium's ProcessSingleton relaunch handler.
+        #if os(macOS)
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleGetURLEvent(_:reply:)),
                                                      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+        #endif
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -733,10 +737,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         for w in littleWindows { w.focusReturn.otherWindowBecameKey(whileComingForward: comingForward) }
     }
 
+    #if os(macOS)
     @objc private func handleGetURLEvent(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
         guard let s = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue else { return }
         if bootstrapped { openExternalURL(s) } else { pendingURLs.append(s) }
     }
+
+    #endif
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for u in urls {

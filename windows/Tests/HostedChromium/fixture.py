@@ -7,7 +7,7 @@ import sys
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path not in ("/first", "/second"):
+        if self.path not in ("/first", "/second", "/external"):
             self.send_error(404)
             return
         page = self.path[1:]

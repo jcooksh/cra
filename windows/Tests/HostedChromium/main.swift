@@ -20,17 +20,29 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
     guard let rootPath = env["CRA_HOSTED_COMPONENT_ROOT"], let profile = env["CRA_DATA_DIR"],
           let expectedVersion = env["CRA_HOSTED_COMPONENT_VERSION"],
           let first = launchURLs.first, launchURLs.count == 1, first.scheme == "http",
-          first.host == "127.0.0.1", first.path == "/first", first.port != nil else { exit(2) }
+          first.host == "127.0.0.1", first.port != nil else { exit(2) }
     let root = URL(fileURLWithPath: rootPath, isDirectory: true).standardizedFileURL
     guard URL(fileURLWithPath: profile, isDirectory: true).standardizedFileURL == root.appendingPathComponent("profile", isDirectory: true),
           arguments.dropFirst().map({ $0 }) == [first.absoluteString] else { exit(2) }
+    if first.path == "/external", env["CRA_HOSTED_RELAUNCH_CHECK"] == "1" {
+        let cache = DataFolderPath.craChromiumDirectory
+        guard CraCEFRuntime.initialize(withCachePath: cache.path, userAgentProduct: "",
+                                       logPath: root.appendingPathComponent("external.log").path,
+                                       locale: "en-US", useChromeStyle: false, useMockKeychain: false) else { exit(3) }
+        CraCEFRuntime.runMessageLoop()
+        guard CraCEFRuntime.anotherInstanceWasNotified() else { exit(6) }
+        try! String(GetCurrentProcessId()).write(to: root.appendingPathComponent("secondary.pid"),
+                                                 atomically: true, encoding: .utf8)
+        exit(0)
+    }
+    guard first.path == "/first" else { exit(2) }
     let test = HostedChromiumTest(root: root, first: first, version: expectedVersion)
     test.start()
 }
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, screenshot, second, returning, sandbox, quitting }
+    enum Phase { case first, screenshot, second, returning, sandbox, relaunch, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -45,6 +57,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var profileRequest: OpaquePointer?
     private var receivedProfile = false
     private var profileLoadCompleted = false
+    private var checkRelaunch: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_RELAUNCH_CHECK"] == "1" }
     private var checkNamedProfile: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_PROFILE_LOAD_CHECK"] == "1" }
     var deadline = Date().addingTimeInterval(60)
     var transcript: [String] = []
@@ -93,6 +106,17 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             outer.addSubview(frame)
             let page = CraBrowser(frame: frame.bounds, url: first.absoluteString, delegate: self)
             browser = page
+            if checkRelaunch {
+                CraCEFRuntime.setRelaunchHandler { [weak self] urls in
+                    guard let self else { return }
+                    let expected = self.first.deletingLastPathComponent().appendingPathComponent("external").absoluteString
+                    guard self.phase == .relaunch, urls == [expected] else {
+                        self.fail("Unexpected second-launch delivery")
+                        return
+                    }
+                    self.browser?.loadURL(expected)
+                }
+            }
             frame.addSubview(page.containerView)
             page.containerView.autoresizingMask = [.width, .height]
             guard host.open(title: "Cra hosted Chromium component verification", maximized: true) else {
@@ -144,6 +168,20 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             if checkNamedProfile && !(receivedProfile && profileLoadCompleted) { break }
             if (try? String(contentsOf: root.appendingPathComponent("sandbox.pass"), encoding: .utf8)) == "verified" {
                 note("PASS The owned renderer had a restricted or AppContainer low-integrity token")
+                if checkRelaunch {
+                    phase = .relaunch
+                    write("ready", to: "relaunch.request")
+                } else {
+                    phase = .quitting
+                    quit()
+                }
+            }
+        case .relaunch:
+            let url = first.deletingLastPathComponent().appendingPathComponent("external").absoluteString
+            let receipt = try? String(contentsOf: root.appendingPathComponent("secondary.pid"), encoding: .utf8)
+            if let receipt, let pid = UInt32(receipt), pid != 0, pid != GetCurrentProcessId(),
+               successfulURLs.contains(url), browser.currentURL == url, browser.currentTitle == "Cra DOM external" {
+                note("PASS Second production launcher delivered its URL into the existing Swift browser process")
                 phase = .quitting
                 quit()
             }
