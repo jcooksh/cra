@@ -1,8 +1,8 @@
 diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
-@@ -452,6 +452,8 @@
-       "//cra/windows/hosted_plugin_fetch.h",
+@@ -453,6 +453,8 @@
+       "//cra/windows/hosted_translate_win.h",
        "//cra/windows/hosted_web_contents.cc",
        "//cra/windows/hosted_web_contents.h",
 +      "//cra/windows/hosted_website_appearance.cc",
@@ -10,11 +10,11 @@ diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
        "//cra/windows/page_evaluation_win.cc",
        "//cra/windows/page_evaluation_win.h",
        "//cra/windows/page_screenshot_win.cc",
-@@ -485,6 +487,7 @@
-       "//chrome/browser/lifetime",
+@@ -489,6 +491,7 @@
        "//chrome/browser/profiles:profile",
        "//chrome/browser/profiles:profile_util",
 +      "//chrome/browser/themes",
+       "//chrome/browser/translate",
        "//chrome/browser/ui:browser_tabstrip",
        "//chrome/browser/ui:unload_controller",
        "//chrome/browser/ui/browser_window",
