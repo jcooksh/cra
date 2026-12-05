@@ -129,14 +129,18 @@ final class NativeTextFieldEditor {
     deinit { craTextEditClose(handle) }
 
     func updateSelectionColors() {
-        let attributes = textView.selectedTextAttributes
-        let fill = attributes[.backgroundColor] as? NSColor ?? .selectedTextBackgroundColor
-        let ink = attributes[.foregroundColor] as? NSColor ?? .selectedTextColor
-        let custom = fill != .selectedTextBackgroundColor || ink != .selectedTextColor
-        let caret = textView.insertionPointColor
-        craTextEditSetSelectionColors(handle, custom ? 1 : 0, fill.nativeRGB, UInt8((fill.alpha * 255).rounded()),
-                                      ink.nativeRGB, UInt8((ink.alpha * 255).rounded()),
-                                      caret == .textColor ? -1 : Int32(caret.nativeRGB))
+        guard let field else { return }
+        field.effectiveAppearance.performAsCurrentDrawingAppearance {
+            let attributes = textView.selectedTextAttributes
+            let fill = attributes[.backgroundColor] as? NSColor ?? .selectedTextBackgroundColor
+            let ink = attributes[.foregroundColor] as? NSColor ?? .selectedTextColor
+            let custom = fill != .selectedTextBackgroundColor || ink != .selectedTextColor
+            let caret = textView.insertionPointColor
+            let systemCaret = caret == .textColor && field.effectiveAppearance.name != .darkAqua
+            craTextEditSetSelectionColors(handle, custom ? 1 : 0, fill.nativeRGB, UInt8((fill.alpha * 255).rounded()),
+                                          ink.nativeRGB, UInt8((ink.alpha * 255).rounded()),
+                                          systemCaret ? -1 : Int32(caret.nativeRGB))
+        }
     }
 
     func updateOptions() {
@@ -146,19 +150,25 @@ final class NativeTextFieldEditor {
         let cue = field.placeholderAttributedString
         let attributes = cue.map { $0.length > 0 ? $0.attributes(at: 0, effectiveRange: nil) : [:] } ?? [:]
         let cueFont = attributes[.font] as? NSFont ?? font
-        let cueColor = attributes[.foregroundColor] as? NSColor
+        let appearance = field.effectiveAppearance
+        let dark = appearance.name == .darkAqua
+        let cueColor = attributes[.foregroundColor] as? NSColor ?? (dark ? .secondaryLabelColor : nil)
+        let textColor = field.textColor ?? (dark ? .labelColor : nil)
+        let backgroundColor = field.backgroundColor ?? (dark ? .windowBackgroundColor : nil)
         func pixels(_ font: NSFont) -> Int32 { Int32((font.pointSize * optionScale).rounded()) }
-        (Array((field.placeholderString ?? "").utf16) + [0]).withUnsafeBufferPointer {
-            var options = CraTextEditOptions(placeholder: $0.baseAddress,
-                 fontPixels: pixels(font), fontWeight: font.weight.rawValue, monospaced: font.monospaced ? 1 : 0,
-                 bordered: field.isBordered ? 1 : 0, readOnly: field.isEditable ? 0 : 1,
-                 textRGB: field.textColor.map { Int32($0.nativeRGB) } ?? -1,
-                 drawsBackground: field.drawsBackground ? 1 : 0,
-                 backgroundRGB: field.backgroundColor.map { Int32($0.nativeRGB) } ?? -1,
-                 focusRing: field.focusRingType == .exterior || (field.focusRingType == .default && field.isBordered) ? 1 : 0,
-                 cuePixels: pixels(cueFont), cueWeight: cueFont.weight.rawValue, cueMonospaced: cueFont.monospaced ? 1 : 0,
-                 cueRGB: cueColor.map { Int32($0.nativeRGB) } ?? -1)
-            craTextEditSetOptions(handle, &options)
+        appearance.performAsCurrentDrawingAppearance {
+            (Array((field.placeholderString ?? "").utf16) + [0]).withUnsafeBufferPointer {
+                var options = CraTextEditOptions(placeholder: $0.baseAddress,
+                     fontPixels: pixels(font), fontWeight: font.weight.rawValue, monospaced: font.monospaced ? 1 : 0,
+                     bordered: field.isBordered ? 1 : 0, readOnly: field.isEditable ? 0 : 1,
+                     textRGB: textColor.map { Int32($0.nativeRGB) } ?? -1,
+                     drawsBackground: field.drawsBackground ? 1 : 0,
+                     backgroundRGB: backgroundColor.map { Int32($0.nativeRGB) } ?? -1,
+                     focusRing: field.focusRingType == .exterior || (field.focusRingType == .default && field.isBordered) ? 1 : 0,
+                     cuePixels: pixels(cueFont), cueWeight: cueFont.weight.rawValue, cueMonospaced: cueFont.monospaced ? 1 : 0,
+                     cueRGB: cueColor.map { Int32($0.nativeRGB) } ?? -1)
+                craTextEditSetOptions(handle, &options)
+            }
         }
         updateSelectionColors()
     }

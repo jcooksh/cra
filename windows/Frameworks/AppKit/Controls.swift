@@ -385,6 +385,10 @@ open class NSTextField: NSControl {
         defer { nativeEditor?.receivingText = false }
         stringValue = value
     }
+    open override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        nativeEditor?.updateOptions()
+    }
     public var textColor: NSColor? {
         didSet {
             needsDisplay = true
