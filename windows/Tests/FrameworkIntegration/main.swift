@@ -277,7 +277,11 @@ private final class FrameworkChecks {
             check(!tools.isUncovered(atScreenPoint: screen), "cover suppresses original tooltip")
             overlay.isHidden = true
             send(TestHorizontalWheel, at: strip)
-            check(wheelLines == 1, "Win32 wheel notch entered original sidebar paging code")
+            var pager = WheelSpaceSwitch()
+            let first = wheelLines.map { pager.step(dx: $0, inverted: false, at: 0) }
+            send(TestHorizontalWheel, at: strip)
+            let second = wheelLines.map { pager.step(dx: $0, inverted: false, at: 0.025) }
+            check(first == 0 && second == 1, "two rightward Windows wheel notches page to the next original space")
         case 6:
             caption = "Dragging a horizontally stacked split"
             divider.orientation = .vertical
