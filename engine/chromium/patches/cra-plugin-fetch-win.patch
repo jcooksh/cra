@@ -1,0 +1,22 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -443,6 +443,8 @@
+       "//cra/windows/hosted_downloads.h",
+       "//cra/windows/hosted_page_history.cc",
+       "//cra/windows/hosted_page_history.h",
++      "//cra/windows/hosted_plugin_fetch.cc",
++      "//cra/windows/hosted_plugin_fetch.h",
+       "//cra/windows/hosted_web_contents.cc",
+       "//cra/windows/hosted_web_contents.h",
+       "//cra/windows/page_evaluation_win.cc",
+@@ -494,7 +496,9 @@
+       "//content/public/app",
+       "//content/public/browser",
+       "//crypto",
++      "//net",
+       "//net:net_resources",
+       "//sandbox/win:sandbox",
++      "//services/network/public/cpp",
+       "//third_party/cld_3/src/src:cld_3",
+       "//third_party/wtl",

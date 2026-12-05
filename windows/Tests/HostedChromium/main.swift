@@ -47,7 +47,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, relaunch, updating, quitting }
+    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -254,18 +254,12 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             if checkNamedProfile && !(receivedProfile && profileLoadCompleted) { break }
             if (try? String(contentsOf: root.appendingPathComponent("sandbox.pass"), encoding: .utf8)) == "verified" {
                 note("PASS The owned renderer had a restricted or AppContainer low-integrity token")
-                #if CRA_INSTALLED_UPGRADE
-                phase = .updating
-                upgrade?.activate(note: note, quit: finishUpgrade, fail: fail)
-                #else
-                if checkRelaunch {
-                    phase = .relaunch
-                    write("ready", to: "relaunch.request")
+                if let tls = ProcessInfo.processInfo.environment["CRA_HOSTED_PLUGIN_TLS_URL"] {
+                    phase = .fetching
+                    Task { await verifyPluginFetches(tls: tls) }
                 } else {
-                    phase = .quitting
-                    quit()
+                    completeChecks()
                 }
-                #endif
             }
         case .relaunch:
             let url = first.deletingLastPathComponent().appendingPathComponent("external").absoluteString
@@ -276,9 +270,93 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 phase = .quitting
                 quit()
             }
-        case .finding, .screenshot, .updating, .quitting: break
+        case .finding, .screenshot, .fetching, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
+    }
+
+    private func completeChecks() {
+        #if CRA_INSTALLED_UPGRADE
+        phase = .updating
+        upgrade?.activate(note: note, quit: finishUpgrade, fail: fail)
+        #else
+        if checkRelaunch {
+            phase = .relaunch
+            write("ready", to: "relaunch.request")
+        } else {
+            phase = .quitting
+            quit()
+        }
+        #endif
+    }
+
+    private func verifyPluginFetches(tls: String) async {
+        struct Reply {
+            let status: Int
+            let url: String
+            let mime: String
+            let body: String
+        }
+        let base = first.deletingLastPathComponent()
+        let cache = DataFolderPath.craChromiumDirectory
+        let headers = ["X-Cra-Fixture": "original"]
+        func request(_ url: URL, headers: [String: String]? = nil, profile: String? = nil) async -> Reply {
+            await withCheckedContinuation { continuation in
+                CraCEFRuntime.fetchPluginURL(url.absoluteString, headers: headers, profilePath: profile) { status, url, mime, body in
+                    continuation.resume(returning: Reply(status: status, url: url, mime: mime, body: body))
+                }
+            }
+        }
+        guard let untrusted = URL(string: tls), untrusted.scheme == "https", untrusted.host == "127.0.0.1" else {
+            fail("Expected an untrusted loopback TLS fixture")
+            return
+        }
+
+        let protected = base.appendingPathComponent("plugin-authenticated")
+        let selected = await request(protected, headers: headers, profile: cache.appendingPathComponent("Default").path)
+        let other = await request(protected, headers: headers, profile: cache.appendingPathComponent("Profile 1").path)
+        guard selected.status == 200, selected.mime == "text/plain", selected.body == "profile cookie confirmed",
+              other.status == 401, other.body == "sign in required" else {
+            fail("Plugin fetch did not use the selected profile cookies or preserve HTTP errors (default \(selected.status), named \(other.status))")
+            return
+        }
+        let missing = await request(protected, headers: headers, profile: cache.appendingPathComponent("Missing profile").path)
+        let injected = await request(protected, headers: ["Cookie": "cra_plugin_fixture=selected"])
+        guard missing.status == 0, injected.status == 0 else {
+            fail("Plugin fetch accepted a missing profile or caller-supplied cookies")
+            return
+        }
+        note("PASS Chromium plugin fetch used cookies from the exact selected profile without accepting injected credentials")
+
+        let redirected = await request(base.appendingPathComponent("plugin-redirect"))
+        let oversized = await request(base.appendingPathComponent("plugin-large"))
+        let badTLS = await request(untrusted.appendingPathComponent("plugin-authenticated"), headers: headers)
+        guard redirected.status == 302, redirected.url == base.appendingPathComponent("plugin-must-not-visit").absoluteString,
+              redirected.body.isEmpty, oversized.status == 0, oversized.body.isEmpty, badTLS.status == 0 else {
+            fail("Plugin redirect, response limit or TLS rejection failed (redirect \(redirected.status), size \(oversized.status), TLS \(badTLS.status))")
+            return
+        }
+        note("PASS Plugin redirects were returned without following, oversized bodies failed, and untrusted TLS was rejected")
+
+        var delivered = false
+        let cancel = CraCEFRuntime.startPluginURLFetch(base.appendingPathComponent("plugin-cancel").absoluteString,
+                                                      headers: nil, profilePath: nil) { _, _, _, _ in
+            delivered = true
+        }
+        let started = root.appendingPathComponent("plugin.cancel-started")
+        for _ in 0..<50 {
+            if FileManager.default.fileExists(atPath: started.path) { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        cancel()
+        guard FileManager.default.fileExists(atPath: started.path), !delivered else {
+            fail("The cancellable request did not reach the fixture before cancellation")
+            return
+        }
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        guard !delivered else { fail("A cancelled plugin fetch delivered a late response"); return }
+        note("PASS Live profile plugin fetch check completed")
+        completeChecks()
     }
 
     private var privacyURL: URL {

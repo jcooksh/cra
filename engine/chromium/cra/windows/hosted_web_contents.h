@@ -166,6 +166,14 @@ __declspec(dllexport) int __cdecl CraHostedMediaIsPlaying(void);
 
 #ifdef __cplusplus
 }  // extern "C"
+
+class Profile;
+
+namespace cra {
+// A regular profile from the live hosted engine, borrowed on its UI thread.
+Profile* GetLoadedHostedProfile(const wchar_t* folder);
+}  // namespace cra
+
 #endif
 
 #endif  // CRA_WINDOWS_HOSTED_WEB_CONTENTS_H_

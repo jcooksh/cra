@@ -2,11 +2,37 @@
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import ssl
 import sys
+import threading
+import time
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/plugin-authenticated":
+            authenticated = ("cra_plugin_fixture=selected" in self.headers.get("Cookie", "")
+                             and self.headers.get("X-Cra-Fixture") == "original")
+            body = b"profile cookie confirmed" if authenticated else b"sign in required"
+            self.reply(200 if authenticated else 401, body, "text/plain")
+            return
+        if self.path == "/plugin-redirect":
+            self.send_response(302)
+            self.send_header("Location", "/plugin-must-not-visit")
+            self.end_headers()
+            return
+        if self.path == "/plugin-must-not-visit":
+            (Path(sys.argv[1]).parent / "plugin.redirect-followed").touch()
+            self.send_error(500)
+            return
+        if self.path == "/plugin-large":
+            self.reply(200, b"a" * (4 * 1024 * 1024 + 1), "text/plain")
+            return
+        if self.path == "/plugin-cancel":
+            (Path(sys.argv[1]).parent / "plugin.cancel-started").touch()
+            time.sleep(1)
+            self.reply(200, b"delayed", "text/plain")
+            return
         if self.path.startswith("/privacy/") and self.path[9:] in ("initial", "protected", "repeat", "restored"):
             self.reply_html(b"""<!doctype html><meta charset=utf-8><canvas width=128 height=64></canvas><script>
 const c = document.querySelector('canvas'), g = c.getContext('2d');
@@ -30,19 +56,39 @@ document.title = 'Cra canvas ' + (hash >>> 0);
 const panel = document.createElement('div'); panel.id = 'panel'; panel.textContent = 'WindowNeedle windowneedle WindowNeedle'; document.body.append(panel);
 requestAnimationFrame(() => requestAnimationFrame(() => document.title = 'Cra DOM {page}'));
 }});</script><body></body>""".encode()
-        self.reply_html(html)
+        self.reply(200, html, "text/html; charset=utf-8", set_cookie=page == "first")
 
     def reply_html(self, html):
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(html)))
-        self.end_headers()
-        self.wfile.write(html)
+        self.reply(200, html, "text/html; charset=utf-8")
+
+    def reply(self, status, body, mime, set_cookie=False):
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        if set_cookie:
+            self.send_header("Set-Cookie", "cra_plugin_fixture=selected; Path=/; SameSite=Strict")
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # The size-bound and cancellation checks deliberately close requests.
+            pass
+
+
+def write_address(server, filename, scheme):
+    address = Path(filename)
+    pending = address.with_suffix(address.suffix + ".tmp")
+    pending.write_text(f"{scheme}://127.0.0.1:{server.server_port}", encoding="ascii")
+    pending.replace(address)
 
 
 with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-    address = Path(sys.argv[1])
-    pending = address.with_suffix(".tmp")
-    pending.write_text(f"http://127.0.0.1:{server.server_port}", encoding="ascii")
-    pending.replace(address)
+    if len(sys.argv) == 5:
+        tls = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(sys.argv[3], sys.argv[4])
+        tls.socket = context.wrap_socket(tls.socket, server_side=True)
+        threading.Thread(target=tls.serve_forever, daemon=True).start()
+        write_address(tls, sys.argv[2], "https")
+    write_address(server, sys.argv[1], "http")
     server.serve_forever()

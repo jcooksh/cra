@@ -573,6 +573,10 @@ int __cdecl CraSetHostedPrivacySettings(int https_first, int fingerprinting) {
   return 1;
 }
 
+Profile* cra::GetLoadedHostedProfile(const wchar_t* folder) {
+  return LoadedHostedProfile(folder);
+}
+
 int __cdecl CraVisitHostedProfilePreference(const wchar_t* folder,
                                             const char* name,
                                             void* context,

@@ -20,6 +20,7 @@ cra-hosted-fullscreen-win.patch
 cra-page-evaluation-win.patch
 cra-document-start-win.patch
 cra-hosted-audio-win.patch
+cra-plugin-fetch-win.patch
 # Same registered privacy preference and Blink implementation as macOS.
 cra-prefs.patch
 fingerprinting-protection.patch

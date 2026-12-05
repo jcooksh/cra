@@ -1,7 +1,6 @@
 import Foundation
 
-/// Windows bridge for the original CraCEF URL-fetch entry point. It uses an
-/// app-local, sandboxed CEF 156 subprocess and an explicitly owned profile.
+/// Windows bridge for the original engine entry points.
 @MainActor
 public enum CraCEFRuntime {
     private static var session: IsolatedCEF?
@@ -14,12 +13,23 @@ public enum CraCEFRuntime {
 
     public static func fetchPluginURL(_ url: String, headers: [String: String]?, profilePath: String?,
                                       completion: @escaping (Int, String, String, String) -> Void) {
+        _ = startPluginURLFetch(url, headers: headers, profilePath: profilePath, completion: completion)
+    }
+
+    public static func startPluginURLFetch(_ url: String, headers: [String: String]?, profilePath: String?,
+                                           completion: @escaping (Int, String, String, String) -> Void) -> (@MainActor () -> Void) {
+        if CraWindowsBrowserHost.chromeModule != nil {
+            return NativeHostedPluginFetch.start(url: url, headers: headers, profilePath: profilePath, completion: completion)
+        }
+        // The separately configured CEF fetch is for the isolated probe.
         guard let session, session.owns(profilePath) else {
             completion(0, url, "", "")
-            return
+            return {}
         }
-        Task { @MainActor in
-            guard let reply = try? await session.fetch(url: url, headers: headers ?? [:]) else {
+        let task = Task { @MainActor in
+            let reply = try? await session.fetch(url: url, headers: headers ?? [:])
+            guard !Task.isCancelled else { return }
+            guard let reply else {
                 completion(0, url, "", "")
                 return
             }
@@ -28,6 +38,7 @@ public enum CraCEFRuntime {
             let resolved = reply.location.isEmpty ? nil : URL(string: reply.location, relativeTo: base)?.absoluteURL
             completion(reply.status, resolved?.absoluteString ?? base?.absoluteString ?? url, reply.mime, reply.body)
         }
+        return { task.cancel() }
     }
 }
 

@@ -238,6 +238,7 @@ extension CraCEFRuntime {
 
     public static func stopNativePages() {
         NativeHostedPages.stopping = true
+        NativeHostedPluginFetch.stop()
         setProfileLoadedHandler(nil)
         NativeHostedPages.api?.downloads.stop()
         NativeHostedDownloads.withoutPage = nil

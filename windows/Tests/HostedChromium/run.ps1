@@ -14,6 +14,7 @@ param(
     [switch] $Find,
     [switch] $Relaunch,
     [switch] $ProfileLoads,
+    [switch] $PluginFetch,
     [switch] $OnDesktop
 )
 
@@ -39,6 +40,7 @@ if (!$OnDesktop) {
     if ($Privacy) { $args += ' -Privacy -ProfileLoads' }
     if ($Find) { $args += ' -Find' }
     if ($Relaunch) { $args += ' -Relaunch' }
+    if ($PluginFetch) { $args += ' -PluginFetch' }
     if ($ProfileLoads -and !$Privacy) { $args += ' -ProfileLoads' }
     $action = New-ScheduledTaskAction -Execute $pwsh -Argument $args -WorkingDirectory $app
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
@@ -162,18 +164,31 @@ public static class CraRendererSandbox {
 $fixture = $null
 $launcher = $null
 $browser = $null
+$tls = $null
 try {
     $python = (Get-Command python.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     $fixtureURL = Join-Path $result 'fixture.url'
-    $fixture = Start-Process -FilePath $python -ArgumentList ('"{0}" "{1}"' -f (Join-Path $PSScriptRoot 'fixture.py'), $fixtureURL) `
+    $fixtureArgs = '"{0}" "{1}"' -f (Join-Path $PSScriptRoot 'fixture.py'), $fixtureURL
+    if ($PluginFetch) {
+        $tls = Join-Path $result 'untrusted-tls'
+        & (Join-Path $PSScriptRoot '../InstalledUpgrade/new-tls-fixture.ps1') -OutputDirectory $tls
+        $tlsURLFile = Join-Path $result 'fixture-https.url'
+        $fixtureArgs += ' "{0}" "{1}" "{2}"' -f $tlsURLFile, (Join-Path $tls 'server.pem'), (Join-Path $tls 'server-key.pem')
+    }
+    $fixture = Start-Process -FilePath $python -ArgumentList $fixtureArgs `
         -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $result 'fixture.log')
     $startup = (Get-Date).AddSeconds(8)
     while (!(Test-Path -LiteralPath $fixtureURL) -and (Get-Date) -lt $startup -and !$fixture.HasExited) { Start-Sleep -Milliseconds 100 }
     $base = Get-Content -LiteralPath $fixtureURL -Raw
     if ($base -cnotmatch '^http://127\.0\.0\.1:\d{1,5}$') { throw 'A loopback-only fixture URL was required.' }
+    if ($PluginFetch) {
+        $tlsURL = Get-Content -LiteralPath $tlsURLFile -Raw
+        if ($tlsURL -cnotmatch '^https://127\.0\.0\.1:\d{1,5}$') { throw 'A loopback-only untrusted TLS fixture was required.' }
+        $env:CRA_HOSTED_PLUGIN_TLS_URL = $tlsURL
+    }
     $profile = Join-Path $result 'profile'
     if (Test-Path -LiteralPath $profile) { throw 'The component requires a fresh isolated profile.' }
-    if ($ProfileLoads -or $Privacy) {
+    if ($ProfileLoads -or $Privacy -or $PluginFetch) {
         $cache = Join-Path $profile 'Chromium'
         $named = Join-Path $cache 'Profile 1'
         $null = New-Item -ItemType Directory -Path $named -Force
@@ -243,6 +258,10 @@ try {
     if (!$sandboxVerified -or !(Select-String -LiteralPath (Join-Path $result 'component.log') -Pattern '^PASS framework integration finished$' -Quiet)) {
         throw 'The browser exited without the screenshot, navigation and verified-sandbox result.'
     }
+    if ($PluginFetch -and ((Test-Path -LiteralPath (Join-Path $result 'plugin.redirect-followed')) -or
+            !(Select-String -LiteralPath (Join-Path $result 'component.log') -Pattern '^PASS Live profile plugin fetch check completed$' -Quiet))) {
+        throw 'The live profile plugin fetch did not pass or followed a redirect.'
+    }
     Set-Content -LiteralPath (Join-Path $result 'success') -Value 'browser exited normally'
 } catch {
     Add-Content -LiteralPath (Join-Path $result 'supervisor.log') -Value $_.Exception.Message
@@ -256,4 +275,5 @@ try {
             $process.Dispose()
         }
     }
+    if ($tls -and (Test-Path -LiteralPath $tls)) { Remove-Item -LiteralPath $tls -Recurse -Force }
 }

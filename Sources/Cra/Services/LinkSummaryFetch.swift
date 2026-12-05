@@ -25,22 +25,33 @@ final class LinkSummaryFetch {
     init(clock: Scheduler? = nil, start: Start? = nil) {
         self.clock = clock ?? LiveScheduler.shared
         self.start = start ?? { url, profile, _, _, done in
+            let headers = ["Accept": "text/html,application/xhtml+xml"]
+            let deliver: @MainActor (Int, String, String, String) -> Void = { status, finalURL, mime, body in
+                // A redirect comes back as its status with the Location already resolved.
+                let redirect = (300..<400).contains(status)
+                done(Response(status: status, url: redirect ? url.absoluteString : finalURL,
+                              location: redirect ? finalURL : "", mime: mime, body: redirect ? "" : body,
+                              receivedBytes: body.utf8.count))
+            }
+            #if os(Windows)
+            return CraCEFRuntime.startPluginURLFetch(url.absoluteString, headers: headers, profilePath: profile) {
+                status, finalURL, mime, body in
+                MainActor.assumeIsolated { deliver(status, finalURL, mime, body) }
+            }
+            #else
             // The engine request can't be stopped from here; cancelling drops its answer.
             final class Live { var value = true }
             let live = Live()
-            CraCEFRuntime.fetchPluginURL(url.absoluteString, headers: ["Accept": "text/html,application/xhtml+xml"],
+            CraCEFRuntime.fetchPluginURL(url.absoluteString, headers: headers,
                                          profilePath: profile) { status, finalURL, mime, body in
                 MainActor.assumeIsolated {
                     guard live.value else { return }
                     live.value = false
-                    // A redirect comes back as its status with the Location already resolved.
-                    let redirect = (300..<400).contains(status)
-                    done(Response(status: status, url: redirect ? url.absoluteString : finalURL,
-                                  location: redirect ? finalURL : "", mime: mime, body: redirect ? "" : body,
-                                  receivedBytes: body.utf8.count))
+                    deliver(status, finalURL, mime, body)
                 }
             }
             return { live.value = false }
+            #endif
         }
     }
 
