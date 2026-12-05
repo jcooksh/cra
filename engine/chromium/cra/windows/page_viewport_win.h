@@ -40,8 +40,10 @@ typedef int(__cdecl* CraFocusWindowsViewportFn)(void* web_contents, int focused)
 
 typedef int(__cdecl* CraExitWindowsViewportFullscreenFn)(void* web_contents);
 
+#ifdef __cplusplus
 namespace cra {
 void InstallWindowsHostedFullscreenHooks();
 }
+#endif
 
 #endif  // CRA_WINDOWS_PAGE_VIEWPORT_WIN_H_
