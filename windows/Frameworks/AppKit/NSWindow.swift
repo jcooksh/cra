@@ -219,6 +219,7 @@ open class NSWindow: NSResponder {
     weak var platformHost: PlatformWindow?
     public var onInvalidate: ((NSRect) -> Void)?
     private var content: NSView?
+    private var hostedContentController: NSViewController?
     private weak var keyboardView: NSView?
     private var changingKeyboardView = false
     private weak var pressedView: NSView?
@@ -270,6 +271,14 @@ open class NSWindow: NSResponder {
         if activate, isVisible, let attachedSheet { attachedSheet.makeKeyAndOrderFront(nil) }
     }
 
+    public var contentViewController: NSViewController? {
+        get { hostedContentController }
+        set {
+            hostedContentController = newValue
+            contentView = newValue?.view
+        }
+    }
+
     public var contentView: NSView? {
         get { content }
         set {
@@ -293,6 +302,7 @@ open class NSWindow: NSResponder {
         guard view === content else { return }
         resetPointer()
         content = nil
+        hostedContentController = nil
         invalidateContents(NSRect(origin: .zero, size: frame.size))
     }
 
