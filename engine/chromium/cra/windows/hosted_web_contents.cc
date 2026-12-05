@@ -60,6 +60,7 @@
 #include "cra/page_find.h"
 #include "components/find_in_page/find_result_observer.h"
 #include "cra/windows/hosted_document_start_win.h"
+#include "cra/windows/hosted_translate_win.h"
 #include "net/base/net_errors.h"
 #include "net/cert/x509_util.h"
 #include "ui/menus/simple_menu_model.h"
@@ -167,7 +168,7 @@ void BuildHostedLinkMenu(content::WebContents* contents,
   }
 }
 
-bool RunHostedLinkCommand(content::WebContents* contents,
+bool RunHostedPageMenuCommand(content::WebContents* contents,
                           const content::ContextMenuParams& params,
                           int command) {
   auto* page = FindHostedPage(contents);
@@ -176,6 +177,8 @@ bool RunHostedLinkCommand(content::WebContents* contents,
   }
   CraHostedLinkWindow kind;
   switch (command) {
+    case IDC_CONTENT_CONTEXT_TRANSLATE:
+      return cra::RequestHostedPageTranslation(contents);
     case IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW:
       kind = CraHostedLinkNewWindow;
       break;
@@ -217,7 +220,7 @@ void cra::InstallWindowsHostedExclusiveAccessHook() {
 
 void cra::InstallWindowsHostedPageMenuHooks() {
   g_page_menu_built = &BuildHostedLinkMenu;
-  g_page_menu_command = &RunHostedLinkCommand;
+  g_page_menu_command = &RunHostedPageMenuCommand;
 }
 
 CraWindowsPage::CraWindowsPage(content::WebContents* page)

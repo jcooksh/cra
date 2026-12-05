@@ -25,7 +25,7 @@ extension BrowserManager {
 
     /// The page's state with the languages Chromium translates to, for the popover's menu.
     func refreshTranslation(_ id: UUID, then done: (() -> Void)? = nil) {
-        runTranslation(id, "Cra.getTranslateState", params: "{}", then: done)
+        runTranslation(id, "Cra.getTranslateState", params: "{}") { _ in done?() }
     }
 
     /// Translates the page to `target`, or to the language Chromium picks (the popover's Translate): on the
@@ -53,7 +53,12 @@ extension BrowserManager {
     }
 
     private func translateWithChromium(_ id: UUID, to target: String?) {
-        let params = target.map { #"{"target":"\#($0)"}"# } ?? "{}"
+        var params = "{}"
+        if let target {
+            guard let bytes = try? JSONSerialization.data(withJSONObject: ["target": target]),
+                  let encoded = String(data: bytes, encoding: .utf8) else { return }
+            params = encoded
+        }
         runTranslation(id, "Cra.translatePage", params: params)
     }
 
@@ -77,8 +82,8 @@ extension BrowserManager {
             }
         }
         #endif
-        runTranslation(id, "Cra.revertTranslation", params: "{}") { [weak self] in
-            self?.delegate?.browserManagerTranslationToast(id, text: source.revertedToast)
+        runTranslation(id, "Cra.revertTranslation", params: "{}") { [weak self] succeeded in
+            if succeeded { self?.delegate?.browserManagerTranslationToast(id, text: source.revertedToast) }
         }
     }
 
@@ -139,18 +144,29 @@ extension BrowserManager {
 
     #endif
 
-    private func runTranslation(_ id: UUID, _ method: String, params: String, then done: (() -> Void)? = nil) {
+    private func runTranslation(_ id: UUID, _ method: String, params: String, then done: ((Bool) -> Void)? = nil) {
         guard let rt = runtimes[id] else { return }
+        #if os(Windows)
+        let navigation = rt.browser.navigationStarts
+        #endif
         rt.browser.sendDevToolsMethod(method, params: params) { [weak self, weak rt] result, error in
             DispatchQueue.main.async {
                 guard let self, let rt, self.runtimes[id] === rt else { return }
+                #if os(Windows)
+                guard rt.browser.navigationStarts == navigation else {
+                    done?(false)
+                    return
+                }
+                #endif
                 if let error { CraLog.note("\(method) failed: \(error)") }
                 if let result, var t = PageTranslation(json: result) {
                     if t.languages.isEmpty { t.languages = rt.chromiumTranslation?.languages ?? [] }
                     rt.chromiumTranslation = t
                     self.delegate?.browserManagerDidUpdate(id)
+                    done?(true)
+                } else {
+                    done?(false)
                 }
-                done?()
             }
         }
     }

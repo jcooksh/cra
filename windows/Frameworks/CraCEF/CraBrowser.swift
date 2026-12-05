@@ -26,6 +26,8 @@ public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didChangeFullscreen fullscreen: Bool)
     func browser(_ browser: CraBrowser, exclusiveAccessNotice notice: CraExclusiveAccessNotice, force: Bool)
     func browser(_ browser: CraBrowser, requestsWindowWithURL url: String, kind: CraLinkWindow)
+    func browser(_ browser: CraBrowser, didChangeTranslateState state: String)
+    func browserRequestsPageTranslation(_ browser: CraBrowser)
     func browserDidClose(_ browser: CraBrowser)
     func browser(_ browser: CraBrowser, didChangeAudible audible: Bool)
     func browser(_ browser: CraBrowser, didChangeSoundPlaying playing: Bool)
@@ -36,6 +38,8 @@ public protocol CraBrowserDelegate: AnyObject {
 
 public extension CraBrowserDelegate {
     func browser(_ browser: CraBrowser, didChangeFullscreen fullscreen: Bool) {}
+    func browser(_ browser: CraBrowser, didChangeTranslateState state: String) {}
+    func browserRequestsPageTranslation(_ browser: CraBrowser) {}
     func browser(_ browser: CraBrowser, exclusiveAccessNotice notice: CraExclusiveAccessNotice, force: Bool) {}
     func browser(_ browser: CraBrowser, requestsWindowWithURL url: String, kind: CraLinkWindow) {}
 
@@ -272,7 +276,10 @@ public final class CraBrowser: NSObject {
     public func takeSpare(withURL url: String, history: [String: Any]?) {
         guard isSpare, isCreated, !isClosed else { return }
         isSpare = false
-        if let native { native.api.downloads.watch(native.page, token: native.token) }
+        if let native {
+            native.api.downloads.watch(native.page, token: native.token)
+            native.api.translation?.watch(native.page, token: native.token)
+        }
         requestNavigation(url, restoring: history)
         syncViewport()
     }
@@ -355,6 +362,16 @@ public final class CraBrowser: NSObject {
                                    completion: @escaping (String?, String?) -> Void) {
         if method == "Page.captureScreenshot" {
             captureScreenshot(params: params, completion: completion)
+            return
+        }
+        if let command = NativeHostedTranslation.Command(rawValue: method) {
+            guard !closing, !isClosed, !isSpare, hasCommittedLoad, !NativeHostedPages.stopping,
+                  let native, let translation = native.api.translation else {
+                completion(nil, #"{"code":-32000,"message":"page translation is unavailable"}"#)
+                return
+            }
+            let reply = translation.send(command, parameters: params, on: native.page)
+            completion(reply.result, reply.error)
             return
         }
         guard method == "Cra.getHistory" else {
@@ -585,7 +602,10 @@ public final class CraBrowser: NSObject {
         }
         isCreated = true
         if let audioMuteChoice { _ = api.setAudioMuted?(page, audioMuteChoice ? 1 : 0) }
-        if !isSpare { api.downloads.watch(page, token: token) }
+        if !isSpare {
+            api.downloads.watch(page, token: token)
+            api.translation?.watch(page, token: token)
+        }
         _ = api.setLinkDrop?(page, UnsafeMutableRawPointer(bitPattern: token), NativeHostedPages.linkDrop)
         releaseHistoryBinding = NativeHostedPages.historyBinding?(view, contents, api.module)
         view.startViewportUpdates { [weak self] in self?.syncViewport() }
@@ -602,6 +622,7 @@ public final class CraBrowser: NSObject {
         let contents = native.api.contents(native.page)
         if let contents {
             _ = native.api.observe(native.page, nil, nil)
+            native.api.translation?.unwatch(native.page)
             _ = native.api.setLinkDrop?(native.page, nil, nil)
             releaseHistoryBinding?(true)
             _ = native.api.detach(contents)
@@ -624,6 +645,12 @@ public final class CraBrowser: NSObject {
                             y: view.isFlipped ? bounds.minY + CGFloat(y) : bounds.maxY - CGFloat(y))
         guard bounds.contains(point) else { return false }
         return delegate?.browser(self, acceptsDroppedLink: url, title: title, at: view.convert(point, to: nil)) ?? false
+    }
+
+    func receiveNativeTranslation(address: String, state: String?) {
+        guard native != nil, !closing, !isClosed, !isSpare, hasCommittedLoad, currentURL == address else { return }
+        if let state { delegate?.browser(self, didChangeTranslateState: state) }
+        else { delegate?.browserRequestsPageTranslation(self) }
     }
 
     func receiveNative(_ event: NativeHostedPageEvent) {

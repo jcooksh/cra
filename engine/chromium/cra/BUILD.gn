@@ -27,6 +27,7 @@ source_set("core") {
     "page_history.h",
     "page_protocol.h",
     "page_protocol.mm",
+    "page_translate.h",
     "permission_prompt.h",
     "permission_prompt.mm",
     "preference_json.h",

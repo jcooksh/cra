@@ -65,6 +65,7 @@ struct NativeHostedPageAPI {
     let soundUncontrollable: AudioStatus?
     let screenshots: NativeHostedScreenshots.API?
     let evaluation: NativeHostedEvaluation.API?
+    let translation: NativeHostedTranslation?
     let release: Close
     let observe: Observe
     let setLinkDrop: SetLinkDrop?
@@ -126,6 +127,7 @@ struct NativeHostedPageAPI {
         } else {
             evaluation = nil
         }
+        translation = NativeHostedTranslation(module: module)
         self.release = release
         self.observe = observe
         setLinkDrop = resolve("CraSetHostedPageLinkDropHandler", as: SetLinkDrop.self)

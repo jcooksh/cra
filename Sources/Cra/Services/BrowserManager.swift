@@ -2136,6 +2136,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             runtimes[id]?.historyTitle.leaves()
             // A new document has the page's own words (#1201).
             runtimes[id]?.onDeviceTranslation = nil
+            runtimes[id]?.chromiumTranslation = nil
             // Another page: Reader showed the one before (#1202).
             leaveReader(id)
         }
