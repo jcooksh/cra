@@ -148,7 +148,7 @@ HRESULT VerifyKey(const std::wstring& path, const wchar_t* name, const std::wstr
 }
 
 HRESULT WriteNewKey(const std::wstring& path,
-                    std::initializer_list<std::pair<const wchar_t*, const std::wstring&>> values) {
+                    std::initializer_list<std::pair<const wchar_t*, std::wstring>> values) {
     HKEY key;
     DWORD disposition;
     LSTATUS status = RegCreateKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, nullptr, 0,
