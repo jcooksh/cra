@@ -1,10 +1,45 @@
 #if os(Windows)
+import CraDrawing
 import Dispatch
+import UniformTypeIdentifiers
 import Foundation
 import WinHost
 
 public extension NSWorkspace {
     private static let explorerQueue = DispatchQueue(label: "Cra.AppKit.Explorer")
+
+    func icon(forFile path: String) -> NSImage {
+        let url = URL(fileURLWithPath: path)
+        let nativePath = WindowsFilePath.nativePath(url) ?? ""
+        return Self.shellIcon(named: nativePath, typeOnly: false, directory: url.hasDirectoryPath)
+    }
+
+    func icon(for type: UTType) -> NSImage {
+        let folder = type.conforms(to: .folder)
+        let name = type.preferredFilenameExtension.map { "file." + $0 } ?? "file"
+        return Self.shellIcon(named: name, typeOnly: true, directory: folder)
+    }
+
+    private static func shellIcon(named name: String, typeOnly: Bool, directory: Bool) -> NSImage {
+        let icon = Array(name.utf16).withUnsafeBufferPointer {
+            craWorkspaceCopyIcon($0.baseAddress, $0.count, typeOnly ? 1 : 0, directory ? 1 : 0)
+        }
+        if let icon {
+            defer { craDestroyWindowIcon(icon) }
+            var pixels = CraImagePixels()
+            if craCopyWindowsIcon(icon, &pixels) != 0, let image = NSImage(bitmap: pixels) {
+                image.size = NSSize(width: 32, height: 32)
+                return image
+            }
+        }
+        // AppKit's API is nonoptional, including when the shell has no image list.
+        return NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.setFillColor(NSColor.secondaryLabelColor.cgColor)
+            context.fill(rect.insetBy(dx: rect.width / 5, dy: rect.height / 10))
+            return true
+        }
+    }
 
     /// Reveals existing filesystem items, grouped by their parent in Explorer.
     func activateFileViewerSelecting(_ fileURLs: [URL]) {

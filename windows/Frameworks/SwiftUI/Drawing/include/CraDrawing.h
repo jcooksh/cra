@@ -26,6 +26,7 @@ int32_t craRenderPrivateFontGlyph(CraPrivateFont *font, uint32_t scalar, uint32_
                                  CraImagePixels *output);
 
 int32_t craDecodeImageFile(const uint16_t *path, CraImagePixels *output);
+int32_t craCopyWindowsIcon(void *icon, CraImagePixels *output);
 int32_t craDecodeImageData(const uint8_t *bytes, uint32_t size, CraImagePixels *output);
 /* Copies a borrowed HBITMAP, fitting it without enlargement or cropping. */
 int32_t craCopyWindowsBitmap(void *bitmap, int32_t hasAlpha, uint32_t maxWidth, uint32_t maxHeight,

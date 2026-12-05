@@ -305,6 +305,17 @@ int32_t craDecodeImageFile(const uint16_t *path, CraImagePixels *output) {
     return decoder && decode(factory.Get(), decoder.Get(), *output);
 }
 
+int32_t craCopyWindowsIcon(void *icon, CraImagePixels *output) {
+    if (!icon || !output) return 0;
+    *output = {};
+    Apartment apartment;
+    if (!apartment) return 0;
+    auto factory = imagingFactory();
+    ComPtr<IWICBitmap> bitmap;
+    return factory && SUCCEEDED(factory->CreateBitmapFromHICON(static_cast<HICON>(icon), &bitmap)) &&
+           copyPixels(factory.Get(), bitmap.Get(), *output);
+}
+
 int32_t craDecodeImageData(const uint8_t *bytes, uint32_t size, CraImagePixels *output) {
     if (!bytes || !size || !output) return 0;
     Apartment apartment;

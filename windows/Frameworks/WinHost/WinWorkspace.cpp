@@ -4,6 +4,8 @@
 #define STRICT_TYPED_ITEMIDS
 #include <windows.h>
 #include <shellapi.h>
+#include <commoncontrols.h>
+#include <wrl/client.h>
 #include <shlobj.h>
 #include <shlwapi.h>
 
@@ -157,6 +159,32 @@ std::wstring LoadText(const uint16_t* input, size_t length) {
 }
 
 }  // namespace
+
+void *craWorkspaceCopyIcon(const uint16_t *name, size_t length, int typeOnly, int directory) {
+    const COMApartment com;
+    if (!com.ready()) return nullptr;
+    const std::wstring text = LoadText(name, length);
+    const DWORD attributes = directory ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+    SHFILEINFOW info{};
+    if (!text.empty() && !ContainsControl(text)) {
+        auto flags = SHGFI_SYSICONINDEX | (typeOnly ? SHGFI_USEFILEATTRIBUTES : 0);
+        // Missing downloads retain the icon for their extension.
+        bool found = SHGetFileInfoW(text.c_str(), attributes, &info, sizeof(info), flags) != 0;
+        if (!found && !typeOnly)
+            found = SHGetFileInfoW(text.c_str(), attributes, &info, sizeof(info), flags | SHGFI_USEFILEATTRIBUTES) != 0;
+        if (found) {
+            Microsoft::WRL::ComPtr<IImageList> images;
+            HICON icon = nullptr;
+            if (SUCCEEDED(SHGetImageList(SHIL_EXTRALARGE, IID_PPV_ARGS(images.GetAddressOf()))) &&
+                SUCCEEDED(images->GetIcon(info.iIcon, ILD_TRANSPARENT, &icon)) && icon) return icon;
+        }
+    }
+    SHSTOCKICONINFO stock{};
+    stock.cbSize = sizeof(stock);
+    if (SUCCEEDED(SHGetStockIconInfo(directory ? SIID_FOLDER : SIID_DOCNOASSOC,
+                                     SHGSI_ICON | SHGSI_LARGEICON, &stock))) return stock.hIcon;
+    return nullptr;
+}
 
 void craWorkspaceReveal(const uint16_t* const* paths, size_t count) {
     if (!paths || count == 0) return;

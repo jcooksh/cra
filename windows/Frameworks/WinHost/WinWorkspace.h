@@ -12,6 +12,8 @@ void craWorkspaceReveal(const uint16_t *const *paths, size_t count);
 int craWorkspaceOpen(const uint16_t *target, size_t length, int file);
 int craWorkspaceApplication(const uint16_t *target, size_t length, int file,
                             uint16_t *application, uint32_t capacity);
+/* Returns an owned icon. With typeOnly set, name describes a file type and need not exist. */
+void *craWorkspaceCopyIcon(const uint16_t *name, size_t length, int typeOnly, int directory);
 int craWorkspaceIsCurrentApplication(const uint16_t *path, size_t length);
 
 #ifdef __cplusplus
