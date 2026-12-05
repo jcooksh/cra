@@ -64,6 +64,22 @@ typedef int(__cdecl* CraConfigureHostedExtensionsFn)(
     const CraHostedExtensionSpec* entries,
     size_t count);
 
+// Publish the original Swift rules JSON on the browser UI thread. Chromium
+// stages it only in eligible hosted regular profiles and observes their
+// lifetimes. Three zero arguments deactivate and unload the bundled filter.
+typedef int(__cdecl* CraPublishHostedFilterFn)(const char* revision,
+                                              const char* rules,
+                                              size_t size);
+// Inspect staging for the current revision: 0 pending, 1 staged, -1 failed.
+// When staged, the synchronous visitor receives every scoped rule folder.
+// Compare per-profile applied/failed files to confirm the browser update.
+typedef void(__cdecl* CraHostedFilterProfileVisitor)(void* context,
+                                                     const wchar_t* directory);
+typedef int(__cdecl* CraInspectHostedFilterFn)(
+    const char* revision,
+    void* context,
+    CraHostedFilterProfileVisitor visit);
+
 // Resolve from the loaded Chrome DLL. Install quit callbacks during its ready
 // callback, then request quit on the browser UI thread. A request returns 1 when
 // queued and 0 when it cannot start. Chromium runs beforeunload; cancelled runs

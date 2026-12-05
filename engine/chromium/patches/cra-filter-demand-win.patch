@@ -1,0 +1,406 @@
+diff --git a/chrome/browser/extensions/extension_service.cc b/chrome/browser/extensions/extension_service.cc
+index d370b85..d7ec285 100644
+--- a/chrome/browser/extensions/extension_service.cc
++++ b/chrome/browser/extensions/extension_service.cc
+@@ -8,32 +8,44 @@
+
+ #include <algorithm>
+ #include <iterator>
++#include <map>
+ #include <memory>
+ #include <optional>
+ #include <set>
+ #include <utility>
+
+ #include "base/auto_reset.h"
++#include "base/base_paths.h"
++#include "base/callback_list.h"
+ #include "base/check_op.h"
+ #include "base/command_line.h"
+ #include "base/debug/alias.h"
+ #include "base/debug/dump_without_crashing.h"
++#include "base/files/file_util.h"
++#include "base/files/important_file_writer.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback.h"
+ #include "base/location.h"
++#include "base/memory/ref_counted.h"
+ #include "base/metrics/histogram_functions.h"
++#include "base/no_destructor.h"
+ #include "base/observer_list.h"
+ #include "base/one_shot_event.h"
++#include "base/path_service.h"
+ #include "base/stl_util.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_tokenizer.h"
+ #include "base/strings/stringprintf.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/syslog_logging.h"
++#include "base/supports_user_data.h"
++#include "base/task/sequenced_task_runner.h"
+ #include "base/task/single_thread_task_runner.h"
++#include "base/task/thread_pool.h"
+ #include "base/threading/thread_restrictions.h"
+ #include "base/time/time.h"
+ #include "base/trace_event/trace_event.h"
++#include "base/uuid.h"
+ #include "build/branding_buildflags.h"
+ #include "build/build_config.h"
+ #include "build/chromeos_buildflags.h"
+@@ -137,6 +149,12 @@
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+
+ using content::BrowserContext;
++#if BUILDFLAG(IS_WIN)
++#include <windows.h>
++
++#include "chrome/browser/cra_filter_host_win.h"  // nogncheck
++#endif
++
+ using content::BrowserThread;
+ using extensions::mojom::ManifestLocation;
+
+@@ -144,6 +162,177 @@ namespace extensions {
+
+ namespace {
+
++#if BUILDFLAG(IS_WIN)
++
++struct FilterSnapshot {
++  std::string revision;
++  std::string rules;
++};
++
++using SharedFilterSnapshot = base::RefCountedData<FilterSnapshot>;
++
++enum class Publication { kPending, kStaged, kFailed };
++
++struct HostedFilterDemand {
++  scoped_refptr<SharedFilterSnapshot> snapshot;
++  base::RepeatingClosureList observers;
++  std::map<base::FilePath, Publication> profiles;
++  std::set<base::FilePath> authorized;
++  const scoped_refptr<base::SequencedTaskRunner> writer =
++      base::ThreadPool::CreateSequencedTaskRunner(
++          {base::MayBlock(), base::TaskPriority::USER_VISIBLE});
++};
++
++HostedFilterDemand& FilterDemand() {
++  static base::NoDestructor<HostedFilterDemand> state;
++  return *state;
++}
++
++bool FilterExpected(const base::FilePath& profile) {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  return FilterDemand().snapshot && FilterDemand().authorized.contains(profile);
++}
++
++bool IsBundledFilterPath(const base::FilePath& path) {
++  base::FilePath executable_dir;
++  return base::PathService::Get(base::DIR_EXE, &executable_dir) &&
++         base::FilePath::CompareEqualIgnoreCase(
++             path.value(), cra::BundledFilterExtensionPath(executable_dir).value());
++}
++
++bool IsBundledFilter(const Extension& extension) {
++  return extension.id() == cra::kFilterExtensionId &&
++         extension.location() == mojom::ManifestLocation::kCommandLine &&
++         IsBundledFilterPath(extension.path());
++}
++
++bool PublishFilterSnapshot(const base::FilePath& profile,
++                           scoped_refptr<SharedFilterSnapshot> snapshot) {
++  const auto rules = cra::FilterRulesDirectory(profile);
++  base::FilePath canonical;
++  if (!base::NormalizeFilePath(profile, &canonical) ||
++      !base::FilePath::CompareEqualIgnoreCase(canonical.value(), profile.value()) ||
++      (!::CreateDirectoryW(rules.value().c_str(), nullptr) &&
++       ::GetLastError() != ERROR_ALREADY_EXISTS) ||
++      !base::NormalizeFilePath(rules, &canonical) ||
++      !base::FilePath::CompareEqualIgnoreCase(canonical.value(), rules.value())) {
++    return false;
++  }
++  return base::ImportantFileWriter::WriteFileAtomically(
++             rules.AppendASCII("rules.json"), snapshot->data.rules) &&
++         base::ImportantFileWriter::WriteFileAtomically(
++             rules.AppendASCII("revision.json"),
++             "{\"revision\":\"" + snapshot->data.revision + "\"}");
++}
++
++constexpr char kHostedFilterProfileKey = 0;
++
++// Attached to the regular Chromium profile only when the trusted package path
++// is in that profile's hosted startup scope and passes the normal load checks.
++class HostedFilterProfile final : public base::SupportsUserData::Data {
++ public:
++  HostedFilterProfile(Profile* profile, base::RepeatingClosure reload)
++      : profile_(profile),
++        path_(profile->GetPath()),
++        reload_(std::move(reload)) {}
++
++  ~HostedFilterProfile() override {
++    FilterDemand().authorized.erase(path_);
++    FilterDemand().profiles.erase(path_);
++  }
++
++  void Start() {
++    FilterDemand().profiles.emplace(path_, Publication::kPending);
++    subscription_ = FilterDemand().observers.Add(base::BindRepeating(
++        &HostedFilterProfile::Update, weak_factory_.GetWeakPtr()));
++    Update();
++  }
++
++  void Load(const base::FilePath& extension_path) {
++    if (!FilterExpected(path_) || installing_ ||
++        ExtensionRegistry::Get(profile_)->GetInstalledExtension(cra::kFilterExtensionId)) {
++      return;
++    }
++
++    auto installer = UnpackedInstaller::Create(profile_);
++    installer->set_install_approval(base::BindRepeating(
++        [](base::WeakPtr<HostedFilterProfile> profile, const Extension& extension) {
++          return profile && !profile->profile_->ShutdownStarted() &&
++                 FilterExpected(profile->path_) && IsBundledFilter(extension);
++        },
++        weak_factory_.GetWeakPtr()));
++    installer->set_completion_callback(base::BindOnce(
++        [](base::WeakPtr<HostedFilterProfile> profile, const Extension*,
++           const base::FilePath&, const std::u16string&) {
++          if (profile) {
++            profile->installing_ = false;
++          }
++        },
++        weak_factory_.GetWeakPtr()));
++    installing_ = true;
++    std::string extension_id;
++    if (!installer->LoadFromCommandLine(extension_path, &extension_id,
++                                        /*only_allow_apps=*/false)) {
++      installing_ = false;
++    }
++  }
++
++ private:
++  void Deactivate() {
++    FilterDemand().authorized.erase(path_);
++    const auto* extension = ExtensionRegistry::Get(profile_)
++                                ->enabled_extensions()
++                                .GetByID(cra::kFilterExtensionId);
++    if (extension && IsBundledFilter(*extension)) {
++      ExtensionRegistrar::Get(profile_)->RemoveExtension(
++          cra::kFilterExtensionId, UnloadedExtensionReason::DISABLE);
++    }
++  }
++
++  void Update() {
++    if (profile_->ShutdownStarted()) {
++      return;
++    }
++    auto snapshot = FilterDemand().snapshot;
++    if (!snapshot) {
++      Deactivate();
++      return;
++    }
++
++    // Serialize replacements, including across a profile destroyed and later
++    // recreated at the same path. Old replies never authorize a new selection.
++    FilterDemand().profiles[path_] = Publication::kPending;
++    FilterDemand().writer->PostTaskAndReplyWithResult(
++        FROM_HERE, base::BindOnce(&PublishFilterSnapshot, path_, snapshot),
++        base::BindOnce(&HostedFilterProfile::DidPublish,
++                       weak_factory_.GetWeakPtr(), snapshot));
++  }
++
++  void DidPublish(scoped_refptr<SharedFilterSnapshot> snapshot, bool success) {
++    if (profile_->ShutdownStarted() || FilterDemand().snapshot != snapshot) {
++      return;
++    }
++    FilterDemand().profiles[path_] =
++        success ? Publication::kStaged : Publication::kFailed;
++    if (!success) {
++      Deactivate();
++      return;
++    }
++    FilterDemand().authorized.insert(path_);
++    // Re-enter the regular load checks on each activation.
++    reload_.Run();
++  }
++
++  const raw_ptr<Profile> profile_;
++  const base::FilePath path_;
++  const base::RepeatingClosure reload_;
++  base::CallbackListSubscription subscription_;
++  bool installing_ = false;
++  base::WeakPtrFactory<HostedFilterProfile> weak_factory_{this};
++};
++
++#endif  // BUILDFLAG(IS_WIN)
++
+ // Wait this long after an extensions becomes idle before updating it.
+ constexpr base::TimeDelta kUpdateIdleDelay = base::Seconds(5);
+
+@@ -177,6 +366,72 @@ bool ShouldBlockCommandLineExtension(Profile& profile) {
+
+ }  // namespace
+
++#if BUILDFLAG(IS_WIN)
++extern "C" __declspec(dllexport) int __cdecl CraPublishHostedFilter(
++    const char* revision,
++    const char* rules,
++    size_t size) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI) ||
++      !cra::g_hosted_extension_paths) {
++    return 0;
++  }
++
++  auto& demand = FilterDemand();
++  if (!revision && !rules && size == 0) {
++    demand.snapshot.reset();
++    demand.observers.Notify();
++    return 1;
++  }
++
++  constexpr size_t kMaxRulesBytes = 64 * 1024 * 1024;
++  if (!revision || !rules || size == 0 || size > kMaxRulesBytes ||
++      !base::Uuid::ParseCaseInsensitive(revision).is_valid()) {
++    return 0;
++  }
++  // SAFETY: The trusted Swift host lends an encoded rules payload of exactly
++  // `size` bytes. Copy it before returning to the caller.
++  demand.snapshot = base::MakeRefCounted<SharedFilterSnapshot>(
++      FilterSnapshot{revision, UNSAFE_BUFFERS(std::string(rules, size))});
++  cra::g_hosted_filter_expected = &FilterExpected;
++  demand.observers.Notify();
++  return 1;
++}
++
++extern "C" __declspec(dllexport) int __cdecl CraInspectHostedFilter(
++    const char* revision,
++    void* context,
++    void(__cdecl* visit)(void*, const wchar_t*)) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI) ||
++      !cra::g_hosted_extension_paths || !revision || !visit) {
++    return -1;
++  }
++  const auto& demand = FilterDemand();
++  if (!demand.snapshot || demand.snapshot->data.revision != revision) {
++    return -1;
++  }
++  if (demand.profiles.empty()) {
++    return 0;
++  }
++  bool pending = false;
++  for (const auto& [path, publication] : demand.profiles) {
++    if (publication == Publication::kFailed) {
++      return -1;
++    }
++    pending |= publication == Publication::kPending;
++  }
++  if (pending) {
++    return 0;
++  }
++  // Just report each approved profile location on UI. The app compares the
++  // native-messaging acknowledgement on its own publication queue.
++  for (const auto& [path, publication] : demand.profiles) {
++    const auto rules = cra::FilterRulesDirectory(path);
++    visit(context, rules.value().c_str());
++  }
++  return 1;
++}
++#endif
++
+ // ExtensionService.
+
+ void ExtensionService::BlocklistExtensionForTest(
+@@ -415,7 +670,7 @@ void ExtensionService::EnabledReloadableExtensions() {
+ }
+
+ void ExtensionService::LoadExtensionsFromCommandLineFlag(
+-    const char* switch_name) {
++    const char* switch_name, base::FilePath only_path) {
+   CHECK(switch_name == switches::kLoadExtension ||
+         switch_name == switches::kDisableExtensionsExcept);
+   const bool use_hosted_extensions = switch_name == switches::kLoadExtension &&
+@@ -460,6 +715,27 @@ void ExtensionService::LoadExtensionsFromCommandLineFlag(
+   if (use_hosted_extensions) {
+     if (profile_->IsRegularProfile() && !profile_->IsOffTheRecord()) {
+       for (const auto& path : cra::g_hosted_extension_paths(profile_->GetPath())) {
++        if (!only_path.empty() && path != only_path) {
++          continue;
++        }
++#if BUILDFLAG(IS_WIN)
++        if (IsBundledFilterPath(path)) {
++          auto* filter = static_cast<HostedFilterProfile*>(
++              profile_->GetUserData(&kHostedFilterProfileKey));
++          if (!filter) {
++            auto observer = std::make_unique<HostedFilterProfile>(
++                profile_, base::BindRepeating(
++                              &ExtensionService::LoadExtensionsFromCommandLineFlag,
++                              AsExtensionServiceWeakPtr(), switches::kLoadExtension,
++                              path));
++            filter = observer.get();
++            profile_->SetUserData(&kHostedFilterProfileKey, std::move(observer));
++            filter->Start();
++          }
++          filter->Load(path);
++          continue;
++        }
++#endif
+         std::string extension_id;
+         UnpackedInstaller::Create(profile_)->LoadFromCommandLine(
+             path, &extension_id, /*only_allow_apps=*/false);
+diff --git a/chrome/browser/extensions/extension_service.h b/chrome/browser/extensions/extension_service.h
+index 0b6bd99..ec127f7 100644
+--- a/chrome/browser/extensions/extension_service.h
++++ b/chrome/browser/extensions/extension_service.h
+@@ -258,7 +258,8 @@ class ExtensionService : public ExtensionServiceInterface,
+
+  private:
+   // Loads extensions specified via a command line flag/switch.
+-  void LoadExtensionsFromCommandLineFlag(const char* switch_name);
++  void LoadExtensionsFromCommandLineFlag(const char* switch_name,
++                                         base::FilePath only_path = {});
+ #if BUILDFLAG(IS_CHROMEOS)
+   void LoadSigninProfileTestExtension(const std::string& path);
+ #endif
+diff --git a/extensions/browser/unpacked_installer.cc b/extensions/browser/unpacked_installer.cc
+index ea1612a..869e698 100644
+--- a/extensions/browser/unpacked_installer.cc
++++ b/extensions/browser/unpacked_installer.cc
+@@ -256,6 +256,12 @@ void UnpackedInstaller::OnInstallChecksComplete(
+   }
+
+   if (errors.empty()) {
++    if (install_approval_ && !install_approval_.Run(*extension())) {
++      if (callback_) {
++        std::move(callback_).Run(nullptr, extension_path_, {});
++      }
++      return;
++    }
+     InstallExtension();
+     return;
+   }
+diff --git a/extensions/browser/unpacked_installer.h b/extensions/browser/unpacked_installer.h
+index 723fcd2..f8a2dd3 100644
+--- a/extensions/browser/unpacked_installer.h
++++ b/extensions/browser/unpacked_installer.h
+@@ -91,6 +91,12 @@ class UnpackedInstaller : public base::RefCountedThreadSafe<
+     callback_ = std::move(callback);
+   }
+
++  // Revalidate an embedder-owned install just before it reaches the registrar.
++  void set_install_approval(
++      base::RepeatingCallback<bool(const Extension&)> approval) {
++    install_approval_ = std::move(approval);
++  }
++
+   void set_allow_file_access(bool allow) { allow_file_access_ = allow; }
+
+   void set_allow_incognito_access(bool allow) {
+@@ -194,6 +200,7 @@ class UnpackedInstaller : public base::RefCountedThreadSafe<
+   base::DictValue ruleset_install_prefs_;
+
+   CompletionCallback callback_;
++  base::RepeatingCallback<bool(const Extension&)> install_approval_;
+
+   // Override default file access.
+   std::optional<bool> allow_file_access_;
