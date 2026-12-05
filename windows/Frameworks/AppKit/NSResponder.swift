@@ -11,6 +11,18 @@ open class NSResponder: NSObject {
     @MainActor open func becomeFirstResponder() -> Bool { true }
     @MainActor open func resignFirstResponder() -> Bool { true }
 
+    open func mouseMoved(with event: NSEvent) {
+        MainActor.assumeIsolated { nextResponder?.mouseMoved(with: event) }
+    }
+
+    open func mouseEntered(with event: NSEvent) {
+        MainActor.assumeIsolated { nextResponder?.mouseEntered(with: event) }
+    }
+
+    open func mouseExited(with event: NSEvent) {
+        MainActor.assumeIsolated { nextResponder?.mouseExited(with: event) }
+    }
+
     @MainActor open func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
 
     @MainActor open func keyDown(with event: NSEvent) { nextResponder?.keyDown(with: event) }

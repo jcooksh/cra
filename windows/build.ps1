@@ -338,6 +338,7 @@ if ($FullCore) { $coreArguments = @('-D', 'CRA_COMPLETE_CORE', $coreLibrary)
     $sources += Join-Path $test 'PersistenceChecks.swift'
     $sources += Join-Path $test 'DocumentTypeChecks.swift'
     $sources += Join-Path $test 'CaptureAccessChecks.swift'
+    $sources += (Join-Path $test 'TrackingEventChecks.swift')
     $sources += (Join-Path $test 'IconPixelChecks.swift'), (Join-Path $test 'WindowIconChecks.swift'), (Join-Path $test 'HostedQuitChecks.swift')
     $sources += $loopObserver, (Join-Path $test 'MainLoopChecks.swift')
     $sources += (Join-Path $repo 'Sources/Cra/UI/ReduceTransparency.swift'), (Join-Path $test 'DisplayAccessibilityChecks.swift')

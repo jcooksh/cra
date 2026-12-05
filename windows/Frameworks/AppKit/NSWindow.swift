@@ -763,7 +763,18 @@ open class NSWindow: NSResponder {
                 else { target.otherMouseDragged(with: event) }
             }
         case .mouseMoved:
-            hit?.mouseMoved(with: event)
+            let areas = entered.filter { $0.options.contains(.mouseMoved) && $0.owner is NSResponder }
+            if areas.isEmpty {
+                hit?.mouseMoved(with: event)
+            } else {
+                for area in areas {
+                    let move = NSEvent(type: .mouseMoved, window: self, at: point,
+                                       delta: NSPoint(x: event.deltaX, y: event.deltaY), clickCount: event.clickCount,
+                                       modifiers: event.modifierFlags,
+                                       timestamp: event.timestamp, eventNumber: event.eventNumber, trackingArea: area)
+                    (area.owner as? NSResponder)?.mouseMoved(with: move)
+                }
+            }
         case .cursorUpdate:
             hit?.cursorUpdate(with: event)
         case .mouseEntered, .mouseExited, .scrollWheel, .keyDown, .keyUp, .flagsChanged:
@@ -785,7 +796,7 @@ open class NSWindow: NSResponder {
         let exited = entered
         entered.removeAll()
         for area in exited where area.options.contains(.mouseEnteredAndExited) {
-            (area.owner as? NSView)?.mouseExited(with: NSEvent(type: .mouseExited, window: self, at: point))
+            (area.owner as? NSResponder)?.mouseExited(with: NSEvent(type: .mouseExited, window: self, at: point, trackingArea: area))
         }
         pressed?.mouseUp(with: NSEvent(type: .leftMouseUp, window: self, at: point, phase: .cancelled))
         NSCursor.arrow.set()
@@ -803,16 +814,16 @@ open class NSWindow: NSResponder {
         entered = now
         for area in old where !now.contains(where: { $0 === area }) {
             if area.options.contains(.mouseEnteredAndExited) {
-                (area.owner as? NSView)?.mouseExited(with: NSEvent(type: .mouseExited, window: self, at: point, modifiers: modifiers))
+                (area.owner as? NSResponder)?.mouseExited(with: NSEvent(type: .mouseExited, window: self, at: point, modifiers: modifiers, trackingArea: area))
             }
         }
         for area in now where !old.contains(where: { $0 === area }) {
             if area.options.contains(.mouseEnteredAndExited) {
-                (area.owner as? NSView)?.mouseEntered(with: NSEvent(type: .mouseEntered, window: self, at: point, modifiers: modifiers))
+                (area.owner as? NSResponder)?.mouseEntered(with: NSEvent(type: .mouseEntered, window: self, at: point, modifiers: modifiers, trackingArea: area))
             }
         }
         for area in now where area.options.contains(.cursorUpdate) {
-            (area.owner as? NSView)?.cursorUpdate(with: NSEvent(type: .cursorUpdate, window: self, at: point, modifiers: modifiers))
+            (area.owner as? NSView)?.cursorUpdate(with: NSEvent(type: .cursorUpdate, window: self, at: point, modifiers: modifiers, trackingArea: area))
         }
     }
 

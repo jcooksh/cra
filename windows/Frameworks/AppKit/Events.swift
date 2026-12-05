@@ -145,6 +145,9 @@ public final class NSEvent {
     public let charactersIgnoringModifiers: String?
     let nativeMenuKey: String?
     public let isARepeat: Bool
+    public let trackingNumber: Int
+    public let userData: UnsafeMutableRawPointer?
+    public let trackingArea: NSTrackingArea?
     public let eventNumber: Int
     public let pressure: Float
     public let timestamp: TimeInterval
@@ -158,7 +161,8 @@ public final class NSEvent {
          clickCount: Int = 1, modifiers: ModifierFlags = [], precise: Bool = false,
          phase: Phase = [], momentumPhase: Phase = [], keyCode: UInt16 = 0,
          characters: String? = nil, charactersIgnoringModifiers: String? = nil, nativeMenuKey: String? = nil, isARepeat: Bool = false,
-         timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime, eventNumber: Int = 0, pressure: Float = 0, buttonNumber: Int? = nil) {
+         timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime, eventNumber: Int = 0, pressure: Float = 0, buttonNumber: Int? = nil,
+         trackingNumber: Int = 0, userData: UnsafeMutableRawPointer? = nil, trackingArea: NSTrackingArea? = nil) {
         self.type = type
         self.window = window
         addressedWindowNumber = window?.windowNumber ?? 0
@@ -174,6 +178,9 @@ public final class NSEvent {
         self.nativeMenuKey = nativeMenuKey
         self.isARepeat = isARepeat
         self.timestamp = timestamp
+        self.trackingNumber = trackingNumber
+        self.userData = userData
+        self.trackingArea = trackingArea
         self.eventNumber = eventNumber
         self.pressure = pressure
         hasPreciseScrollingDeltas = precise

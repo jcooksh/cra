@@ -414,9 +414,6 @@ open class NSView: NSResponder {
     @MainActor open func otherMouseUp(with event: NSEvent) { superview?.otherMouseUp(with: event) }
     @MainActor open func otherMouseDragged(with event: NSEvent) { superview?.otherMouseDragged(with: event) }
     func cancelPointerTracking() {}
-    open func mouseMoved(with event: NSEvent) {}
-    open func mouseEntered(with event: NSEvent) {}
-    open func mouseExited(with event: NSEvent) {}
     open func cursorUpdate(with event: NSEvent) {}
 
     open func resetCursorRects() {}

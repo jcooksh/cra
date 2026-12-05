@@ -201,6 +201,7 @@ private final class FrameworkChecks {
             }
             let icons = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("app-icons")
             MainActor.assumeIsolated {
+                for (passed, message) in checkTrackingEvents() { check(passed, message) }
                 for (passed, message) in checkIconPixels(originalIcon: icons.appendingPathComponent("original.png")) {
                     check(passed, message)
                 }
