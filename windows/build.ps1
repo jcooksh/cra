@@ -622,6 +622,15 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $layerTransformProof $appOutput
     Write-Host "Built $layerTransformProof from the original animated sidebar mark."
 
+    $loadingIndicatorModel = Join-Path $repo 'Packages/CraCore/Sources/CraCore/LoadingIndicator.swift'
+    $loadingIndicatorView = Join-Path $repo 'Sources/Cra/UI/LoadingIndicatorView.swift'
+    $loadingIndicatorTest = Join-Path $PSScriptRoot 'Tests/LoadingIndicator/main.swift'
+    $loadingIndicatorProof = Join-Path $appOutput 'CraLoadingIndicatorTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraLoadingIndicatorTests `
+        -o $loadingIndicatorProof $loadingIndicatorModel $loadingIndicatorView $loadingIndicatorTest @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $loadingIndicatorProof $appOutput
+    Write-Host "Built $loadingIndicatorProof from the original loading indicator."
+
     $captureBubble = Join-Path $repo 'Sources/Cra/UI/Windows/CaptureBubble.swift'
     $gradientTest = Join-Path $PSScriptRoot 'Tests/GradientLayers/main.swift'
     $gradientProof = Join-Path $appOutput 'CraGradientLayerTests.exe'

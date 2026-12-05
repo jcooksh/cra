@@ -848,12 +848,16 @@ open class NSWindow: NSResponder {
     func renderLayers(in dc: UnsafeMutableRawPointer, windowHeight: CGFloat, scale: CGFloat,
                       materials: @escaping (NSView, NSRect, NSRect, CGFloat) -> Void,
                       _ draw: (NSViewLayerSnapshot) -> Void) {
-        render(draw, views: { view, clip, opacity in
+        render(draw, backing: { view, clip, opacity in
+            NSGraphicsContext.paintBacking(view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
+        }, views: { view, clip, opacity in
             NSGraphicsContext.paint(view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
         }, materials: materials, sublayers: { view, layer, clip, opacity in
             NSGraphicsContext.paint(layer, of: view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
         }, pushMask: { view, mask in
             NSGraphicsContext.pushMask(mask, of: view, in: dc, windowHeight: windowHeight, scale: scale)
+        }, pushBounds: { view in
+            NSGraphicsContext.pushBoundsClip(view, in: dc, windowHeight: windowHeight, scale: scale)
         }, popMask: { NSGraphicsContext.popMask($0, in: dc) })
     }
     #endif
@@ -865,24 +869,26 @@ open class NSWindow: NSResponder {
     func renderControls(in dc: UnsafeMutableRawPointer, windowHeight: CGFloat, scale: CGFloat,
                         _ draw: @escaping (NSView, NSRect, NSRect, CGFloat) -> Void) {
         render({ _ in }, controls: draw, pushMask: { view, mask in
-            NSGraphicsContext.pushMask(mask, of: view, in: dc, windowHeight: windowHeight, scale: scale)
+            NSGraphicsContext.pushMask(mask, of: view, in: dc, windowHeight: windowHeight, scale: scale, composited: false)
         }, popMask: { NSGraphicsContext.popMask($0, in: dc) })
     }
 
     private func render(_ draw: (NSViewLayerSnapshot) -> Void,
+                        backing: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                         controls: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
                         views: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                         materials: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
                         sublayers: ((NSView, CALayer, NSRect, CGFloat) -> Void)? = nil,
                         pushMask: ((NSView, CALayer) -> Int32?)? = nil,
+                        pushBounds: ((NSView) -> Int32?)? = nil,
                         popMask: ((Int32) -> Void)? = nil) {
         guard let content else { return }
         content.layoutSubtreeIfNeeded()
         updatePlatformPresentation()
         let clip = frame.isEmpty ? content.convert(content.bounds, to: nil) : NSRect(origin: .zero, size: frame.size)
-        if content.render(at: ProcessInfo.processInfo.systemUptime, clip: clip, opacity: 1, drawLayer: draw,
+        if content.render(at: ProcessInfo.processInfo.systemUptime, clip: clip, opacity: 1, drawLayer: draw, drawBacking: backing,
                           drawControl: controls, drawView: views, drawMaterial: materials,
-                          drawSublayer: sublayers, pushLayerMask: pushMask, popLayerMask: popMask) {
+                          drawSublayer: sublayers, pushLayerMask: pushMask, pushBoundsClip: pushBounds, popLayerMask: popMask) {
             invalidateContents(clip)
         }
     }

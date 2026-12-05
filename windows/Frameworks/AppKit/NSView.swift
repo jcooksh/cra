@@ -146,7 +146,13 @@ open class NSView: NSResponder {
         }
     }
     public var wantsLayer = false {
-        didSet { if wantsLayer && layer == nil { layer = CALayer() } }
+        didSet {
+            if wantsLayer && layer == nil {
+                let backing = CALayer()
+                backing.anchorPoint = .zero
+                layer = backing
+            }
+        }
     }
     public var layer: CALayer? {
         didSet {
@@ -452,6 +458,34 @@ open class NSView: NSResponder {
                        y: boundsRect.minY + dy / scaleY)
     }
 
+    /// An AppKit-owned backing layer changes pixels without moving the NSView's layout or input coordinates.
+    func backingGeometry() -> (transform: CGAffineTransform, hasTransform: Bool)? {
+        let parent: (CGAffineTransform, Bool)
+        if let superview {
+            guard let geometry = superview.backingGeometry() else { return nil }
+            parent = (geometry.transform, geometry.hasTransform)
+        } else {
+            parent = (.identity, false)
+        }
+        let layerTransform = layer?.presentationTransform ?? CATransform3DIdentity
+        let changed = !CATransform3DIsIdentity(layerTransform)
+        let y = changesOrientation ? -scaleY : scaleY
+        let layout = CGAffineTransform(a: scaleX, b: 0, c: 0, d: y,
+                                       tx: frameRect.minX - boundsRect.minX * scaleX,
+                                       ty: (changesOrientation ? frameRect.maxY : frameRect.minY) - boundsRect.minY * y)
+        var transform = layout
+        if changed, let layer {
+            guard let affine = layerTransform.planarAffine, affine.a * affine.d - affine.b * affine.c != 0 else { return nil }
+            // The backing layer is placed in its parent's coordinates, even when its view draws flipped.
+            let x = frameRect.minX + frameRect.width * layer.anchorPoint.x
+            let y = frameRect.minY + frameRect.height * layer.anchorPoint.y
+            transform = layout.concatenating(CGAffineTransform(translationX: -x, y: -y))
+                .concatenating(affine)
+                .concatenating(CGAffineTransform(translationX: x, y: y))
+        }
+        return (transform.concatenating(parent.0), changed || parent.1)
+    }
+
     open func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHiddenOrHasHiddenAncestor else { return nil }
         let local = convert(point, from: superview)
@@ -578,15 +612,23 @@ open class NSView: NSResponder {
 
     func render(at now: TimeInterval, clip: NSRect, opacity: CGFloat,
                 drawLayer: (NSViewLayerSnapshot) -> Void,
+                drawBacking: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                 drawControl: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
                 drawView: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                 drawMaterial: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
                 drawSublayer: ((NSView, CALayer, NSRect, CGFloat) -> Void)? = nil,
                 pushLayerMask: ((NSView, CALayer) -> Int32?)? = nil,
+                pushBoundsClip: ((NSView) -> Int32?)? = nil,
                 popLayerMask: ((Int32) -> Void)? = nil) -> Bool {
         guard !isHidden, !clip.isEmpty else { return false }
         let opacity = opacity * presentationAlpha(at: now) * CGFloat(layer?.presentationOpacity ?? 1)
-        let rect = convert(bounds, to: nil)
+        let geometry = drawBacking == nil ? nil : backingGeometry()
+        if drawBacking != nil && geometry == nil { return false }
+        let visualTransform = geometry?.hasTransform == true ? geometry?.transform : nil
+        func visualRect(_ rect: NSRect) -> NSRect {
+            visualTransform.map { rect.applying($0) } ?? convert(rect, to: nil)
+        }
+        let rect = visualRect(bounds)
         let intersection = rect.intersection(clip)
         let layer = self.layer
         func sublayerClip(_ sublayer: CALayer) -> CGRect {
@@ -594,10 +636,16 @@ open class NSView: NSResponder {
             // The capture bubble's radial glows deliberately extend beyond its NSView.
             let rect = sublayer.presentationFrame
             if let layer, let transform = layer.sublayerPlacement(in: bounds.size, transform: layer.presentationSublayerTransform) {
-                return clip.intersection(convert(rect.applying(transform), to: nil))
+                return clip.intersection(visualRect(rect.applying(transform)))
             }
-            return clip.intersection(convert(rect, to: nil))
+            return clip.intersection(visualRect(rect))
         }
+        var boundsClip: Int32?
+        if visualTransform != nil, clipsToBounds || layer?.masksToBounds == true, let pushBoundsClip {
+            guard let state = pushBoundsClip(self) else { return false }
+            boundsClip = state
+        }
+        defer { if let boundsClip { popLayerMask?(boundsClip) } }
         var maskState: Int32?
         if let mask = layer?.mask, let pushLayerMask {
             guard let state = pushLayerMask(self, mask) else { return false }
@@ -608,9 +656,13 @@ open class NSView: NSResponder {
         if !intersection.isEmpty, opacity > 0 {
             drawMaterial?(self, rect, intersection, opacity)
             if let layer, layer.backgroundColor != nil || layer.borderColor != nil {
-                drawLayer(NSViewLayerSnapshot(rect: rect, clip: clip, fill: layer.backgroundColor.map(NSColor.init(cgColor:)),
-                                             border: layer.borderColor.map(NSColor.init(cgColor:)), borderWidth: layer.borderWidth,
-                                             cornerRadius: layer.cornerRadius, opacity: opacity))
+                if visualTransform != nil, let drawBacking {
+                    drawBacking(self, intersection, opacity)
+                } else {
+                    drawLayer(NSViewLayerSnapshot(rect: rect, clip: clip, fill: layer.backgroundColor.map(NSColor.init(cgColor:)),
+                                                 border: layer.borderColor.map(NSColor.init(cgColor:)), borderWidth: layer.borderWidth,
+                                                 cornerRadius: layer.cornerRadius, opacity: opacity))
+                }
             }
             for sublayer in layer?.orderedSublayers ?? [] where sublayer.zPosition < 0 {
                 drawSublayer?(self, sublayer, sublayerClip(sublayer), opacity)
@@ -623,9 +675,10 @@ open class NSView: NSResponder {
         let childClip = clipsToBounds || layer?.masksToBounds == true ? intersection : clip
         if opacity > 0 {
             for child in subviews {
-                if child.render(at: now, clip: childClip, opacity: opacity, drawLayer: drawLayer,
+                if child.render(at: now, clip: childClip, opacity: opacity, drawLayer: drawLayer, drawBacking: drawBacking,
                                 drawControl: drawControl, drawView: drawView, drawMaterial: drawMaterial,
-                                drawSublayer: drawSublayer, pushLayerMask: pushLayerMask, popLayerMask: popLayerMask) { animating = true }
+                                drawSublayer: drawSublayer, pushLayerMask: pushLayerMask,
+                                pushBoundsClip: pushBoundsClip, popLayerMask: popLayerMask) { animating = true }
             }
             for sublayer in layer?.orderedSublayers ?? [] where sublayer.zPosition >= 0 {
                 drawSublayer?(self, sublayer, sublayerClip(sublayer), opacity)
