@@ -326,6 +326,15 @@ public final class PlatformWindow {
                 craPaintLayer(dc, pixels(layer.rect), pixels(layer.clip), Double(layer.cornerRadius * scale),
                               argb(layer.fill), argb(layer.border), Double(layer.borderWidth * scale))
             }
+            let background = window.backgroundColor
+            let client = NSRect(origin: .zero, size: size)
+            if craSetTransparentWindowBackground(native, !window.isOpaque && background.alphaComponent < 1 ? 1 : 0) != 0 {
+                craClearDesktopBackdrop(dc, pixels(client))
+            }
+            if background.alphaComponent > 0 {
+                paintLayer(NSViewLayerSnapshot(rect: client, clip: client, fill: background, border: nil,
+                                              borderWidth: 0, cornerRadius: 0, opacity: 1))
+            }
             var nativeBackdrop: Bool?
             var highContrast: Bool?
             window.renderLayers(in: dc, windowHeight: size.height, scale: scale, materials: { view, rect, clip, opacity in

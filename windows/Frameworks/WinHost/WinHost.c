@@ -38,6 +38,8 @@ struct CraWindow {
     unsigned modalInputBlocks;
     BOOL wasEnabledBeforeModal;
     BOOL desktopBackdrop;
+    BOOL transparentClient;
+    BOOL compositionNeedsRefresh;
     BOOL layeredForOpacity;
     int minimumWidth, minimumHeight;
     CraWindow *next;
@@ -135,33 +137,45 @@ int craSystemHighContrast(void) {
            (settings.dwFlags & HCF_HIGHCONTRASTON) != 0;
 }
 
-int craSetDesktopBackdrop(CraWindow *window, int enabled) {
-    if (!window || !window->hwnd) return 0;
-    if (window->desktopBackdrop == (enabled != 0)) return window->desktopBackdrop;
+static BOOL setClientComposition(CraWindow *window, BOOL acrylic, BOOL transparent) {
+    if (!window || !window->hwnd) return FALSE;
+    if (!window->compositionNeedsRefresh && window->desktopBackdrop == acrylic &&
+        window->transparentClient == transparent) return TRUE;
 
     typedef HRESULT (WINAPI *SetAttributeFn)(HWND, DWORD, LPCVOID, DWORD);
     typedef HRESULT (WINAPI *ExtendFrameFn)(HWND, const MARGINS *);
     HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!dwm) return 0;
+    if (!dwm) return FALSE;
     SetAttributeFn setAttribute = (SetAttributeFn)GetProcAddress(dwm, "DwmSetWindowAttribute");
     ExtendFrameFn extendFrame = (ExtendFrameFn)GetProcAddress(dwm, "DwmExtendFrameIntoClientArea");
-    if (!setAttribute || !extendFrame) {
-        FreeLibrary(dwm);
-        return 0;
+    BOOL applied = FALSE;
+    if (setAttribute && extendFrame) {
+        enum DWM_SYSTEMBACKDROP_TYPE backdrop = acrylic ? DWMSBT_TRANSIENTWINDOW : (transparent ? DWMSBT_NONE : DWMSBT_AUTO);
+        MARGINS margins = {(acrylic || transparent) ? -1 : 0, 0, 0, 0};
+        if (SUCCEEDED(setAttribute(window->hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop)))) {
+            applied = SUCCEEDED(extendFrame(window->hwnd, &margins));
+            if (!applied) {
+                backdrop = window->desktopBackdrop ? DWMSBT_TRANSIENTWINDOW :
+                    (window->transparentClient ? DWMSBT_NONE : DWMSBT_AUTO);
+                setAttribute(window->hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
+            }
+        }
     }
-
-    // Desktop Acrylic is available when the running DWM accepts the system backdrop attribute.
-    enum DWM_SYSTEMBACKDROP_TYPE backdrop = enabled ? DWMSBT_TRANSIENTWINDOW : DWMSBT_AUTO;
-    MARGINS margins = {enabled ? -1 : 0, 0, 0, 0};
-    if (SUCCEEDED(setAttribute(window->hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop))) &&
-        SUCCEEDED(extendFrame(window->hwnd, &margins))) {
-        window->desktopBackdrop = enabled != 0;
-    } else if (enabled) {
-        backdrop = DWMSBT_AUTO;
-        setAttribute(window->hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
+    if (applied) {
+        window->desktopBackdrop = acrylic;
+        window->transparentClient = transparent;
+        window->compositionNeedsRefresh = FALSE;
     }
     FreeLibrary(dwm);
-    return window->desktopBackdrop;
+    return applied;
+}
+
+int craSetDesktopBackdrop(CraWindow *window, int enabled) {
+    return window && setClientComposition(window, enabled != 0, window->transparentClient) && enabled;
+}
+
+int craSetTransparentWindowBackground(CraWindow *window, int enabled) {
+    return window && setClientComposition(window, window->desktopBackdrop, enabled != 0) && enabled;
 }
 
 void craClearDesktopBackdrop(void *dc, CraRect rect) {
@@ -754,7 +768,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     }
     case WM_DWMCOMPOSITIONCHANGED:
-        craSetDesktopBackdrop(w, 0);
+        w->compositionNeedsRefresh = TRUE;
         InvalidateRect(hwnd, NULL, FALSE);
         break;
     case WM_DISPLAYCHANGE:

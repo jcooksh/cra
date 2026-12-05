@@ -399,6 +399,13 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $presentationProof $appOutput
     Write-Host "Built $presentationProof from the original main window setup."
 
+    $windowFocusTest = Join-Path $PSScriptRoot 'Tests/WindowFocusAndBackground/main.swift'
+    $windowFocusProof = Join-Path $appOutput 'CraWindowFocusAndBackgroundTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraWindowFocusAndBackgroundTests `
+        -o $windowFocusProof $mainWindowPresentation $windowFocusTest @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $windowFocusProof $appOutput
+    Write-Host "Built $windowFocusProof from the original main window content setup."
+
     $menuCheck = Join-Path $PSScriptRoot 'Tests/MenuInteraction'
     $menuSupport = Join-Path $menuCheck 'Native'
     $menuSupportObject = Join-Path $work 'MenuInteractionSupport.obj'

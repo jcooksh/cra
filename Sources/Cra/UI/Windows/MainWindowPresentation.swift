@@ -12,4 +12,12 @@ enum MainWindowPresentation {
         window.minSize = NSSize(width: 640, height: 420)
         window.title = "Cra"
     }
+
+    @MainActor static func install(_ content: NSView, background: NSColor, in window: NSWindow) {
+        window.contentView = content
+        // Tab (with Full Keyboard Access) goes through the views there are now: toolbars come and go with
+        // the cards, and their buttons with the page (ToolbarKeyboard).
+        window.autorecalculatesKeyViewLoop = true
+        window.backgroundColor = background
+    }
 }

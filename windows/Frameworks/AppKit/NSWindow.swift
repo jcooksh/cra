@@ -139,6 +139,13 @@ open class NSWindow: NSResponder {
     public private(set) var backingScaleFactor: CGFloat = 1
     var frameAnimation: WindowAnimation?
     var opacityAnimation: WindowAnimation?
+    open var backgroundColor: NSColor = .clear {
+        didSet { if oldValue != backgroundColor { platformHost?.invalidate() } }
+    }
+    open var isOpaque = true {
+        didSet { if oldValue != isOpaque { platformHost?.invalidate() } }
+    }
+
     private var opacity: CGFloat = 1
     open var alphaValue: CGFloat {
         get { opacity }
@@ -375,6 +382,7 @@ open class NSWindow: NSResponder {
             newValue?.removeFromSuperview()
             if let newValue, let previous = newValue.window, previous !== self { previous.contentView = nil }
             content = newValue
+            keyViewOrder = nil
             content?.attach(to: self)
             if !frame.isEmpty { sizeContentView() }
             invalidateContents(NSRect(origin: .zero, size: frame.size))
@@ -549,18 +557,42 @@ open class NSWindow: NSResponder {
         }
     }
 
+    public var autorecalculatesKeyViewLoop = true
+    private final class KeyView {
+        weak var view: NSView?
+        init(_ view: NSView) { self.view = view }
+    }
+    private var keyViewOrder: [KeyView]?
+
+    @MainActor public func recalculateKeyViewLoop() {
+        var views: [NSView] = []
+        content?.appendKeyViews(to: &views)
+        keyViewOrder = views.map(KeyView.init)
+    }
+
+    @MainActor public func selectNextKeyView(_ sender: Any?) { moveKeyView(backward: false) }
+    @MainActor public func selectPreviousKeyView(_ sender: Any?) { moveKeyView(backward: true) }
+
+    @MainActor @discardableResult func moveKeyView(backward: Bool) -> Bool {
+        if autorecalculatesKeyViewLoop || keyViewOrder == nil { recalculateKeyViewLoop() }
+        guard let order = keyViewOrder?.compactMap(\.view), !order.isEmpty else { return false }
+        let views = backward ? Array(order.reversed()) : order
+        let current = views.firstIndex { $0 === keyboardView }
+        for step in 1...views.count {
+            let candidate = views[((current ?? -1) + step) % views.count]
+            guard candidate !== keyboardView else { return true }
+            if makeFirstResponder(candidate) { return true }
+        }
+        return false
+    }
+
     @MainActor open override func keyDown(with event: NSEvent) {
         let shortcuts = event.modifierFlags.intersection([.command, .control, .option])
         guard shortcuts.isEmpty else { return super.keyDown(with: event) }
         if event.keyCode == 53 {
             (firstResponder ?? self).cancelOperation(self)
         } else if event.keyCode == 48 {
-            var views: [NSView] = []
-            content?.appendKeyViews(to: &views)
-            if event.modifierFlags.contains(.shift) { views.reverse() }
-            guard !views.isEmpty else { return }
-            let current = views.firstIndex { $0 === keyboardView }
-            _ = makeFirstResponder(views[((current ?? -1) + 1) % views.count])
+            _ = moveKeyView(backward: event.modifierFlags.contains(.shift))
         } else {
             super.keyDown(with: event)
         }

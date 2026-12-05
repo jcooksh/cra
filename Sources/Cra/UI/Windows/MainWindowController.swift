@@ -202,11 +202,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         window.trafficLightsHidden = !sidebarVisible
         #endif
         lastSidebarWidth = CGFloat(store.prefs.sidebarWidth)
-        window.contentView = shell
-        // Tab (with Full Keyboard Access) goes through the views there are now: toolbars come and go with
-        // the cards, and their buttons with the page (ToolbarKeyboard).
-        window.autorecalculatesKeyViewLoop = true
-        window.backgroundColor = NSColor(palette.gradientColors.first ?? .gray)
+        MainWindowPresentation.install(shell, background: NSColor(palette.gradientColors.first ?? .gray), in: window)
 
         browsers = BrowserManager(store: store, favicons: app.favicons, container: shell.parkingView, clock: app.composition.clock)
         // What extensions set for a tab (chrome.action.setIcon with tabId) went with its page.

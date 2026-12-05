@@ -98,6 +98,7 @@ void craStopObservingSessionLock(void);
 void craWindowSetMinimumContentSize(CraWindow *window, int width, int height);
 
 int craSystemHighContrast(void);
+int craSetTransparentWindowBackground(CraWindow *window, int enabled);
 int craSetDesktopBackdrop(CraWindow *window, int enabled);
 void craClearDesktopBackdrop(void *dc, CraRect rect);
 void *craWindowHandle(CraWindow *window);

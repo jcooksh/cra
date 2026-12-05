@@ -269,7 +269,9 @@ final class NativeTextFieldEditor {
             else if event.modifierFlags.contains(.option) { name = "insertNewlineIgnoringFieldEditor:" }
             else { name = "insertNewline:" }
         case 53: name = "cancelOperation:"
-        case 48: name = "insertTab:"
+        case 48:
+            guard shortcut.isSubset(of: .shift) else { return false }
+            name = shortcut.contains(.shift) ? "insertBacktab:" : "insertTab:"
         case 51: name = "deleteBackward:"
         case 126: name = "moveUp:"
         case 125: name = "moveDown:"
@@ -279,7 +281,9 @@ final class NativeTextFieldEditor {
         default: return false
         }
         return NSApplication.shared.withCurrentEvent(event) {
-            field.delegate?.control(field, textView: textView, doCommandBy: Selector(name)) ?? false
+            if field.delegate?.control(field, textView: textView, doCommandBy: Selector(name)) == true { return true }
+            if event.keyCode == 48 { return field.window?.moveKeyView(backward: shortcut.contains(.shift)) ?? false }
+            return false
         }
     }
 }
