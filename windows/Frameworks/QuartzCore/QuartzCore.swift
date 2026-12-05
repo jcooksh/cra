@@ -9,3 +9,4 @@
 @_exported import class AppKit.CAAnimation
 @_exported import class AppKit.CABasicAnimation
 @_exported import class AppKit.CAKeyframeAnimation
+@_exported import enum AppKit.CALayerContentsGravity

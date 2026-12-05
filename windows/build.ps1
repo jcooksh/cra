@@ -561,6 +561,14 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $transactionProof $appOutput
     Write-Host "Built $transactionProof from the original page reveal motion."
 
+    $coverSource = Join-Path $repo 'Sources/Cra/UI/Sidebar/NowPlayingCoverView.swift'
+    $bitmapTest = Join-Path $PSScriptRoot 'Tests/LayerBitmap/main.swift'
+    $bitmapProof = Join-Path $appOutput 'CraLayerBitmapTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraLayerBitmapTests `
+        -o $bitmapProof $coverSource $bitmapTest @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $bitmapProof $appOutput
+    Write-Host "Built $bitmapProof from the original Now Playing cover."
+
     $menuSource = Join-Path $repo 'Sources/Cra/UI/SiteControlCenterMenu.swift'
     $generatedMenu = Join-Path $work 'SiteControlCenterMenu.windows.swift'
     & $translator $menuSource $generatedMenu

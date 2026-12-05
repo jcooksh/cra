@@ -60,6 +60,21 @@ public struct NSColor: Equatable, Sendable {
 
 open class CALayer {
     public enum CornerCurve { case circular, continuous }
+    public var contents: Any? {
+        didSet { refreshBitmap() }
+    }
+    public var contentsCenter = CGRect(x: 0, y: 0, width: 1, height: 1) {
+        didSet { if contentsCenter != oldValue { refreshBitmap() } }
+    }
+    public var contentsGravity: CALayerContentsGravity = .resize { didSet { invalidate() } }
+    public var contentsScale: CGFloat = 1 { didSet { invalidate() } }
+    private(set) var contentsBitmap: LayerBitmap?
+
+    private func refreshBitmap() {
+        contentsBitmap = LayerBitmap(contents, center: contentsCenter)
+        invalidate()
+    }
+
     public var backgroundColor: CGColor? { didSet { invalidate() } }
     public var borderColor: CGColor? { didSet { invalidate() } }
     public var borderWidth: CGFloat = 0 { didSet { invalidate() } }
