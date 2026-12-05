@@ -114,6 +114,9 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             if browser.currentTitle == "Cra DOM first", successfulURLs.contains(first.absoluteString), let child = viewport() {
                 note("PASS HTTP 200 and live DOM title arrived from the loopback page")
                 note("PASS Chromium's child HWND is nested at the AppKit viewport on the primary foreground window\n\(child)")
+                #if CRA_VERIFY_HOSTED_PREFERENCES
+                guard verifyProfilePreferences() else { return }
+                #endif
                 phase = .screenshot
                 browser.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"png","fromSurface":true,"captureBeyondViewport":false}"#) {
                     [weak self] result, error in self?.receivedPixels(result, error: error)
@@ -142,6 +145,42 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
+
+    #if CRA_VERIFY_HOSTED_PREFERENCES
+    private func verifyProfilePreferences() -> Bool {
+        let key = SpellCheck.pref
+        guard let initial = CraCEFRuntime.preference(key, forProfile: nil), initial == "true" || initial == "false" else {
+            fail("The active default profile did not expose the original spell check preference")
+            return false
+        }
+        let changed = SpellCheck.json(on: !SpellCheck.isOn(prefJSON: initial))
+        guard CraCEFRuntime.setPreference(key, json: changed, forProfile: nil),
+              CraCEFRuntime.preference(key, forProfile: nil) == changed else {
+            fail("The native default profile did not retain the changed boolean preference")
+            return false
+        }
+        let unknown = "browser.cra_unregistered_fixture_preference"
+        let missing = DataFolderPath.craChromiumDirectory.appendingPathComponent("CraFixtureMissingProfile").path
+        guard !CraCEFRuntime.setPreference(key, json: #""wrong type""#, forProfile: nil),
+              CraCEFRuntime.preference(key, forProfile: nil) == changed,
+              CraCEFRuntime.preference(unknown, forProfile: nil) == nil,
+              !CraCEFRuntime.setPreference(unknown, json: changed, forProfile: nil),
+              CraCEFRuntime.preference(key, forProfile: missing) == nil,
+              !CraCEFRuntime.setPreference(key, json: changed, forProfile: missing),
+              !CraCEFRuntime.resetPreference(key, forProfile: missing),
+              !FileManager.default.fileExists(atPath: missing) else {
+            fail("The native preference bridge accepted an invalid type, key or unloaded profile")
+            return false
+        }
+        guard CraCEFRuntime.resetPreference(key, forProfile: nil),
+              CraCEFRuntime.preference(key, forProfile: nil) == initial else {
+            fail("Reset did not restore the registered Chromium default")
+            return false
+        }
+        note("PASS Chromium's isolated default profile read, changed and reset spell check, and rejected invalid preference requests")
+        return true
+    }
+    #endif
 
     private func receivedPixels(_ result: String?, error: String?) {
         guard phase == .screenshot, !quitting else { return }

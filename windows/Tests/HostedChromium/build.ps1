@@ -11,7 +11,8 @@ param(
     [Parameter(Mandatory)][string] $OutputDirectory,
     [string] $SourceRoot = (Join-Path $PSScriptRoot '../../..'),
     [string] $VelopackArchive,
-    [ValidatePattern('^[0-9a-f]{40}$')][string] $SourceCommit
+    [ValidatePattern('^[0-9a-f]{40}$')][string] $SourceCommit,
+    [switch] $CheckPreferences
 )
 
 $ErrorActionPreference = 'Stop'
@@ -72,6 +73,10 @@ $inputs += 'Sources/Cra/App/WindowsBrowserEntry.swift', 'Sources/Cra/App/Windows
     'windows/Frameworks/Darwin/Files.swift' | ForEach-Object { Join-Path $source $_ }
 $pointer = Join-Path $source 'Sources/Cra/App/WindowsHostedPointer.swift'
 if (Test-Path -LiteralPath $pointer) { $inputs += $pointer }
+if ($CheckPreferences) {
+    $flags += '-D', 'CRA_VERIFY_HOSTED_PREFERENCES'
+    $inputs += Join-Path $source 'Packages/CraCore/Sources/CraCore/SpellCheck.swift'
+}
 $libs = 'user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32', 'shell32',
     'bcrypt', 'runtimeobject', 'advapi32', 'comctl32' | ForEach-Object { '-Xlinker'; "$_.lib" }
 $app = (New-Item -ItemType Directory -Path (Join-Path $work 'component')).FullName
