@@ -28,6 +28,7 @@ source_set("core") {
     "page_protocol.mm",
     "permission_prompt.h",
     "permission_prompt.mm",
+    "preference_json.h",
     "profile_prefs.h",
     "profile_prefs.mm",
     "spike_checks.h",
