@@ -15,6 +15,7 @@ typedef char *(*CraUpdateDecodeFeed)(
 typedef void (*CraUpdateProgress)(void *context, uint64_t received);
 
 void CraUpdateInitialize(void);
+void CraUpdateInitializeLauncher(void (*beforeUninstall)(void *, const char *));
 CraUpdateManager *CraUpdateCreate(const char *baseURL, const char *packageID,
                                   const char *channel, CraUpdateDecodeFeed decode, void *context);
 void CraUpdateDestroy(CraUpdateManager *manager);

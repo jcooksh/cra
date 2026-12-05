@@ -217,6 +217,11 @@ void CraUpdateInitialize(void) {
     vpkc_app_run(nullptr);
 }
 
+void CraUpdateInitializeLauncher(void (*beforeUninstall)(void *, const char *)) {
+    vpkc_app_set_hook_before_uninstall(beforeUninstall);
+    CraUpdateInitialize();
+}
+
 bool CraUpdateVerifyPackageFile(const uint16_t *path, uint64_t size, const char *sha256) {
     if (!path || !sha256) return false;
     constexpr DWORD flags = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN;

@@ -8,7 +8,7 @@ import ucrt
 struct WindowsLauncher {
     static func main() {
         // Velopack handles its maintenance invocations before Cra opens any profile data.
-        CraUpdateInitialize()
+        CraUpdateInitializeLauncher { _, _ in WindowsNotificationIdentity.uninstall() }
         let arguments = Array(CommandLine.arguments.dropFirst())
         if arguments.first?.hasPrefix("--veloapp-") == true { return }
         do {

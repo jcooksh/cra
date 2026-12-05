@@ -31,17 +31,22 @@ $stageTool = Join-Path $stageTools 'CraPrepareSandboxStage.exe'
 & $cl /nologo /MD /O2 /std:c17 "/Fo$stageToolObject" "/Fe$stageTool" (Join-Path $sandbox 'PrepareSandboxStage.c') `
     $sandboxObject advapi32.lib
 
+$winHost = Join-Path $PSScriptRoot 'Frameworks/WinHost'
+$notifications = Join-Path $intermediate 'WinNotifications.obj'
+& $cl /nologo /c /MD /O2 /EHsc /std:c++17 /utf-8 "/Fo$notifications" (Join-Path $winHost 'WinNotifications.cpp')
 $objects = $updateHost.Objects
 $exe = Join-Path $app 'Cra.exe'
 $sources = @((Join-Path $PSScriptRoot 'Launcher/main.swift'),
     (Join-Path $PSScriptRoot 'Frameworks/Darwin/Files.swift'),
     (Join-Path $repo 'Sources/Cra/App/WindowsLaunchArguments.swift'),
+    (Join-Path $repo 'Sources/Cra/App/WindowsNotificationIdentity.swift'),
+    (Join-Path $PSScriptRoot 'Frameworks/AppSupport/WindowsLaunchAtLogin.swift'),
     (Join-Path $repo 'Sources/Cra/App/WindowsApplicationRelaunch.swift'),
     (Join-Path $repo 'Packages/CraCore/Sources/CraCore/DataFolderPath.swift'))
 & $swift -target x86_64-unknown-windows-msvc -swift-version 5 -parse-as-library -whole-module-optimization `
-    -module-cache-path (Join-Path $intermediate 'module-cache') -I $files -I $sandbox -I $updateHost.Include `
-    -emit-executable -o $exe @sources $fileObject $sandboxObject @objects -Xlinker $updateHost.Library -Xlinker user32.lib -Xlinker advapi32.lib `
-    -Xlinker bcrypt.lib -Xlinker winhttp.lib -Xlinker /SUBSYSTEM:WINDOWS -Xlinker /ENTRY:mainCRTStartup
+    -module-cache-path (Join-Path $intermediate 'module-cache') -I $files -I $sandbox -I $winHost -I $updateHost.Include `
+    -emit-executable -o $exe @sources $fileObject $sandboxObject $notifications @objects -Xlinker $updateHost.Library -Xlinker user32.lib -Xlinker advapi32.lib `
+    -Xlinker ole32.lib -Xlinker runtimeobject.lib -Xlinker bcrypt.lib -Xlinker winhttp.lib -Xlinker /SUBSYSTEM:WINDOWS -Xlinker /ENTRY:mainCRTStartup
 Copy-Item -LiteralPath $updateHost.Runtime -Destination (Join-Path $app 'velopack_libc.dll') -Force
 Copy-Item -LiteralPath $updateHost.License -Destination $app -Force
 Copy-CraSwiftRuntime $swift $exe $app

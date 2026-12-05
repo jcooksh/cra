@@ -908,6 +908,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationWillShutdown() {
         #if os(Windows)
+        SystemPageWatchNotificationCenter.stop()
         WindowsWorkspacePower.stop()
         #endif
         MCPServer.shared.stop()

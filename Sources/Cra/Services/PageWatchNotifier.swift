@@ -1,6 +1,8 @@
 import Foundation
 import Observation
+#if canImport(UserNotifications)
 import UserNotifications
+#endif
 
 /// Whether macOS lets Cra post notifications, as Notify Me's UI says it.
 enum PageWatchNotificationPermission: Equatable {
@@ -112,6 +114,7 @@ final class PageWatchNotifier {
     }
 }
 
+#if canImport(UserNotifications)
 /// `UNUserNotificationCenter` for the app. It is also the center's delegate, which must be in place before launch
 /// ends so a click that started Cra still arrives (`opened`).
 @MainActor
@@ -186,3 +189,4 @@ final class SystemPageWatchNotificationCenter: NSObject, PageWatchNotificationCe
         }
     }
 }
+#endif
