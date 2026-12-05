@@ -64,6 +64,7 @@ try {
             throw 'The paired release checkout changed during the build.'
         }
         $paired.SourceCommit = $commit
+        $paired.ReleaseBaseURL = $ReleaseBaseURL
     }
     & "$PSScriptRoot/package-release.ps1" -AppDirectory $stage -OutputDirectory $output -Version $Version `
         -PackageID $PackageID -PublicKey $PublicKey -Channel $Channel -ReleaseNotes $ReleaseNotes -Icon $Icon @paired

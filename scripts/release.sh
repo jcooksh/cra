@@ -15,12 +15,18 @@ export CRA_VERSION="${CRA_VERSION:-0.1.0}"
 export CRA_BUILD="${CRA_BUILD:-$(date +%Y%m%d%H%M)}"
 # Release builds carry the update feed (scripts/build.sh drops it otherwise).
 export CRA_RELEASE=1
+source scripts/release-repository.sh
+export CRA_RELEASE_REPOSITORY
 IDENTITY="${CRA_SIGN_IDENTITY:--}"
 ARCHS="${CRA_ARCHS:-arm64 x86_64}"
 unset CRA_PAIRED_SOURCE_COMMIT
 if [ "${CRA_PAIRED_RELEASE:-0}" = 1 ]; then
   if [[ ! "$CRA_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "A paired release requires a numeric CRA_VERSION" >&2
+    exit 1
+  fi
+  if [[ "$CRA_RELEASE_REPOSITORY" != VictorKildahl/cra && -z "${CRA_SPARKLE_PUBLIC_KEY:-}" ]]; then
+    echo "A paired fork release requires its Sparkle public key in CRA_SPARKLE_PUBLIC_KEY" >&2
     exit 1
   fi
   CRA_PAIRED_SOURCE_COMMIT="$(python3 scripts/paired-release.py source --checkout .)"
@@ -157,7 +163,7 @@ for ARCH in $ARCHS; do
   export CRA_STABLE_FEED="$STABLE_DIR/appcast$SUFFIX_LOWER.xml"
   if [ "$CRA_STABLE_VERSION" != "$CRA_VERSION" ]; then
     curl -fsSL -o "$CRA_STABLE_FEED" \
-      "https://github.com/VictorKildahl/cra/releases/download/v$CRA_STABLE_VERSION/appcast$SUFFIX_LOWER.xml"
+      "$CRA_RELEASE_ROOT/download/v$CRA_STABLE_VERSION/appcast$SUFFIX_LOWER.xml"
   else
     unset CRA_STABLE_FEED  # this release is Stable itself
   fi

@@ -9,12 +9,14 @@ param(
     [ValidatePattern('^[A-Za-z0-9._-]+$')][string] $Channel = 'win-x64',
     [string] $ReleaseNotes,
     [string] $Icon,
-    [ValidatePattern('^[0-9a-f]{40}$')][string] $SourceCommit
+    [ValidatePattern('^[0-9a-f]{40}$')][string] $SourceCommit,
+    [string] $ReleaseBaseURL
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 . (Join-Path $PSScriptRoot 'ReleaseFeed.ps1')
+. (Join-Path $PSScriptRoot 'UpdateConfiguration.ps1')
 . (Join-Path $PSScriptRoot 'ChromiumRuntime.ps1')
 
 $app = (Get-Item -LiteralPath $AppDirectory).FullName
@@ -27,7 +29,12 @@ $null = Get-CraChromiumAssemblyManifest (Join-Path $app 'CraHost.exe')
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 if (Test-Path -LiteralPath $destination) { throw 'Use a new output directory for each release.' }
 if (!$env:CRA_WINDOWS_FEED_PRIVATE_KEY) { throw 'The release requires a signed update feed.' }
-if ($SourceCommit -and !$env:CRA_WINDOWS_SIGN_PARAMS) { throw 'A paired release requires Authenticode signing.' }
+if ($SourceCommit) {
+    if (!$env:CRA_WINDOWS_SIGN_PARAMS -or !$ReleaseBaseURL) {
+        throw 'A paired release requires Authenticode signing and the compiled update base URL.'
+    }
+    $ReleaseBaseURL = Get-CraReleaseBaseURL $ReleaseBaseURL
+}
 
 $vpk = (Get-Command vpk -CommandType Application -ErrorAction Stop).Source
 if ((& $vpk --help | Out-String) -notmatch 'Velopack CLI 1\.2\.161\b') {
@@ -71,6 +78,7 @@ try {
         $paired.Release = @{
             commit = $SourceCommit
             version = $Version
+            updateBaseURL = $ReleaseBaseURL
             installer = @{
                 name = $installer.Name
                 size = $installer.Length

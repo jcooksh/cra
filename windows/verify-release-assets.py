@@ -70,7 +70,7 @@ def signed_payload(feed, public_key):
     return object_from_json(payload)
 
 
-def verify(directory, version, commit, package_id, channel, public_key):
+def verify(directory, version, commit, package_id, channel, public_key, update_base_url=None, *, exact=True):
     require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), "Expected a numeric release version")
     require(re.fullmatch(r"[0-9a-f]{40}", commit), "Expected the full checked-out commit SHA")
     require(re.fullmatch(r"[A-Za-z0-9.]+", package_id), "Expected the configured Windows package ID")
@@ -82,6 +82,9 @@ def verify(directory, version, commit, package_id, channel, public_key):
     release = payload["release"]
     require(release["commit"] == commit and release["version"] == version,
             "Windows release was built from another checkout or version")
+    if update_base_url is not None:
+        require(release.get("updateBaseURL") == update_base_url,
+                "Windows release was built with another update base URL")
     installer = release["installer"]
     require(installer["name"] == INSTALLER, "Missing the signed stable installer entry")
 
@@ -93,8 +96,10 @@ def verify(directory, version, commit, package_id, channel, public_key):
     name = package["FileName"]
     require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,234}\.nupkg", name),
             "Unsafe Windows package name")
-    require(set(item.name for item in directory.iterdir()) == {INSTALLER, name, feed.name, CHECKSUMS},
-            "Unexpected or missing files in the Windows release handoff")
+    names = {INSTALLER, name, feed.name, CHECKSUMS}
+    if exact:
+        require(set(item.name for item in directory.iterdir()) == names,
+                "Unexpected or missing files in the Windows release handoff")
 
     hashes = {
         INSTALLER: verify_file(directory / INSTALLER, installer["size"], installer["sha256"]),
@@ -107,6 +112,7 @@ def verify(directory, version, commit, package_id, channel, public_key):
     expected = {f"{hash_value}  {file_name}" for file_name, hash_value in hashes.items()}
     lines = checksums.read_text(encoding="ascii").splitlines()
     require(len(lines) == len(expected) and set(lines) == expected, "Windows release checksums do not match the signed files")
+    return names
 
 
 def main():
@@ -116,10 +122,11 @@ def main():
     parser.add_argument("--commit", required=True)
     parser.add_argument("--package-id", required=True)
     parser.add_argument("--channel", default="win-x64")
+    parser.add_argument("--update-base-url")
     args = parser.parse_args()
     try:
         verify(args.directory, args.version, args.commit, args.package_id, args.channel,
-               os.environ["CRA_WINDOWS_RELEASE_PUBLIC_KEY"])
+               os.environ["CRA_WINDOWS_RELEASE_PUBLIC_KEY"], args.update_base_url)
     except (ValueError, TypeError, AttributeError, KeyError, OSError, binascii.Error) as error:
         parser.exit(1, f"Invalid Windows release handoff: {error}\n")
     print(f"Verified Windows {args.version} from {args.commit}")

@@ -87,6 +87,7 @@ the [Windows build prerequisites](../windows/README.md), and Velopack CLI 1.2.16
 - `CRA_WINDOWS_CHROMIUM_ROOT` is the path on that runner to the prepared Chromium checkout root.
 - `CRA_WINDOWS_PACKAGE_ID` is the stable Velopack package ID used by installed Windows copies.
 - `CRA_WINDOWS_RELEASE_PUBLIC_KEY` is the base64 DER SubjectPublicKeyInfo for the P-256 update signing key.
+- For a fork, `CRA_SPARKLE_PUBLIC_KEY` is the public key matching the existing Mac update signing credentials.
 
 In the `windows-release` Actions environment, set `CRA_WINDOWS_FEED_PRIVATE_KEY` to the matching base64
 PKCS#8 key and `CRA_WINDOWS_SIGN_PARAMS` to the Velopack Authenticode signing parameters. Use the same package
@@ -100,34 +101,56 @@ is enrolled, keep these assets on releases designated latest so that URL keeps s
 Manual workflow runs produce artifacts without publishing a release. Local Windows releases can still use
 `windows/build-release.ps1` independently.
 
-#### Assemble a paired release locally
+#### Build and publish a paired release locally
 
-Start from the same clean full commit on the Mac and Windows. Both paired builders check that the source stays at
-that commit and reject untracked Swift under compiled source roots, including ignored files. Use Python 3.11 or
-later on both machines, the ordinary platform build prerequisites and the same signing inputs as the workflow.
+This path runs with GitHub Actions disabled. Start from the same clean full commit on the Mac and
+Windows. Both paired builders check that the checkout stays at that commit and reject untracked
+Swift under compiled source roots, including ignored files. Use Python 3.11 or later on both
+machines, the ordinary platform build prerequisites and the same signing inputs as the workflow.
 
-On the Mac, build both architectures with the source stamp enabled.
+On the Mac, set `release_repo` to the target GitHub `owner/repository`. Set
+`CRA_SPARKLE_PUBLIC_KEY` on a fork to the public key that matches the Mac signing key used by
+`scripts/appcast.sh`. Keep that key and the Windows package ID and update signing key consistent
+with previous versions. For the first release from a fork, export `CRA_STABLE_VERSION="$version"`.
+For later releases, select the version of Stable already published in that repository until a new
+version is promoted. The Mac bundles and their generated appcasts use the selected repository.
 
 ```sh
-CRA_PAIRED_RELEASE=1 CRA_VERSION="$version" scripts/release.sh
+CRA_PAIRED_RELEASE=1 CRA_RELEASE_REPOSITORY="$release_repo" CRA_VERSION="$version" scripts/release.sh
 ```
 
-On the Windows builder, use the intended stable HTTPS update base URL and the configured package ID and feed key.
+On the Windows builder, use the same version and GitHub repository with the stable HTTPS base URL.
 
 ```powershell
+$baseURL = "https://github.com/$releaseRepo/releases/latest/download/"
 ./windows/build-release.ps1 -PairedRelease -CheckoutRoot $chromium -OutputDirectory $windowsDist `
     -Version $version -ReleaseBaseURL $baseURL -PackageID $packageID -PublicKey $publicKey
 ```
 
-Transfer the four Windows output files to the Mac. Set `CRA_WINDOWS_RELEASE_PUBLIC_KEY` to the configured public
-key and assemble into a new directory. This verifies the app in each ZIP and DMG against the intended commit
-and version, checks both current appcasts, and verifies the signed Windows package and installer before copying
-them into one local release directory for inspection.
+Transfer the four Windows files to the Mac. Set `CRA_WINDOWS_RELEASE_PUBLIC_KEY` to the configured
+public key. Assemble into a fresh directory. The assembler checks the Mac ZIP and DMG metadata,
+the appcast download URLs and Sparkle ZIP signatures, and the signed Windows checkout, version,
+update URL, installer and full package.
 
 ```sh
 python3 scripts/paired-release.py assemble --macos build/dist --windows "$windows_dist" \
-    --output build/paired-dist --version "$version" --commit "$commit" --package-id "$package_id"
+    --output build/paired-dist --repository "$release_repo" \
+    --version "$version" --commit "$commit" --package-id "$package_id"
 ```
+
+Prepare release notes and run the publisher once in its default verification mode. It checks the
+assembled files without contacting GitHub.
+
+```sh
+python3 scripts/paired-release.py publish --artifacts build/paired-dist --notes "$release_notes" \
+    --repository "$release_repo" --version "$version" --commit "$commit" --package-id "$package_id"
+```
+
+Use an existing GitHub CLI login with release access to the target repository and an existing remote
+tag `v$version` for `$commit`. Re-run the command with `--publish` when ready. It uploads the full pair
+to a draft, checks all uploaded asset sizes and SHA-256 digests, checks the remote tag again, and
+then marks the release latest. Inspect any retained draft if validation or upload fails. The
+publisher rejects a tag that already has a release or draft.
 
 ### Notarization
 

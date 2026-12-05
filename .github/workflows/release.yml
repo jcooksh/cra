@@ -127,6 +127,9 @@ jobs:
 
       - name: Build, sign, notarize, package
         env:
+          CRA_PAIRED_RELEASE: ${{ vars.CRA_WINDOWS_RELEASE == 'true' && '1' || '0' }}
+          CRA_RELEASE_REPOSITORY: ${{ vars.CRA_WINDOWS_RELEASE == 'true' && github.repository || '' }}
+          CRA_SPARKLE_PUBLIC_KEY: ${{ vars.CRA_WINDOWS_RELEASE == 'true' && vars.CRA_SPARKLE_PUBLIC_KEY || '' }}
           CRA_RESUME: ${{ steps.pending.outcome == 'success' && 'build/pending' || '' }}
           CRA_SIGN_IDENTITY: ${{ steps.cert.outputs.signed == 'true' && secrets.MACOS_SIGN_IDENTITY || '' }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -213,8 +216,6 @@ jobs:
       ${{ !cancelled() && needs.build.result == 'success' &&
           ((vars.CRA_WINDOWS_RELEASE == 'true' && needs.windows.result == 'success') ||
            (vars.CRA_WINDOWS_RELEASE != 'true' && needs.windows.result == 'skipped')) }}
-    permissions:
-      contents: write
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -266,7 +267,8 @@ jobs:
             test "$(git rev-parse --verify FETCH_HEAD^{commit})" = "$commit"
           fi
           python3 windows/verify-release-assets.py windows-dist --version "$CRA_VERSION" \
-            --commit "$commit" --package-id "$CRA_WINDOWS_PACKAGE_ID"
+            --commit "$commit" --package-id "$CRA_WINDOWS_PACKAGE_ID" \
+            --update-base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/latest/download/"
           cp windows-dist/* dist/
 
       - name: Upload artifacts

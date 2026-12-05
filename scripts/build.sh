@@ -106,8 +106,21 @@ fi
 # Only release builds (scripts/release.sh) check the update feed; a dev build would
 # otherwise replace itself with the latest release. Intel copies have their own feed,
 # since each update archive holds one CPU's app (scripts/appcast.sh).
-[ "$ARCH" = x86_64 ] && /usr/libexec/PlistBuddy -c "Set :SUFeedURL https://github.com/VictorKildahl/cra/releases/latest/download/appcast-intel.xml" "$APP/Contents/Info.plist"
-[ "${CRA_RELEASE:-}" = 1 ] || /usr/libexec/PlistBuddy -c "Delete :SUFeedURL" "$APP/Contents/Info.plist"
+if [ "${CRA_RELEASE:-}" = 1 ]; then
+  source scripts/release-repository.sh
+  FEED=appcast.xml
+  [ "$ARCH" != x86_64 ] || FEED=appcast-intel.xml
+  /usr/libexec/PlistBuddy -c "Set :SUFeedURL $CRA_RELEASE_ROOT/latest/download/$FEED" "$APP/Contents/Info.plist"
+  if [ -n "${CRA_SPARKLE_PUBLIC_KEY:-}" ]; then
+    if [[ ! "$CRA_SPARKLE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+      echo "CRA_SPARKLE_PUBLIC_KEY must be a base64 Ed25519 public key" >&2
+      exit 1
+    fi
+    /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $CRA_SPARKLE_PUBLIC_KEY" "$APP/Contents/Info.plist"
+  fi
+else
+  /usr/libexec/PlistBuddy -c "Delete :SUFeedURL" "$APP/Contents/Info.plist"
+fi
 # Google API key for Safe Browsing (docs/release.md); CraCEF hands it to Chromium.
 [ -n "${CRA_GOOGLE_API_KEY:-}" ] && /usr/libexec/PlistBuddy -c "Add :CraGoogleAPIKey string $CRA_GOOGLE_API_KEY" "$APP/Contents/Info.plist"
 if [ "$EXE" = CraEngine ]; then

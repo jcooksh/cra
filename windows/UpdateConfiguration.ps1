@@ -1,3 +1,13 @@
+function Get-CraReleaseBaseURL {
+    param([Parameter(Mandatory)][string] $BaseURL)
+
+    $uri = [uri] $BaseURL
+    if (!$uri.IsAbsoluteUri -or $uri.Scheme -ne 'https' -or !$uri.Host -or $uri.UserInfo -or $uri.Query -or $uri.Fragment) {
+        throw 'The Windows update feed must use an HTTPS directory without credentials, a query, or a fragment.'
+    }
+    return $uri.AbsoluteUri.TrimEnd('/') + '/'
+}
+
 function Write-CraUpdateConfiguration {
     [CmdletBinding()]
     param(
@@ -13,11 +23,7 @@ function Write-CraUpdateConfiguration {
             $ReleasePublicKey -notmatch '^[A-Za-z0-9+/]+={0,2}$') {
             throw 'An HTTPS release directory, package ID, and base64 public key are required together.'
         }
-        $uri = [uri] $ReleaseBaseURL
-        if (!$uri.IsAbsoluteUri -or $uri.Scheme -ne 'https' -or !$uri.Host -or $uri.UserInfo -or $uri.Query -or $uri.Fragment) {
-            throw 'The Windows update feed must use an HTTPS directory without credentials, a query, or a fragment.'
-        }
-        $ReleaseBaseURL = $uri.AbsoluteUri.TrimEnd('/') + '/'
+        $ReleaseBaseURL = Get-CraReleaseBaseURL $ReleaseBaseURL
         $key = [Convert]::FromBase64String($ReleasePublicKey)
         $verifier = [Security.Cryptography.ECDsa]::Create()
         try {
