@@ -52,26 +52,48 @@ public protocol Shape: View {
     func path(in rect: CGRect) -> Path
 }
 
+public struct StrokeStyle {
+    public var lineWidth: CGFloat
+    public var lineCap: CGLineCap
+    public var dash: [CGFloat]
+    public var dashPhase: CGFloat
+
+    public init(lineWidth: CGFloat = 1, lineCap: CGLineCap = .butt, dash: [CGFloat] = [], dashPhase: CGFloat = 0) {
+        self.lineWidth = lineWidth
+        self.lineCap = lineCap
+        self.dash = dash
+        self.dashPhase = dashPhase
+    }
+}
+
 public extension Shape {
     var body: some View { fill(Color(nsColor: .labelColor)) }
 
     func fill(_ color: Color) -> ShapePaint<Self> {
-        ShapePaint(shape: self, fill: color, lineWidth: nil)
+        ShapePaint(shape: self, fill: color, strokeStyle: nil)
     }
 
     func stroke(_ color: Color, lineWidth: CGFloat = 1) -> ShapePaint<Self> {
-        ShapePaint(shape: self, fill: color, lineWidth: lineWidth)
+        stroke(color, style: StrokeStyle(lineWidth: lineWidth))
+    }
+
+    func stroke(_ color: Color, style: StrokeStyle) -> ShapePaint<Self> {
+        ShapePaint(shape: self, fill: color, strokeStyle: style)
     }
 
     func strokeBorder(_ color: Color, lineWidth: CGFloat = 1) -> ShapePaint<Self> {
-        ShapePaint(shape: self, fill: color, lineWidth: lineWidth, inset: lineWidth / 2)
+        strokeBorder(color, style: StrokeStyle(lineWidth: lineWidth))
+    }
+
+    func strokeBorder(_ color: Color, style: StrokeStyle) -> ShapePaint<Self> {
+        ShapePaint(shape: self, fill: color, strokeStyle: style, inset: style.lineWidth / 2)
     }
 }
 
 public struct ShapePaint<PaintedShape: Shape>: View {
     let shape: PaintedShape
     let fill: Color
-    let lineWidth: CGFloat?
+    let strokeStyle: StrokeStyle?
     var inset: CGFloat = 0
 
     public var body: Never { fatalError("ShapePaint is rendered by its host") }
@@ -153,15 +175,15 @@ public struct RoundedRectangle: Shape {
 struct HostedShape {
     let path: @MainActor (CGRect) -> Path
     enum Paint {
-        case color(NSColor, lineWidth: CGFloat?)
+        case color(NSColor, strokeStyle: StrokeStyle?)
         case linearGradient(HostedLinearGradient)
     }
 
     let paint: Paint
 
-    init(path: @escaping @MainActor (CGRect) -> Path, color: NSColor, lineWidth: CGFloat? = nil) {
+    init(path: @escaping @MainActor (CGRect) -> Path, color: NSColor, strokeStyle: StrokeStyle? = nil) {
         self.path = path
-        paint = .color(color, lineWidth: lineWidth)
+        paint = .color(color, strokeStyle: strokeStyle)
     }
 
     init(path: @escaping @MainActor (CGRect) -> Path, gradient: HostedLinearGradient) {

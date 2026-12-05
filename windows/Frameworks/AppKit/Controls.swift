@@ -86,6 +86,11 @@ public struct NSFont: Equatable {
         self.monospaced = monospaced
     }
 
+    @_spi(WindowsHosting)
+    public func replacingWeight(_ weight: Weight) -> Self {
+        NSFont(pointSize: pointSize, weight: weight, monospaced: monospaced)
+    }
+
     public static func systemFont(ofSize pointSize: CGFloat, weight: Weight = .regular) -> NSFont {
         NSFont(pointSize: pointSize, weight: weight, monospaced: false)
     }

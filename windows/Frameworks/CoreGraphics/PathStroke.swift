@@ -83,3 +83,35 @@ extension CGPath {
         return result.isEmpty ? nil : result
     }
 }
+
+extension CGPath {
+    @_spi(WindowsDrawing)
+    public func dashedStrokePath(pattern: [CGFloat], phase: CGFloat, tolerance: CGFloat) -> CGPath? {
+        guard !pattern.isEmpty, pattern.allSatisfy({ $0.isFinite && $0 > 0 }), phase.isFinite else { return nil }
+        let lengths = pattern.count.isMultiple(of: 2) ? pattern : pattern + pattern
+        let total = lengths.reduce(0, +)
+        guard total.isFinite else { return nil }
+        let result = CGMutablePath()
+        for outline in flattenedSubpaths(tolerance: tolerance) {
+            let path = MeasuredSubpath(outline)
+            guard path.length.isFinite, path.length > 0 else { continue }
+            var offset = phase.truncatingRemainder(dividingBy: total)
+            if offset < 0 { offset += total }
+            var index = 0
+            while offset >= lengths[index] {
+                offset -= lengths[index]
+                index = (index + 1) % lengths.count
+            }
+            var distance: CGFloat = 0
+            while distance < path.length {
+                let end = min(path.length, distance + lengths[index] - offset)
+                guard end > distance else { break }
+                if index.isMultiple(of: 2) { path.append(to: result, from: distance, to: end) }
+                distance = end
+                offset = 0
+                index = (index + 1) % lengths.count
+            }
+        }
+        return result
+    }
+}

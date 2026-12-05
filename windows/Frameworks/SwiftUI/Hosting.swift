@@ -58,6 +58,26 @@ private final class HostingButton: NSButton, HostingMountContainer {
     }
 }
 
+private extension Text {
+    func nativeLabelFont(fallback: NSFont? = nil, weight inheritedWeight: NSFont.Weight? = nil) -> NSFont? {
+        let base = nativeFont ?? fallback
+        guard let weight = weight ?? inheritedWeight else { return base }
+        return (base ?? .systemFont(ofSize: 13)).replacingWeight(weight)
+    }
+
+    func nativeAttributedLabel() -> NSAttributedString? {
+        guard let fragments else { return nil }
+        let value = NSMutableAttributedString(string: "")
+        let color = foregroundColor ?? (foreground == .secondary ? NSColor.secondaryLabelColor : .labelColor)
+        for fragment in fragments {
+            let font = fragment.nativeLabelFont(fallback: nativeFont, weight: weight) ?? .systemFont(ofSize: 13)
+            let ink = fragment.foregroundColor ?? fragment.foreground.map { $0 == .secondary ? NSColor.secondaryLabelColor : .labelColor } ?? color
+            value.append(NSAttributedString(string: fragment.string, attributes: [.font: font, .foregroundColor: ink]))
+        }
+        return value
+    }
+}
+
 private final class HostingTextFieldDelegate: NSTextFieldDelegate {
     private weak var field: HostingTextField?
 
@@ -162,13 +182,21 @@ private final class HostingShapeView: NSView {
         guard let shape, let context = NSGraphicsContext.current?.cgContext, !bounds.isEmpty else { return }
         let path = shape.path(bounds).native
         switch shape.paint {
-        case .color(let color, let lineWidth):
-            context.addPath(path)
-            if let lineWidth {
-                context.setLineWidth(lineWidth)
+        case .color(let color, let stroke):
+            if let stroke {
+                guard stroke.lineWidth.isFinite, stroke.lineWidth > 0 else { return }
+                let strokePath = stroke.dash.isEmpty ? path :
+                    path.dashedStrokePath(pattern: stroke.dash, phase: stroke.dashPhase, tolerance: 0.05)
+                guard let strokePath else { return }
+                context.saveGState()
+                context.addPath(strokePath)
+                context.setLineWidth(stroke.lineWidth)
+                context.setLineCap(stroke.lineCap)
                 context.setStrokeColor(color.cgColor)
                 context.strokePath()
+                context.restoreGState()
             } else {
+                context.addPath(path)
                 context.setFillColor(color.cgColor)
                 context.fillPath()
             }
@@ -359,7 +387,7 @@ private final class HostedMount {
             if !expands(horizontal: true) {
                 let width = min(frame.width, size.width)
                 if description.alignment == .top || description.alignment == .bottom { frame.origin.x += (frame.width - width) / 2 }
-                else if description.alignment == .trailing { frame.origin.x += frame.width - width }
+                else if description.alignment == .trailing || description.alignment == .bottomTrailing { frame.origin.x += frame.width - width }
                 frame.size.width = width
             }
             if !expands(horizontal: false) {
@@ -368,7 +396,7 @@ private final class HostedMount {
                 switch description.alignment {
                 case .leading, .trailing: frame.origin.y += remaining / 2
                 case .top, .topLeading: frame.origin.y += remaining
-                case .center, .bottom: break
+                case .center, .bottom, .bottomTrailing: break
                 }
                 frame.size.height = height
             }
@@ -409,8 +437,12 @@ private final class HostedMount {
             mount(view, in: parent)
         case .text(let text):
             let view = self.view.flatMap { $0 is HostingTextField ? nil : $0 as? NSTextField } ?? NSTextField()
-            view.stringValue = text.string
-            view.font = text.nativeFont
+            if let attributed = text.nativeAttributedLabel() {
+                if !view.attributedStringValue.isEqual(to: attributed) { view.attributedStringValue = attributed }
+            } else {
+                view.stringValue = text.string
+            }
+            view.font = text.nativeLabelFont()
             view.textColor = text.foregroundColor ?? (text.foreground == .secondary ? .secondaryLabelColor : nil)
             view.wraps = text.wraps
             view.hostedParagraph = text.paragraph.map { ($0.lineLimit, $0.lineSpacing) }
@@ -486,10 +518,13 @@ private final class HostedMount {
             view.offset = offset
             view.needsDisplay = true
             mount(view, in: parent)
-        case .scroll(let content, let coordinator, let indicators):
+        case .scroll(let content, let coordinator, let indicators, let axes):
             let view = self.view as? HostingScrollView ?? HostingScrollView(frame: .zero)
             mount(view, in: parent)
-            view.hasVerticalScroller = indicators != .hidden && indicators != .never
+            view.axes = axes
+            let shows = indicators != .hidden && indicators != .never
+            view.hasVerticalScroller = axes == .vertical && shows
+            view.hasHorizontalScroller = axes == .horizontal && shows
             view.autohidesScrollers = indicators != .visible
             view.render(content, disabled: isDisabled)
             coordinator?.target = view
@@ -505,7 +540,7 @@ private final class HostedMount {
                 view.title = text.string
                 view.image = nil
                 view.imagePosition = .noImage
-                view.font = text.nativeFont
+                view.font = text.nativeLabelFont()
                 view.contentTintColor = text.foregroundColor ?? (text.foreground == .secondary ? .secondaryLabelColor : nil)
             case .image(let image):
                 view.setLabel(nil, disabled: isDisabled)
@@ -553,6 +588,7 @@ private final class HostedMount {
         }
         view?.toolTip = description?.help
         view?.setAccessibilityLabel(description?.label)
+        view?.setAccessibilityValue(description?.accessibilityValue)
         view?.accessibilityHiddenFromTree = description?.accessibilityHidden == true
         if case .picker = description?.content { view?.setAccessibilityRole(.popUpButton) }
         else { view?.setAccessibilityRole(nil) }
@@ -658,11 +694,11 @@ private final class HostingOverlayView: NSView, HostingMountContainer {
         let y: CGFloat
         switch alignment {
         case .leading, .topLeading: x = bounds.minX
-        case .trailing: x = bounds.maxX - width
+        case .trailing, .bottomTrailing: x = bounds.maxX - width
         default: x = bounds.midX - width / 2
         }
         switch alignment {
-        case .bottom: y = bounds.minY
+        case .bottom, .bottomTrailing: y = bounds.minY
         case .top, .topLeading: y = bounds.maxY - height
         default: y = bounds.midY - height / 2
         }
@@ -678,6 +714,7 @@ private final class HostingScrollView: NSScrollView, HostedScrollTarget, Hosting
     private let document = HostingScrollDocument(frame: .zero)
     private let mounted = HostedMount()
     private var requestedTarget: (id: AnyHashable, anchor: UnitPoint?)?
+    var axes: Axis.Set = .vertical
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -697,14 +734,23 @@ private final class HostingScrollView: NSScrollView, HostedScrollTarget, Hosting
     func unmountHostedChildren() { mounted.unmount() }
 
     func fittingSize(proposedWidth: CGFloat?) -> NSSize {
+        if axes == .horizontal {
+            let ideal = mounted.minimumSize(horizontal: true)
+            return NSSize(width: min(proposedWidth ?? ideal.width, ideal.width), height: ideal.height)
+        }
         let size = mounted.minimumSize(horizontal: false, proposedWidth: proposedWidth)
         return NSSize(width: size.width, height: min(size.height, 96))
     }
 
     override func layout() {
-        let width = bounds.width
-        let height = mounted.minimumSize(horizontal: false, proposedWidth: width).height
-        let size = NSSize(width: width, height: max(height, bounds.height))
+        let size: NSSize
+        if axes == .horizontal {
+            let width = mounted.minimumSize(horizontal: true).width
+            size = NSSize(width: max(width, bounds.width), height: bounds.height)
+        } else {
+            let height = mounted.minimumSize(horizontal: false, proposedWidth: bounds.width).height
+            size = NSSize(width: bounds.width, height: max(height, bounds.height))
+        }
         if document.frame.size != size { document.frame.size = size }
         mounted.place(in: NSRect(origin: .zero, size: size))
         document.layoutSubtreeIfNeeded()
@@ -725,7 +771,15 @@ private final class HostingScrollView: NSScrollView, HostedScrollTarget, Hosting
         let target = view.convert(view.bounds, to: document)
         let visible = documentVisibleRect
         var origin = contentView.bounds.origin
-        if let anchor = requestedTarget.anchor {
+        if axes == .horizontal {
+            if let anchor = requestedTarget.anchor {
+                origin.x = target.minX - (visible.width - target.width) * anchor.x
+            } else if target.minX < visible.minX {
+                origin.x = target.minX
+            } else if target.maxX > visible.maxX {
+                origin.x = target.maxX - visible.width
+            }
+        } else if let anchor = requestedTarget.anchor {
             let fromTop = 1 - anchor.verticalFraction
             origin.y = target.minY - (visible.height - target.height) * fromTop
         } else if target.minY < visible.minY {
@@ -810,12 +864,12 @@ private final class HostingStackView: NSView, HostingMountContainer {
                 let x: CGFloat
                 switch alignment {
                 case .leading, .topLeading: x = bounds.minX
-                case .trailing: x = bounds.maxX - width
+                case .trailing, .bottomTrailing: x = bounds.maxX - width
                 default: x = bounds.midX - width / 2
                 }
                 let y: CGFloat
                 switch alignment {
-                case .bottom: y = bounds.minY
+                case .bottom, .bottomTrailing: y = bounds.minY
                 case .top, .topLeading: y = bounds.maxY - height
                 case .center, .leading, .trailing: y = bounds.midY - height / 2
                 }
@@ -879,6 +933,8 @@ private final class PresentedHostingSheet {
 
 open class NSHostingView<Content: View>: NSView {
     public var rootView: Content { didSet { render() } }
+    @_spi(WindowsHosting) public var onFittingSizeChange: (@MainActor (NSSize) -> Void)?
+    private var lastFittingSize: NSSize?
     private let mounted = HostedMount()
     private let state = HostingStateContext()
     private var renderGeneration = 0
@@ -891,6 +947,7 @@ open class NSHostingView<Content: View>: NSView {
         clipsToBounds = true
         render()
         frame.size = fittingSize
+        lastFittingSize = frame.size
     }
 
     public required init?(coder: NSCoder) { return nil }
@@ -1009,6 +1066,13 @@ open class NSHostingView<Content: View>: NSView {
         needsDisplay = true
         state.updateVisibility(window != nil)
         state.reportChanges()
+        if let onFittingSizeChange {
+            let size = fittingSize
+            if lastFittingSize != size {
+                lastFittingSize = size
+                MainActor.assumeIsolated { onFittingSizeChange(size) }
+            }
+        }
         scheduleSheetUpdate()
     }
 }

@@ -1,7 +1,7 @@
 import AppKit
 
 public enum Axis {
-    public enum Set { case vertical }
+    public enum Set { case horizontal, vertical }
 }
 
 public struct UnitPoint {
@@ -31,8 +31,12 @@ public enum ScrollIndicatorVisibility { case automatic, visible, hidden, never }
 
 public struct ScrollView<Content: View>: View {
     let content: Content
+    let axes: Axis.Set
+    let showsIndicators: Bool
 
-    public init(_ axes: Axis.Set = .vertical, @ViewBuilder content: () -> Content) {
+    public init(_ axes: Axis.Set = .vertical, showsIndicators: Bool = true, @ViewBuilder content: () -> Content) {
+        self.axes = axes
+        self.showsIndicators = showsIndicators
         self.content = content()
     }
 

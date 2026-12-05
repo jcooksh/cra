@@ -224,6 +224,7 @@ public struct ModifiedView<Content: View>: View {
     enum Modifier {
         case frame(width: CGFloat?, height: CGFloat?, alignment: Alignment)
         case accessibilityLabel(String)
+        case accessibilityValue(String)
         case accessibilityHidden(Bool)
         case disabled(Bool)
         case padding(Edge.Set, CGFloat)
@@ -370,7 +371,7 @@ public enum Edge {
     }
 }
 
-public enum Alignment { case center, leading, trailing, top, topLeading, bottom }
+public enum Alignment { case center, leading, trailing, top, topLeading, bottom, bottomTrailing }
 public enum HorizontalAlignment { case leading, center, trailing }
 public enum VerticalAlignment { case top, center, bottom, firstTextBaseline }
 
@@ -438,6 +439,8 @@ public struct Text: View {
     var wraps = false
     var alignment = NSTextAlignment.left
     var paragraph: HostedParagraphStyle?
+    var weight: NSFont.Weight?
+    var fragments: [Text]?
 
     public init(_ string: String) { self.string = string }
 
@@ -455,6 +458,30 @@ public struct Text: View {
         result.foregroundColor = color.native
         result.foreground = nil
         return result
+    }
+
+    public func bold() -> Text {
+        var result = self
+        result.weight = .bold
+        return result
+    }
+
+    public static func + (lhs: Text, rhs: Text) -> Text {
+        var joined = Text(lhs.string + rhs.string)
+        joined.fragments = lhs.flattenedFragments + rhs.flattenedFragments
+        return joined
+    }
+
+    private var flattenedFragments: [Text] {
+        guard let fragments else { return [self] }
+        return fragments.map { piece in
+            var fragment = piece
+            fragment.nativeFont = nativeFont ?? piece.nativeFont
+            fragment.foregroundColor = foregroundColor ?? piece.foregroundColor
+            fragment.foreground = foreground ?? piece.foreground
+            fragment.weight = weight ?? piece.weight
+            return fragment
+        }
     }
 
     public func multilineTextAlignment(_ alignment: TextAlignment) -> Text {
@@ -830,7 +857,7 @@ struct HostedPresentation {
         case picker(HostedPicker)
         case section(String, HostedPresentation?)
         case divider
-        case scroll(HostedPresentation?, HostedScrollCoordinator?, ScrollIndicatorVisibility)
+        case scroll(HostedPresentation?, HostedScrollCoordinator?, ScrollIndicatorVisibility, Axis.Set)
         case overlay(HostedPresentation?, HostedPresentation?, Alignment)
         case background(HostedPresentation?, HostedPresentation?)
         case shape(HostedShape)
@@ -841,6 +868,7 @@ struct HostedPresentation {
     var width: CGFloat?
     var height: CGFloat?
     var label: String?
+    var accessibilityValue: String?
     var accessibilityHidden = false
     var disabled = false
     var padding = Padding()
@@ -1014,7 +1042,7 @@ extension LinearGradientFill: HostedView {
 
 extension ShapePaint: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
-        HostedPresentation(content: .shape(HostedShape(path: { shape.path(in: $0.insetBy(dx: inset, dy: inset)) }, color: fill.native, lineWidth: lineWidth)))
+        HostedPresentation(content: .shape(HostedShape(path: { shape.path(in: $0.insetBy(dx: inset, dy: inset)) }, color: fill.native, strokeStyle: strokeStyle)))
     }
 }
 
@@ -1147,7 +1175,8 @@ extension OverlayView: HostedView {
 
 extension ScrollView: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
-        HostedPresentation(content: .scroll(content.hostedPresentation(at: identity.child()), identity.scrollCoordinator, identity.scrollIndicatorVisibility))
+        HostedPresentation(content: .scroll(content.hostedPresentation(at: identity.child()), identity.scrollCoordinator,
+                                            showsIndicators ? identity.scrollIndicatorVisibility : .hidden, axes))
     }
 }
 
@@ -1288,6 +1317,8 @@ extension ModifiedView: HostedView {
                 presentation.alignment = alignment
             case .accessibilityLabel(let label):
                 presentation.label = label
+            case .accessibilityValue(let value):
+                presentation.accessibilityValue = value
             case .accessibilityHidden(let hidden):
                 presentation.accessibilityHidden = hidden
             case .disabled(let disabled):
