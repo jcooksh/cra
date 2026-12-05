@@ -319,6 +319,8 @@ private final class HostedMount {
     private var description: HostedPresentation?
     private var shapeMask: CAShapeLayer?
     private var hover: HostingHover?
+    private var pendingGeometry: CGSize?
+    private var geometryDeliveryPending = false
 
     var isPresent: Bool { description != nil }
 
@@ -343,6 +345,8 @@ private final class HostedMount {
         case (_, let stack as HostingStackView):
             intrinsic = stack.fittingSize(proposedWidth: contentWidth, proposedHeight: contentHeight)
         case (_, let scroll as HostingScrollView): intrinsic = scroll.fittingSize(proposedWidth: contentWidth)
+        case (_, let popover as HostingPopoverAnchor):
+            intrinsic = popover.fittingSize(proposedWidth: contentWidth, proposedHeight: contentHeight)
         case (_, let overlay as HostingOverlayView):
             intrinsic = overlay.fittingSize(proposedWidth: contentWidth, proposedHeight: contentHeight)
         default: intrinsic = view?.fittingSize ?? .zero
@@ -362,6 +366,7 @@ private final class HostedMount {
         if case .divider = description.content { return horizontal }
         if let button = view as? HostingButton { return button.expands(horizontal: horizontal) }
         if let progress = view as? HostingProgressView { return horizontal && progress.fillsWidth }
+        if let popover = view as? HostingPopoverAnchor { return popover.expands(horizontal: horizontal) }
         if let overlay = view as? HostingOverlayView { return overlay.expands(horizontal: horizontal) }
         return (view as? HostingStackView)?.expands(horizontal: horizontal) == true
     }
@@ -418,9 +423,23 @@ private final class HostedMount {
         if let view {
             view.frame = frame
             if view.bounds.size != unscaled { view.bounds.size = unscaled }
+            if description.geometryChanged != nil && view.window != nil { scheduleGeometry(for: unscaled) }
         }
         applyClip()
         (view as? HostingTextField)?.scheduleFocusUpdate()
+    }
+
+    private func scheduleGeometry(for size: CGSize) {
+        pendingGeometry = size
+        guard !geometryDeliveryPending else { return }
+        geometryDeliveryPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.geometryDeliveryPending = false
+            guard let pendingGeometry = self.pendingGeometry, self.view?.window != nil else { return }
+            self.pendingGeometry = nil
+            self.description?.geometryChanged?(pendingGeometry)
+        }
     }
 
     func render(_ description: HostedPresentation?, in parent: NSView, disabled: Bool = false) {
@@ -498,6 +517,10 @@ private final class HostedMount {
             }
             native.update(description, disabled: isDisabled)
             mount(native, in: parent)
+        case .popover(let base, let request):
+            let view = self.view as? HostingPopoverAnchor ?? HostingPopoverAnchor()
+            mount(view, in: parent)
+            MainActor.assumeIsolated { view.render(base, request: request, disabled: isDisabled) }
         case .picker(let picker):
             let view = self.view as? HostingButton ?? HostingButton()
             view.title = picker.title
@@ -659,6 +682,7 @@ private final class HostedMount {
     }
 
     func unmount() {
+        pendingGeometry = nil
         let previous = view
         if let hover { previous?.removeTrackingArea(hover.area) }
         hover = nil
@@ -673,6 +697,45 @@ private final class HostedMount {
         unmount()
         self.view = view
         if let view { parent.addSubview(view) }
+    }
+}
+
+private final class HostingPopoverAnchor: NSView, HostingMountContainer {
+    private let base = HostedMount()
+    private let coordinator = MainActor.assumeIsolated { HostingPopover() }
+
+    @MainActor func render(_ content: HostedPresentation?, request: HostedPopoverRequest, disabled: Bool) {
+        base.render(content, in: self, disabled: disabled)
+        coordinator.anchor = self
+        coordinator.request = request
+        coordinator.update()
+        needsLayout = true
+    }
+
+    func unmountHostedChildren() {
+        base.unmount()
+        MainActor.assumeIsolated {
+            coordinator.request = nil
+            coordinator.update()
+        }
+    }
+
+    @MainActor override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        coordinator.update()
+    }
+
+    override var fittingSize: NSSize { fittingSize(proposedWidth: nil, proposedHeight: nil) }
+
+    func fittingSize(proposedWidth: CGFloat?, proposedHeight: CGFloat?) -> NSSize {
+        base.minimumSize(horizontal: true, proposedWidth: proposedWidth, proposedHeight: proposedHeight)
+    }
+
+    func expands(horizontal: Bool) -> Bool { base.expands(horizontal: horizontal) }
+
+    override func layout() {
+        super.layout()
+        base.place(in: bounds)
     }
 }
 

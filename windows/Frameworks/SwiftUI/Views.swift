@@ -372,6 +372,8 @@ public extension View {
 }
 
 public enum Edge {
+    case top, leading, bottom, trailing
+
     public struct Set: OptionSet, Sendable {
         public let rawValue: Int
         public init(rawValue: Int) { self.rawValue = rawValue }
@@ -870,6 +872,7 @@ struct HostedPresentation {
         case text(Text)
         case textField(TextField, value: String)
         case native(HostedNativeDescription)
+        case popover(HostedPresentation?, HostedPopoverRequest)
         case picker(HostedPicker)
         case section(String, HostedPresentation?)
         case divider
@@ -894,6 +897,7 @@ struct HostedPresentation {
     var hover: ((Bool) -> Void)?
     var allowsHitTesting = true
     var hitShape: (@MainActor (CGRect) -> Path)?
+    var geometryChanged: (@MainActor (CGSize) -> Void)?
     var tag: AnyHashable?
     var id: AnyHashable?
     var structuralPath: [HostedPosition] = []
@@ -1174,6 +1178,51 @@ extension SheetView: HostedView {
             state.present(request)
         }
         return content.hostedPresentation(at: identity.child())
+    }
+}
+
+extension GeometryObservationView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        let key = HostingStateContext.Key(path: identity.path, view: ObjectIdentifier(Self.self), field: 0)
+        let reading = MainActor.assumeIsolated { identity.state?.retain(GeometryReading<Value>(), at: key) ?? GeometryReading<Value>() }
+        var result = content.hostedPresentation(at: identity.child())
+        result?.geometryChanged = { size in
+            reading.deliver(transform(GeometryProxy(size: size)), to: action)
+        }
+        return result
+    }
+}
+
+extension PopoverView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        let base = content.hostedPresentation(at: identity.child())
+        // Read the binding even before presentation to register a dependency on state.
+        _ = isPresented.wrappedValue
+        let binding = isPresented
+        var environment = identity.environment
+        environment.dismiss = DismissAction { binding.wrappedValue = false }
+        let edge: NSRectEdge
+        switch arrowEdge {
+        case .top: edge = .maxY
+        case .leading: edge = .minX
+        case .trailing: edge = .maxX
+        case .bottom, nil: edge = .minY
+        }
+        let request = HostedPopoverRequest(isPresented: binding, edge: edge, makeController: {
+            NSHostingController(rootView: InheritedPopoverEnvironment(content: presentation(), environment: environment))
+        }, updateController: { controller in
+            let controller = controller as? NSHostingController<InheritedPopoverEnvironment<Presentation>>
+            controller?.rootView = InheritedPopoverEnvironment(content: presentation(), environment: environment)
+        })
+        return HostedPresentation(content: .popover(base, request))
+    }
+}
+
+extension InheritedPopoverEnvironment: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        var child = identity.child()
+        child.environment = environment
+        return content.hostedPresentation(at: child)
     }
 }
 
