@@ -244,6 +244,8 @@ public struct ModifiedView<Content: View>: View {
         case scale(CGFloat)
         case opacity(Double)
         case font(Font?)
+        case lineLimit(Int?)
+        case lineSpacing(CGFloat)
         case id(AnyHashable)
         case flexibleFrame(minWidth: CGFloat?, maxWidth: CGFloat?, minHeight: CGFloat?, maxHeight: CGFloat?, alignment: Alignment)
     }
@@ -432,6 +434,7 @@ public struct Text: View {
     var foregroundColor: NSColor?
     var wraps = false
     var alignment = NSTextAlignment.left
+    var paragraph: HostedParagraphStyle?
 
     public init(_ string: String) { self.string = string }
 
@@ -687,6 +690,11 @@ indirect enum HostedPosition: Hashable {
     case nested(HostedPosition, HostedPosition)
 }
 
+struct HostedParagraphStyle {
+    var lineLimit = 0
+    var lineSpacing: CGFloat = 0
+}
+
 struct HostedIdentity {
     let state: HostingStateContext?
     var path: [HostedPosition] = []
@@ -696,6 +704,7 @@ struct HostedIdentity {
     var foregroundColor: NSColor?
     var scrollIndicatorVisibility = ScrollIndicatorVisibility.automatic
     var font: Font?
+    var paragraph: HostedParagraphStyle?
 
     func bindProperties<T>(of value: T) {
         let view = ObjectIdentifier(T.self)
@@ -1043,6 +1052,7 @@ extension Text: HostedView {
         copy.foreground = foreground ?? identity.foreground
         copy.foregroundColor = foreground == nil ? identity.foregroundColor : nil
         copy.nativeFont = nativeFont ?? identity.font?.native
+        copy.paragraph = identity.paragraph
         return HostedPresentation(content: .text(copy))
     }
 }
@@ -1206,6 +1216,14 @@ extension ModifiedView: HostedView {
             child.scrollIndicatorVisibility = visibility
         case .font(let font):
             child.font = font
+        case .lineLimit(let limit):
+            var style = child.paragraph ?? HostedParagraphStyle()
+            style.lineLimit = max(0, limit ?? 0)
+            child.paragraph = style
+        case .lineSpacing(let spacing):
+            var style = child.paragraph ?? HostedParagraphStyle()
+            style.lineSpacing = spacing.isFinite ? max(0, spacing) : 0
+            child.paragraph = style
         case .id(let id):
             child = identity.child(.key(id))
         case .foreground(let foreground):
@@ -1255,7 +1273,7 @@ extension ModifiedView: HostedView {
                 presentation.focus = focus
             case .tag(let tag):
                 presentation.tag = tag
-            case .foreground, .foregroundColor, .font:
+            case .foreground, .foregroundColor, .font, .lineLimit, .lineSpacing:
                 break
             case .opacity(let opacity):
                 presentation.opacity *= min(1, max(0, opacity))

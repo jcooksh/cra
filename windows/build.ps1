@@ -713,6 +713,14 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $representableProof $appOutput
     Write-Host "Built $representableProof from the original dialog scroll content."
 
+    $dialogExplanation = Join-Path $repo 'Sources/Cra/UI/Windows/DialogExplanation.swift'
+    $dialogTextTest = Join-Path $PSScriptRoot 'Tests/DialogText/main.swift'
+    $dialogTextProof = Join-Path $appOutput 'CraDialogTextTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraDialogTextTests `
+        -o $dialogTextProof $dialogExplanation $dialogTextTest @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $dialogTextProof $appOutput
+    Write-Host "Built $dialogTextProof from the original dialog explanation text."
+
     $settingsSearchContent = Join-Path $repo 'Sources/Cra/UI/Settings/SettingsSearchContent.swift'
     $swiftUIGroupTest = Join-Path $PSScriptRoot 'Tests/SwiftUIGroup/main.swift'
     $swiftUIGroupProof = Join-Path $appOutput 'CraSwiftUIGroupTests.exe'

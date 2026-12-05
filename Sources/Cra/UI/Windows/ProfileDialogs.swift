@@ -16,12 +16,7 @@ struct ProfileSpacesStep: View {
                 .font(.system(size: 17.5, weight: .semibold))
                 .foregroundStyle(.white)
                 .padding(.top, 19)
-            Text("These Spaces will start fresh in your brand new Profile — so you’ll have to log back in to websites, re-save your passwords, add extensions, etc. You can always switch back to your previous Profile though if you forgot something!")
-                .font(.system(size: 14))
-                .lineSpacing(0.7)
-                .foregroundStyle(NewProfileDialog.body)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(width: 375.5, alignment: .leading)
+            DialogExplanation.profileSpaces(color: NewProfileDialog.body)
                 .padding(.top, 12)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 13) {

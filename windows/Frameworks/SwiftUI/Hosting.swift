@@ -1,4 +1,4 @@
-import AppKit
+@_spi(WindowsHosting) import AppKit
 @_spi(WindowsDrawing) import CoreGraphics
 import Dispatch
 import Foundation
@@ -310,7 +310,9 @@ private final class HostedMount {
                            height: max(0, min(description.maxHeight ?? .infinity, rect.height) - inset.top - inset.bottom))
         if description.alignment != .center, let view {
             let size: NSSize
-            if let native = view as? HostingNativeView {
+            if let text = view as? NSTextField, text.hostedParagraph != nil {
+                size = text.fittingSize(proposedWidth: frame.width)
+            } else if let native = view as? HostingNativeView {
                 size = native.fittingSize(proposal: ProposedViewSize(frame.size))
             } else {
                 size = (view as? HostingStackView)?.fittingSize(proposedWidth: frame.width, proposedHeight: frame.height)
@@ -373,6 +375,7 @@ private final class HostedMount {
             view.font = text.nativeFont
             view.textColor = text.foregroundColor ?? (text.foreground == .secondary ? .secondaryLabelColor : nil)
             view.wraps = text.wraps
+            view.hostedParagraph = text.paragraph.map { ($0.lineLimit, $0.lineSpacing) }
             view.alignment = text.alignment
             mount(view, in: parent)
         case .textField(let field, let value):
