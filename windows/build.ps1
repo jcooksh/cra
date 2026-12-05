@@ -391,13 +391,17 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $infoBarTest $appOutput
     Write-Host "Built $infoBarTest with the generated typed button actions."
 
+    $menuCheck = Join-Path $PSScriptRoot 'Tests/MenuInteraction'
+    $menuSupport = Join-Path $menuCheck 'Native'
+    $menuSupportObject = Join-Path $work 'MenuInteractionSupport.obj'
+    & $cl /nologo /c /MD /O2 /utf-8 /std:c17 "/Fo$menuSupportObject" (Join-Path $menuSupport 'MenuInteractionSupport.c')
     $environmentSources = @(
         (Join-Path $repo 'Sources/Cra/UI/Settings/AirTrafficControlRouteField.swift')
         (Join-Path $PSScriptRoot 'Tests/SwiftUIEnvironment/main.swift')
     )
     $environmentProof = Join-Path $appOutput 'CraSwiftUIEnvironmentTests.exe'
-    & $swift @common -whole-module-optimization -emit-executable -module-name CraSwiftUIEnvironmentTests `
-        -o $environmentProof @environmentSources @objects @frameworkObjects @system
+    & $swift @common -I $menuSupport -whole-module-optimization -emit-executable -module-name CraSwiftUIEnvironmentTests `
+        -o $environmentProof @environmentSources @objects @frameworkObjects $menuSupportObject @system
     Copy-CraSwiftRuntime $swift $environmentProof $appOutput
     Write-Host "Built $environmentProof with the original Air Traffic Control route field."
 
@@ -462,10 +466,6 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $shapeProof $appOutput
     Write-Host "Built $shapeProof for the original Command palette mask, border and shadow."
 
-    $menuCheck = Join-Path $PSScriptRoot 'Tests/MenuInteraction'
-    $menuSupport = Join-Path $menuCheck 'Native'
-    $menuSupportObject = Join-Path $work 'MenuInteractionSupport.obj'
-    & $cl /nologo /c /MD /O2 /utf-8 /std:c17 "/Fo$menuSupportObject" (Join-Path $menuSupport 'MenuInteractionSupport.c')
     $menuSource = Join-Path $repo 'Sources/Cra/UI/SiteControlCenterMenu.swift'
     $generatedMenu = Join-Path $work 'SiteControlCenterMenu.windows.swift'
     & $translator $menuSource $generatedMenu

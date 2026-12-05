@@ -53,3 +53,18 @@ public extension View {
         ModifiedView(content: self, modifier: .environment(ObjectIdentifier(Object.self), object))
     }
 }
+
+
+@dynamicMemberLookup
+@propertyWrapper
+public struct Bindable<Value: Observable & AnyObject> {
+    public var wrappedValue: Value
+
+    public init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
+
+    public var projectedValue: Self { self }
+
+    public subscript<Member>(dynamicMember keyPath: ReferenceWritableKeyPath<Value, Member>) -> Binding<Member> {
+        Binding(get: { wrappedValue[keyPath: keyPath] }, set: { wrappedValue[keyPath: keyPath] = $0 })
+    }
+}

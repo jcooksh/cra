@@ -1,12 +1,19 @@
 import AppKit
 import Dispatch
 import Foundation
+import MenuInteractionSupport
 import Observation
 import SwiftUI
 import WinSDK
 
 @Observable
 private final class Routes {
+    struct Options {
+        var destination: Foundation.UUID?
+    }
+
+    static let littleWindowID = Foundation.UUID()
+    var options = Options()
     var entries: [Foundation.UUID] = [Foundation.UUID()]
     var patterns: [Foundation.UUID: String] = [:]
     var name: String
@@ -21,6 +28,7 @@ private struct RouteEditor: View {
     @FocusState private var focusedName: Bool
 
     var body: some View {
+        @Bindable var store = store
         VStack {
             Text(store.name)
             Text(focusedRoute.map { String($0.uuidString) } ?? (focusedName ? "Name" : "No Focus"))
@@ -36,6 +44,17 @@ private struct RouteEditor: View {
                 store.entries.append(id)
                 focusedRoute = id
             }
+            Picker("Open in", selection: $store.options.destination) {
+                Section("Open in Space") {
+                    Text("Most Recent Space").tag(Foundation.UUID?.none)
+                    ForEach(store.entries.prefix(1), id: \.self) { id in
+                        Text("Home").tag(Foundation.UUID?.some(id))
+                    }
+                }
+                Divider()
+                Text("Little Window").tag(Foundation.UUID?.some(Routes.littleWindowID))
+            }
+            .labelsHidden()
             Button("Close") { dismiss() }
         }
         .frame(width: 300, height: 320)
@@ -108,6 +127,43 @@ private final class Checks: NSApplicationDelegate {
     private func checkNewResponder() {
         expect(editors.last?.currentEditor() != nil && fields.contains { $0.stringValue == "Name" },
                "native responder changes clear UUID focus and update Boolean focus")
+        verifyPicker()
+    }
+
+    private func verifyPicker() {
+        guard let handle = sheet.nativeWindowHandle,
+              let popup = descendants(sheet.contentView).compactMap({ $0 as? NSButton })
+                .first(where: { $0.title.hasPrefix("Most Recent Space") }) else {
+            expect(false, "the bound popup displays its current destination")
+            finish()
+            return
+        }
+        func select(_ row: Int32) -> TestMenuReceipt? {
+            let anchor = popup.convert(NSPoint(x: popup.bounds.minX, y: popup.bounds.minY), to: nil)
+            let scale = sheet.backingScaleFactor
+            let x = Int32((anchor.x * scale).rounded())
+            let y = Int32(((sheet.frame.height - anchor.y) * scale).rounded())
+            guard testMenuBegin(handle, row, -1, x, y) != 0 else { return nil }
+            popup.performClick(nil)
+            return testMenuEnd(handle)
+        }
+        let first = select(2)
+        expect(first?.count == 5 && first?.visible == 1 && first?.destroyed == 1,
+               "native destination menu owns and destroys five visible rows")
+        expect((first?.disabledRows ?? 0) & 1 == 1 && first?.separators == 8 && first?.checkedRows == 2,
+               "native destination menu has a disabled section header, a separator and a checked default")
+        expect(first?.sentInput == 1 && settings.options.destination == settings.entries.first &&
+               outer.options.destination == nil, "native option click writes its tagged UUID via Bindable")
+        DispatchQueue.main.async {
+            self.expect(popup.title.hasPrefix("Home"), "the same host popup updates to the selected destination")
+            let second = select(1)
+            self.expect(second?.checkedRows == 4 && second?.sentInput == 1 && self.settings.options.destination == nil,
+                        "a real native menu selection restores the nil default destination")
+            self.finish()
+        }
+    }
+
+    private func finish() {
         click("Close")
         expect(detached && parent.attachedSheet == nil && !sheet.isVisible && parent.isVisible,
                "environment dismiss ends only the presented native sheet")

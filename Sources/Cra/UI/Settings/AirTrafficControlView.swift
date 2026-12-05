@@ -137,7 +137,7 @@ struct AirTrafficControlView: View {
                     Text("Most Recent Space").tag(LinkDestination.mostRecentSpace)
                     ForEach(spaces) { space in
                         let title = SpaceMenuTitle.plain(space.labeled)
-                        Text(title.title).help(title.fullTitle).tag(LinkDestination.space(space.id))
+                        spaceOption(title, value: LinkDestination.space(space.id))
                     }
                 }
                 Divider()
@@ -151,7 +151,7 @@ struct AirTrafficControlView: View {
                         Text("Most Recent Space").tag(UUID?.none)
                         ForEach(spaces) { space in
                             let title = SpaceMenuTitle.plain(space.labeled)
-                            Text(title.title).help(title.fullTitle).tag(UUID?.some(space.id))
+                            spaceOption(title, value: UUID?.some(space.id))
                         }
                     }
                 }
@@ -160,6 +160,14 @@ struct AirTrafficControlView: View {
                 .help("The space the Little Window opens in: the page loads with its sign-ins, and ⌘O moves it there")
             }
         }
+    }
+
+    private func spaceOption<Value: Hashable>(_ title: SpaceMenuTitle.Value, value: Value) -> some View {
+        #if os(Windows)
+        Text(title.fullTitle).tag(value)
+        #else
+        Text(title.title).help(title.fullTitle).tag(value)
+        #endif
     }
 
     private func binding<T>(_ id: UUID, _ key: WritableKeyPath<LinkRoute, T>) -> Binding<T> {

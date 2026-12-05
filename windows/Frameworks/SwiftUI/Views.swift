@@ -3,6 +3,7 @@
 import CraDrawing
 import Observation
 
+@preconcurrency @MainActor
 public protocol View {
     associatedtype Body: View
     @ViewBuilder var body: Body { get }
@@ -15,6 +16,18 @@ public enum ViewBuilder {
     public static func buildBlock<each Content: View>(_ content: repeat each Content) -> ViewList<repeat each Content> {
         ViewList(content: (repeat each content))
     }
+    public static func buildEither<TrueContent: View, FalseContent: View>(
+        first content: TrueContent
+    ) -> ConditionalView<TrueContent, FalseContent> {
+        ConditionalView(content: .first(content))
+    }
+
+    public static func buildEither<TrueContent: View, FalseContent: View>(
+        second content: FalseContent
+    ) -> ConditionalView<TrueContent, FalseContent> {
+        ConditionalView(content: .second(content))
+    }
+
     public static func buildOptional<Content: View>(_ content: Content?) -> OptionalView<Content> {
         OptionalView(content: content)
     }
@@ -37,6 +50,13 @@ public struct ViewList<each Content: View>: View {
 public struct OptionalView<Content: View>: View {
     let content: Content?
     public var body: Never { fatalError("OptionalView is rendered by the host") }
+}
+
+public struct ConditionalView<TrueContent: View, FalseContent: View>: View {
+    enum Content { case first(TrueContent), second(FalseContent) }
+    let content: Content
+
+    public var body: Never { fatalError("ConditionalView is rendered by the host") }
 }
 
 public struct Image: View {
@@ -75,6 +95,7 @@ public struct ModifiedView<Content: View>: View {
         case onAppear(() -> Void)
         case environment(ObjectIdentifier, AnyObject)
         case focused(HostedFocus)
+        case tag(AnyHashable)
     }
 
     let content: Content
@@ -99,6 +120,10 @@ public extension View {
 
     func keyboardShortcut(_ shortcut: KeyboardShortcut) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .keyboardShortcut(shortcut))
+    }
+
+    func tag<Value: Hashable>(_ value: Value) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .tag(AnyHashable(value)))
     }
 
     func onAppear(perform action: @escaping () -> Void) -> ModifiedView<Self> {
@@ -222,6 +247,7 @@ public extension TextField {
 public enum ButtonRole { case cancel, destructive }
 public enum KeyboardShortcut { case defaultAction, cancelAction }
 
+@dynamicMemberLookup
 @propertyWrapper
 public struct Binding<Value> {
     private let get: () -> Value
@@ -238,6 +264,12 @@ public struct Binding<Value> {
     }
 
     public var projectedValue: Self { self }
+
+    public subscript<Member>(dynamicMember keyPath: WritableKeyPath<Value, Member>) -> Binding<Member> {
+        Binding<Member>(
+            get: { wrappedValue[keyPath: keyPath] },
+            set: { wrappedValue[keyPath: keyPath] = $0 })
+    }
 }
 
 public struct Toggle<Label: View>: View {
@@ -273,6 +305,12 @@ public struct ForEach<Data: RandomAccessCollection, ID: Hashable, Content: View>
     }
 
     public var body: Never { fatalError("ForEach is rendered by the host") }
+}
+
+public extension ForEach where Data.Element: Identifiable, ID == Data.Element.ID {
+    init(_ data: Data, @ViewBuilder content: @escaping (Data.Element) -> Content) {
+        self.init(data, id: \.id, content: content)
+    }
 }
 
 public struct Button<Label: View>: View {
@@ -401,6 +439,9 @@ struct HostedPresentation {
         case image(Image)
         case text(Text)
         case textField(TextField, value: String)
+        case picker(HostedPicker)
+        case section(String, HostedPresentation?)
+        case divider
         case button(String, checked: Bool?, action: () -> Void)
     }
     var content: Content
@@ -411,6 +452,7 @@ struct HostedPresentation {
     var padding = Padding()
     var shortcut: KeyboardShortcut?
     var focus: HostedFocus?
+    var tag: AnyHashable?
 
     struct Padding {
         var top: CGFloat = 0
@@ -482,12 +524,39 @@ extension OptionalView: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? { content?.hostedPresentation(at: identity.child()) }
 }
 
+extension ConditionalView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        switch content {
+        case .first(let view): return view.hostedPresentation(at: identity.child(.ordinal(0)))
+        case .second(let view): return view.hostedPresentation(at: identity.child(.ordinal(1)))
+        }
+    }
+}
+
 extension Image: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? { HostedPresentation(content: .image(self)) }
 }
 
 extension Text: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? { HostedPresentation(content: .text(self)) }
+}
+
+extension Divider: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        HostedPresentation(content: .divider)
+    }
+}
+
+extension Section: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        HostedPresentation(content: .section(title, content.hostedPresentation(at: identity.child())))
+    }
+}
+
+extension Picker: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        HostedPresentation(content: .picker(hostedPicker(at: identity)))
+    }
 }
 
 extension TextField: HostedView {
@@ -557,6 +626,8 @@ extension ModifiedView: HostedView {
         case .focused(let focus):
             _ = focus.isFocused() // Track the binding even when body only projects it.
             presentation.focus = focus
+        case .tag(let tag):
+            presentation.tag = tag
         }
         return presentation
     }

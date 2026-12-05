@@ -80,6 +80,43 @@ private final class HostingTextField: NSTextField {
     }
 }
 
+private final class HostingDivider: NSView {
+    @MainActor override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.setFillColor(NSColor.separatorColor.cgColor)
+        context.fill(bounds)
+    }
+
+    override var fittingSize: NSSize { NSSize(width: 1, height: 1) }
+}
+
+@MainActor
+private func openPicker(_ picker: HostedPicker, from view: NSButton) {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    var targets: [HostingButtonTarget] = []
+    for row in picker.rows {
+        guard let title = row.title else {
+            menu.addItem(.separator())
+            continue
+        }
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = row.select != nil
+        item.state = row.selected ? .on : .off
+        if let select = row.select {
+            let target = HostingButtonTarget()
+            target.invoke = select
+            item.target = target
+            item.action = Selector(HostingButtonTarget.self) { $0.invoke?() }
+            targets.append(target)
+        }
+        menu.addItem(item)
+    }
+    withExtendedLifetime(targets) {
+        _ = menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.minX, y: view.bounds.minY), in: view)
+    }
+}
+
 private final class HostedMount {
     private let buttonTarget = HostingButtonTarget()
     private(set) var view: NSView?
@@ -110,6 +147,7 @@ private final class HostedMount {
     func expands(horizontal: Bool) -> Bool {
         guard let description, (horizontal ? description.width : description.height) == nil else { return false }
         if case .spacer = description.content { return true }
+        if case .divider = description.content { return horizontal }
         return (view as? HostingStackView)?.expands(horizontal: horizontal) == true
     }
 
@@ -155,6 +193,25 @@ private final class HostedMount {
             if view.placeholderString != prompt { view.placeholderString = prompt }
             mount(view, in: parent)
             view.scheduleFocusUpdate()
+        case .picker(let picker):
+            let view = self.view as? HostingButton ?? HostingButton()
+            view.title = picker.title
+            view.isEnabled = !isDisabled && picker.rows.contains { $0.select != nil }
+            view.setButtonType(.momentaryPushIn)
+            view.shortcut = description?.shortcut
+            buttonTarget.invoke = { [weak view] in
+                guard let view else { return }
+                MainActor.assumeIsolated { openPicker(picker, from: view) }
+            }
+            view.target = buttonTarget
+            view.action = Selector(HostingButtonTarget.self) { $0.invoke?() }
+            mount(view, in: parent)
+        case .divider:
+            mount(view as? HostingDivider ?? HostingDivider(), in: parent)
+        case .section(let title, let child):
+            let header = HostedChild(position: .ordinal(0), description: HostedPresentation(content: .text(Text(title))))
+            let content = HostedChild(position: .ordinal(1), description: child)
+            renderStack(.vertical(.leading, 8), children: [header, content], parent: parent, disabled: isDisabled)
         case .button(let title, let checked, let action):
             let view = self.view as? HostingButton ?? HostingButton()
             view.title = title
