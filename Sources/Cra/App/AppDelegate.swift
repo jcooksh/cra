@@ -256,6 +256,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         InstalledApps.installLinkHandler(settings: { [weak self] in self?.store.settings ?? AppSettings() }) { [weak self] url in
             self?.openExternalURL(url)
         }
+        #if os(Windows)
+        CraCEFRuntime.setStrayPageHandler { [weak self] url, profile, background, opener in
+            guard let self, !dropsStartUpPage(url), let folder = CraCEFRuntime.adoptingProfileFolder,
+                  self.knowsHostedProfile(folder) else { return nil }
+            let controller: MainWindowController
+            let tab: UUID
+            switch StrayPagePlacement.place(profile: profile) {
+            case .incognitoWindow:
+                CraLog.note("stray page from incognito: new incognito window")
+                controller = self.openNewWindow(incognito: true, adoptingProfileFolder: folder)
+                tab = self.store.createTab(url: url, select: true, window: controller.windowID).id
+            case .tab(let profile):
+                controller = self.useNormalWindow()
+                guard let opened = self.openExtensionPage(url, window: controller.windowID, profile: profile,
+                                                          select: !background) else { return nil }
+                tab = opened.tab
+            }
+            let host = controller.browsers.makePopupHost(for: tab, opener: opener)
+            if !background {
+                controller.browsers.show(tab, focus: true)
+                controller.showWindow(nil)
+            }
+            return host
+        }
+        #else
         CraCEFRuntime.setStrayPageHandler { [weak self] url, profile in
             Task { @MainActor in
                 guard let self, !dropsStartUpPage(url) else { return }
@@ -273,6 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 }
             }
         }
+        #endif
         // chrome.tabs.create: the page Chromium made becomes the new tab's, so the id the
         // extension got back is the tab that loads (#292). Declined (a dropped start-up page, an
         // options page already open), it goes to Chrome's window and the stray page handler.
@@ -283,9 +309,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 // Off the record (an extension allowed in incognito opening a tab from an incognito window): it stays in
                 // incognito, as in Chrome (#1066).
                 let openerWindow = opener.flatMap { o in self.mainWindows.first { $0.browsers.tabID(of: o) != nil } }
+                #if os(Windows)
+                guard let folder = CraCEFRuntime.adoptingProfileFolder, self.knowsHostedProfile(folder) else { return nil }
+                let incognito = NSApp.orderedWindows.compactMap { w in
+                    self.mainWindows.first { $0.window === w && $0.isIncognito &&
+                        self.store.profileDirectoryName(space: $0.focusedSpaceID) == folder }
+                }
+                let eligibleOpener = openerWindow.flatMap { candidate in
+                    self.store.profileDirectoryName(space: candidate.focusedSpaceID) == folder ? candidate : nil
+                }
+                #else
                 let incognito = NSApp.orderedWindows.compactMap { w in self.mainWindows.first { $0.window === w && $0.isIncognito } }
+                let eligibleOpener = openerWindow
+                #endif
                 let opened: (tab: UUID, window: UUID)?
-                switch ExtensionTabWindow.place(offTheRecord: profile == nil, openerWindow: openerWindow.map { ($0.windowID, $0.isIncognito) },
+                switch ExtensionTabWindow.place(offTheRecord: profile == nil, openerWindow: eligibleOpener.map { ($0.windowID, $0.isIncognito) },
                                                 incognitoWindows: incognito.map(\.windowID)) {
                 case .normal:
                     opened = self.openExtensionPage(url, window: self.useNormalWindow().windowID, profile: profile, select: !background)
@@ -294,7 +332,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     opened = (self.store.createTab(url: url, select: !background, window: id).id, id)
                 case .newIncognito:
                     CraLog.note("extension tab off the record: a new incognito window")
+                    #if os(Windows)
+                    let c = self.openNewWindow(incognito: true, adoptingProfileFolder: folder)
+                    #else
                     let c = self.openNewWindow(incognito: true)
+                    #endif
                     opened = (self.store.createTab(url: url, select: true, window: c.windowID).id, c.windowID)
                 }
                 guard let opened, let controller = self.mainWindows.first(where: { $0.windowID == opened.window }) else { return nil }
@@ -1192,6 +1234,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Arc: opening it again selects the open one (GitHub #38).
     /// `profile` is the Chromium profile folder whose extension asked, nil for the focused page's.
     /// `singleton`: an open tab with the page in that profile is selected instead of a new one.
+    #if os(Windows)
+    private func knowsHostedProfile(_ folder: String) -> Bool {
+        folder == "Default" || store.profiles.contains { $0.directoryName == folder }
+    }
+    #endif
+
     /// `select` false opens a new tab behind (tabs.create's active: false). Returns the new tab and
     /// its window, nil when an open tab was selected.
     @discardableResult
@@ -1223,6 +1271,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             store.selectTab(tab, window: window)
             return nil
         case .create(let sid):
+            #if os(Windows)
+            if let origin = CraCEFRuntime.adoptingProfileFolder, store.profileDirectoryName(space: sid) != origin { return nil }
+            #endif
             return (store.createTab(url: url, in: sid, select: select, window: window).id, window)
         }
     }
@@ -1301,7 +1352,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// a new one. With `url` (a page's Open Link in New Window) the window opens on that page instead.
     /// Returns the window, for AppleScript's `make new window`.
     @discardableResult
-    func openNewWindow(incognito: Bool = false, blank: Bool = false, url: String? = nil) -> MainWindowController {
+    func openNewWindow(incognito: Bool = false, blank: Bool = false, url: String? = nil,
+                       adoptingProfileFolder: String? = nil) -> MainWindowController {
         if !incognito, !blank, let hidden = mainWindows.first(where: { !$0.isStandalone }),
            !mainWindows.contains(where: { $0.window?.isVisible == true || $0.window?.isMiniaturized == true }) {
             hidden.showWindow(nil)
@@ -1319,7 +1371,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Incognito from a space goes in that space's profile's off-the-record one, as in Chrome (#620), and a
         // Blank Window takes that space's profile, as in Arc (#954).
         let fromSpace = main.map { $0.focusedSpaceID } ?? store.focusedSpaceID(window: store.lastNormalWindowID)
-        let session = incognito ? store.addIncognitoWindow(frame: frame, profileID: store.profileID(space: fromSpace))
+        let privateProfile: UUID?
+        if let adoptingProfileFolder {
+            privateProfile = store.profiles.first { $0.directoryName == adoptingProfileFolder }?.id
+        } else {
+            privateProfile = store.profileID(space: fromSpace)
+        }
+        let session = incognito ? store.addIncognitoWindow(frame: frame, profileID: privateProfile)
             : blank ? store.addBlankWindow(frame: frame, profileID: store.profileID(space: fromSpace))
             : store.addWindow(spaceID: store.focusedSpaceID(window: store.lastNormalWindowID), frame: frame)
         if placement.opensFullScreen { store.updateWindow(session.id) { $0.fullScreen = true } }

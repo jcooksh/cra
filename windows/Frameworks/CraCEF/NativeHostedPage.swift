@@ -247,6 +247,7 @@ extension CraCEFRuntime {
             observeHostedWebsiteAppearance()
             startProfileNotificationsIfRequested()
             applyHostedPageMenu()
+            applyHostedTabAdoption()
             observeHostedDNS()
             api.downloads.registerDestinationPolicy()
         }
@@ -256,6 +257,7 @@ extension CraCEFRuntime {
 
     public static func stopNativePages() {
         NativeHostedPages.stopping = true
+        stopHostedTabAdoption()
         NativeHostedPluginFetch.stop()
         setProfileLoadedHandler(nil)
         setSecureDNSChangeHandler(nil)

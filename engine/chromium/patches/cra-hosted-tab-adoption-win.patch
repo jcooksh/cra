@@ -1,0 +1,49 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -461,2 +461,4 @@
+       "//cra/windows/hosted_web_contents.h",
++      "//cra/windows/hosted_tab_adoption_win.cc",
++      "//cra/windows/hosted_tab_adoption_win.h",
+       "//cra/windows/hosted_website_appearance.cc",
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -359,2 +359,3 @@
+ #include "ui/views/controls/textfield/textfield.h"
++#include "ui/views/controls/webview/cra_hosted_page.h"
+ #include "ui/views/controls/webview/webview.h"
+@@ -1652,2 +1653,7 @@
+ void BrowserView::Show() {
++#if BUILDFLAG(IS_WIN)
++  if (browser_widget_->GetNativeWindowProperty(views::kCraStrayHostWindow)) {
++    return;
++  }
++#endif
+   // Attempts to show closed windows should no-op.
+@@ -1717,2 +1723,7 @@
+ void BrowserView::ShowInactive() {
++#if BUILDFLAG(IS_WIN)
++  if (browser_widget_->GetNativeWindowProperty(views::kCraStrayHostWindow)) {
++    return;
++  }
++#endif
+   if (!browser_widget_->IsVisible()) {
+@@ -1760,2 +1771,7 @@
+ void BrowserView::Activate() {
++#if BUILDFLAG(IS_WIN)
++  if (browser_widget_->GetNativeWindowProperty(views::kCraStrayHostWindow)) {
++    return;
++  }
++#endif
+   if (browser_widget_->IsClosed()) {
+diff --git a/ui/views/controls/webview/cra_hosted_page.h b/ui/views/controls/webview/cra_hosted_page.h
+--- a/ui/views/controls/webview/cra_hosted_page.h
++++ b/ui/views/controls/webview/cra_hosted_page.h
+@@ -18,3 +18,5 @@
+ inline constexpr char kCraPageHostWindow[] = "cra-page-host";
+-
++// A Chromium-created normal window retained, unseen, for its existing tab IDs.
++inline constexpr char kCraStrayHostWindow[] = "cra-stray-host";
++
+ }  // namespace views

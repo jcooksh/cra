@@ -25,6 +25,7 @@ public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didFindMatches count: Int, activeMatch: Int, generation: UUID, quote: Bool, identifier: Int, finalUpdate: Bool)
     func browser(_ browser: CraBrowser, didChangeFullscreen fullscreen: Bool)
     func browser(_ browser: CraBrowser, exclusiveAccessNotice notice: CraExclusiveAccessNotice, force: Bool)
+    func browser(_ browser: CraBrowser, popupHostForURL url: String, inBackground background: Bool) -> CraBrowser?
     func browser(_ browser: CraBrowser, requestsNewTabWithURL url: String, inBackground background: Bool)
     func browser(_ browser: CraBrowser, requestsWindowWithURL url: String, kind: CraLinkWindow)
     func browser(_ browser: CraBrowser, didChangeTranslateState state: String)
@@ -39,6 +40,8 @@ public protocol CraBrowserDelegate: AnyObject {
 }
 
 public extension CraBrowserDelegate {
+    func browser(_ browser: CraBrowser, popupHostForURL url: String, inBackground background: Bool) -> CraBrowser? { nil }
+
     func browser(_ browser: CraBrowser, didChangeFullscreen fullscreen: Bool) {}
     func browser(_ browser: CraBrowser, didChangeTranslateState state: String) {}
     func browserRequestsPageTranslation(_ browser: CraBrowser) {}
@@ -614,15 +617,34 @@ public final class CraBrowser: NSObject {
             finishClose()
             return
         }
+        if !bindNativePage(page, api: api) {
+            api.close(page)
+            api.release(page)
+            finishClose()
+        }
+    }
+
+    func ownsNativePage(_ page: OpaquePointer) -> Bool { native?.page == page }
+
+    func adoptNativePage(_ page: OpaquePointer, api: NativeHostedPageAPI, originalFolder: String, incognito: Bool) -> Bool {
+        let folder: String?
+        if let profilePath { folder = NativeProfileFolder.leaf(for: profilePath, under: api.root) }
+        else { folder = "Default" }
+        guard native == nil, transport == nil, pendingProfile == nil, !isSpare, !isClosed, !closing,
+              requestedURL == nil, isIncognito == incognito, folder == originalFolder else { return false }
+        return bindNativePage(page, api: api)
+    }
+
+    private func bindNativePage(_ page: OpaquePointer, api: NativeHostedPageAPI) -> Bool {
+        guard let contents = api.contents(page) else { return false }
         NativeHostedPages.nextToken += 1
         let token = NativeHostedPages.nextToken
         native = (api, page, token)
         NativeHostedPages.running[token] = self
-        guard api.observe(page, UnsafeMutableRawPointer(bitPattern: token), NativeHostedPages.observer) != 0,
-              let contents = api.contents(page) else {
-            api.close(page)
-            stopNativePage()
-            return
+        guard api.observe(page, UnsafeMutableRawPointer(bitPattern: token), NativeHostedPages.observer) != 0 else {
+            NativeHostedPages.running.removeValue(forKey: token)
+            native = nil
+            return false
         }
         isCreated = true
         if let audioMuteChoice { _ = api.setAudioMuted?(page, audioMuteChoice ? 1 : 0) }
@@ -638,6 +660,7 @@ public final class CraBrowser: NSObject {
             return edit(contents, command) != 0
         }
         view.startViewportUpdates { [weak self] in self?.syncViewport() }
+        return true
     }
 
     func stopNativePage() {

@@ -70,6 +70,7 @@
 #include "cra/page_menu_labels.h"
 #include "components/find_in_page/find_result_observer.h"
 #include "cra/windows/hosted_document_start_win.h"
+#include "cra/windows/hosted_tab_adoption_win.h"
 #include "cra/windows/hosted_translate_win.h"
 #include "net/base/net_errors.h"
 #include "net/cert/x509_util.h"
@@ -86,6 +87,10 @@ struct CraWindowsPage final : public content::WebContentsObserver,
   ~CraWindowsPage() override;
 
   void SetObserver(void* context, CraPageObserver callback);
+  void AnnounceAdoptedState();
+  void DidOpenRequestedURL(content::WebContents*, content::RenderFrameHost*, const GURL&,
+                           const content::Referrer&, WindowOpenDisposition, ui::PageTransition,
+                           bool, bool) override;
   void RequestNewTab(const GURL& url, bool background) { Notify(CraPageNewTabRequested, &url, background); }
   void RequestLinkWindow(const GURL& url, CraHostedLinkWindow kind);
   void ReportExclusiveAccess(int notice, bool force_update);
@@ -280,6 +285,35 @@ void cra::InstallWindowsHostedPageMenuHooks() {
 CraWindowsPage::CraWindowsPage(content::WebContents* page)
     : content::WebContentsObserver(page), contents(page->GetWeakPtr()) {
   page->SetUserData(HostedPageHandleKey(), std::make_unique<HostedPageHandle>(this));
+}
+
+void CraWindowsPage::DidOpenRequestedURL(content::WebContents* opened,
+                                             content::RenderFrameHost*,
+                                             const GURL& target,
+                                             const content::Referrer&,
+                                             WindowOpenDisposition,
+                                             ui::PageTransition,
+                                             bool, bool) {
+  if (contents && opened && contents.get() != opened) {
+    cra::RecordHostedTabOpener(*opened, *contents, target);
+  }
+}
+
+void CraWindowsPage::AnnounceAdoptedState() {
+  if (!contents) {
+    return;
+  }
+  auto* entry = contents->GetController().GetLastCommittedEntry();
+  if (entry) {
+    const auto& url = entry->GetURL();
+    Notify(CraPageCommitted, &url);
+    if (!contents->IsLoading()) {
+      Notify(CraPageLoadFinished, &url, entry->GetHttpStatusCode());
+    }
+  }
+  if (contents->IsLoading()) {
+    Notify(CraPageLoadingStarted);
+  }
 }
 
 void CraWindowsPage::RequestLinkWindow(const GURL& url, CraHostedLinkWindow kind) {
@@ -707,7 +741,7 @@ bool HasExistingProfileFiles(const base::FilePath& path) {
 BrowserWindowInterface* FindOrCreateHost(Profile& profile) {
   BrowserWindowInterface* result = nullptr;
   GlobalBrowserCollection::GetInstance()->ForEach([&](BrowserWindowInterface* candidate) {
-    if (candidate->GetProfile() != &profile || !cra::IsHostedBrowser(*candidate) ||
+    if (candidate->GetProfile() != &profile || (!cra::IsHostedBrowser(*candidate) || cra::IsObservedStrayBrowser(*candidate)) ||
         candidate->IsDeleteScheduled() ||
         UnloadController::From(candidate)->is_attempting_to_close_browser()) {
       return true;
@@ -715,7 +749,9 @@ BrowserWindowInterface* FindOrCreateHost(Profile& profile) {
     result = candidate;
     return false;
   });
-  return result ? result : cra::CreateHostedBrowser(profile);
+  if (!result) result = cra::CreateObservedHostedBrowser(profile);
+  if (result) cra::ObserveHostedTabStrip(*result);
+  return result;
 }
 
 }  // namespace
@@ -1004,6 +1040,46 @@ int __cdecl CraUpdateHostedProfilePreference(const wchar_t* folder,
   return profile && name &&
          cra::UpdatePreferenceJSON(*profile->GetPrefs(), name,
                                    json ? std::optional<std::string_view>(json) : std::nullopt);
+}
+
+bool cra::AdoptHostedTab(content::WebContents& page,
+                         content::WebContents* opener,
+                         const GURL& target,
+                         bool background,
+                         CraHostedTabRoute route,
+                         CraHostedTabAdopter adopter) {
+  auto* profile = Profile::FromBrowserContext(page.GetBrowserContext());
+  if (page.IsBeingDestroyed() || FindHostedPage(&page) || !profile ||
+      !target.is_valid() || target.SchemeIs("cra")) {
+    return false;
+  }
+  auto* original = profile->GetOriginalProfile();
+  if (profile->IsOffTheRecord() &&
+      original->GetPrimaryOTRProfile(/*create_if_needed=*/false) != profile) {
+    return false;
+  }
+  const auto folder = original->GetPath().BaseName().value();
+  if (LoadedHostedProfile(folder.c_str()) != original) {
+    return false;
+  }
+  if (!page.GetUserData(views::CraHostedPageKey())) {
+    page.SetUserData(views::CraHostedPageKey(), std::make_unique<base::SupportsUserData::Data>());
+  }
+  auto handle = std::make_unique<CraWindowsPage>(&page);
+  auto* from = FindHostedPage(opener);
+  if (!adopter(handle.get(), from, target.spec().c_str(), folder.c_str(),
+               profile->IsOffTheRecord(), background, route)) {
+    return false;
+  }
+  auto* adopted = handle.release();
+  if (adopted->contents) {
+    cra::InstallHostedDocumentStart(*adopted->contents);
+    if (cra::g_hosted_website_color_scheme) {
+      adopted->contents->NotifyPreferencesChanged();
+    }
+    adopted->AnnounceAdoptedState();
+  }
+  return true;
 }
 
 CraWindowsPage* __cdecl CraCreateHostedWebContents(const wchar_t* profile_folder,

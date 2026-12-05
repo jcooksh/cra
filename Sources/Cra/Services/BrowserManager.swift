@@ -2694,7 +2694,14 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         let effectiveSourceSpace = sourceSpace ?? store.focusedSpaceID(window: windowID)
         let standalone = browser.isIncognito || store.isStandalone(window: windowID) || store.isStandalone(space: effectiveSourceSpace)
         if let targetSpace = store.settings.space(forLinkURL: url, currentSpaceID: effectiveSourceSpace,
-                                                  isStandalone: standalone, spaceAvailable: { self.isRouteSpaceAvailable($0) }) {
+                                                  isStandalone: standalone, spaceAvailable: { space in
+            #if os(Windows)
+            if let origin = CraCEFRuntime.adoptingProfileFolder, self.store.profileDirectoryName(space: space) != origin {
+                return false
+            }
+            #endif
+            return self.isRouteSpaceAvailable(space)
+        }) {
             let tab = store.createTab(url: url, in: targetSpace, select: !background, parent: nil, index: nil,
                                       window: windowID, referrer: source)
             if store.profilePath(space: targetSpace) != browser.profilePath {

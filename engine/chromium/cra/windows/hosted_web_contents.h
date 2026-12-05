@@ -10,6 +10,24 @@ extern "C" {
 
 typedef struct CraWindowsPage CraWindowsPage;
 
+enum CraHostedTabRoute {
+  CraHostedPopup = 0,
+  CraHostedExtensionTab = 1,
+  CraHostedStrayTab = 2,
+};
+
+// Called after Chromium returns from the tab insertion stack. All arguments
+// are borrowed until the callback returns; only a successful callback takes
+// ownership of the handle. The underlying tab stays in its original strip.
+typedef int(__cdecl* CraHostedTabAdopter)(CraWindowsPage* page,
+                                         CraWindowsPage* opener,
+                                         const char* url,
+                                         const wchar_t* original_profile,
+                                         int off_the_record,
+                                         int background,
+                                         int route);
+__declspec(dllexport) int __cdecl CraConfigureHostedTabAdoption(CraHostedTabAdopter adopter);
+
 typedef struct CraHostedProfileLoad CraHostedProfileLoad;
 typedef void(__cdecl* CraHostedProfileLoaded)(void* context, int loaded);
 
