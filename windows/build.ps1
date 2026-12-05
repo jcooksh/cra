@@ -119,7 +119,8 @@ $coreLibrary = $null
 if ($FullCore) {
     . (Join-Path $PSScriptRoot 'DisplayProjection.ps1')
     $displayProjection = Build-CraDisplayProjection -Compiler $swift -CompilerFlags $common -IntermediateDirectory $work
-    $common += '-I', $displayProjection.Include
+    $common += '-I', $displayProjection.Include, '-I', (Join-Path $frameworks 'IOKitPowerSources/Native')
+    Build-Framework 'IOKitPowerSources'
     Build-Framework 'AVFoundation'
     . (Join-Path $PSScriptRoot 'FullCore.ps1')
     if (!$TranslatorExecutable) {
@@ -141,14 +142,13 @@ if ($application) {
         $common += @('-I', (Join-Path $frameworks 'Sparkle/UpdateHost/include'),
             '-I', (Join-Path $frameworks 'CraCEF/Transport/include'), '-I', (Join-Path $frameworks 'CraCEF/HostedStartup'),
             '-I', (Join-Path $frameworks 'Carbon/Native'),
-            '-I', (Join-Path $frameworks 'IOKitPowerSources/Native'), '-I', $security)
+            '-I', $security)
         . (Join-Path $PSScriptRoot 'CryptoCompatibility.ps1')
         $crypto = Build-CraCryptoCompatibility -Compiler $swift -ScratchDirectory (Join-Path $work 'crypto')
         $common += '-I', $crypto.ModuleDirectory, '-module-alias', 'CryptoKit=Crypto'
         . (Join-Path $PSScriptRoot 'SecurityCompatibility.ps1')
         $securityObjects = Build-CraSecurityCompatibility -Compiler $swift -CompilerFlags $common -IntermediateDirectory $work
         Build-Framework 'Carbon'
-        Build-Framework 'IOKitPowerSources'
         Build-Framework 'CraCEF'
         Build-Framework 'Sparkle' @($updateConfig)
     }
@@ -255,10 +255,12 @@ $nativeSources = @(
     @{ Directory = $commonCrypto; File = 'CommonCrypto.c'; Standard = '/std:c17' }
     @{ Directory = $syncIdentity; File = 'SyncIdentity.cpp'; Standard = '/std:c++17' }
 )
+if ($FullCore) {
+    $nativeSources += @{ Directory = (Join-Path $frameworks 'IOKitPowerSources/Native'); File = 'PowerSource.c'; Standard = '/std:c17' }
+}
 if ($BuildApplication) {
     $nativeSources += @(
         @{ Directory = (Join-Path $frameworks 'Carbon/Native'); File = 'CarbonKeyboard.c'; Standard = '/std:c17' }
-        @{ Directory = (Join-Path $frameworks 'IOKitPowerSources/Native'); File = 'PowerSource.c'; Standard = '/std:c17' }
         @{ Directory = (Join-Path $frameworks 'CraCEF/Transport'); File = 'CraCefTransport.cpp'; Standard = '/std:c++17' }
     )
 } else {
@@ -332,7 +334,8 @@ if ($FullCore) { $coreArguments = @('-D', 'CRA_COMPLETE_CORE', $coreLibrary)
     $sources += (Join-Path $test 'IconPixelChecks.swift'), (Join-Path $test 'WindowIconChecks.swift'), (Join-Path $test 'HostedQuitChecks.swift')
     $sources += $loopObserver, (Join-Path $test 'MainLoopChecks.swift')
     $sources += (Join-Path $repo 'Sources/Cra/UI/ReduceTransparency.swift'), (Join-Path $test 'DisplayAccessibilityChecks.swift')
-    $coreArguments += (Join-Path $work 'os.obj'), (Join-Path $work 'AVFoundation.obj'), '-Xlinker', 'runtimeobject.lib'
+    $coreArguments += (Join-Path $work 'os.obj'), (Join-Path $work 'AVFoundation.obj'), (Join-Path $work 'IOKitPowerSources.obj'),
+        '-Xlinker', 'runtimeobject.lib', '-Xlinker', 'powrprof.lib'
     $coreArguments += $displayProjection.Objects
 }
 else { $sources += $foundationSupport }
