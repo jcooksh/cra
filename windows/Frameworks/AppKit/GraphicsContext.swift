@@ -58,7 +58,10 @@ public final class NSGraphicsContext {
     }
 
     #if os(Windows)
-    public convenience init?(bitmapImageRep: NSBitmapImageRep) { self.init(bitmapImageRep.context) }
+    public convenience init?(bitmapImageRep: NSBitmapImageRep) {
+        guard let context = bitmapImageRep.context else { return nil }
+        self.init(context)
+    }
 
     static func paint(_ view: NSView, in dc: UnsafeMutableRawPointer, clip: NSRect, opacity: CGFloat,
                       windowHeight: CGFloat, scale: CGFloat) {

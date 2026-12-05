@@ -103,14 +103,8 @@ final class CaptureEditorView: NSView, CaptureEditing {
         else { return nil }
         rep.size = sheet.bounds.size
         sheet.cacheDisplay(in: sheet.bounds, to: rep)
-        guard let drawing = rep.cgImage, let space = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
-        let all = CGRect(x: 0, y: 0, width: w, height: h)
-        ctx.draw(image, in: all)
-        ctx.draw(drawing, in: all)
-        return ctx.makeImage()
+        guard let drawing = rep.cgImage else { return nil }
+        return CaptureImageComposition.flatten(image, overlay: drawing)
     }
 }
 

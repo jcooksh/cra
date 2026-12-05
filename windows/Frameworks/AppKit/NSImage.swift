@@ -13,7 +13,7 @@ public final class NSImage {
     public let size: NSSize
 
     #if os(Windows)
-    private let pixels: Data?
+    private let bitmap: CGImage?
     private var drawing: ((NSRect) -> Bool)?
     private var drawingIsFlipped = false
 
@@ -21,15 +21,15 @@ public final class NSImage {
         self.size = size
         self.drawing = drawingHandler
         drawingIsFlipped = flipped
-        pixels = nil
+        bitmap = nil
         sourceURL = nil
         systemSymbolName = nil
         accessibilityDescription = nil
     }
 
-    private init(pixels: Data, size: NSSize) {
-        self.pixels = pixels
-        self.size = size
+    public init(cgImage: CGImage, size: NSSize) {
+        bitmap = cgImage
+        self.size = size == .zero ? NSSize(width: cgImage.width, height: cgImage.height) : size
         sourceURL = nil
         systemSymbolName = nil
         accessibilityDescription = nil
@@ -38,12 +38,18 @@ public final class NSImage {
     /// Takes ownership of a buffer allocated by CraDrawing.
     @_spi(WindowsDrawing) public init?(bitmap: CraImagePixels, sourceURL: URL? = nil) {
         guard let pointer = bitmap.pixels else { return nil }
+        let width = Int(bitmap.width), height = Int(bitmap.height)
+        guard width > 0, height > 0, width <= 16_777_216 / height else {
+            craFreeImageBuffer(pointer)
+            return nil
+        }
         self.sourceURL = sourceURL
         systemSymbolName = nil
         accessibilityDescription = nil
-        size = NSSize(width: Int(bitmap.width), height: Int(bitmap.height))
-        pixels = Data(bytesNoCopy: pointer, count: Int(bitmap.width) * Int(bitmap.height) * 4,
-                      deallocator: .custom { buffer, _ in craFreeImageBuffer(buffer) })
+        size = NSSize(width: width, height: height)
+        let pixels = Data(bytesNoCopy: pointer, count: width * height * 4,
+                          deallocator: .custom { buffer, _ in craFreeImageBuffer(buffer) })
+        self.bitmap = CGImage(width: width, height: height, alphaInfo: .premultipliedFirst, windowsBGRA: pixels)
     }
 
     public convenience init?(contentsOfFile path: String) {
@@ -69,16 +75,13 @@ public final class NSImage {
     }
 
     @_spi(WindowsDrawing) public var windowsBitmap: CGImage? {
-        if let pixels {
-            return CGImage(width: Int(size.width), height: Int(size.height), alphaInfo: .premultipliedFirst,
-                           windowsBGRA: pixels)
-        }
+        if let bitmap { return bitmap.hasValidWindowsBitmap ? bitmap : nil }
         return renderBitmap(size: size, scaleX: 1, scaleY: 1)
     }
 
     public func cgImage(forProposedRect proposedRect: UnsafeMutablePointer<NSRect>?, context: NSGraphicsContext?,
                         hints: [NSImageHintKey: Any]?) -> CGImage? {
-        if pixels != nil { return windowsBitmap }
+        if bitmap != nil { return windowsBitmap }
         let logicalSize = proposedRect?.pointee.size ?? size
         let scale: (CGFloat, CGFloat)
         if let transform = hints?[.ctm] as? AffineTransform {
@@ -119,20 +122,20 @@ public final class NSImage {
 
     @_spi(WindowsDrawing) public func templateImage() -> NSImage? {
         guard let bitmap = windowsBitmap else { return nil }
-        let image = NSImage(pixels: bitmap.windowsBGRA, size: NSSize(width: bitmap.width, height: bitmap.height))
+        let image = NSImage(cgImage: bitmap, size: size)
         image.isTemplate = true
         return image
     }
 
     public func gaussianBlurredImage(width: UInt32, sigma: Float) -> NSImage? {
-        guard let pixels else { return nil }
-        var bitmap = CraImagePixels()
-        let rendered = pixels.withUnsafeBytes { bytes in
+        guard let bitmap, bitmap.hasValidWindowsBitmap else { return nil }
+        var output = CraImagePixels()
+        let rendered = bitmap.windowsBGRA.withUnsafeBytes { bytes in
             craCreateBlurredImage(bytes.baseAddress?.assumingMemoryBound(to: UInt8.self),
-                                  UInt32(size.width), UInt32(size.height), width, sigma, &bitmap)
+                                  UInt32(bitmap.width), UInt32(bitmap.height), width, sigma, &output)
         }
         guard rendered != 0 else { return nil }
-        return NSImage(bitmap: bitmap)
+        return NSImage(bitmap: output)
     }
 
     public func draw(in rect: NSRect) { draw(in: rect, tint: nil) }
@@ -142,8 +145,8 @@ public final class NSImage {
         if let image = drawing != nil ? renderBitmap(size: rect.size, scaleX: hypot(context.ctm.a, context.ctm.b),
                                                        scaleY: hypot(context.ctm.c, context.ctm.d)) : nil {
             drawBitmap(image.windowsBGRA, width: image.width, height: image.height, in: rect, context: context, tint: tint)
-        } else if let pixels {
-            drawBitmap(pixels, width: Int(size.width), height: Int(size.height), in: rect, context: context, tint: tint)
+        } else if let bitmap, bitmap.hasValidWindowsBitmap {
+            drawBitmap(bitmap.windowsBGRA, width: bitmap.width, height: bitmap.height, in: rect, context: context, tint: tint)
         } else if let systemSymbolName {
             let side = min(rect.width, rect.height)
             let arm = side * 0.29
@@ -470,7 +473,7 @@ public final class NSImage {
         self.size = NSSize(width: size, height: size)
         symbolStroke = stroke
         #if os(Windows)
-        pixels = nil
+        bitmap = nil
         #endif
     }
 }
@@ -481,24 +484,24 @@ public enum NSImageHintKey: Hashable { case ctm }
 extension NSImage: NSPasteboardWriting {
     public convenience init?(pasteboard: NSPasteboard) {
         guard let source = pasteboard.pasteboardItems?.lazy.compactMap(\.image).first,
-              let pixels = source.pixels else { return nil }
-        self.init(pixels: pixels, size: source.size)
+              let bitmap = source.bitmap else { return nil }
+        self.init(cgImage: bitmap, size: source.size)
     }
 
     public func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
-        pixels == nil ? [] : [.png, .windowsDIB]
+        bitmap?.hasValidWindowsBitmap == true ? [.png, .windowsDIB] : []
     }
 
     public func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
-        guard let pixels else { return nil }
+        guard let bitmap, bitmap.hasValidWindowsBitmap else { return nil }
         if type == .windowsDIB {
-            return WindowsClipboardBitmap.makeDIB(fromBGRA: pixels, width: Int(size.width), height: Int(size.height))
+            return WindowsClipboardBitmap.makeDIB(fromBGRA: bitmap.windowsBGRA, width: bitmap.width, height: bitmap.height)
         }
         guard type == .png else { return nil }
         var bytes: UnsafeMutablePointer<UInt8>?
         var length: UInt32 = 0
-        let encoded = pixels.withUnsafeBytes {
-            craEncodeImageBGRA($0.bindMemory(to: UInt8.self).baseAddress, UInt32(size.width), UInt32(size.height),
+        let encoded = bitmap.windowsBGRA.withUnsafeBytes {
+            craEncodeImageBGRA($0.bindMemory(to: UInt8.self).baseAddress, UInt32(bitmap.width), UInt32(bitmap.height),
                                0, 0, &bytes, &length)
         }
         guard encoded != 0, let bytes else { return nil }

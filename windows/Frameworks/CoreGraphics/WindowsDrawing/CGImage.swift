@@ -6,6 +6,11 @@ public final class CGImage {
     public let width: Int
     public let height: Int
     public let alphaInfo: CGImageAlphaInfo
+    public var colorSpace: CGColorSpace? { CGColorSpace(name: CGColorSpace.sRGB) }
+
+    @_spi(WindowsDrawing) public var hasValidWindowsBitmap: Bool {
+        width > 0 && height > 0 && width <= 16_777_216 / height && windowsBGRA.count == width * height * 4
+    }
 
     @_spi(WindowsDrawing) public let windowsBGRA: Data
 

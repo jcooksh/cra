@@ -204,6 +204,12 @@ public final class CGContext {
         output(.draw(path: devicePath, mode: mode, state: state))
     }
 
+    #if os(Windows)
+    public func draw(_ image: CGImage, in rect: CGRect) {
+        drawWindowsBGRA(image.windowsBGRA, width: image.width, height: image.height, in: rect)
+    }
+    #endif
+
     /// Paint premultiplied top-down BGRA pixels into a rectangle in user space.
     public func drawWindowsBGRA(_ pixels: Data, width: Int, height: Int, in rect: CGRect) {
         guard width > 0, height > 0, width <= 16_777_216 / height,
