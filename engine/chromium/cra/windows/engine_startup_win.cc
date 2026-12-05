@@ -100,13 +100,22 @@ Lifecycle& GetLifecycle() {
 constexpr size_t kMaxRelaunchBytes = 256 * 1024;
 constexpr size_t kMaxRelaunchURLs = 256;
 
-bool AddRelaunchURL(std::string_view input,
-                    std::vector<std::string>& urls,
-                    size_t& total_size) {
-  if (input.empty() || input.size() > kMaxRelaunchBytes - total_size ||
-      urls.size() >= kMaxRelaunchURLs ||
-      input.find_first_of("\\\r\n\t ") != std::string_view::npos ||
-      input.find('\0') != std::string_view::npos) {
+bool ValidRelaunchProjection(std::string_view input,
+                             size_t count,
+                             size_t total_size) {
+  return input.size() < kMaxRelaunchBytes - total_size &&
+         count < kMaxRelaunchURLs &&
+         input.find_first_of("\\\r\n\t ") == std::string_view::npos &&
+         input.find('\0') == std::string_view::npos && base::IsStringUTF8(input) &&
+         (base::StartsWith(input, "http://", base::CompareCase::INSENSITIVE_ASCII) ||
+          base::StartsWith(input, "https://",
+                           base::CompareCase::INSENSITIVE_ASCII));
+}
+
+bool AddCanonicalRelaunchURL(std::string_view input,
+                             std::vector<std::string>& urls,
+                             size_t& total_size) {
+  if (!ValidRelaunchProjection(input, urls.size(), total_size)) {
     return false;
   }
   const GURL url(input);
@@ -132,7 +141,17 @@ void FormatHostedRelaunch(base::CommandLine& notification) {
   base::CommandLine hosted(notification.GetProgram());
   hosted.AppendSwitch("cra-hosted-browser");
   hosted.AppendSwitchPath(switches::kUserDataDir, lifecycle.relaunch_profile);
+  // Chromium has registered its URL schemes and initialized ICU by the time
+  // the hosted ProcessSingleton attempts to notify an existing browser.
+  std::vector<std::string> urls;
+  size_t total_size = 0;
   for (const auto& url : lifecycle.relaunch_urls) {
+    if (!AddCanonicalRelaunchURL(url, urls, total_size)) {
+      notification = std::move(hosted);
+      return;
+    }
+  }
+  for (const auto& url : urls) {
     hosted.AppendArg(url);
   }
   notification = std::move(hosted);
@@ -168,7 +187,7 @@ void ReceiveHostedRelaunch(const base::CommandLine& notification) {
   std::vector<std::string> urls;
   size_t total_size = 0;
   for (const auto& arg : notification.GetArgs()) {
-    if (!AddRelaunchURL(base::WideToUTF8(arg), urls, total_size)) {
+    if (!AddCanonicalRelaunchURL(base::WideToUTF8(arg), urls, total_size)) {
       return;
     }
   }
@@ -605,13 +624,17 @@ extern "C" __declspec(dllexport) int __cdecl CraConfigureHostedRelaunch(
   }
   std::vector<std::string> urls;
   size_t total_size = 0;
+  // The Swift entry registers links before ChromeMain. GURL would consume the
+  // scheme registry before Chromium has registered its additional schemes.
   if (size) {
     for (auto url : base::SplitStringPiece(
              std::string_view(projected_urls, size), "\n",
              base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL)) {
-      if (!AddRelaunchURL(url, urls, total_size)) {
+      if (!ValidRelaunchProjection(url, urls.size(), total_size)) {
         return 0;
       }
+      total_size += url.size() + 1;
+      urls.emplace_back(url);
     }
   }
   auto& lifecycle = GetLifecycle();
