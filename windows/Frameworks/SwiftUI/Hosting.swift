@@ -809,16 +809,11 @@ open class NSHostingView<Content: View>: NSView {
     private var renderGeneration = 0
     private var updateSheetsPending = false
     private var presentedSheets: [[HostedPosition]: PresentedHostingSheet] = [:]
-    private var appearanceObserver: NSObjectProtocol?
 
     public init(rootView: Content) {
         self.rootView = rootView
         super.init(frame: .zero)
         clipsToBounds = true
-        appearanceObserver = NotificationCenter.default.addObserver(forName: NSApplication.appearanceDidChangeNotification,
-                                                                    object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.render() }
-        }
         render()
         frame.size = fittingSize
     }
@@ -826,8 +821,12 @@ open class NSHostingView<Content: View>: NSView {
     public required init?(coder: NSCoder) { return nil }
 
     deinit {
-        if let appearanceObserver { NotificationCenter.default.removeObserver(appearanceObserver) }
         mounted.unmount()
+    }
+
+    open override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        render()
     }
 
     open override var fittingSize: NSSize { mounted.minimumSize(horizontal: true) }

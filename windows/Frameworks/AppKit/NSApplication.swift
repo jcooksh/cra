@@ -56,7 +56,7 @@ public final class NSApplication: NSObject {
 
     public var appearance: NSAppearance? {
         didSet {
-            if appearance != oldValue { notifyAppearanceChange() }
+            notifyAppearanceChange(from: oldValue ?? systemAppearance)
         }
     }
     public private(set) var systemAppearance = NSAppearance.light
@@ -68,8 +68,9 @@ public final class NSApplication: NSObject {
         guard dark >= 0 else { return }
         let next = dark == 0 ? NSAppearance.light : NSAppearance.dark
         guard next != systemAppearance else { return }
+        let previous = effectiveAppearance
         systemAppearance = next
-        notifyAppearanceChange()
+        notifyAppearanceChange(from: previous)
     }
 
     func scheduleSystemAppearanceRefresh() {
@@ -81,8 +82,10 @@ public final class NSApplication: NSObject {
         }
     }
 
-    private func notifyAppearanceChange() {
-        NotificationCenter.default.post(name: Self.appearanceDidChangeNotification, object: self)
+    private func notifyAppearanceChange(from previous: NSAppearance) {
+        guard previous != effectiveAppearance else { return }
+        NotificationCenter.default.post(name: Self.appearanceDidChangeNotification, object: self,
+                                        userInfo: ["previousAppearance": previous])
     }
 
     /// Sets the icon on existing and future HWNDs owned by the application thread.

@@ -13,6 +13,18 @@ open class NSWindow: NSResponder {
     public static let didResignKeyNotification = Notification.Name("NSWindowDidResignKeyNotification")
     public static let didMiniaturizeNotification = Notification.Name("NSWindowDidMiniaturizeNotification")
     public static let didDeminiaturizeNotification = Notification.Name("NSWindowDidDeminiaturizeNotification")
+    #if os(Windows)
+    private var appearanceObserver: NSObjectProtocol?
+    public var appearance: NSAppearance? {
+        didSet { updateAppearance(from: oldValue ?? NSApplication.shared.effectiveAppearance) }
+    }
+    public var effectiveAppearance: NSAppearance { appearance ?? NSApplication.shared.effectiveAppearance }
+
+    private func updateAppearance(from previous: NSAppearance) {
+        if previous != effectiveAppearance { contentView?.inheritedAppearanceChanged(from: previous) }
+    }
+    #endif
+
     public weak var delegate: (any NSWindowDelegate)?
     public internal(set) weak var windowController: NSWindowController?
 
@@ -311,7 +323,22 @@ open class NSWindow: NSResponder {
         frame = contentRect
         self.styleMask = styleMask
         super.init()
+        #if os(Windows)
+        appearanceObserver = NotificationCenter.default.addObserver(forName: NSApplication.appearanceDidChangeNotification,
+                                                                    object: NSApplication.shared, queue: nil) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, self.appearance == nil, let old = note.userInfo?["previousAppearance"] as? NSAppearance else { return }
+                self.updateAppearance(from: old)
+            }
+        }
+        #endif
         contentView = NSView(frame: NSRect(origin: .zero, size: contentRect.size))
+    }
+
+    deinit {
+        #if os(Windows)
+        if let appearanceObserver { NotificationCenter.default.removeObserver(appearanceObserver) }
+        #endif
     }
 
     open var canBecomeKey: Bool { styleMask.contains(.titled) || styleMask.contains(.resizable) }

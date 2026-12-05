@@ -44,11 +44,27 @@ open class NSView: NSResponder {
     open var fittingSize: NSSize { bounds.size }
     #if os(Windows)
     public var appearance: NSAppearance? {
-        didSet { if appearance != oldValue { setNeedsDisplay(bounds) } }
+        didSet { updateAppearance(from: oldValue ?? inheritedAppearance) }
     }
-    @MainActor public var effectiveAppearance: NSAppearance {
-        appearance ?? superview?.effectiveAppearance ?? NSApplication.shared.effectiveAppearance
+    private var inheritedAppearance: NSAppearance {
+        superview?.effectiveAppearance ?? attachedWindow?.effectiveAppearance ?? NSApplication.shared.effectiveAppearance
     }
+    public var effectiveAppearance: NSAppearance { appearance ?? inheritedAppearance }
+
+    func inheritedAppearanceChanged(from previous: NSAppearance) {
+        if appearance == nil { updateAppearance(from: previous) }
+    }
+
+    private func updateAppearance(from previous: NSAppearance) {
+        guard effectiveAppearance != previous else { return }
+        viewDidChangeEffectiveAppearance()
+        setNeedsDisplay(bounds)
+        for child in subviews where child.superview === self {
+            child.inheritedAppearanceChanged(from: previous)
+        }
+    }
+
+    open func viewDidChangeEffectiveAppearance() {}
     #endif
     public private(set) var registeredDraggedTypes: [NSPasteboard.PasteboardType] = []
 
@@ -366,6 +382,9 @@ open class NSView: NSResponder {
         if view.superview === self {
             subviews.removeAll { $0 === view }
         } else {
+            #if os(Windows)
+            let oldAppearance = view.effectiveAppearance
+            #endif
             let oldWindow = view.window
             let newWindow = window
             view.viewWillMove(toSuperview: self)
@@ -378,6 +397,9 @@ open class NSView: NSResponder {
             subviews.insert(view, at: index)
             view.viewDidMoveToSuperview()
             if oldWindow !== newWindow { view.notifyWindowDidChange() }
+            #if os(Windows)
+            view.inheritedAppearanceChanged(from: oldAppearance)
+            #endif
             view.invalidateInteractionGeometry()
             setNeedsDisplay(bounds)
             return
@@ -402,20 +424,32 @@ open class NSView: NSResponder {
 
     public func removeFromSuperview() {
         guard let parent = superview else { return }
+        #if os(Windows)
+        let oldAppearance = effectiveAppearance
+        #endif
         let hadWindow = window != nil
         viewWillMove(toSuperview: nil)
         if hadWindow { notifyWindowWillChange(to: nil) }
         parent.detachChild(self)
         viewDidMoveToSuperview()
         if hadWindow { notifyWindowDidChange() }
+        #if os(Windows)
+        inheritedAppearanceChanged(from: oldAppearance)
+        #endif
         invalidateInteractionGeometry()
     }
 
     func attach(to window: NSWindow?) {
         guard attachedWindow !== window else { return }
+        #if os(Windows)
+        let oldAppearance = effectiveAppearance
+        #endif
         notifyWindowWillChange(to: window)
         attachedWindow = window
         notifyWindowDidChange()
+        #if os(Windows)
+        inheritedAppearanceChanged(from: oldAppearance)
+        #endif
         invalidateInteractionGeometry()
     }
 

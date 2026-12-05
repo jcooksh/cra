@@ -209,6 +209,7 @@ private final class FrameworkChecks {
                 .combinedSessionState, eventType: .leftMouseDown) == .infinity,
                 "Windows session idle clock starts without a recorded Cra click")
             MainActor.assumeIsolated {
+                for (passed, message) in checkViewAppearance(in: window) { check(passed, message) }
                 for (passed, message) in checkViewGeometry() { check(passed, message) }
                 for (passed, message) in checkColorBridge() { check(passed, message) }
                 check(checkAppKitObservation(), "AppKit exposes Swift Observation and tracks selected item changes")
