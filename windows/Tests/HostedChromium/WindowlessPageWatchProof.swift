@@ -10,7 +10,7 @@ enum WindowlessPageWatchProof {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         let manifest = """
             {"name":"Cra Windowless Isolation Fixture","version":"1.0","manifest_version":3,
-             "content_scripts":[{"matches":["http://127.0.0.1/*"],
+             "content_scripts":[{"matches":["http://127.0.0.1/page-watch-*"],
                                  "js":["marker.js"],"run_at":"document_end","all_frames":true}]}
             """
         try manifest.write(to: folder.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
