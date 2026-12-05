@@ -739,14 +739,20 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             return false
         }
 
-        func nativeInspectorIsForeground() -> Bool {
-            guard let window = GetForegroundWindow() else { return false }
-            var process: DWORD = 0
-            GetWindowThreadProcessId(window, &process)
-            guard process == GetCurrentProcessId(), IsWindowVisible(window) else { return false }
-            var title = [WCHAR](repeating: 0, count: 256)
-            guard GetWindowTextW(window, &title, Int32(title.count)) > 0 else { return false }
-            return String(decodingCString: title, as: UTF16.self).hasPrefix("DevTools")
+        func inspectorWindows() -> [(title: String, foreground: Bool)] {
+            var results: [(String, Bool)] = []
+            let front = GetForegroundWindow()
+            var candidate = GetTopWindow(nil)
+            while let window = candidate {
+                defer { candidate = GetWindow(window, UINT(GW_HWNDNEXT)) }
+                var process: DWORD = 0
+                GetWindowThreadProcessId(window, &process)
+                guard process == GetCurrentProcessId(), IsWindowVisible(window) else { continue }
+                var title = [WCHAR](repeating: 0, count: 256)
+                guard GetWindowTextW(window, &title, Int32(title.count)) > 0 else { continue }
+                results.append((String(decodingCString: title, as: UTF16.self), front == window))
+            }
+            return results
         }
 
         func verify(_ page: CraBrowser, expectedPath: String) async -> Bool {
@@ -758,26 +764,39 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 script.src = '\(scriptURL.absoluteString)';
                 document.head.appendChild(script);
                 """)
-            guard await wait(until: { page.currentTitle == "Cra mapped script ready" }) else { return false }
+            guard await wait(until: { page.currentTitle == "Cra mapped script ready" }) else {
+                note("DevTools fixture script failed to load for \(expectedPath): \(page.currentTitle)")
+                return false
+            }
             page.devToolsAction = "console"
             page.showDevTools()
             guard await wait(until: {
-                page.hasDevTools && devToolsOpened.contains(identity) && nativeInspectorIsForeground()
-            }) else { return false }
+                page.hasDevTools && devToolsOpened.contains(identity) &&
+                    inspectorWindows().contains { $0.foreground && $0.title.hasPrefix("DevTools") }
+            }) else {
+                note("DevTools open state for \(expectedPath): native=\(page.hasDevTools), opened=\(devToolsOpened.contains(identity)), windows=\(inspectorWindows())")
+                return false
+            }
+            note("PASS Chromium's actual DevTools window opened in the foreground for \(expectedPath)")
             page.executeJavaScript("""
                 (async () => {
                     if (location.protocol !== 'devtools:' || !location.pathname.startsWith('/bundled/') ||
                         new URLSearchParams(location.search).get('panel') !== 'console') return;
+                    const mark = message => document.title = 'Cra DevTools proof: ' + message;
+                    mark('started');
                     const sdk = await import('./core/sdk/sdk.js');
                     const target = sdk.TargetManager.TargetManager.instance().primaryPageTarget();
                     const debuggerModel = target?.model(sdk.DebuggerModel.DebuggerModel);
-                    if (!debuggerModel) return;
+                    if (!debuggerModel) { mark('no debugger model'); return; }
+                    mark('found debugger model');
                     for (let attempt = 0; attempt < 40; attempt++) {
                         const script = debuggerModel.scriptsForSourceURL('\(scriptURL.absoluteString)')[0];
                         const map = script && await debuggerModel.sourceMapManager().sourceMapForClientPromise(script);
                         if (map?.sourceURLs().some(url => url.endsWith('/devtools-source.ts'))) {
+                            mark('source map resolved');
                             const context = target.model(sdk.RuntimeModel.RuntimeModel)?.defaultExecutionContext();
-                            await context?.evaluate({
+                            if (!context) { mark('missing execution context'); return; }
+                            await context.evaluate({
                                 expression: "if (location.pathname === '\(expectedPath)') document.title = 'Cra inspected \(expectedPath)'",
                                 silent: true, returnByValue: true,
                             }, false, false);
@@ -785,11 +804,18 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                         }
                         await new Promise(resolve => setTimeout(resolve, 75));
                     }
-                })();
+                })().catch(error => document.title = 'Cra DevTools proof: ' + error.name);
                 """, inDevTools: true)
-            guard await wait(until: { page.currentTitle == "Cra inspected \(expectedPath)" }) else { return false }
+            guard await wait(until: { page.currentTitle == "Cra inspected \(expectedPath)" }) else {
+                note("DevTools target/source map for \(expectedPath): page=\(page.currentTitle), windows=\(inspectorWindows())")
+                return false
+            }
             page.closeDevTools()
-            return await wait { !page.hasDevTools && devToolsClosed.contains(identity) }
+            guard await wait(until: { !page.hasDevTools && devToolsClosed.contains(identity) }) else {
+                note("DevTools close state for \(expectedPath): native=\(page.hasDevTools), closed=\(devToolsClosed.contains(identity)), windows=\(inspectorWindows())")
+                return false
+            }
+            return true
         }
 
         guard await verify(regular, expectedPath: "/first") else {
