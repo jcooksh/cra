@@ -6,6 +6,7 @@ cra-engine-quit-win.patch
 cra-history-swipe-win.patch
 cra-browser-entry-win.patch
 cra-page-viewport-win.patch
+cra-owned-dialogs-win.patch
 cra-extension-startup-win.patch
 cra-download-destination-win.patch
 cra-filter-native-messaging-win.patch

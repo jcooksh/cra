@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import ObjectiveC
 
@@ -244,3 +245,4 @@ enum DockedWindowAccessibility {
         if !class_addMethod(cls, sel, imp, types) { method_setImplementation(method, imp) }
     }
 }
+#endif

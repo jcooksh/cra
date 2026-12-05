@@ -639,9 +639,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             }
             return main.extensionPopupAnchor(id)
         }
+        #if os(macOS)
         // Chromium's install and removal prompts come without a parent window (#349): they hang
         // over the browser window in use, where a sheet does.
         ChromiumDialogs.start { [weak app] in app?.main?.window }
+        #endif
         ExtensionActions.shared.watchActions { [weak app] in
             app?.mainWindows.flatMap { $0.browsers.runtimes.values.map { (tab: $0.tabID, browser: $0.browser) } } ?? []
         }
@@ -1951,8 +1953,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // slid out at the edge: that one is the sidebar, whose rows stay in reach of a Peek (#242, #295).
         // The command bar ⌘T opened from a Peek stays above the Peek (#379).
         let bar: [NSWindow] = commandBar.isOpen && commandPanel.parent === window ? [commandPanel] : []
-        let wanted = panels.compactMap { $0 } + peeks.flatMap(\.peekWindows) + (floatingSidebar?.attachedPanels ?? [])
-            + AgentGlow.panels(over: window) + AgentCursor.panels(over: window) + AgentPill.panels(over: window) + ChromiumDialogs.dialogs(over: window) + PermissionPopover.panels(over: window) + bar
+        var wanted = panels.compactMap { $0 } + peeks.flatMap(\.peekWindows) + (floatingSidebar?.attachedPanels ?? [])
+            + AgentGlow.panels(over: window) + AgentCursor.panels(over: window) + AgentPill.panels(over: window)
+        #if os(macOS)
+        wanted += ChromiumDialogs.dialogs(over: window)
+        #endif
+        wanted += PermissionPopover.panels(over: window) + bar
         // Already the last children, in order, and showing: re-adding each one rebuilt the
         // window's ordering group, a window server round trip, on every tab switch.
         let children = window.childWindows ?? []

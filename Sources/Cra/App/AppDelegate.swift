@@ -57,10 +57,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         bootstrapped = true
         #if os(macOS)
         NSApp.setActivationPolicy(.regular)
-        #endif
         // Before any window docks: window managers see one Cra window, not its page and panels (#391).
         DockedWindowAccessibility.install()
-        #if os(macOS)
         // Before Chromium opens a window: AeroSpace sorts a window once, when it first sees it.
         PictureInPictureAccessibility.install()
         #endif
@@ -1673,6 +1671,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             if let label = dict["toolbarColor"] { CraLog.note(main.shell.toolbarColorReadout(label)); return }
             if let label = dict["toolbarHover"] { CraLog.note(main.shell.toolbarHoverReadout(label)); return }
             if let label = dict["findBar"] { CraLog.note(main.debugFindBar(label)); return }
+            #if os(macOS)
             // chromiumDialogs=1: the Chromium dialogs showing and where (#349); chromiumDialogs=<button>: that
             // read, then the button with that title pressed (#484).
             // chromiumDialogMove=x,y: the dialog showing moved there, as Chromium moved one off every screen on
@@ -1686,6 +1685,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 if button != "1" { CraLog.note(ChromiumDialogs.press(button)) }
                 return
             }
+            #endif
             // pageDialogs=<label>[&target=little][&fill=<a,b>][&press=<button>]: the windows Chromium shows for pages
             // (dialogs, bubbles, popups), where they sit against the page and what they say (PageDialogs).
             if let label = dict["pageDialogs"] {

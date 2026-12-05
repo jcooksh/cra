@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import ObjectiveC
 
@@ -171,3 +172,62 @@ enum ChromiumWindowCorners {
         if !class_addMethod(cls, sel, imp, types) { method_setImplementation(method, imp) }
     }
 }
+#endif
+#if os(Windows)
+import AppKit
+import Foundation
+import WinSDK
+
+@MainActor
+enum ChromiumWindowCorners {
+    private typealias SetDWMAttribute = @convention(c) (HWND, DWORD, UnsafeRawPointer, DWORD) -> HRESULT
+
+    private struct Registration {
+        weak var window: NSWindow?
+        let observerID: Foundation.UUID
+    }
+
+    private static var registrations: [ObjectIdentifier: Registration] = [:]
+    private static let setDWMAttribute: SetDWMAttribute? = {
+        let libraryName = Array("dwmapi.dll".utf16) + [0]
+        guard let library = LoadLibraryExW(libraryName, nil, DWORD(LOAD_LIBRARY_SEARCH_SYSTEM32)) else { return nil }
+        guard let address = GetProcAddress(library, "DwmSetWindowAttribute") else {
+            FreeLibrary(library)
+            return nil
+        }
+        return unsafeBitCast(address, to: SetDWMAttribute.self)
+    }()
+
+    static func setSquare(_ square: Bool, for window: NSWindow) {
+        registrations = registrations.filter { $0.value.window != nil }
+        let key = ObjectIdentifier(window)
+        if square {
+            if registrations[key] == nil {
+                let observer = window.addPlatformPresentationObserver { [weak window] in
+                    guard let window else { return }
+                    apply(true, to: window)
+                }
+                registrations[key] = Registration(window: window, observerID: observer)
+            }
+        } else if let registration = registrations.removeValue(forKey: key) {
+            window.removePlatformPresentationObserver(registration.observerID)
+        } else {
+            return
+        }
+        apply(square, to: window)
+    }
+
+    private static func apply(_ square: Bool, to window: NSWindow) {
+        guard let setDWMAttribute, let handle = window.nativeWindowHandle else { return }
+        let hwnd = handle.assumingMemoryBound(to: HWND__.self)
+        var process: DWORD = 0
+        guard GetWindowThreadProcessId(hwnd, &process) == GetCurrentThreadId(),
+              process == GetCurrentProcessId(), GetAncestor(hwnd, UINT(GA_ROOT)) == hwnd else { return }
+        let preference = square ? DWMWCP_DONOTROUND : DWMWCP_DEFAULT
+        _ = withUnsafePointer(to: preference) {
+            setDWMAttribute(hwnd, DWORD(DWMWA_WINDOW_CORNER_PREFERENCE.rawValue), $0,
+                            DWORD(MemoryLayout<DWM_WINDOW_CORNER_PREFERENCE>.size))
+        }
+    }
+}
+#endif
