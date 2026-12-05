@@ -1,7 +1,7 @@
 import Foundation
 #if os(Windows)
-import WinSDK
-import ucrt
+import func WinSDK.SetEnvironmentVariableW
+import func ucrt._wputenv_s
 #endif
 
 /// Max ▸ Notify Me with the production service and notifier, a manual clock, a scripted site and a scripted model: what
