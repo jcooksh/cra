@@ -34,6 +34,11 @@ public final class NSImage {
                       deallocator: .custom { buffer, _ in craFreeImageBuffer(buffer) })
     }
 
+    public convenience init?(contentsOfFile path: String) {
+        guard !path.isEmpty else { return nil }
+        self.init(contentsOf: URL(fileURLWithPath: path))
+    }
+
     public convenience init?(contentsOf url: URL) {
         guard url.isFileURL, !url.path.utf16.contains(0) else { return nil }
         var bitmap = CraImagePixels()

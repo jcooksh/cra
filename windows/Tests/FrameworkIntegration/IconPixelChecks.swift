@@ -20,13 +20,8 @@ func checkIconPixels(originalIcon: URL) -> [(Bool, String)] {
     }
 
     func pixels(_ png: Data?) -> NSBitmapImageRep? {
-        guard let png, let image = NSImage(data: png), image.size == NSSize(width: 512, height: 512),
-              let rep = bitmap(width: 512, height: 512), let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        NSGraphicsContext.current = context
-        context.imageInterpolation = .none
-        image.draw(in: NSRect(origin: .zero, size: image.size))
+        guard let png, let rep = NSBitmapImageRep(data: png),
+              rep.pixelsWide == 512, rep.pixelsHigh == 512 else { return nil }
         return rep
     }
 
@@ -50,7 +45,7 @@ func checkIconPixels(originalIcon: URL) -> [(Bool, String)] {
         context.setFillColor(translucentGreen)
         context.fill(CGRect(x: 18, y: 64, width: 12, height: 8))
     }
-    guard let original = NSImage(contentsOf: originalIcon), let opaque, let cutout,
+    guard let original = NSImage(contentsOfFile: originalIcon.path), let opaque, let cutout,
           let outer = bitmap(width: 4, height: 4), let outerContext = NSGraphicsContext(bitmapImageRep: outer) else {
         return [(false, "decode original icon and create opaque and cutout fixtures")]
     }
@@ -85,6 +80,8 @@ func checkIconPixels(originalIcon: URL) -> [(Bool, String)] {
     let cutoutBox = opaqueBox(mark)
     let originalBox = opaqueBox(bundled)
     return [
+        (NSBitmapImageRep(data: Data([0, 1, 2])) == nil && NSImage(contentsOfFile: "") == nil,
+         "invalid file and image data produce no image representation"),
         (original.size == NSSize(width: 512, height: 512) && opaque.size == NSSize(width: 96, height: 48) &&
             cutout.size == NSSize(width: 160, height: 96), "WIC decodes original file and in-memory fixtures at their native sizes"),
         (alpha(tile, 51, 51) == 0 && alpha(tile, 256, 52) > 240 && alpha(tile, 256, 30) == 0 &&
