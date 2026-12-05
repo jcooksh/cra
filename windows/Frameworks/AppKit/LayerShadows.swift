@@ -37,6 +37,6 @@ extension CALayer {
     var hasShadow: Bool { LayerShadowStyle(self) != nil }
 
     var hasShadowInTree: Bool {
-        !isHidden && (hasShadow || sublayers.contains { $0.hasShadowInTree })
+        !isHidden && (hasShadow || sublayers?.contains { $0.hasShadowInTree } == true)
     }
 }

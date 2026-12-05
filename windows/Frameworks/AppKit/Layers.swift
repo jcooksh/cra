@@ -319,7 +319,8 @@ open class CALayer {
 
     public var isHidden = false { didSet { propertyChanged("hidden") } }
     public private(set) weak var superlayer: CALayer?
-    public private(set) var sublayers: [CALayer] = []
+    private var children: [CALayer] = []
+    public var sublayers: [CALayer]? { children.isEmpty ? nil : children }
     private weak var maskOwner: CALayer?
     private var maskingLayer: CALayer?
     public var mask: CALayer? {
@@ -346,18 +347,44 @@ open class CALayer {
     }
 
     public func addSublayer(_ layer: CALayer) {
+        insert(layer, at: children.count)
+    }
+
+    public func insertSublayer(_ layer: CALayer, at index: UInt32) {
+        insert(layer, at: min(Int(index), children.count))
+    }
+
+    public func insertSublayer(_ layer: CALayer, above sibling: CALayer?) {
+        let index = children.firstIndex { $0 === sibling }
+        insert(layer, at: index.map { $0 + 1 } ?? children.count)
+    }
+
+    public func insertSublayer(_ layer: CALayer, below sibling: CALayer?) {
+        let index = children.firstIndex { $0 === sibling }
+        insert(layer, at: index ?? (sibling == nil ? 0 : children.count))
+    }
+
+    private func insert(_ layer: CALayer, at index: Int) {
         guard canAdopt(layer) else { return }
-        layer.removeFromSuperlayer()
-        layer.maskOwner?.mask = nil
-        layer.superlayer = self
-        sublayers.append(layer)
+        if let oldIndex = children.firstIndex(where: { $0 === layer }) {
+            // Quartz resolves the destination against the list before removing the child.
+            let destination = oldIndex < index ? index - 1 : index
+            guard destination != oldIndex else { return }
+            children.remove(at: oldIndex)
+            children.insert(layer, at: destination)
+        } else {
+            layer.removeFromSuperlayer()
+            layer.maskOwner?.mask = nil
+            layer.superlayer = self
+            children.insert(layer, at: index)
+        }
         invalidate()
     }
 
     public func removeFromSuperlayer() {
         guard let parent = superlayer else { return }
         superlayer = nil
-        parent.sublayers.removeAll { $0 === self }
+        parent.children.removeAll { $0 === self }
         parent.invalidate()
     }
 
@@ -381,7 +408,7 @@ open class CALayer {
     }
 
     var orderedSublayers: [CALayer] {
-        sublayers.enumerated().sorted { a, b in
+        children.enumerated().sorted { a, b in
             a.element.zPosition == b.element.zPosition ? a.offset < b.offset : a.element.zPosition < b.element.zPosition
         }.map(\.element)
     }

@@ -141,7 +141,35 @@ final class BitmapChecks: NSApplicationDelegate {
         layer.contents = nil
         check(pixel(cover, 30, 30) != atlas[1][1] && pixel(canvas, 50, 50) == black,
               "Clearing root and nested contents invalidates the old pixels")
+        checkOrdering(in: layer)
         finish()
+    }
+
+    private func checkOrdering(in parent: CALayer) {
+        let red = CALayer(), green = CALayer()
+        red.frame = parent.bounds
+        green.frame = parent.bounds
+        red.backgroundColor = CGColor(red: 1, green: 0, blue: 0, alpha: 1)
+        green.backgroundColor = CGColor(red: 0, green: 1, blue: 0, alpha: 1)
+        parent.insertSublayer(red, at: 0)
+        parent.insertSublayer(green, below: red)
+        let first = pixel(canvas, 50, 50)
+        parent.insertSublayer(green, above: red)
+        let second = pixel(canvas, 50, 50)
+        parent.insertSublayer(red, at: 1)
+        let stayedBehind = parent.sublayers?.first === red
+        parent.insertSublayer(red, at: UInt32.max)
+        check(first == RGB(255, 0, 0) && second == RGB(0, 255, 0) && stayedBehind &&
+              pixel(canvas, 50, 50) == first && parent.sublayers?.count == 2,
+              "Indexed and sibling insertion reorder overlapping pixels without duplicating layers")
+
+        let other = CALayer(), missing = CALayer()
+        other.insertSublayer(red, below: nil)
+        other.insertSublayer(green, above: nil)
+        other.insertSublayer(red, below: missing)
+        check(parent.sublayers == nil && green.superlayer === other && other.sublayers?.last === red &&
+              pixel(canvas, 50, 50) == black,
+              "Reparenting clears the old pixels and empty child list; missing sibling appends")
     }
 
     private func pixel(_ view: NSView, _ x: CGFloat, _ y: CGFloat) -> RGB? {
@@ -159,7 +187,7 @@ final class BitmapChecks: NSApplicationDelegate {
     private func check(_ passed: Bool, _ label: String) { results.append((passed ? "PASS " : "FAIL ") + label) }
 
     private func finish() {
-        let ok = results.count == 10 && results.allSatisfy { $0.hasPrefix("PASS ") }
+        let ok = results.count == 12 && results.allSatisfy { $0.hasPrefix("PASS ") }
         if ok { results.append("PASS framework integration finished") }
         let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
         try? (results.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)
