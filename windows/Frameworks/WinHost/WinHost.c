@@ -8,6 +8,7 @@
 #pragma comment(lib, "imm32.lib")
 #include <wtsapi32.h>
 #pragma comment(lib, "wtsapi32.lib")
+#pragma comment(lib, "dwmapi.lib")
 #include <oleacc.h>
 #include <dwmapi.h>
 #include <shobjidl.h>
@@ -34,7 +35,8 @@ struct CraWindow {
     int attachedOrder;
     BOOL panel;
     BOOL captionConfigured;
-    unsigned captionStyle, captionHidden, captionDisabled;
+    unsigned captionStyle, captionHidden, captionDisabled, captionAppearance;
+    BOOL clientCaption;
     unsigned panelOptions;
     BOOL floatingLevel;
     BOOL activationSuppressed;
@@ -152,6 +154,22 @@ int craSystemHighContrast(void) {
            (settings.dwFlags & HCF_HIGHCONTRASTON) != 0;
 }
 
+static int captionHeight(HWND hwnd, unsigned dpi) {
+    const LONG_PTR extended = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    return GetSystemMetricsForDpi((extended & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION, dpi);
+}
+
+static BOOL hasClientCaption(CraWindow *window) {
+    return window->clientCaption && !window->fullscreen &&
+           !GetPropW(window->hwnd, hostedFullscreenProperty);
+}
+
+static BOOL adjustContentInsets(CraWindow *window, RECT *rect, DWORD style, DWORD extended, UINT dpi) {
+    if (!AdjustWindowRectExForDpi(rect, style, GetMenu(window->hwnd) != NULL, extended, dpi)) return FALSE;
+    if (hasClientCaption(window)) rect->top += captionHeight(window->hwnd, dpi);
+    return TRUE;
+}
+
 typedef HRESULT (WINAPI *SetDwmAttribute)(HWND, DWORD, LPCVOID, DWORD);
 
 static BOOL applyShadowPolicy(CraWindow *window, SetDwmAttribute setAttribute, BOOL composingClient) {
@@ -169,11 +187,11 @@ void craWindowSetShadow(CraWindow *window, int enabled) {
     if (!window || !window->hwnd) return;
     window->suppressNativeShadow = !enabled;
     if (window->nativeShadowSuppressed == (window->suppressNativeShadow &&
-        !window->desktopBackdrop && !window->transparentClient) && !window->compositionNeedsRefresh) return;
+        !window->desktopBackdrop && !window->transparentClient && !hasClientCaption(window)) && !window->compositionNeedsRefresh) return;
     HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!dwm) return;
     SetDwmAttribute setAttribute = (SetDwmAttribute)GetProcAddress(dwm, "DwmSetWindowAttribute");
-    if (setAttribute) applyShadowPolicy(window, setAttribute, window->desktopBackdrop || window->transparentClient);
+    if (setAttribute) applyShadowPolicy(window, setAttribute, window->desktopBackdrop || window->transparentClient || hasClientCaption(window));
     FreeLibrary(dwm);
 }
 
@@ -198,10 +216,13 @@ static BOOL setClientComposition(CraWindow *window, BOOL acrylic, BOOL transpare
     SetDwmAttribute setAttribute = (SetDwmAttribute)GetProcAddress(dwm, "DwmSetWindowAttribute");
     ExtendFrameFn extendFrame = (ExtendFrameFn)GetProcAddress(dwm, "DwmExtendFrameIntoClientArea");
     BOOL applied = FALSE;
-    if (setAttribute && extendFrame && applyShadowPolicy(window, setAttribute, acrylic || transparent)) {
+    const BOOL caption = hasClientCaption(window);
+    if (setAttribute && extendFrame && applyShadowPolicy(window, setAttribute, acrylic || transparent || caption)) {
         enum DWM_SYSTEMBACKDROP_TYPE backdrop = acrylic ? DWMSBT_TRANSIENTWINDOW : (transparent ? DWMSBT_NONE : DWMSBT_AUTO);
-        MARGINS margins = {(acrylic || transparent) ? -1 : 0, 0, 0, 0};
-        if (SUCCEEDED(setAttribute(window->hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop)))) {
+        MARGINS margins = {(acrylic || transparent) ? -1 : 0, 0,
+                           caption ? captionHeight(window->hwnd, GetDpiForWindow(window->hwnd)) : 0, 0};
+        const HRESULT backdropResult = setAttribute(window->hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
+        if (SUCCEEDED(backdropResult) || (!acrylic && !transparent && !window->desktopBackdrop && !window->transparentClient)) {
             applied = SUCCEEDED(extendFrame(window->hwnd, &margins));
             if (!applied) {
                 backdrop = window->desktopBackdrop ? DWMSBT_TRANSIENTWINDOW :
@@ -209,7 +230,7 @@ static BOOL setClientComposition(CraWindow *window, BOOL acrylic, BOOL transpare
                 setAttribute(window->hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
             }
         }
-        if (!applied) applyShadowPolicy(window, setAttribute, window->desktopBackdrop || window->transparentClient);
+        if (!applied) applyShadowPolicy(window, setAttribute, window->desktopBackdrop || window->transparentClient || hasClientCaption(window));
     }
     if (applied) {
         window->desktopBackdrop = acrylic;
@@ -793,6 +814,22 @@ static BOOL allowsCaptionAction(CraWindow *window, unsigned control) {
     return !window->closing && (captionCapabilities(window) & ~window->captionDisabled & mask);
 }
 
+static LRESULT captionButtonHit(CraWindow *w, POINT point) {
+    if (!(GetWindowLongPtrW(w->hwnd, GWL_STYLE) & WS_SYSMENU)) return HTNOWHERE;
+    TITLEBARINFOEX title = {.cbSize = sizeof(title)};
+    SendMessageW(w->hwnd, WM_GETTITLEBARINFOEX, 0, (LPARAM)&title);
+    const unsigned indices[] = {5, 2, 3};
+    const LRESULT hits[] = {HTCLOSE, HTMINBUTTON, HTMAXBUTTON};
+    const unsigned available = captionCapabilities(w) & ~(w->captionHidden | w->captionDisabled);
+    for (unsigned button = 0; button < ARRAYSIZE(indices); ++button) {
+        const unsigned index = indices[button];
+        if ((available & (1u << button)) &&
+            !(title.rgstate[index] & (STATE_SYSTEM_UNAVAILABLE | STATE_SYSTEM_INVISIBLE | STATE_SYSTEM_OFFSCREEN)) &&
+            PtInRect(&title.rgrect[index], point)) return hits[button];
+    }
+    return HTNOWHERE;
+}
+
 static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     CraWindow *w = (CraWindow *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if (msg == WM_NCCREATE) {
@@ -801,6 +838,13 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)w);
     }
     if (!w) return DefWindowProcW(hwnd, msg, wp, lp);
+    if (hasClientCaption(w) && (msg == WM_NCHITTEST || msg == WM_NCMOUSEMOVE ||
+        msg == WM_NCMOUSELEAVE || msg == WM_NCLBUTTONDOWN || msg == WM_NCLBUTTONUP)) {
+        LRESULT result;
+        if (DwmDefWindowProc(hwnd, msg, wp, lp, &result) &&
+            (msg != WM_NCHITTEST || (result != HTCLIENT && result != HTCAPTION && result != HTSYSMENU)))
+            return result;
+    }
     switch (msg) {
     case WM_MOUSEACTIVATE:
         if (w->panel) {
@@ -823,7 +867,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                              MulDiv(w->minimumHeight, dpi, USER_DEFAULT_SCREEN_DPI)};
         const DWORD style = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE);
         const DWORD extended = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        if (AdjustWindowRectExForDpi(&client, style, GetMenu(hwnd) != NULL, extended, dpi)) {
+        if (adjustContentInsets(w, &client, style, extended, dpi)) {
             MINMAXINFO *sizes = (MINMAXINFO *)lp;
             if (w->minimumWidth) sizes->ptMinTrackSize.x = max(sizes->ptMinTrackSize.x, client.right - client.left);
             if (w->minimumHeight) sizes->ptMinTrackSize.y = max(sizes->ptMinTrackSize.y, client.bottom - client.top);
@@ -831,18 +875,44 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return result;
     }
     case WM_NCCALCSIZE:
+        if (w->fullscreen || GetPropW(hwnd, hostedFullscreenProperty)) return 0;
+        if (hasClientCaption(w)) {
+            // Keep the native resize insets and menu. Reclaim only the caption.
+            const LRESULT result = DefWindowProcW(hwnd, msg, wp, lp);
+            RECT *client = wp ? &((NCCALCSIZE_PARAMS *)lp)->rgrc[0] : (RECT *)lp;
+            client->top -= captionHeight(hwnd, GetDpiForWindow(hwnd));
+            return result;
+        }
+        break;
     case WM_NCPAINT:
         if (w->fullscreen || GetPropW(hwnd, hostedFullscreenProperty)) return 0;
         break;
     case WM_NCHITTEST:
         if (w->fullscreen) return HTCLIENT;
+        if (hasClientCaption(w)) {
+            const POINT screen = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            POINT client = screen;
+            const int height = captionHeight(hwnd, GetDpiForWindow(hwnd));
+            const BOOL nearCaption = ScreenToClient(hwnd, &client) && client.y >= -height && client.y < height;
+            if (nearCaption) {
+                const LRESULT button = captionButtonHit(w, screen);
+                if (button != HTNOWHERE) return button;
+            }
+            const LRESULT hit = DefWindowProcW(hwnd, msg, wp, lp);
+            if (hit != HTCLIENT && hit != HTCAPTION && hit != HTSYSMENU) return hit;
+            if (nearCaption && client.y >= 0 && emitAt(w, CraCaptionHit, client, 0, 0, 0)) return HTCAPTION;
+            return HTCLIENT;
+        }
         break;
     case WM_SIZE:
     case WM_MOVE:
     case WM_SHOWWINDOW:
     case WM_ACTIVATE: {
         CraHostEvent e = eventFor(hwnd, msg == WM_ACTIVATE ? CraActive : CraGeometry);
-        if (msg == WM_ACTIVATE) e.active = e.visible && LOWORD(wp) != WA_INACTIVE;
+        if (msg == WM_ACTIVATE) {
+            e.active = e.visible && LOWORD(wp) != WA_INACTIVE;
+            if (hasClientCaption(w)) InvalidateRect(hwnd, NULL, FALSE);
+        }
         w->callback(w, &e, w->context);
         break;
     }
@@ -923,6 +993,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     }
     case WM_DPICHANGED: {
+        if (hasClientCaption(w)) w->compositionNeedsRefresh = TRUE;
         RECT *r = (RECT *)lp;
         CraHostEvent e = eventFor(hwnd, CraDisplayChanged);
         w->callback(w, &e, w->context);
@@ -1157,22 +1228,27 @@ static void applyWindowChrome(CraWindow *w) {
             extended &= ~WS_EX_NOACTIVATE;
     }
 
-    if (style != oldStyle || extended != oldExtended) {
+    const BOOL clientCaption = (style & WS_CAPTION) == WS_CAPTION &&
+        (w->captionAppearance & (CraCaptionHideTitle | CraCaptionTransparent));
+    const BOOL captionChanged = clientCaption != w->clientCaption;
+    if (style != oldStyle || extended != oldExtended || captionChanged) {
         RECT client = {0};
         POINT origin = {0};
         BOOL preserve = !IsIconic(hwnd) && !IsZoomed(hwnd) &&
                         GetClientRect(hwnd, &client) && ClientToScreen(hwnd, &origin);
         SetWindowLongPtrW(hwnd, GWL_STYLE, style);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, extended);
+        w->clientCaption = clientCaption;
+        w->compositionNeedsRefresh = TRUE;
         UINT flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
         if (preserve)
-            preserve = AdjustWindowRectExForDpi(&client, style, GetMenu(hwnd) != NULL,
-                                                extended, GetDpiForWindow(hwnd));
+            preserve = adjustContentInsets(w, &client, style, extended, GetDpiForWindow(hwnd));
         if (!preserve) flags |= SWP_NOMOVE | SWP_NOSIZE;
         SetWindowPos(hwnd, NULL, origin.x + client.left, origin.y + client.top,
                      client.right - client.left, client.bottom - client.top, flags);
     }
     if (findApplicationWindow(hwnd) != w) return;
+    if (w->compositionNeedsRefresh) setClientComposition(w, w->desktopBackdrop, w->transparentClient);
     HMENU systemMenu = GetSystemMenu(hwnd, FALSE);
     if (systemMenu) {
         const BOOL closeAllowed = (active & (1u << CraCaptionClose)) != 0;
@@ -1244,6 +1320,7 @@ int craWindowSetFullscreen(void *window, int fullscreen) {
         w->windowedStyle = style;
         w->windowedExtendedStyle = extended;
         w->fullscreen = TRUE;
+        w->compositionNeedsRefresh = TRUE;
         if (IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
         if (findApplicationWindow(hwnd) != w) return 0;
         const LONG_PTR fullscreenStyle = (style | WS_POPUP) &
@@ -1278,6 +1355,7 @@ int craWindowSetFullscreen(void *window, int fullscreen) {
             }
             return 0;
         }
+        w->compositionNeedsRefresh = TRUE;
         applyWindowChrome(w);
         if (findApplicationWindow(hwnd) != w) return 0;
     }
@@ -1301,6 +1379,78 @@ void craWindowConfigureCaption(CraWindow *w, unsigned style, unsigned hidden, un
     w->captionHidden = hidden;
     w->captionDisabled = disabled;
     applyWindowChrome(w);
+}
+
+void craWindowSetCaptionAppearance(CraWindow *w, unsigned appearance) {
+    if (!w || w->closing || w->captionAppearance == appearance) return;
+    w->captionAppearance = appearance;
+    const HWND hwnd = w->hwnd;
+    applyWindowChrome(w);
+    if (findApplicationWindow(hwnd) == w) InvalidateRect(hwnd, NULL, FALSE);
+}
+
+int craWindowCaptionHeight(void *handle, unsigned dpi) {
+    HWND hwnd = (HWND)handle;
+    CraWindow *w = findApplicationWindow(hwnd);
+    return w && hasClientCaption(w) ? captionHeight(hwnd, dpi) : 0;
+}
+
+int craWindowAdjustContentInsets(void *handle, unsigned dpi, CraRect *insets) {
+    HWND hwnd = (HWND)handle;
+    CraWindow *w = findApplicationWindow(hwnd);
+    if (!w || !insets) return 0;
+    const DWORD style = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE);
+    const DWORD extended = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    RECT rect = {0};
+    if (!adjustContentInsets(w, &rect, style, extended, dpi)) return 0;
+    *insets = (CraRect){rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top};
+    return 1;
+}
+
+void craWindowPaintClientCaption(CraWindow *w, void *rawDC, int dark) {
+    if (!w || !rawDC || !hasClientCaption(w)) return;
+    const BOOL hide = (w->captionAppearance & CraCaptionHideTitle) != 0;
+    const BOOL transparent = (w->captionAppearance & CraCaptionTransparent) != 0;
+    if (hide && transparent) return;
+
+    HWND hwnd = w->hwnd;
+    HDC dc = (HDC)rawDC;
+    RECT band;
+    if (!GetClientRect(hwnd, &band)) return;
+    const UINT dpi = GetDpiForWindow(hwnd);
+    band.bottom = min(band.bottom, captionHeight(hwnd, dpi));
+
+    const BOOL active = GetForegroundWindow() == hwnd;
+    if (!transparent) FillRect(dc, &band, GetSysColorBrush(active ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION));
+    if (hide) return;
+
+    // Leave DWM's genuine caption controls exposed on the trailing edge.
+    RECT buttons, outer;
+    POINT client = {0};
+    if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_SYSMENU) &&
+        SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CAPTION_BUTTON_BOUNDS, &buttons, sizeof(buttons))) &&
+        GetWindowRect(hwnd, &outer) && ClientToScreen(hwnd, &client))
+        band.right = min(band.right, outer.left + buttons.left - client.x);
+    band.left += MulDiv(12, dpi, USER_DEFAULT_SCREEN_DPI);
+    if (band.right <= band.left) return;
+
+    wchar_t title[512];
+    const int length = GetWindowTextW(hwnd, title, ARRAYSIZE(title));
+    if (!length) return;
+    NONCLIENTMETRICSW metrics = {.cbSize = sizeof(metrics)};
+    const BOOL toolWindow = (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0;
+    HFONT font = SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi) ?
+        CreateFontIndirectW(toolWindow ? &metrics.lfSmCaptionFont : &metrics.lfCaptionFont) : NULL;
+    const int state = SaveDC(dc);
+    if (state) {
+        if (font) SelectObject(dc, font);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, transparent ? (dark && !craSystemHighContrast() ? RGB(245, 245, 245) : GetSysColor(COLOR_WINDOWTEXT)) :
+                     GetSysColor(active ? COLOR_CAPTIONTEXT : COLOR_INACTIVECAPTIONTEXT));
+        DrawTextW(dc, title, length, &band, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        RestoreDC(dc, state);
+    }
+    if (font) DeleteObject(font);
 }
 
 int craWindowCaptionControl(void *window, unsigned control, CraCaptionControlInfo *information) {
@@ -1497,7 +1647,10 @@ int craWindowSetAccessory(CraWindow *w, int accessory) {
 }
 
 void craWindowSetTitle(CraWindow *w, const uint16_t *title) {
-    SetWindowTextW(w->hwnd, (LPCWSTR)title);
+    const HWND hwnd = w->hwnd;
+    const BOOL redraw = hasClientCaption(w);
+    SetWindowTextW(hwnd, (LPCWSTR)title);
+    if (redraw && findApplicationWindow(hwnd) == w) InvalidateRect(hwnd, NULL, FALSE);
 }
 
 void craWindowSetContentFrame(CraWindow *w, CraRect frame) {
@@ -1510,7 +1663,7 @@ void craWindowSetContentFrame(CraWindow *w, CraRect frame) {
     RECT insets = {0};
     const DWORD style = (DWORD)GetWindowLongPtrW(w->hwnd, GWL_STYLE);
     const DWORD exStyle = (DWORD)GetWindowLongPtrW(w->hwnd, GWL_EXSTYLE);
-    if (!AdjustWindowRectExForDpi(&insets, style, FALSE, exStyle, dpi)) return;
+    if (!adjustContentInsets(w, &insets, style, exStyle, dpi)) return;
 
     const double x = round(frame.x * scale) + insets.left;
     const double y = round(GetSystemMetrics(SM_CYSCREEN) - (frame.y + frame.height) * scale) + insets.top;

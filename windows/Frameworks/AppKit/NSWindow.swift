@@ -243,7 +243,7 @@ open class NSWindow: NSResponder {
     public var styleMask: StyleMask {
         didSet {
             if let panel = self as? NSPanel { platformHost?.configure(panel: panel) }
-            platformHost?.updateCaption()
+            refreshCaption()
             platformHost?.updateShadow()
         }
     }
@@ -333,6 +333,29 @@ open class NSWindow: NSResponder {
         }
     }
     public var isMovable = true
+    public enum TitleVisibility { case visible, hidden }
+    open var titleVisibility: TitleVisibility = .visible {
+        didSet { if oldValue != titleVisibility { refreshCaption() } }
+    }
+    open var titlebarAppearsTransparent = false {
+        didSet { if oldValue != titlebarAppearsTransparent { refreshCaption() } }
+    }
+
+    private func refreshCaption() {
+        platformHost?.updateCaption()
+        sizeContentView()
+    }
+
+    var captionContentInset: CGFloat {
+        guard let hwnd = nativeWindowHandle else { return 0 }
+        let dpi = UInt32((backingScaleFactor * 96).rounded())
+        return CGFloat(craWindowCaptionHeight(hwnd, dpi)) / backingScaleFactor
+    }
+
+    open var contentLayoutRect: NSRect {
+        NSRect(x: 0, y: 0, width: frame.width, height: max(0, frame.height - captionContentInset))
+    }
+
     public var title = "" {
         didSet { platformHost?.setTitle(title) }
     }
@@ -506,7 +529,7 @@ open class NSWindow: NSResponder {
         let oldScale = self.backingScaleFactor
         frame = contentFrameInScreen
         self.backingScaleFactor = backingScaleFactor.isFinite && backingScaleFactor > 0 ? backingScaleFactor : 1
-        if oldSize != frame.size { sizeContentView() }
+        if oldSize != frame.size || oldScale != self.backingScaleFactor { sizeContentView() }
         if oldScale != self.backingScaleFactor { content?.notifyBackingPropertiesChanged() }
         if previousFrame != frame || oldScale != self.backingScaleFactor { updatePlatformPresentation() }
         if oldSize != frame.size || oldScale != self.backingScaleFactor {
@@ -582,7 +605,7 @@ open class NSWindow: NSResponder {
     }
 
     private func sizeContentView() {
-        content?.frame = NSRect(origin: .zero, size: frame.size)
+        content?.frame = styleMask.contains(.fullSizeContentView) ? NSRect(origin: .zero, size: frame.size) : contentLayoutRect
     }
 
     public func convertPoint(toScreen point: NSPoint) -> NSPoint {

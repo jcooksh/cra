@@ -1,5 +1,6 @@
 #if os(Windows)
 import Foundation
+import WinHost
 import WinSDK
 
 public extension NSWindow {
@@ -33,7 +34,8 @@ public extension NSWindow {
     }
 
     @MainActor func setContentSize(_ size: NSSize) {
-        let height = max(size.height, minimumContentSize.height)
+        let inset = styleMask.contains(.fullSizeContentView) ? 0 : captionContentInset
+        let height = max(size.height + inset, minimumContentSize.height)
         setFrame(NSRect(x: frame.minX, y: frame.maxY - height, width: size.width, height: height), display: true)
     }
 
@@ -115,12 +117,18 @@ public extension NSWindow {
         let dpi = UINT((scale * 96).rounded())
         let style = DWORD(truncatingIfNeeded: GetWindowLongPtrW(hwnd, GWL_STYLE))
         let exStyle = DWORD(truncatingIfNeeded: GetWindowLongPtrW(hwnd, GWL_EXSTYLE))
-        var insets = RECT()
-        guard AdjustWindowRectExForDpi(&insets, style, GetMenu(hwnd) != nil, exStyle, dpi),
-              let x = Int32(exactly: top.x.rounded() + CGFloat(insets.left)),
-              let y = Int32(exactly: top.y.rounded() + CGFloat(insets.top)),
-              let width = Int32(exactly: (frame.width * scale).rounded() + CGFloat(insets.right) - CGFloat(insets.left)),
-              let height = Int32(exactly: (frame.height * scale).rounded() + CGFloat(insets.bottom) - CGFloat(insets.top)),
+        var insets = CraRect()
+        if craWindowAdjustContentInsets(UnsafeMutableRawPointer(hwnd), dpi, &insets) == 0 {
+            var native = RECT()
+            guard AdjustWindowRectExForDpi(&native, style, GetMenu(hwnd) != nil, exStyle, dpi) else { return false }
+            insets = CraRect(x: Double(native.left), y: Double(native.top),
+                             width: Double(native.right) - Double(native.left),
+                             height: Double(native.bottom) - Double(native.top))
+        }
+        guard let x = Int32(exactly: top.x.rounded() + insets.x),
+              let y = Int32(exactly: top.y.rounded() + insets.y),
+              let width = Int32(exactly: (frame.width * scale).rounded() + insets.width),
+              let height = Int32(exactly: (frame.height * scale).rounded() + insets.height),
               width > 0, height > 0 else { return false }
         let before = GetDpiForWindow(hwnd)
         let flags = UINT(SWP_NOACTIVATE | SWP_NOZORDER)

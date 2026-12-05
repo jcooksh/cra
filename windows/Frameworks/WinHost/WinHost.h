@@ -16,7 +16,7 @@ enum CraEvent {
     CraPointerUp, CraPointerDouble, CraPointerLeave, CraPointerCancel,
     CraWheel, CraTimer, CraClosed, CraQueryCursor, CraCloseRequested, CraWillClose,
     CraAppearanceChanged, CraApplicationActivation, CraMenuPopup, CraMenuCommand, CraKeyDown, CraKeyUp, CraFlagsChanged,
-    CraDisplayChanged, CraPanelKeyRequest
+    CraDisplayChanged, CraPanelKeyRequest, CraCaptionHit
 };
 
 typedef struct {
@@ -118,6 +118,13 @@ typedef struct {
     int visible, enabled;
 } CraCaptionControlInfo;
 void craWindowConfigureCaption(CraWindow *window, unsigned style, unsigned hidden, unsigned disabled);
+enum CraCaptionAppearance {
+    CraCaptionHideTitle = 1 << 0, CraCaptionTransparent = 1 << 1
+};
+void craWindowSetCaptionAppearance(CraWindow *window, unsigned appearance);
+void craWindowPaintClientCaption(CraWindow *window, void *dc, int dark);
+int craWindowCaptionHeight(void *window, unsigned dpi);
+int craWindowAdjustContentInsets(void *window, unsigned dpi, CraRect *insets);
 int craWindowCaptionControl(void *window, unsigned control, CraCaptionControlInfo *information);
 void craWindowPerformCaptionAction(void *window, unsigned control);
 void craWindowSetActivationSuppressed(CraWindow *window, int suppressed);

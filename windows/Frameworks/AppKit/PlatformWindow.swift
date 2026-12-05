@@ -186,6 +186,10 @@ public final class PlatformWindow {
         guard let host else { return }
         craWindowConfigureCaption(host, UInt32(window.styleMask.rawValue & 0xf),
                                   window.hiddenCaptionControls, window.disabledCaptionControls)
+        var appearance: UInt32 = 0
+        if window.titleVisibility == .hidden { appearance |= UInt32(CraCaptionHideTitle.rawValue) }
+        if window.titlebarAppearsTransparent { appearance |= UInt32(CraCaptionTransparent.rawValue) }
+        craWindowSetCaptionAppearance(host, appearance)
     }
 
     func updateAnimationBehavior() {
@@ -304,6 +308,12 @@ public final class PlatformWindow {
         let modifiers = NSEvent.ModifierFlags(rawValue: UInt(e.keyModifiers))
         var cursor: NSCursor?
         switch e.kind {
+        case CraCaptionHit:
+            guard window.isMovable else { return 0 }
+            guard let content = window.contentView, content.frame.contains(point) else { return 1 }
+            let hit = content.hitTest(point)
+            let background = hit == nil || (hit === content && !(content is NSControl))
+            return (background || hit?.mouseDownCanMoveWindow == true) ? 1 : 0
         case CraPanelKeyRequest:
             return MainActor.assumeIsolated { window.panelNeedsKey(at: point) ? 1 : 0 }
         case CraKeyDown, CraKeyUp, CraFlagsChanged:
@@ -424,6 +434,7 @@ public final class PlatformWindow {
             if nativeBackdrop != true { _ = craSetDesktopBackdrop(native, 0) }
             window.renderNativeControls(in: dc, windowHeight: size.height, scale: scale)
             didPaint?(dc)
+            craWindowPaintClientCaption(native, dc, window.effectiveAppearance.name == .darkAqua ? 1 : 0)
         case CraPointerDown, CraPointerDouble:
             let button = Int(e.pointerButton)
             let type: NSEvent.EventType
