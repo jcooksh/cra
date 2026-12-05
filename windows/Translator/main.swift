@@ -277,6 +277,37 @@ private func siteKeySource(from tree: SourceFileSyntax, input: URL) throws -> St
         + declaration.trimmedDescription + "\n#sourceLocation()\n"
 }
 
+/// Extract the original pixel normalization for a focused check without the app's Dock dependencies.
+private func appIconNormalizationSource(from tree: SourceFileSyntax, input: URL) throws -> String {
+    let owners = tree.statements.compactMap { $0.item.as(ClassDeclSyntax.self) }.filter { $0.name.text == "AppIconManager" }
+    guard input.lastPathComponent == "AppIconManager.swift", owners.count == 1, let owner = owners.first else {
+        throw TranslationError(message: "Expected the upstream AppIconManager.swift class.")
+    }
+    let members = owner.memberBlock.members.map(\.decl)
+    let locations = SourceLocationConverter(fileName: input.path, tree: tree)
+    func source(_ declaration: DeclSyntax) -> String {
+        let line = locations.location(for: declaration.positionAfterSkippingLeadingTrivia).line
+        return "#sourceLocation(file: \(String(reflecting: input.path)), line: \(line))\n"
+            + declaration.trimmedDescription + "\n#sourceLocation()\n"
+    }
+    let gridBody = members.filter { declaration in
+        guard let variable = declaration.as(VariableDeclSyntax.self), variable.bindings.count == 1 else { return false }
+        return variable.bindings.first?.pattern.as(IdentifierPatternSyntax.self)?.identifier.text == "gridBody"
+    }
+    guard gridBody.count == 1, let grid = gridBody.first else {
+        throw TranslationError(message: "Expected one AppIconManager.gridBody declaration.")
+    }
+    let methods = try ["iconPNG", "analyse", "bitmap", "fit"].map { name in
+        let matching = members.filter { $0.as(FunctionDeclSyntax.self)?.name.text == name }
+        guard matching.count == 1, let declaration = matching.first else {
+            throw TranslationError(message: "Expected one AppIconManager.\(name) declaration.")
+        }
+        return source(declaration)
+    }
+    return "import AppKit\nimport Foundation\n@MainActor enum AppIconManager {\n"
+        + source(grid) + methods.joined() + "}\n"
+}
+
 private func platformImportSource(_ source: String, tree: SourceFileSyntax, input: URL,
                                   oldPath: String, newPath: String) throws -> String {
     let imports = tree.statements.compactMap { $0.item.as(ImportDeclSyntax.self) }
@@ -298,8 +329,11 @@ do {
     let adaptPower = args.first == "--adapt-power-source-import"
     let adaptSigning = args.first == "--adapt-newest-copy-signing"
     let extractSigning = args.first == "--extract-newest-copy-signing"
+    let extractAppIconNormalization = args.first == "--extract-app-icon-normalization"
     let adaptLoopObserver = args.first == "--adapt-main-loop-observer"
-    if extractSiteKey || adaptCarbon || adaptPower || adaptSigning || extractSigning || adaptLoopObserver { args.removeFirst() }
+    if extractSiteKey || adaptCarbon || adaptPower || adaptSigning || extractSigning || adaptLoopObserver || extractAppIconNormalization {
+        args.removeFirst()
+    }
     guard args.count == 2 else {
         throw TranslationError(message: "Usage: translate-button-actions [mode] source.swift generated.swift")
     }
@@ -314,6 +348,8 @@ do {
     let generated: String
     if extractSiteKey {
         generated = try siteKeySource(from: tree, input: input)
+    } else if extractAppIconNormalization {
+        generated = try appIconNormalizationSource(from: tree, input: input)
     } else if adaptCarbon {
         generated = try platformImportSource(source, tree: tree, input: input,
                                              oldPath: "Carbon.HIToolbox", newPath: "Carbon")

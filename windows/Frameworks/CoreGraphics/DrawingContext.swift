@@ -54,6 +54,7 @@ public struct CGColor: Equatable, Sendable {
 public enum CGLineCap: Equatable, Sendable { case butt, round, square }
 public enum CGLineJoin: Equatable, Sendable { case miter, round, bevel }
 public enum CGBlendMode: Equatable, Sendable { case normal, clear }
+public enum CGInterpolationQuality: Int32, Sendable { case `default`, none, low, medium, high }
 public enum CGPathDrawingMode: Equatable, Sendable { case fill, eoFill, stroke, fillStroke, eoFillStroke }
 
 public struct CGClip: Sendable {
@@ -71,6 +72,7 @@ public struct CGGraphicsState: Sendable {
     public fileprivate(set) var lineJoin = CGLineJoin.miter
     public fileprivate(set) var blendMode = CGBlendMode.normal
     public fileprivate(set) var clips: [CGClip] = []
+    public fileprivate(set) var interpolationQuality = CGInterpolationQuality.default
 }
 
 public enum CGDrawingCommand: Sendable {
@@ -126,6 +128,11 @@ public final class CGContext {
     public func concatenate(_ transform: CGAffineTransform) { state.transform = transform.concatenating(state.transform) }
     public func translateBy(x: CGFloat, y: CGFloat) { concatenate(CGAffineTransform(translationX: x, y: y)) }
     public func scaleBy(x: CGFloat, y: CGFloat) { concatenate(CGAffineTransform(scaleX: x, y: y)) }
+    public var interpolationQuality: CGInterpolationQuality {
+        get { state.interpolationQuality }
+        set { state.interpolationQuality = newValue }
+    }
+
     public func setAlpha(_ alpha: CGFloat) { state.alpha = alpha.isFinite ? min(1, max(0, alpha)) : 0 }
     public func setFillColor(_ color: CGColor) { state.fillColor = color }
     public func setStrokeColor(_ color: CGColor) { state.strokeColor = color }
@@ -165,8 +172,9 @@ public final class CGContext {
 
     /// Paint premultiplied top-down BGRA pixels into a rectangle in user space.
     public func drawWindowsBGRA(_ pixels: Data, width: Int, height: Int, in rect: CGRect) {
-        guard (1...1600).contains(width), (1...1000).contains(height),
-              pixels.count == width * height * 4, !rect.isEmpty, !rect.isInfinite else { return }
+        guard width > 0, height > 0, width <= 16_777_216 / height,
+              pixels.count == width * height * 4, !rect.isEmpty,
+              rect.minX.isFinite, rect.minY.isFinite, rect.maxX.isFinite, rect.maxY.isFinite else { return }
         output(.bitmapBGRA(pixels, pixelWidth: width, pixelHeight: height, destination: rect, state: state))
     }
 
@@ -180,6 +188,13 @@ public final class CGContext {
     public func clip(using rule: CGPathFillRule = .winding) {
         if let snapshot = path.copy() { state.clips.append(CGClip(path: snapshot, fillRule: rule)) }
         path = CGMutablePath()
+    }
+
+    public func clip(to shape: CGPath) {
+        var transform = state.transform
+        if let devicePath = shape.copy(using: &transform) {
+            state.clips.append(CGClip(path: devicePath, fillRule: .winding))
+        }
     }
 
     public func clip(to rect: CGRect) {

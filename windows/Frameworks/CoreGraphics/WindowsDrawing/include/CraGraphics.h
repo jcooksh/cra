@@ -43,7 +43,7 @@ int craGraphicsIntersectClip(CraGraphicsCanvas *canvas, const CraGraphicsElement
 int craGraphicsDrawPath(CraGraphicsCanvas *canvas, const CraGraphicsElement *elements, int count,
                         CraGraphicsStyle style);
 int craGraphicsDrawBGRA(CraGraphicsCanvas *canvas, const void *pixels, int width, int height,
-                        CraGraphicsTransform destination, double alpha);
+                        CraGraphicsTransform destination, double alpha, int32_t interpolation);
 
 #ifdef __cplusplus
 }

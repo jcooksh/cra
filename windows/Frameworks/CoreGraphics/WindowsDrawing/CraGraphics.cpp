@@ -334,10 +334,10 @@ int craGraphicsDrawPath(CraGraphicsCanvas *canvas, const CraGraphicsElement *ele
 }
 
 int craGraphicsDrawBGRA(CraGraphicsCanvas *canvas, const void *pixels, int width, int height,
-                        CraGraphicsTransform destination, double alpha) {
+                        CraGraphicsTransform destination, double alpha, int32_t interpolation) {
     if (!canvas || !canvas->drawing) return 0;
     auto graphics = std::move(canvas->drawing);
-    if (!pixels || width < 1 || width > 1600 || height < 1 || height > 1000 || !std::isfinite(alpha)) return 0;
+    if (!pixels || width < 1 || height < 1 || width > 16777216 / height || !std::isfinite(alpha)) return 0;
     Bitmap source(width, height, width * 4, PixelFormat32bppPARGB,
                   const_cast<BYTE *>(static_cast<const BYTE *>(pixels)));
     if (source.GetLastStatus() != Ok) return 0;
@@ -352,6 +352,12 @@ int craGraphicsDrawBGRA(CraGraphicsCanvas *canvas, const void *pixels, int width
     matrix.m[3][3] = REAL(std::clamp(alpha, 0.0, 1.0));
     ImageAttributes attributes;
     if (attributes.SetColorMatrix(&matrix) != Ok) return 0;
-    graphics->SetInterpolationMode(InterpolationModeNearestNeighbor);
+    InterpolationMode sampling = InterpolationModeNearestNeighbor;
+    switch (interpolation) {
+        case 2: sampling = InterpolationModeBilinear; break;
+        case 3: sampling = InterpolationModeHighQualityBilinear; break;
+        case 4: sampling = InterpolationModeHighQualityBicubic; break;
+    }
+    if (graphics->SetInterpolationMode(sampling) != Ok || attributes.SetWrapMode(WrapModeTileFlipXY) != Ok) return 0;
     return graphics->DrawImage(&source, points, 3, 0, 0, REAL(width), REAL(height), UnitPixel, &attributes) == Ok;
 }

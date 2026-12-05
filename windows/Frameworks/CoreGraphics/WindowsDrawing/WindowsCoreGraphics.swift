@@ -77,7 +77,7 @@ public enum WindowsCoreGraphics {
                                             c: Double(bl.x - tl.x), d: Double(bl.y - tl.y),
                                             tx: Double(tl.x), ty: Double(tl.y))
             return pixels.withUnsafeBytes {
-                craGraphicsDrawBGRA(handle, $0.baseAddress, Int32(width), Int32(height), dest, Double(state.alpha)) != 0
+                craGraphicsDrawBGRA(handle, $0.baseAddress, Int32(width), Int32(height), dest, Double(state.alpha), state.interpolationQuality.rawValue) != 0
             }
         }
 

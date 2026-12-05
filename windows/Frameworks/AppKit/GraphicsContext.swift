@@ -1,30 +1,61 @@
 @_exported import CoreGraphics
 import Foundation
 
-/// The graphics context scoped to the current view's draw call on the UI thread.
+public typealias NSImageInterpolation = CGInterpolationQuality
+
+/// The graphics context scoped to the current thread's drawing operation.
 public final class NSGraphicsContext {
     private static let currentKey = "Cra.AppKit.graphicsContext"
+    private static let savedKey = "Cra.AppKit.savedGraphicsContexts"
+
+    private final class SavedContexts { var contexts: [NSGraphicsContext?] = [] }
 
     public static var current: NSGraphicsContext? {
-        Thread.current.threadDictionary[currentKey] as? NSGraphicsContext
+        get { Thread.current.threadDictionary[currentKey] as? NSGraphicsContext }
+        set {
+            let storage = Thread.current.threadDictionary
+            if let newValue { storage[currentKey] = newValue }
+            else { storage.removeObject(forKey: currentKey) }
+        }
+    }
+
+    public static func saveGraphicsState() {
+        let storage = Thread.current.threadDictionary
+        let saved = storage[savedKey] as? SavedContexts ?? SavedContexts()
+        let context = current
+        context?.cgContext.saveGState()
+        saved.contexts.append(context)
+        storage[savedKey] = saved
+    }
+
+    public static func restoreGraphicsState() {
+        let storage = Thread.current.threadDictionary
+        guard let saved = storage[savedKey] as? SavedContexts, !saved.contexts.isEmpty else { return }
+        let context = saved.contexts.removeLast()
+        if saved.contexts.isEmpty { storage.removeObject(forKey: savedKey) }
+        current = context
+        context?.cgContext.restoreGState()
     }
 
     public let cgContext: CGContext
 
+    public var imageInterpolation: NSImageInterpolation {
+        get { cgContext.interpolationQuality }
+        set { cgContext.interpolationQuality = newValue }
+    }
+
     private init(_ context: CGContext) { cgContext = context }
 
     private static func withCurrent(_ context: CGContext, _ draw: () -> Void) {
-        let storage = Thread.current.threadDictionary
-        let previous = storage[currentKey]
-        storage[currentKey] = NSGraphicsContext(context)
-        defer {
-            if let previous { storage[currentKey] = previous }
-            else { storage.removeObject(forKey: currentKey) }
-        }
+        let previous = current
+        current = NSGraphicsContext(context)
+        defer { current = previous }
         draw()
     }
 
     #if os(Windows)
+    public convenience init?(bitmapImageRep: NSBitmapImageRep) { self.init(bitmapImageRep.context) }
+
     static func paint(_ view: NSView, in dc: UnsafeMutableRawPointer, clip: NSRect, opacity: CGFloat,
                       windowHeight: CGFloat, scale: CGFloat) {
         func windowPixels(_ point: NSPoint) -> NSPoint {

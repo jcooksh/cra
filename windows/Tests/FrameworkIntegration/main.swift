@@ -185,6 +185,10 @@ private final class FrameworkChecks {
             } catch {
                 check(false, "original camera and microphone authorization checks: \(error)")
             }
+            let icon = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("brand/original-app-icon.png")
+            MainActor.assumeIsolated {
+                for (passed, message) in checkIconPixels(originalIcon: icon) { check(passed, message) }
+            }
             check(schedulerRuns == 1 && !cancelledTimerRan && queueReturnedToWindowThread,
                   "original LiveScheduler timer and main-queue callback ran on the Windows UI thread, cancelled timer stayed silent")
             MainActor.assumeIsolated {
