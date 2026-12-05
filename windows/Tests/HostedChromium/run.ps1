@@ -25,6 +25,7 @@ param(
     [switch] $Editing,
     [switch] $Commands,
     [switch] $PageScript,
+    [switch] $Zoom,
     [switch] $IncognitoSession,
     [switch] $Translation,
     [switch] $OnDesktop
@@ -60,6 +61,7 @@ if (!$OnDesktop) {
     if ($Editing) { $args += ' -Editing' }
     if ($Commands) { $args += ' -Commands' }
     if ($PageScript) { $args += ' -PageScript' }
+    if ($Zoom) { $args += ' -Zoom' }
     if ($IncognitoSession) { $args += ' -IncognitoSession' }
     if ($TabMenu) { $args += ' -TabMenu' }
     if ($History) { $args += ' -History' }
@@ -264,6 +266,7 @@ try {
     if ($Editing) { $env:CRA_HOSTED_EDIT_CHECK = '1' }
     if ($Commands) { $env:CRA_HOSTED_COMMAND_CHECK = '1' }
     if ($PageScript) { $env:CRA_HOSTED_PAGE_SCRIPT_CHECK = '1' }
+    if ($Zoom) { $env:CRA_HOSTED_ZOOM_CHECK = '1' }
     if ($IncognitoSession) { $env:CRA_HOSTED_INCOGNITO_SESSION_CHECK = '1' }
     if ($TabMenu) { $env:CRA_HOSTED_TAB_MENU_CHECK = '1' }
     if ($History) { $env:CRA_HOSTED_HISTORY_CHECK = '1' }
@@ -401,6 +404,9 @@ try {
     }
     if ($IncognitoSession -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Private pages shared session storage' -Quiet)) {
         throw 'Private profile session lifetime verification failed.'
+    }
+    if ($Zoom -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Ctrl+Plus, native View Zoom In, and Ctrl+0' -Quiet)) {
+        throw 'The native zoom shortcuts, View menu and renderer scale checks did not pass.'
     }
     if ($PageScript -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Original page JavaScript' -Quiet)) {
         throw 'The hosted main-world script and capture-state checks did not pass.'

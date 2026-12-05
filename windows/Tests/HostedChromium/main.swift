@@ -50,7 +50,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, translation, appearance, editing, commands, pageScript, relaunch, updating, quitting }
+    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, translation, appearance, editing, commands, pageScript, zoom, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -94,6 +94,8 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var tabMenuShowing = false
     private var editingVerified = false
     private var commandsVerified = false
+    private var zoomVerified = false
+    private var zoomLabels: [String] = []
     private var incognitoSessionVerified = false
     private var pageScriptVerified = false
     private var scriptChangedWrongDocument = false
@@ -331,12 +333,17 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 phase = .quitting
                 quit()
             }
-        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .commands, .pageScript, .updating, .quitting: break
+        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .commands, .pageScript, .zoom, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
 
     private func completeChecks() {
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_ZOOM_CHECK"] == "1", !zoomVerified, let browser {
+            phase = .zoom
+            Task { await verifyZoom(browser) }
+            return
+        }
         if ProcessInfo.processInfo.environment["CRA_HOSTED_INCOGNITO_SESSION_CHECK"] == "1", !incognitoSessionVerified, let browser {
             phase = .incognitoSession
             Task { await verifyIncognitoSession(regular: browser) }
@@ -633,6 +640,117 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         }
         incognitoSessionVerified = true
         note("PASS Private pages shared session storage until the last incognito window ended it, and the regular cookie survived")
+        completeChecks()
+    }
+
+    private func verifyZoom(_ browser: CraBrowser) async {
+        func evaluateNumber(_ expression: String) async -> Double? {
+            let params = #"{"expression":"\#(expression)","returnByValue":true}"#
+            return await withCheckedContinuation { continuation in
+                browser.evaluate(inIsolatedWorld: "cra", params: params) { result, _ in
+                    let response = result.flatMap {
+                        (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
+                    }
+                    let number = (response?["result"] as? [String: Any])?["value"] as? NSNumber
+                    continuation.resume(returning: number?.doubleValue)
+                }
+            }
+        }
+        func waitFor(_ expression: String, value: Double) async -> Bool {
+            for _ in 0..<24 {
+                if let result = await evaluateNumber(expression), abs(result - value) < 0.015 { return true }
+                if failed { break }
+                try? await Task.sleep(for: .milliseconds(75))
+            }
+            return false
+        }
+        func key(_ code: Int32, modifiers: [Int32] = []) -> Bool {
+            guard let owner = host.handle, GetForegroundWindow() == owner else { return false }
+            let chord = modifiers + [code]
+            func input(_ key: Int32, up: Bool) -> INPUT {
+                var event = INPUT()
+                event.type = DWORD(INPUT_KEYBOARD)
+                event.ki.wVk = WORD(key)
+                event.ki.dwFlags = up ? DWORD(KEYEVENTF_KEYUP) : 0
+                return event
+            }
+            var events = chord.map { input($0, up: false) } + chord.reversed().map { input($0, up: true) }
+            return SendInput(UINT(events.count), &events, Int32(MemoryLayout<INPUT>.size)) == events.count
+        }
+        func inMenu() -> Bool {
+            guard let owner = host.handle else { return false }
+            var info = GUITHREADINFO()
+            info.cbSize = DWORD(MemoryLayout<GUITHREADINFO>.size)
+            return GetGUIThreadInfo(GetWindowThreadProcessId(owner, nil), &info) &&
+                (info.flags & DWORD(GUI_INMENUMODE)) != 0
+        }
+
+        guard let initialDPR = await evaluateNumber("devicePixelRatio"), initialDPR > 0,
+              browser.zoomLevel() == 0, !browser.chromeZoomBubbleShowing() else {
+            fail("Chromium has no baseline page zoom state")
+            return
+        }
+        let originalMenu = NSApplication.shared.mainMenu
+        defer { NSApplication.shared.mainMenu = originalMenu }
+        let menu = NSMenu()
+        let viewItem = menu.addItem(withTitle: "View", action: nil, keyEquivalent: "")
+        let viewMenu = NSMenu(title: "View")
+        viewItem.submenu = viewMenu
+        let zoomIn = Selector(HostedChromiumTest.self, sender: NSMenuItem.self) { target, _ in
+            guard let browser = target.browser else { return }
+            let level = PageZoomSteps.next(from: browser.zoomLevel(), zoomIn: true) ?? browser.zoomLevel()
+            browser.setZoomLevel(level)
+            target.zoomLabels.append(PageZoomSteps.label(level: level))
+        }
+        let zoomItem = viewMenu.addItem(withTitle: "Zoom In", action: zoomIn, keyEquivalent: "=")
+        zoomItem.keyEquivalentModifierMask = [.command, .shift]
+        zoomItem.target = self
+        let reset = Selector(HostedChromiumTest.self, sender: NSMenuItem.self) { target, _ in
+            guard let browser = target.browser else { return }
+            browser.setZoomLevel(0)
+            browser.sendDevToolsMethod("Emulation.setPageScaleFactor", params: #"{"pageScaleFactor":1}"#) { _, _ in }
+            target.zoomLabels.append(PageZoomSteps.label(level: 0))
+        }
+        let resetItem = viewMenu.addItem(withTitle: "Zoom to Actual Size", action: reset, keyEquivalent: "0")
+        resetItem.target = self
+        NSApplication.shared.mainMenu = menu
+
+        browser.setFocused(true)
+        guard key(VK_OEM_PLUS, modifiers: [VK_CONTROL, VK_SHIFT]),
+              await waitFor("devicePixelRatio", value: initialDPR * 1.1),
+              zoomLabels == ["110%"], !browser.chromeZoomBubbleShowing() else {
+            fail("Ctrl+Plus did not apply the first Chromium preset without a duplicate bubble")
+            return
+        }
+        guard let owner = host.handle else { fail("The View menu owner disappeared"); return }
+        _ = SetFocus(owner)
+        guard key(VK_F10) else { fail("The View menu did not receive native activation"); return }
+        for _ in 0..<15 where !inMenu() { try? await Task.sleep(for: .milliseconds(50)) }
+        guard inMenu(), key(VK_DOWN) else { fail("The native View menu did not open"); return }
+        try? await Task.sleep(for: .milliseconds(150))
+        guard key(VK_RETURN), await waitFor("devicePixelRatio", value: initialDPR * 1.25),
+              zoomLabels == ["110%", "125%"], !browser.chromeZoomBubbleShowing() else {
+            fail("Choosing Zoom In in the View menu did not apply Chromium’s second preset")
+            return
+        }
+        let scaled: Bool = await withCheckedContinuation { continuation in
+            browser.sendDevToolsMethod("Emulation.setPageScaleFactor", params: #"{"pageScaleFactor":1.5}"#) { _, error in
+                continuation.resume(returning: error == nil)
+            }
+        }
+        guard scaled, await waitFor("visualViewport.scale", value: 1.5) else {
+            fail("Chromium’s real visual viewport did not apply page scale")
+            return
+        }
+        browser.setFocused(true)
+        guard key(0x30, modifiers: [VK_CONTROL]),
+              await waitFor("visualViewport.scale", value: 1), await waitFor("devicePixelRatio", value: initialDPR),
+              zoomLabels == ["110%", "125%", "100%"], browser.zoomLevel() == 0, !browser.chromeZoomBubbleShowing() else {
+            fail("Ctrl+0 did not reset both Chromium zoom and visual viewport scale")
+            return
+        }
+        note("PASS Ctrl+Plus, native View Zoom In, and Ctrl+0 changed real Chromium zoom and reset pinch scale without a duplicate bubble")
+        zoomVerified = true
         completeChecks()
     }
 
