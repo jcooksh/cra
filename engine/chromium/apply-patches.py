@@ -97,26 +97,11 @@ WINDOWS_SOURCES = {
     "cra/hosted_browser.h": "cra/hosted_browser.h",
     "cra/page_history.cc": "cra/page_history.cc",
     "cra/page_history.h": "cra/page_history.h",
-    "cra/windows/browser_entry_win.cc": "cra/windows/browser_entry_win.cc",
-    "cra/windows/browser_entry_win.h": "cra/windows/browser_entry_win.h",
-    "cra/windows/engine_startup_win.cc": "cra/windows/engine_startup_win.cc",
-    "cra/windows/engine_startup_win.h": "cra/windows/engine_startup_win.h",
-    "cra/windows/history_swipe_win.cc": "cra/windows/history_swipe_win.cc",
-    "cra/windows/history_swipe_win.h": "cra/windows/history_swipe_win.h",
-    "cra/windows/hosted_downloads.cc": "cra/windows/hosted_downloads.cc",
-    "cra/windows/hosted_downloads.h": "cra/windows/hosted_downloads.h",
-    "cra/windows/hosted_page_history.cc": "cra/windows/hosted_page_history.cc",
-    "cra/windows/hosted_page_history.h": "cra/windows/hosted_page_history.h",
-    "cra/windows/hosted_web_contents.cc": "cra/windows/hosted_web_contents.cc",
-    "cra/windows/hosted_web_contents.h": "cra/windows/hosted_web_contents.h",
-    "cra/windows/page_screenshot_win.cc": "cra/windows/page_screenshot_win.cc",
-    "cra/windows/page_screenshot_win.h": "cra/windows/page_screenshot_win.h",
-    "cra/windows/page_viewport_win.cc": "cra/windows/page_viewport_win.cc",
-    "cra/windows/page_viewport_win.h": "cra/windows/page_viewport_win.h",
+    # The native Windows bridge is mirrored into Chromium under the same path.
+    **{path.relative_to(HERE).as_posix(): path.relative_to(HERE).as_posix()
+       for path in (HERE / "cra/windows").iterdir() if path.suffix in {".cc", ".h"} and path.is_file()},
     "content/public/browser/cra_viewport_input_win.h": "hooks/cra_viewport_input_win.h",
     "content/browser/renderer_host/cra_viewport_input_impl_win.h": "hooks/cra_viewport_input_impl_win.h",
-    "cra/windows/profile_lock_win.h": "cra/windows/profile_lock_win.h",
-    "cra/windows/extension_startup_win.h": "cra/windows/extension_startup_win.h",
 }
 
 

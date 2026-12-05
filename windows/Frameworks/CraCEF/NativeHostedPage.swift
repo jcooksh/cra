@@ -54,6 +54,7 @@ struct NativeHostedPageAPI {
     let close: Close
     let closeVideoPictureInPicture: CloseVideoPictureInPicture?
     let screenshots: NativeHostedScreenshots.API?
+    let evaluation: NativeHostedEvaluation.API?
     let release: Close
     let observe: Observe
     let setLinkDrop: SetLinkDrop?
@@ -102,6 +103,12 @@ struct NativeHostedPageAPI {
             screenshots = NativeHostedScreenshots.API(capture: capture, release: release)
         } else {
             screenshots = nil
+        }
+            if let evaluate = resolve("CraEvaluateHostedPage", as: NativeHostedEvaluation.Evaluate.self),
+           let release = resolve("CraReleaseHostedEvaluation", as: NativeHostedEvaluation.Release.self) {
+            evaluation = NativeHostedEvaluation.API(evaluate: evaluate, release: release)
+        } else {
+            evaluation = nil
         }
         self.release = release
         self.observe = observe

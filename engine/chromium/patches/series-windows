@@ -16,3 +16,4 @@ cra-hosted-relaunch-win.patch
 cra-page-screenshot-win.patch
 cra-viewport-input-win.patch
 cra-hosted-fullscreen-win.patch
+cra-page-evaluation-win.patch

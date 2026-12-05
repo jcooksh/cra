@@ -44,7 +44,7 @@ enum PageProbe {
         }
         // A hung renderer never answers; that is an answer too.
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { finish("no answer in 3 s (renderer busy or gone)") }
-        browser.sendDevToolsMethod("Runtime.evaluate", params: body.flatMap { String(data: $0, encoding: .utf8) } ?? "{}") { result, error in
+        let reply: (String?, String?) -> Void = { result, error in
             DispatchQueue.main.async {
                 guard let data = result?.data(using: .utf8),
                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -57,6 +57,12 @@ enum PageProbe {
                     .map { "\($0)=\(fields[$0].map { "\($0)" } ?? "?")" }.joined(separator: " "))
             }
         }
+        let params = body.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        #if os(Windows)
+        browser.evaluate(inIsolatedWorld: PageScript.world, params: params, completion: reply)
+        #else
+        browser.sendDevToolsMethod("Runtime.evaluate", params: params, completion: reply)
+        #endif
     }
 
     /// Where Cra put the page: its view's size and whether anything hides it.

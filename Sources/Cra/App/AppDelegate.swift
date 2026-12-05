@@ -4354,6 +4354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             if let v = dict["safariEngine"] { main.debugChooseSafariEngine(v == "on"); return }
             // The protected video prompt of a mixed site's page: state, Once, Always, close, row.
             if let step = dict["protectedVideo"] { main.debugProtectedVideo(step, label: dict["step"] ?? ""); return }
+            #if os(macOS)
             // Script in Cra's isolated world of the focused page: "Cra isolatedJS → <result>" on stdout.
             if let js = dict["isolatedJS"] {
                 let params = String(decoding: (try? JSONSerialization.data(withJSONObject: ["expression": js, "returnByValue": true])) ?? Data(), as: UTF8.self)
@@ -4362,7 +4363,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 }
                 return
             }
-            #if os(macOS)
             // pipBackToTab=1: the ↖ (back to tab) button of the system's Picture in Picture window, as
             // WebKit reports it for the WebKit page whose video is out (#585).
             if dict["pipBackToTab"] != nil {

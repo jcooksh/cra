@@ -184,6 +184,7 @@ public final class CraBrowser: NSObject {
     private var native: (api: NativeHostedPageAPI, page: OpaquePointer, token: UInt)?
     private var pendingProfile: UInt?
     private var pendingScreenshot: UInt?
+    private var pendingEvaluations: Set<UInt> = []
     private var releaseHistoryBinding: ((Bool) -> Void)?
     private var viewportParent: UnsafeMutableRawPointer?
     private var viewportBounds: NativeViewportBounds?
@@ -309,6 +310,42 @@ public final class CraBrowser: NSObject {
         if pendingScreenshot == nil {
             completion(nil, #"{"code":-32000,"message":"Chromium did not accept the screenshot request"}"#)
         }
+    }
+
+    public func evaluate(inIsolatedWorld world: String, params: String,
+                         completion: @escaping (String?, String?) -> Void) {
+        evaluate(inIsolatedWorld: world, params: params, ifCurrent: { true }, completion: completion)
+    }
+
+    public func evaluate(inIsolatedWorld world: String, params: String,
+                         ifCurrent: @escaping () -> Bool, completion: @escaping (String?, String?) -> Void) {
+        guard world == "cra", !isSpare, !isClosed, !closing, !NativeHostedPages.stopping,
+              pendingEvaluations.count < 16, let native, let api = native.api.evaluation else {
+            completion(nil, #"{"code":-32000,"message":"page evaluation is unavailable"}"#)
+            return
+        }
+        let pageToken = native.token
+        let navigation = navigationStarts
+        let current = { [weak self] in
+            guard ifCurrent(), let self, !self.isClosed, !self.closing, !NativeHostedPages.stopping else { return false }
+            return self.native?.token == pageToken && self.navigationStarts == navigation
+        }
+        guard current() else { completion(nil, NativeHostedEvaluation.retired); return }
+        guard let token = NativeHostedEvaluation.start(on: native.page, params: params, api: api, current: current, complete: {
+            [weak self] token, result, error in
+            self?.pendingEvaluations.remove(token)
+            completion(result, error)
+        }) else {
+            completion(nil, #"{"code":-32000,"message":"Chromium rejected the page evaluation"}"#)
+            return
+        }
+        pendingEvaluations.insert(token)
+    }
+
+    private func cancelEvaluations() {
+        let requests = pendingEvaluations
+        pendingEvaluations.removeAll()
+        for request in requests { NativeHostedEvaluation.cancel(request) }
     }
 
     private func cancelScreenshot() {
@@ -471,6 +508,7 @@ public final class CraBrowser: NSObject {
         guard let native else { return }
         self.native = nil
         cancelScreenshot()
+        cancelEvaluations()
         NativeHostedPages.running.removeValue(forKey: native.token)
         native.api.downloads.unwatch(native.token)
         let contents = native.api.contents(native.page)
@@ -512,6 +550,7 @@ public final class CraBrowser: NSObject {
         case .beganNavigation:
             navigationStarts += 1
             cancelScreenshot()
+            cancelEvaluations()
             lastFinish = nil
             emit("navigate", value: event.url)
         case .beganLoading: emit("loading", loading: true)
