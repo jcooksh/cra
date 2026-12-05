@@ -115,8 +115,7 @@ func runCraApplication(arguments: [String] = CommandLine.arguments, launchURLs: 
 
         // Chromium's language follows macOS as in Chrome and Arc: it picks the voice for speech
         // without a lang (#167), Chromium's own pages and dialogs, and pages' default date format.
-        let framework = EngineFramework.bundleURL
-        let locale = ChromiumLocale.pick(available: framework.flatMap { Bundle(url: $0) }?.localizations ?? [],
+        let locale = ChromiumLocale.pick(available: EngineFramework.localizations,
                                          preferredLanguages: Locale.preferredLanguages)
         CraLog.note("chromium locale: \(locale ?? "en-US (default)") for \(Locale.preferredLanguages.prefix(3).joined(separator: ","))")
         let useChromeStyle = ProcessInfo.processInfo.environment["CRA_CHROME_STYLE"] == "1"
@@ -183,6 +182,7 @@ func runCraApplication(arguments: [String] = CommandLine.arguments, launchURLs: 
         }
         // Chromium features for this macOS (ChromiumStartFeatures): no occlusion checker on 27 (#848), macOS's share
         // picker from 15 (#1194).
+        #if os(macOS)
         let productVersion: String = {
             var size = 0
             guard sysctlbyname("kern.osproductversion", nil, &size, nil, 0) == 0, size > 0 else { return "" }
@@ -194,6 +194,7 @@ func runCraApplication(arguments: [String] = CommandLine.arguments, launchURLs: 
                                                      actual: ChromiumStartFeatures.major(productVersion: productVersion)
                                                          ?? ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
         CraCEFRuntime.setEnabledFeatures(ChromiumStartFeatures.all(macOSMajor: macOS))
+        #endif
         CraCEFRuntime.runMessageLoop()
         if !ready { didNotStart() }
         PerfRecorder.quit()

@@ -87,7 +87,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         installURLEventHandler()
         observeFrontmostApp()
         PerfCEF.install(app: self)
+        #if os(macOS)
+        // This preference selects the hosting mode of the legacy CEF backend.
         CraCEFRuntime.setChromeHosting(store.settings.chromeEngine)
+        #endif
         // PageScript's scripts, with the filter lists' scriptlets as the last run left them (#845).
         FilterPageScripts.install(table: nil)
         #if os(macOS)

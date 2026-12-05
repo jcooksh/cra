@@ -137,6 +137,8 @@ extension CraCEFRuntime {
 
     static var usesIsolatedPages: Bool { PageProbe.configuration != nil }
 
+    public static func liveBrowserCount() -> Int { CraBrowser.openCount }
+
     public static func supportsSparePages() -> Bool {
         !NativeHostedPages.stopping && (NativeHostedPages.api != nil || usesIsolatedPages)
     }
@@ -149,6 +151,9 @@ extension CraCEFRuntime {
 
 @MainActor
 public final class CraBrowser: NSObject {
+    // The macOS bridge counts the original CraBrowser lifetime, including
+    // spares and popup owners waiting for their WebContents to attach.
+    fileprivate static var openCount = 0
     public weak var delegate: CraBrowserDelegate?
     public let profilePath: String?
     public let isIncognito: Bool
@@ -243,6 +248,7 @@ public final class CraBrowser: NSObject {
         pendingHistory = SavedNativePageHistory(history, incognito: incognito)
         isSpare = spare
         super.init()
+        Self.openCount += 1
         if spare || url != nil {
             start()
             if isCreated && !isSpare { navigate() }
@@ -770,6 +776,7 @@ public final class CraBrowser: NSObject {
     private func reportClose() {
         guard !isClosed else { return }
         isClosed = true
+        Self.openCount -= 1
         updateVideoPictureInPicture(.closed)
         view.setPixels(nil)
         delegate?.browserDidClose(self)

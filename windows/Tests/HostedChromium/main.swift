@@ -104,6 +104,12 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         }
         CraCEFRuntime.whenReady { [self] in
             ready = true
+            let locales = EngineFramework.localizations
+            guard EngineFramework.isChromiumEngine, EngineFramework.binaryURL?.lastPathComponent.lowercased() == "chrome.dll",
+                  locales.contains("en-US"), ChromiumLocale.pick(available: locales, preferredLanguages: ["en-US"]) == "en-US",
+                  EngineVersion.label(chromium: CraCEFRuntime.chromiumVersion(), cef: CraCEFRuntime.cefVersion()) == "Chromium " + version,
+                  CraCEFRuntime.liveBrowserCount() == 0 else { fail("Original engine identity, language or startup count is incorrect"); return }
+            note("PASS Original engine selection resolved the loaded Chromium DLL, installed locales and About version")
             guard ChromiumQuitCancel.install({ [weak self] _ in self?.fail("Chromium refused the normal quit") }) else {
                 note("FAIL The original quit bridge could not register")
                 exit(4)
@@ -119,6 +125,11 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             outer.addSubview(frame)
             let page = CraBrowser(frame: frame.bounds, url: first.absoluteString, delegate: self)
             browser = page
+            let popup = CraBrowser(frame: .zero, url: nil, delegate: nil)
+            guard CraCEFRuntime.liveBrowserCount() == 2 else { fail("Waiting popup and live page were not counted"); return }
+            popup.close()
+            popup.close()
+            guard CraCEFRuntime.liveBrowserCount() == 1 else { fail("Closing a popup twice changed the live page count"); return }
             if checkRelaunch {
                 CraCEFRuntime.setRelaunchHandler { [weak self] urls in
                     guard let self else { return }
@@ -139,7 +150,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             tick()
         }
         CraCEFRuntime.runMessageLoop()
-        if failed || !ready || !stopped || !quitting || phase != .quitting {
+        if failed || !ready || !stopped || !quitting || phase != .quitting || CraCEFRuntime.liveBrowserCount() != 0 {
             note("FAIL The production Chromium loop returned before completing the test")
             exit(5)
         }

@@ -19,6 +19,11 @@ extension CraCEFRuntime {
         return configureStartup(paths[0] + [0], paths[1] + [0], paths[2] + [0]) == 1
     }
 
+    // The patched engine embeds Chromium directly. Original About and
+    // Diagnostics append a CEF version only for a CEF-based application.
+    public static func cefVersion() -> String { "" }
+    public static func chromeHosting() -> Bool { false }
+
     public static func chromiumVersion() -> String {
         CraWindowsBrowserHost.chromeModule.flatMap(hostedChromiumVersion) ?? testedEngineVersion ?? ""
     }
