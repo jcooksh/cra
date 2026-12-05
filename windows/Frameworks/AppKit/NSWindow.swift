@@ -211,15 +211,23 @@ open class NSWindow: NSObject {
             return .arrow
         }
         lastPoint = pointInWindow
+        let incoming = NSEvent(type: type, window: self, at: pointInWindow, delta: delta,
+                               clickCount: clickCount, modifiers: modifiers)
+        let event = NSEvent.filterLocal(incoming)
+        if type == .leftMouseUp && event?.type != .leftMouseUp {
+            pressedView?.cancelPointerTracking()
+            pressedView = nil
+            heldCursor = nil
+        }
+        guard let event else { return heldCursor ?? cursor(at: pointInWindow) }
+        let point = event.locationInWindow
         content?.layoutSubtreeIfNeeded()
-        let hit = content?.hitTest(pointInWindow)
-        let cursor = cursor(at: pointInWindow)
-        let event = NSEvent(type: type, window: self, at: pointInWindow, delta: delta,
-                            clickCount: clickCount, modifiers: modifiers)
+        let hit = content?.hitTest(point)
+        let cursor = cursor(at: point)
 
         (heldCursor ?? cursor).set()
-        refreshTracking(at: pointInWindow, modifiers: modifiers, dragging: type == .leftMouseDragged)
-        switch type {
+        refreshTracking(at: point, modifiers: event.modifierFlags, dragging: event.type == .leftMouseDragged)
+        switch event.type {
         case .leftMouseDown:
             if let hit, isKeyWindow || hit.acceptsFirstMouse(for: event) {
                 pressedView = hit
@@ -233,7 +241,7 @@ open class NSWindow: NSObject {
             pressedView = nil
             heldCursor = nil
             pressed?.mouseUp(with: event)
-            self.cursor(at: pointInWindow).set()
+            self.cursor(at: point).set()
         case .mouseMoved:
             hit?.mouseMoved(with: event)
         case .cursorUpdate:

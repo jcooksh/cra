@@ -22,8 +22,67 @@ public enum NSWindowOrderingMode: Int {
 public enum NSBackingStoreType: UInt { case retained, nonretained, buffered }
 
 public final class NSEvent {
-    public enum EventType {
-        case leftMouseDown, leftMouseDragged, leftMouseUp, mouseMoved, mouseEntered, mouseExited, cursorUpdate, scrollWheel
+    public enum EventType: UInt64 {
+        case leftMouseDown = 1, leftMouseUp = 2, mouseMoved = 5, leftMouseDragged = 6
+        case mouseEntered = 8, mouseExited = 9, cursorUpdate = 17, scrollWheel = 22
+    }
+
+    public struct EventTypeMask: OptionSet {
+        public let rawValue: UInt64
+        public init(rawValue: UInt64) { self.rawValue = rawValue }
+
+        fileprivate init(_ type: EventType) { rawValue = 1 << type.rawValue }
+        public static let leftMouseDown = Self(.leftMouseDown)
+        public static let leftMouseUp = Self(.leftMouseUp)
+        public static let mouseMoved = Self(.mouseMoved)
+        public static let leftMouseDragged = Self(.leftMouseDragged)
+        public static let mouseEntered = Self(.mouseEntered)
+        public static let mouseExited = Self(.mouseExited)
+        public static let cursorUpdate = Self(.cursorUpdate)
+        public static let scrollWheel = Self(.scrollWheel)
+    }
+
+    private final class LocalMonitor {
+        let mask: EventTypeMask
+        let handle: (NSEvent) -> NSEvent?
+
+        init(mask: EventTypeMask, handle: @escaping (NSEvent) -> NSEvent?) {
+            self.mask = mask
+            self.handle = handle
+        }
+    }
+
+    private final class LocalMonitors {
+        let lock = NSLock()
+        var entries: [LocalMonitor] = []
+    }
+
+    private static let localMonitors = LocalMonitors()
+
+    /// Filters events delivered to Cra's own window host before its normal dispatch.
+    public static func addLocalMonitorForEvents(matching mask: EventTypeMask,
+                                                handler: @escaping (NSEvent) -> NSEvent?) -> Any? {
+        let entry = LocalMonitor(mask: mask, handle: handler)
+        localMonitors.lock.withLock { localMonitors.entries.append(entry) }
+        return entry
+    }
+
+    public static func removeMonitor(_ monitor: Any) {
+        guard let entry = monitor as? LocalMonitor else { return }
+        localMonitors.lock.withLock { localMonitors.entries.removeAll { $0 === entry } }
+    }
+
+    static func filterLocal(_ event: NSEvent) -> NSEvent? {
+        let entries = localMonitors.lock.withLock { localMonitors.entries }
+        var event = event
+        for entry in entries where entry.mask.contains(EventTypeMask(event.type)) {
+            // A callback may remove another monitor, including one in this dispatch.
+            let active = localMonitors.lock.withLock { localMonitors.entries.contains { $0 === entry } }
+            guard active else { continue }
+            guard let next = entry.handle(event) else { return nil }
+            event = next
+        }
+        return event
     }
 
     public struct ModifierFlags: OptionSet {

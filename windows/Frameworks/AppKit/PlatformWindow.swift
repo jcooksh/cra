@@ -195,7 +195,9 @@ public final class PlatformWindow {
         case CraQueryCursor:
             cursor = window.cursor(at: point)
         case CraWheel:
-            didScroll?(NSEvent(scrollAt: point, deltaX: CGFloat(e.wheelX), deltaY: CGFloat(e.wheelY), modifiers: modifiers))
+            let incoming = NSEvent(scrollAt: point, deltaX: CGFloat(e.wheelX), deltaY: CGFloat(e.wheelY),
+                                   modifiers: modifiers, window: window)
+            if let event = NSEvent.filterLocal(incoming) { didScroll?(event) }
         case CraTimer:
             didTick?()
         case CraCloseRequested:

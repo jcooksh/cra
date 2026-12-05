@@ -327,6 +327,7 @@ open class NSView: NSObject {
     open func mouseDown(with event: NSEvent) {}
     open func mouseDragged(with event: NSEvent) {}
     open func mouseUp(with event: NSEvent) {}
+    func cancelPointerTracking() {}
     open func mouseMoved(with event: NSEvent) {}
     open func mouseEntered(with event: NSEvent) {}
     open func mouseExited(with event: NSEvent) {}

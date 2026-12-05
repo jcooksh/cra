@@ -142,9 +142,13 @@ open class NSButton: NSControl {
 
     open override func mouseUp(with event: NSEvent) {
         let activates = tracking && isEnabled && contains(event) && !event.phase.contains(.cancelled)
+        cancelPointerTracking()
+        if activates { performClick(self) }
+    }
+
+    override func cancelPointerTracking() {
         tracking = false
         pressed = false
-        if activates { performClick(self) }
     }
 
     private func contains(_ event: NSEvent) -> Bool {
