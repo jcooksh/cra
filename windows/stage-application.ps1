@@ -18,8 +18,8 @@ $application = (Get-Item -LiteralPath $ApplicationDirectory).FullName
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 if (Test-Path -LiteralPath $destination) { throw 'Use a new staging directory for each application build.' }
 
-# Keep the launcher and the engine DLLs in the same directory. The Chromium
-# launcher resolves its DLLs there before looking in an installed Chrome layout.
+# Use Chromium's flat layout. Its module loader checks a Chromium-version
+# subdirectory first, then falls back to DLLs alongside the executable.
 $requiredEngineFiles = @('chrome.exe', 'chrome.dll', 'chrome_elf.dll', 'icudtl.dat',
     'chrome_100_percent.pak', 'resources.pak', 'locales/en-US.pak')
 foreach ($file in $requiredEngineFiles) {
@@ -49,6 +49,7 @@ try {
     Get-ChildItem -LiteralPath $launcher -File | Copy-Item -Destination $stage
     Copy-Item -LiteralPath $appDLL -Destination $stage
     Copy-Item -LiteralPath (Join-Path $engine 'chrome.exe') -Destination (Join-Path $stage 'CraHost.exe')
+    Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination (Join-Path $stage 'Cra-LICENSE.txt')
 
     # Native runtime resources from Chromium's chrome.release. Different GN
     # configurations can produce different graphics DLLs and V8 snapshots.
