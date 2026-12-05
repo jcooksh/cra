@@ -40,7 +40,9 @@ enum FilterPageScripts {
         installed = main
         mainWorld = main
         CraCEFRuntime.setDocumentStartScript(main, isolatedScript: PageScript.isolatedWorld, world: PageScript.world)
+        #if os(macOS)
         WebKitContentBlocking.shared.scriptsChanged()
+        #endif
         if json != nil { CraLog.note("filter page scripts: scriptlets \(runs ? "on" : "off"), \(table.utf8.count / 1024) KB") }
     }
 

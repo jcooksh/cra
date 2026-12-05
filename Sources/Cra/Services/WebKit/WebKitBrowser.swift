@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import CraCEF
 import WebKit
@@ -1413,3 +1414,4 @@ final class CraWebView: WKWebView {
         }
     }
 }
+#endif

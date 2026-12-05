@@ -579,7 +579,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         if let w = b.hostWindow, w.parent === window {
             w.makeKey()
             ChromiumPageFocus.focus(w)
-        } else if b.hostWindow == nil, !(b is WebKitBrowser), let window, b.containerView.window === window {
+        } else if b.hostWindow == nil, PageEngines.engine(of: b) != .webKit, let window, b.containerView.window === window {
             // The Chromium engine: the page's view is in this window, which takes the keys itself.
             window.makeKey()
             if let render = EmbeddedPages.renderView(in: b.containerView) { window.makeFirstResponder(render) }
@@ -2938,7 +2938,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     private func runDevTools(_ command: DevToolsToggle.Command) {
         guard let b = browser else { return }
         // WebKit's inspector (a DRM service's page) reports nothing back: it is only ever asked to show.
-        guard !(b is WebKitBrowser) else {
+        guard PageEngines.engine(of: b) != .webKit else {
             b.showDevTools()
             return
         }
@@ -3260,7 +3260,7 @@ extension LittleWindowController {
     func lookAtPage(_ done: @escaping (LittlePageHealth.Verdict, String) -> Void) {
         // Chromium pages Cra hosts in the window itself; WebKit, easels and Chrome-hosted page windows draw otherwise.
         guard let window, let browser, let page = pageView, browser.hostWindow == nil,
-              !(browser is WebKitBrowser), !(browser is EaselBrowser) else { done(.notJudged, "no Chromium page"); return }
+              PageEngines.engine(of: browser) != .webKit, !(browser is EaselBrowser) else { done(.notJudged, "no Chromium page"); return }
         let shown = window.isVisible && window.isOnActiveSpace && !window.isMiniaturized && window.alphaValue > 0
             && !MainWindowController.coverage(of: window).covered
         let meantHidden = isCard || isParked || openingPeek || closingPeek

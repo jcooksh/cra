@@ -36,7 +36,7 @@ final class NowPlayingArtwork {
     func load(_ url: String, through browser: CraBrowser) {
         guard pictures[url] == nil, !loading.contains(url), !failed.contains(url) else { return }
         if url.hasPrefix("data:") { return finish(url, Self.decodeDataURL(url)) }
-        guard url.hasPrefix("https://") || url.hasPrefix("http://"), !(browser is WebKitBrowser) else {
+        guard url.hasPrefix("https://") || url.hasPrefix("http://"), PageEngines.engine(of: browser) != .webKit else {
             failed.insert(url)
             return
         }

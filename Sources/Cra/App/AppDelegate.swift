@@ -83,8 +83,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         CraCEFRuntime.setChromeHosting(store.settings.chromeEngine)
         // PageScript's scripts, with the filter lists' scriptlets as the last run left them (#845).
         FilterPageScripts.install(table: nil)
+        #if os(macOS)
         // WebKit pages' ad blocking, as the last run compiled it, until the lists are read again.
         WebKitContentBlocking.shared.restore()
+        #endif
         startContentBlocking()
         observeGlobalShortcut()
         observeMenuBarMode()
@@ -609,7 +611,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         observeChanges(of: { [store] in store.settings.hasActiveBlockFilters }) {
             CraCEFRuntime.setContentBlockingEnabled($0)
+            #if os(macOS)
             WebKitContentBlocking.shared.enabled = $0
+            #endif
         }
         observeChanges(of: { [store] in
             (store.settings.adAwayEnabled ? ["adaway"] : []) + (store.settings.anudeepEnabled ? ["anudeep"] : [])
@@ -1322,7 +1326,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         store.removeWindow(c.windowID)
         if c.isIncognito, !mainWindows.contains(where: \.isIncognito) {
             CraCEFRuntime.endIncognitoSession()
+            #if os(macOS)
             WebKitStores.endIncognitoSession()
+            #endif
         }
         // AppKit makes the next window key on its own; until then actions go to the frontmost.
         if let front = NSApp.orderedWindows.compactMap({ w in mainWindows.first { $0.window === w } }).first {
@@ -4350,12 +4356,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 }
                 return
             }
+            #if os(macOS)
             // pipBackToTab=1: the ↖ (back to tab) button of the system's Picture in Picture window, as
             // WebKit reports it for the WebKit page whose video is out (#585).
             if dict["pipBackToTab"] != nil {
                 for rt in main.browsers.runtimes.values { (rt.browser as? WebKitBrowser)?.debugPressPictureInPictureBackToTab() }
                 return
             }
+            #endif
             // The sidebar player without the pointer: play/pause/next/previous/pip on the newest
             // card ("state" only logs), then its cards: "Cra nowPlaying[<label>] <host> playing=… prev=… next=… video=… pip=…".
             if let op = dict["nowPlaying"], let np = main.browsers.nowPlaying {

@@ -1,3 +1,4 @@
+#if os(macOS)
 import ObjectiveC
 import WebKit
 
@@ -18,3 +19,4 @@ enum WebKitMediaPresentations {
         unsafeBitCast(imp, to: Close.self)(web, selector, unsafeBitCast(done, to: AnyObject.self))
     }
 }
+#endif

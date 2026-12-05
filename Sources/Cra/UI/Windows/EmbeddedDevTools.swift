@@ -28,7 +28,7 @@ enum EmbeddedDevTools {
     /// Whether `browser`'s DevTools go into its card: the engine's pages (the CEF bridge's are windows of their own).
     static func applies(to browser: CraBrowser?) -> Bool {
         guard let browser else { return false }
-        return browser.hostWindow == nil && !(browser is WebKitBrowser)
+        return browser.hostWindow == nil && PageEngines.engine(of: browser) != .webKit
     }
 
     /// The frontend of DevTools window `w`, in `area` right under `page` (else under all of the area's views).

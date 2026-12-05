@@ -1356,13 +1356,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// The Safari's Engine row of the focused page as the Site Control Center would show it,
     /// `drm` being what a Chromium page off the mixed sites answered about Widevine.
     private func safariEngineRow(askedForWidevine drm: Bool = false) -> SafariEngineRow? {
-        guard let id = browsers.visibleTabID, let browser = browsers.runtime(for: id)?.browser, !(browser is NativePage) else { return nil }
+        guard PageEngines.supportsSafariEngine, let id = browsers.visibleTabID, let browser = browsers.runtime(for: id)?.browser, !(browser is NativePage) else { return nil }
         return PageEngines.videoPages.row(tab: id, url: browser.currentURL, engine: PageEngines.engine(of: browser), askedForWidevine: drm,
                                           sites: PageEngines.sites, choices: PageEngines.choices)
     }
 
     /// The row's click. On and Off are the whole site's, as before; the others are a mixed site's.
     private func pressSafariEngine(_ row: SafariEngineRow, for url: String) {
+        guard PageEngines.supportsSafariEngine else { return }
         guard let id = browsers.visibleTabID, let browser = browsers.runtime(for: id)?.browser else { return }
         let sites = PageEngines.sites
         switch row {
@@ -5501,8 +5502,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // chosen for the site; for any other Chromium page only once it asked for Widevine
         // (PageScript's `drm`), else no row. That one is asked in Cra's world; a page that doesn't
         // answer within 0.3 s opens without it.
-        guard let b = currentBrowser, url.hasPrefix("http") else { return show(nil) }
-        if b is WebKitBrowser || PageEngines.sites.mixedSite(for: b.currentURL) != nil { return show(safariEngineRow()) }
+        guard PageEngines.supportsSafariEngine, let b = currentBrowser, url.hasPrefix("http") else { return show(nil) }
+        if PageEngines.engine(of: b) == .webKit || PageEngines.sites.mixedSite(for: b.currentURL) != nil { return show(safariEngineRow()) }
         var shown = false
         let once = { [weak self] (drm: Bool) in if !shown { shown = true; show(self?.safariEngineRow(askedForWidevine: drm)) } }
         b.evaluate(inIsolatedWorld: PageScript.world, params: #"{"expression":"window.__cra?.drm === true","returnByValue":true}"#) { result, _ in
@@ -5520,6 +5521,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// The Site Control Center's Safari's Engine switch: the site plays in WebKit (or Chromium)
     /// from now on, and the focused page opens again there. Choosing it is knowing about it: no toast.
     private func chooseSafariEngine(_ on: Bool, for url: String) {
+        guard PageEngines.supportsSafariEngine else { return }
         guard let id = browsers.visibleTabID else { return PageEngines.choose(on ? .webKit : .chromium, for: url) }
         guard on else {
             PageEngines.choose(.chromium, for: url)

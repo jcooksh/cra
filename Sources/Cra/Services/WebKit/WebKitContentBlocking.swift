@@ -1,3 +1,4 @@
+#if os(macOS)
 import CryptoKit
 import Foundation
 import WebKit
@@ -124,3 +125,4 @@ final class WebKitContentBlocking {
         for page in pages.allObjects { page.reinstallUserScripts() }
     }
 }
+#endif

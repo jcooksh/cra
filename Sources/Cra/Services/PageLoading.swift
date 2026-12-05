@@ -19,7 +19,7 @@ extension CraBrowser {
     func mainDocumentFinished() {
         // A previous document can finish while its replacement is waiting to commit.
         // WebKit supplies its own loading state.
-        guard hasCommittedLoad, !(self is WebKitBrowser) else { return }
+        guard hasCommittedLoad, PageEngines.engine(of: self) != .webKit else { return }
         finishedMainDocuments.add(self)
     }
 }

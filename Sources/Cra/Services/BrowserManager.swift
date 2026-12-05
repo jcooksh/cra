@@ -531,7 +531,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             } else if autoPictureInPicture {
                 runtimes[previous]?.lastShownSpaceID = currentSpace
                 if let rt = runtimes[previous],
-                   AutoPictureInPictureMoment.callWaitsForWindow(isCall: rt.browser.isCapturingMedia && !(rt.browser is WebKitBrowser),
+                   AutoPictureInPictureMoment.callWaitsForWindow(isCall: rt.browser.isCapturingMedia && PageEngines.engine(of: rt.browser) != .webKit,
                                                                  videoComesHome: videoComesHome) {
                     waitForPictureInPictureWindow(previous)
                 } else {
@@ -669,6 +669,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
               !rt.browser.isClosed, store.item(id)?.isTab == true else { completion?(); return }
         rt.historyWork?.cancel()
         rt.historyWork = nil
+        #if os(macOS)
         if let page = rt.browser as? WebKitBrowser {
             if let state = page.savedInteractionState {
                 PageHistoryStore.shared.save(PageHistory(engine: .webKit, url: page.currentURL, state: state, savedAt: clock.now), for: id, now: now)
@@ -676,6 +677,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             completion?()
             return
         }
+        #endif
         rt.browser.sendDevToolsMethod("Cra.getHistory", params: "{}") { [weak self, weak rt] result, _ in
             MainActor.assumeIsolated {
                 defer { completion?() }
@@ -1260,7 +1262,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         guard let rt = runtimes[tabID], store.settings.allowsAutoPictureInPicture(url: rt.browser.currentURL),
               !rt.browser.isInPictureInPicture else { return }
         rt.pendingAutoPictureInPicture = true
-        guard rt.browser.isCapturingMedia, !(rt.browser is WebKitBrowser) else {
+        guard rt.browser.isCapturingMedia, PageEngines.engine(of: rt.browser) != .webKit else {
             if video { requestPictureInPicture(tabID, automatic: true) }
             return
         }
@@ -1459,7 +1461,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// them open, while the windows stay up (the state #1061 was left in): the engine's flag, the
     /// automatic mark and the floating window's controls.
     func debugForgetPictureInPicture() {
-        for (id, rt) in runtimes where rt.browser.isInPictureInPicture && !(rt.browser is WebKitBrowser) {
+        for (id, rt) in runtimes where rt.browser.isInPictureInPicture && PageEngines.engine(of: rt.browser) != .webKit {
             (rt.browser as AnyObject as? NSObject)?.setValue(false, forKey: "isInPictureInPicture")
             rt.autoPictureInPicture = false
             nowPlaying?.pictureInPicture.remove(id)
@@ -1506,7 +1508,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         }
         log(id, active ? "enters Picture in Picture" : "leaves Picture in Picture")
         // WebKit's video goes to the system's own Picture in Picture window, with its own controls.
-        if browser is WebKitBrowser {
+        if PageEngines.engine(of: browser) == .webKit {
         } else if active {
             // The floating window's hover controls act on this tab.
             PictureInPictureChrome.shared.actions = PictureInPictureActions(
@@ -1733,7 +1735,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         case .call(let button):
             // The page's own handler (Meet's mute and camera), as Arc's call buttons run it; the card
             // follows what the page then tells its media session (browserDidChangeMediaSessionCall).
-            guard let rt = runtimes[id], !(rt.browser is WebKitBrowser) else { return }
+            guard let rt = runtimes[id], PageEngines.engine(of: rt.browser) != .webKit else { return }
             rt.browser.sendDevToolsMethod("Cra.mediaSession", params: Self.jsonObjectString(["action": button.rawValue])) { [weak self] _, _ in
                 DispatchQueue.main.async { self?.refreshMediaControls(id) }
             }
@@ -1749,12 +1751,12 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
                 DispatchQueue.main.async {
                     guard let self, let rt, self.runtimes[id] === rt else { return }
                     let op = PlayerToggle.op(page: Self.stringResult(result), cardPlaying: cardPlaying).rawValue
-                    if rt.browser is WebKitBrowser { self.performWebKitNowPlaying(id, rt, op) } else { self.performChromiumNowPlaying(id, rt, op) }
+                    if PageEngines.engine(of: rt.browser) == .webKit { self.performWebKitNowPlaying(id, rt, op) } else { self.performChromiumNowPlaying(id, rt, op) }
                 }
             }
             return
         }
-        if rt.browser is WebKitBrowser { return performWebKitNowPlaying(id, rt, op) }
+        if PageEngines.engine(of: rt.browser) == .webKit { return performWebKitNowPlaying(id, rt, op) }
         performChromiumNowPlaying(id, rt, op)
     }
 
@@ -1834,7 +1836,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     private func requestPictureInPicture(_ id: UUID, automatic: Bool) {
         guard let rt = runtimes[id] else { return }
         let browser = rt.browser
-        let webKit = browser is WebKitBrowser
+        let webKit = PageEngines.engine(of: browser) == .webKit
         if automatic, !webKit { rt.askedPictureInPictureOnLeave = true }
         func evaluate(_ request: Bool, then: @escaping (String?) -> Void) {
             let script = PictureInPictureRequest.script(engine: webKit ? .webKit : .chromium, automatic: automatic, request: request)
@@ -1878,7 +1880,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     private func refreshMediaControls(_ id: UUID) {
         guard let browser = runtimes[id]?.browser else { return }
         refreshMediaInfo(id)
-        let webKit = browser is WebKitBrowser
+        let webKit = PageEngines.engine(of: browser) == .webKit
         let js = """
         (() => { const has = \(webKit ? "window.__cra?.query() ?? []" : "[]");
           return (has.includes('previoustrack') ? 'p' : '') + (has.includes('nexttrack') ? 'n' : '') + (document.querySelector('video') ? 'v' : ''); })()
@@ -1974,7 +1976,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         rt.browser.evaluate(inIsolatedWorld: PageScript.world, params: Self.evaluateParams(js, userGesture: false)) { [weak self, weak rt] result, _ in
             DispatchQueue.main.async {
                 guard let self else { return }
-                if Self.stringResult(result) == "none", delta != 0, let rt, !(rt.browser is WebKitBrowser) {
+                if Self.stringResult(result) == "none", delta != 0, let rt, PageEngines.engine(of: rt.browser) != .webKit {
                     let action = delta < 0 ? "seekbackward" : "seekforward"
                     rt.browser.sendDevToolsMethod("Cra.mediaSession", params: Self.jsonObjectString(["action": action])) { [weak self] _, _ in
                         DispatchQueue.main.async { self?.refreshMediaInfo(id) }
@@ -2191,7 +2193,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// which draws every colour but the page's images through them, as in Arc (#602); WebKit and CEF pages keep the
     /// stylesheet's filter.
     func applyBoost(to browser: CraBrowser, clearing: Bool = true) {
-        let engineTints = Boost.engineDrawsTint(chromiumEngine: EngineFramework.isChromiumEngine, webKitPage: browser is WebKitBrowser)
+        let engineTints = Boost.engineDrawsTint(chromiumEngine: EngineFramework.isChromiumEngine, webKitPage: PageEngines.engine(of: browser) == .webKit)
         let boost = Self.boostFor?(browser.currentURL, engineTints)
         // A new document has nothing adopted: no call unless there is a boost to put on it.
         guard boost != nil || clearing else { return }
@@ -2775,6 +2777,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// its address, with the place in its video and the site's sign-in, in its split pane. Only
     /// this page: `PageEngines.videoPages` holds it to its video.
     func switchToSafariEngine(_ id: UUID, how: SwitchedPage.How) {
+        #if os(macOS)
         guard let rt = runtimes[id], !rt.movingToWebKit, PageEngines.engine(of: rt.browser) == .chromium,
               let mixed = PageEngines.sites.mixedSite(for: rt.browser.currentURL) else { return }
         let browser = rt.browser, from = browser.currentURL
@@ -2803,6 +2806,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             waiting = 0
             move()
         }
+        #endif
     }
 
     /// The Site Control Center's row turned off on a switched page: back to Chromium at its
@@ -2835,6 +2839,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         }
     }
 
+    #if os(macOS)
     /// The site's own cookies (YouTube: youtube.com's; Fandango at Home: its own and fandango.com's)
     /// go from the page's Chromium profile to the same profile's WebKit store, so the page opens
     /// signed in. Google's own (google.com) stay in Chromium (ProtectedVideoHandoff.cookieDomains).
@@ -2858,6 +2863,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             }
         }
     }
+
+    #endif
 
     // MARK: Widevine that fails (docs/protected-media.md)
 
@@ -2900,6 +2907,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// (ProtectedVideoHandoff.cookies(forPageAt:)); a copy that fails or takes over 2 seconds
     /// moves the page all the same.
     func moveSiteToSafariEngine(_ id: UUID, url: String) {
+        #if os(macOS)
         PageEngines.choose(.webKit, for: url)
         guard let rt = runtimes[id], !rt.movingToWebKit, PageEngines.engine(of: rt.browser) == .chromium,
               PageEngines.engine(for: rt.browser.currentURL, tab: id) == .webKit else { return reopenInItsEngine(id) }
@@ -2915,6 +2923,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         }
         copyCookies(named: site(url, id, browser), from: browser, tab: id, then: move) { ProtectedVideoHandoff.cookies(fromProtocolAnswer: $0, forPageAt: url) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: move)
+        #endif
     }
 
     /// The tab's page closes and opens again at `url`, in the engine the address gets, on screen
