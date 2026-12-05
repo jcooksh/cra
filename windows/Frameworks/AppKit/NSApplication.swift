@@ -84,6 +84,7 @@ public final class NSApplication: NSObject {
 
     private func notifyAppearanceChange(from previous: NSAppearance) {
         guard previous != effectiveAppearance else { return }
+        NSAppearance.setDrawingDefault(effectiveAppearance)
         NotificationCenter.default.post(name: Self.appearanceDidChangeNotification, object: self,
                                         userInfo: ["previousAppearance": previous])
     }

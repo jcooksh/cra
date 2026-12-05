@@ -1,4 +1,4 @@
-import AppKit
+@_spi(WindowsDrawing) import AppKit
 import CoreGraphics
 
 public enum ColorScheme { case light, dark }
@@ -24,7 +24,7 @@ public struct Color: View {
     public static var clear: Color { Color(red: 0, green: 0, blue: 0, opacity: 0) }
 
     public func opacity(_ opacity: Double) -> Color {
-        Color(nsColor: native.withAlphaComponent(native.alpha * max(0, min(1, opacity))))
+        Color(nsColor: native.multiplyingAlpha(by: max(0, min(1, opacity))))
     }
 
     public var body: Never { fatalError("Color is rendered by its host") }

@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 @MainActor
 private final class AppearanceRecorder: NSView {
@@ -47,7 +48,28 @@ func checkViewAppearance(in window: NSWindow) -> [(Bool, String)] {
     reparent.appearance = dark
     let moved = seen([], [.darkAqua], []) { reparent.addSubview(child) }
     let explicit = seen([], [.aqua], []) { child.appearance = light }
+    let color = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.9, green: 0.6, blue: 0.2, alpha: 0.7)
+            : NSColor(srgbRed: 0.1, green: 0.3, blue: 0.8, alpha: 0.4)
+    }
+    let faded = NSColor(Color(nsColor: color).opacity(0.5))
+    let replaced = color.withAlphaComponent(0.8)
+    func matches(_ color: NSColor, red: CGFloat, alpha: CGFloat) -> Bool {
+        guard let value = color.usingColorSpace(.sRGB) else { return false }
+        return abs(value.redComponent - red) < 0.002 && abs(value.alphaComponent - alpha) < 0.002
+    }
+    var lightMatches = false, darkMatches = false, restored = false
+    light.performAsCurrentDrawingAppearance {
+        lightMatches = matches(color, red: 0.1, alpha: 0.4) && matches(faded, red: 0.1, alpha: 0.2)
+        dark.performAsCurrentDrawingAppearance {
+            darkMatches = matches(color, red: 0.9, alpha: 0.7) && matches(faded, red: 0.9, alpha: 0.35)
+                && matches(replaced, red: 0.9, alpha: 0.8)
+        }
+        restored = NSAppearance.currentDrawing().name == .aqua && matches(color, red: 0.1, alpha: 0.4)
+    }
     return [
+        (lightMatches && darkMatches && restored, "retained AppKit and SwiftUI colors resolve against nested drawing appearances and preserve opacity"),
         (windowChange && fixed.effectiveAppearance.name == .aqua, "window appearance reaches original view overrides and respects local overrides"),
         (masked && inherits, "unchanged effective appearances suppress duplicate view callbacks"),
         (appChange, "application appearance updates an inheriting window and its child views"),

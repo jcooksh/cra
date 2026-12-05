@@ -783,9 +783,11 @@ open class NSView: NSResponder {
                 drawSublayer?(self, sublayer, sublayerClip(sublayer), opacity)
             }
             dirty = false
-            if let drawControl { drawControl(self, rect, clip, opacity) }
-            else if let drawView { drawView(self, intersection, opacity) }
-            else { MainActor.assumeIsolated { draw(convert(intersection, from: nil)) } }
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                if let drawControl { drawControl(self, rect, clip, opacity) }
+                else if let drawView { drawView(self, intersection, opacity) }
+                else { draw(convert(intersection, from: nil)) }
+            }
         }
         let childClip = clipsToBounds || layer?.masksToBounds == true ? intersection : clip
         if opacity > 0 {

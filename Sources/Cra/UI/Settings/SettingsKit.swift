@@ -26,36 +26,29 @@ enum SettingsMetrics {
 /// Arc's Settings colours as they read in its window captures (raw Display P3 bytes, dark and light). The
 /// window follows the system appearance. Victor (12 Nov 2026): not Arc's navy; the window keeps the
 /// system's window colour Cra's Settings had before, with the cards and hairlines laid over it as before.
-#if os(Windows)
-@MainActor
-#endif
 enum SettingsPalette {
     private static func p3(_ r: Int, _ g: Int, _ b: Int) -> NSColor {
         NSColor(displayP3Red: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1)
     }
     private static func dynamic(dark: NSColor, light: NSColor) -> NSColor {
-        #if os(Windows)
-        NSApplication.shared.effectiveAppearance.name == .darkAqua ? dark : light
-        #else
         NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light }
-        #endif
     }
     private static func white(_ a: CGFloat) -> NSColor { NSColor.white.withAlphaComponent(a) }
     private static func black(_ a: CGFloat) -> NSColor { NSColor.black.withAlphaComponent(a) }
 
-    static var window: NSColor { NSColor.windowBackgroundColor }
+    static let window = NSColor.windowBackgroundColor
     /// The hairline under the tabs.
-    static var tabLine: NSColor { dynamic(dark: white(0.08), light: black(0.08)) }
-    static var card: NSColor { dynamic(dark: white(0.05), light: white(0.6)) }
+    static let tabLine = dynamic(dark: white(0.08), light: black(0.08))
+    static let card = dynamic(dark: white(0.05), light: white(0.6))
     /// Card border and the hairlines between rows.
-    static var hairline: NSColor { dynamic(dark: white(0.1), light: black(0.1)) }
-    static var selectedTab: NSColor { dynamic(dark: white(0.1), light: p3(255, 255, 255)) }
-    static var selectedTabBorder: NSColor { dynamic(dark: white(0.12), light: p3(255, 255, 255)) }
+    static let hairline = dynamic(dark: white(0.1), light: black(0.1))
+    static let selectedTab = dynamic(dark: white(0.1), light: p3(255, 255, 255))
+    static let selectedTabBorder = dynamic(dark: white(0.12), light: p3(255, 255, 255))
     /// A chosen row of a list (the profiles).
-    static var selectedRow: NSColor { dynamic(dark: white(0.1), light: black(0.06)) }
-    static var switchOff: NSColor { dynamic(dark: white(0.22), light: p3(224, 224, 224)) }
-    static var knobOn: NSColor { dynamic(dark: p3(223, 235, 255), light: p3(255, 255, 255)) }
-    static var knobOff: NSColor { dynamic(dark: p3(200, 200, 205), light: p3(255, 255, 255)) }
+    static let selectedRow = dynamic(dark: white(0.1), light: black(0.06))
+    static let switchOff = dynamic(dark: white(0.22), light: p3(224, 224, 224))
+    static let knobOn = dynamic(dark: p3(223, 235, 255), light: p3(255, 255, 255))
+    static let knobOff = dynamic(dark: p3(200, 200, 205), light: p3(255, 255, 255))
 }
 
 #if os(Windows)

@@ -895,6 +895,10 @@ open class NSHostingView<Content: View>: NSView {
     }
 
     private func render() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { renderContent() }
+    }
+
+    private func renderContent() {
         state.beginUpdate()
         renderGeneration += 1
         let generation = renderGeneration

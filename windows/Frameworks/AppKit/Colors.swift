@@ -6,25 +6,46 @@ public enum NSColorSpace: Sendable { case sRGB, displayP3, genericRGB, genericGr
 /// The HWND painter consumes sRGB. Keep the source components as well so Cra
 /// can read a group color in Display P3 without losing out-of-gamut values.
 public struct NSColor: Equatable, Sendable {
-    public let red: CGFloat
-    public let green: CGFloat
-    public let blue: CGFloat
-    public private(set) var alpha: CGFloat
-    public private(set) var colorSpace: NSColorSpace = .sRGB
     private struct Components: Equatable, Sendable {
         let red, green, blue: CGFloat
     }
+
+    private final class Provider: Equatable, Sendable {
+        let name: String?
+        let resolve: @Sendable (NSAppearance) -> NSColor
+
+        init(name: String?, resolve: @escaping @Sendable (NSAppearance) -> NSColor) {
+            self.name = name
+            self.resolve = resolve
+        }
+        static func == (lhs: Provider, rhs: Provider) -> Bool { lhs === rhs }
+    }
+
+    private var provider: Provider?
+    private var dynamicColor: NSColor? { provider?.resolve(NSAppearance.currentDrawing()) }
+    private let rgb: Components
+    private var fixedAlpha: CGFloat
+    private var fixedSpace: NSColorSpace = .sRGB
     private var sourceComponents: Components?
-    public var redComponent: CGFloat { sourceComponents?.red ?? red }
-    public var greenComponent: CGFloat { sourceComponents?.green ?? green }
-    public var blueComponent: CGFloat { sourceComponents?.blue ?? blue }
-    public var whiteComponent: CGFloat { sourceComponents?.red ?? red }
+
+    public var red: CGFloat { dynamicColor?.red ?? rgb.red }
+    public var green: CGFloat { dynamicColor?.green ?? rgb.green }
+    public var blue: CGFloat { dynamicColor?.blue ?? rgb.blue }
+    public var alpha: CGFloat { dynamicColor?.alpha ?? fixedAlpha }
+    public var colorSpace: NSColorSpace { dynamicColor?.colorSpace ?? fixedSpace }
+    public var redComponent: CGFloat { dynamicColor?.redComponent ?? sourceComponents?.red ?? rgb.red }
+    public var greenComponent: CGFloat { dynamicColor?.greenComponent ?? sourceComponents?.green ?? rgb.green }
+    public var blueComponent: CGFloat { dynamicColor?.blueComponent ?? sourceComponents?.blue ?? rgb.blue }
+    public var whiteComponent: CGFloat { dynamicColor?.whiteComponent ?? sourceComponents?.red ?? rgb.red }
+
+    public init(name: String?, dynamicProvider: @escaping @Sendable (NSAppearance) -> NSColor) {
+        self.init(white: 0, alpha: 0)
+        provider = Provider(name: name, resolve: dynamicProvider)
+    }
 
     public init(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
-        self.red = Self.unit(red)
-        self.green = Self.unit(green)
-        self.blue = Self.unit(blue)
-        self.alpha = Self.unit(alpha)
+        rgb = Components(red: Self.unit(red), green: Self.unit(green), blue: Self.unit(blue))
+        fixedAlpha = Self.unit(alpha)
     }
 
     public init(srgbRed: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
@@ -38,7 +59,7 @@ public struct NSColor: Equatable, Sendable {
                   green: Self.gamma(-0.0420570 * r + 1.0420570 * g),
                   blue: Self.gamma(-0.0196376 * r - 0.0786360 * g + 1.0982736 * b), alpha: alpha)
         sourceComponents = source
-        colorSpace = .displayP3
+        fixedSpace = .displayP3
     }
 
     public init(white: CGFloat, alpha: CGFloat) { self.init(red: white, green: white, blue: white, alpha: alpha) }
@@ -50,7 +71,9 @@ public struct NSColor: Equatable, Sendable {
         setStroke()
     }
 
-    public var cgColor: CGColor { CGColor(red: red, green: green, blue: blue, alpha: alpha) }
+    public var cgColor: CGColor {
+        dynamicColor?.cgColor ?? CGColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: fixedAlpha)
+    }
     public var alphaComponent: CGFloat { alpha }
     public static let clear = NSColor(white: 0, alpha: 0)
     public static let black = NSColor(white: 0, alpha: 1)
@@ -58,13 +81,25 @@ public struct NSColor: Equatable, Sendable {
     public static let white = NSColor(white: 1, alpha: 1)
 
     public func withAlphaComponent(_ alpha: CGFloat) -> NSColor {
+        if let provider {
+            return NSColor(name: provider.name) { provider.resolve($0).withAlphaComponent(alpha) }
+        }
         var copy = self
-        copy.alpha = Self.unit(alpha)
+        copy.fixedAlpha = Self.unit(alpha)
         return copy
     }
 
+    @_spi(WindowsDrawing)
+    public func multiplyingAlpha(by factor: CGFloat) -> NSColor {
+        if let provider {
+            return NSColor(name: provider.name) { provider.resolve($0).multiplyingAlpha(by: factor) }
+        }
+        return withAlphaComponent(fixedAlpha * factor)
+    }
+
     public func usingColorSpace(_ target: NSColorSpace) -> NSColor? {
-        if target == colorSpace { return self }
+        if let dynamicColor { return dynamicColor.usingColorSpace(target) }
+        if target == fixedSpace { return self }
         switch target {
         case .sRGB:
             return NSColor(red: red, green: green, blue: blue, alpha: alpha)
@@ -112,7 +147,7 @@ public struct NSColor: Equatable, Sendable {
             let white = Self.genericGamma(y)
             var color = NSColor(white: Self.gamma(y), alpha: alpha)
             color.sourceComponents = Components(red: white, green: white, blue: white)
-            color.colorSpace = .genericGray
+            color.fixedSpace = .genericGray
             return color
         }
     }
@@ -123,7 +158,7 @@ public struct NSColor: Equatable, Sendable {
                   green: Self.gamma(0.019408 * r + 0.948043 * g + 0.032593 * b),
                   blue: Self.gamma(-0.001763 * r - 0.001436 * g + 1.003215 * b), alpha: alpha)
         sourceComponents = rgb
-        colorSpace = .genericRGB
+        fixedSpace = .genericRGB
     }
 
     public func blended(withFraction fraction: CGFloat, of other: NSColor) -> NSColor? {
