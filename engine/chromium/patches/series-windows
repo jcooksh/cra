@@ -46,3 +46,5 @@ cra-hosted-devtools-win.patch
 cra-browser-diagnostics-win.patch
 cra-windowless-page-win.patch
 cra-windowless-extensions-win.patch
+blocked-popups.patch
+cra-blocked-popups-deps-win.patch

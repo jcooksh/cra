@@ -78,7 +78,8 @@ if (!$TranslatorExecutable) {
 }
 $locale = Join-Path $work 'ChromiumLocale.windows.swift'
 & $TranslatorExecutable (Join-Path $source 'Packages/CraCore/Sources/CraCore/ChromiumLocale.swift') $locale
-$inputs = @((Join-Path $PSScriptRoot 'main.swift'), (Join-Path $PSScriptRoot 'AdoptionProof.swift'), $locale)
+$inputs = @((Join-Path $PSScriptRoot 'main.swift'), (Join-Path $PSScriptRoot 'AdoptionProof.swift'),
+    (Join-Path $PSScriptRoot 'PopupSiteProof.swift'), $locale)
 $inputs += 'Sources/Cra/App/WindowsBrowserEntry.swift', 'Sources/Cra/App/WindowsLaunchArguments.swift',
     'Sources/Cra/Services/ChromiumQuitCancel.swift', 'Packages/CraCore/Sources/CraCore/DataFolderPath.swift',
     'Sources/Cra/App/EngineFramework.swift', 'windows/Frameworks/FoundationSupport/Compatibility.swift',

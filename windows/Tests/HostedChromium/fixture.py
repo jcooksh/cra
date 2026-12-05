@@ -24,6 +24,13 @@ def app_icon(size):
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/popup-source":
+            self.reply_html(b"<!doctype html><title>Cra popup source</title><h1>Popup permission fixture</h1>")
+            return
+        if self.path == "/blocked-popup-destination":
+            (Path(sys.argv[1]).parent / "blocked-popup.requested").touch()
+            self.reply_html(b"<!doctype html><title>Cra popup destination</title>")
+            return
         if self.path == "/page-background-color":
             self.reply_html(b"""<!doctype html><title>Cra fixture background</title>
 <style>html { background: #2468ae; } div { position: fixed; right: 0; top: 0;

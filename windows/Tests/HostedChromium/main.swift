@@ -50,7 +50,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
-    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, pageBackground, editing, commands, pageScript, zoom, printing, devTools, browserDiagnostics, mediaSession, windowlessWatch, adoption, relaunch, updating, quitting }
+    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, pageBackground, blockedPopups, editing, commands, pageScript, zoom, printing, devTools, browserDiagnostics, mediaSession, windowlessWatch, adoption, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -116,6 +116,10 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
     private var scriptChangedWrongDocument = false
     private var reportedUserMedia = false
     private var appearanceVerified = false
+    #if !CRA_INSTALLED_UPGRADE
+    private var blockedPopupsVerified = false
+    private var popupProof: HostedPopupSiteProof?
+    #endif
     #if CRA_VERIFY_PAGE_BACKGROUND
     private var pageBackgroundVerified = false
     private var pageBackgroundProof: HostedPageBackgroundProof?
@@ -398,7 +402,7 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
                 phase = .quitting
                 quit()
             }
-        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .pageBackground, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .printing, .devTools, .browserDiagnostics, .mediaSession, .windowlessWatch, .adoption, .updating, .quitting: break
+        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .pageBackground, .blockedPopups, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .printing, .devTools, .browserDiagnostics, .mediaSession, .windowlessWatch, .adoption, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
@@ -492,6 +496,24 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
                 }
                 pageBackgroundProof = nil
                 pageBackgroundVerified = true
+                completeChecks()
+            }
+            return
+        }
+        #endif
+        #if !CRA_INSTALLED_UPGRADE
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_BLOCKED_POPUPS_CHECK"] == "1",
+           !blockedPopupsVerified, let browser {
+            phase = .blockedPopups
+            let proof = HostedPopupSiteProof()
+            popupProof = proof
+            Task {
+                if let error = await proof.run(browser: browser, first: first, note: note) {
+                    fail(error)
+                    return
+                }
+                popupProof = nil
+                blockedPopupsVerified = true
                 completeChecks()
             }
             return
@@ -1998,6 +2020,12 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
     #if CRA_VERIFY_PAGE_BACKGROUND
     func browser(_ browser: CraBrowser, didReportBackgroundColor hex: String) {
         if browser === self.browser { pageBackgroundProof?.reports.append(hex) }
+    }
+
+    #endif
+    #if !CRA_INSTALLED_UPGRADE
+    func browser(_ browser: CraBrowser, didChangeBlockedPopups ids: [NSNumber], urls: [String]) {
+        if browser === self.browser { popupProof?.update(ids: ids, urls: urls) }
     }
 
     #endif

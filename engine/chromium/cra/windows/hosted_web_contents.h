@@ -199,6 +199,7 @@ enum CraPageEvent {
   CraPageMediaCaptureChanged = 16,  // status = capturing camera or microphone
   CraPageDevToolsChanged = 17,      // status = visible undocked frontend
   CraPageBackgroundColorChanged = 18,  // status = 0xRRGGBB, or -1 if unknown
+  CraPageBlockedPopupsChanged = 19,
 };
 
 enum CraHostedLinkWindow {
@@ -240,6 +241,17 @@ __declspec(dllexport) void __cdecl CraProbeHostedPageBackgroundColor(
 
 // The default Chromium classic scrollbar width in DIPs, or zero for overlay.
 __declspec(dllexport) int __cdecl CraHostedPageScrollbarWidth(void);
+
+// Read the live page's popup permission (-1), reset its exception (0), or
+// allow popups for that site (1). Returns the effective permission afterward.
+__declspec(dllexport) int __cdecl CraHostedPopupSiteSetting(
+    CraWindowsPage* page, int permission);
+
+// Synchronously visits the current blocked list on Chromium's UI thread.
+// Each URL is borrowed only until the visitor returns.
+typedef void(__cdecl* CraHostedBlockedPopupVisit)(void*, int, const char*);
+__declspec(dllexport) int __cdecl CraVisitHostedBlockedPopups(
+    CraWindowsPage* page, void* context, CraHostedBlockedPopupVisit visit);
 
 // Only a Chromium-approved HTTP(S) drop. Coordinates are in page DIPs from
 // the top left. The callback must defer mutations to the browser or its views.

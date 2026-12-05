@@ -20,6 +20,7 @@ public enum CraMediaSessionState: Int {
 public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didChangeTitle title: String)
     func browser(_ browser: CraBrowser, didReportBackgroundColor hex: String)
+    func browser(_ browser: CraBrowser, didChangeBlockedPopups ids: [NSNumber], urls: [String])
     func browser(_ browser: CraBrowser, didChangeURL url: String)
     func browser(_ browser: CraBrowser, didChangeLoading loading: Bool, canGoBack: Bool, canGoForward: Bool)
     func browser(_ browser: CraBrowser, didChangeCommittedLoad committed: Bool)
@@ -51,6 +52,7 @@ public protocol CraBrowserDelegate: AnyObject {
 public extension CraBrowserDelegate {
     // These observers are @optional in the original CraCEF header.
     func browser(_ browser: CraBrowser, didReportBackgroundColor hex: String) {}
+    func browser(_ browser: CraBrowser, didChangeBlockedPopups ids: [NSNumber], urls: [String]) {}
     func browser(_ browser: CraBrowser, didChangeCommittedLoad committed: Bool) {}
     func browser(_ browser: CraBrowser, didFailLoadingURL url: String, errorCode: Int) {}
 
@@ -348,6 +350,16 @@ public final class CraBrowser: NSObject {
 
     public static var pageScrollbarWidth: Double {
         Double(NativeHostedPages.api?.scrollbarWidth?() ?? 0)
+    }
+
+    public var popupsAllowed: Bool {
+        guard !isWindowless, !isClosed, !closing, let native else { return false }
+        return native.api.popupSetting?(native.page, -1) == 1
+    }
+
+    public func setPopupsAllowed(_ allowed: Bool) {
+        guard !isWindowless, !isClosed, !closing, let native else { return }
+        _ = native.api.popupSetting?(native.page, allowed ? 1 : 0)
     }
 
     public func probeBackgroundColor() {
@@ -950,6 +962,10 @@ public final class CraBrowser: NSObject {
             cancelEvaluations()
             lastFinish = nil
             emit("navigate", value: event.url)
+        case .blockedPopupsChanged:
+            if !isSpare && !closing && !isClosed, let native, let popups = native.api.blockedPopups(of: native.page) {
+                delegate?.browser(self, didChangeBlockedPopups: popups.ids, urls: popups.urls)
+            }
         case .backgroundColorChanged:
             if !isSpare && !closing && !isClosed {
                 let hex = event.status < 0 ? "" : String(format: "#%06X", UInt32(event.status))

@@ -1,0 +1,20 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -500,6 +500,7 @@
+       "//chrome/app:command_ids",
+       "//chrome/app/theme:chrome_unscaled_resources",
+       "//chrome/browser:chrome_content_browser_client",
++      "//chrome/browser/content_settings:content_settings_factory",
+       "//chrome/browser:chrome_process_singleton",
+       "//chrome/browser:main_extra_parts",
+       "//chrome/browser/custom_handlers",
+@@ -538,6 +539,8 @@
+       "//chrome/common/profiler",
+       "//chrome/install_static:install_static_util",
+       "//chrome/install_static:secondary_module",
++      "//components/blocked_content",
++      "//components/content_settings/core/browser",
+       "//components/crash/core/app",
+       "//components/download/public/common:public",
+       "//components/find_in_page:find_in_page",

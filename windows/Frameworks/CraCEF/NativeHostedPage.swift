@@ -10,7 +10,7 @@ enum NativePageAction: Int32 {
 struct NativeHostedPageEvent: Sendable {
     enum Kind: Int32, Sendable {
         case beganNavigation = 1, beganLoading, committed, changedTitle, stoppedLoading, finished, failed, closed
-        case videoPictureInPictureChanged, audibleChanged, soundPlayingChanged, linkWindowRequested, exclusiveAccessChanged, fullscreenChanged, newTabRequested, mediaCaptureChanged, devToolsChanged, backgroundColorChanged
+        case videoPictureInPictureChanged, audibleChanged, soundPlayingChanged, linkWindowRequested, exclusiveAccessChanged, fullscreenChanged, newTabRequested, mediaCaptureChanged, devToolsChanged, backgroundColorChanged, blockedPopupsChanged
     }
 
     let kind: Kind
@@ -36,6 +36,9 @@ struct NativeHostedPageAPI {
     typealias RunChromeCommand = @convention(c) (OpaquePointer?, UnsafePointer<CChar>?, Int) -> Int32
     typealias Contents = @convention(c) (OpaquePointer?) -> UnsafeMutableRawPointer?
     typealias Navigate = @convention(c) (OpaquePointer?, Int32, UnsafePointer<CChar>?) -> Int32
+    typealias PopupSetting = @convention(c) (OpaquePointer?, Int32) -> Int32
+    typealias BlockedPopupVisit = @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafePointer<CChar>?) -> Void
+    typealias VisitBlockedPopups = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?, BlockedPopupVisit) -> Int32
     typealias ProbeBackgroundColor = @convention(c) (OpaquePointer?, Int32) -> Void
     typealias Close = @convention(c) (OpaquePointer?) -> Void
     typealias CloseVideoPictureInPicture = @convention(c) (OpaquePointer?, Int32) -> Void
@@ -93,6 +96,8 @@ struct NativeHostedPageAPI {
     let translation: NativeHostedTranslation?
     let release: Close
     let observe: Observe
+    let popupSetting: PopupSetting?
+    private let visitBlockedPopups: VisitBlockedPopups?
     let probeBackgroundColor: ProbeBackgroundColor?
     let scrollbarWidth: (@convention(c) () -> Int32)?
     let setLinkDrop: SetLinkDrop?
@@ -133,6 +138,8 @@ struct NativeHostedPageAPI {
         self.downloads = downloads
         self.root = URL(fileURLWithPath: profileRoot, isDirectory: true).standardizedFileURL
         self.create = create
+        popupSetting = resolve("CraHostedPopupSiteSetting", as: PopupSetting.self)
+        visitBlockedPopups = resolve("CraVisitHostedBlockedPopups", as: VisitBlockedPopups.self)
         probeBackgroundColor = resolve("CraProbeHostedPageBackgroundColor", as: ProbeBackgroundColor.self)
         scrollbarWidth = resolve("CraHostedPageScrollbarWidth", as: (@convention(c) () -> Int32).self)
         createWindowless = resolve("CraCreateHostedWindowlessPage", as: CreateWindowless.self)
@@ -217,6 +224,22 @@ struct NativeHostedPageAPI {
         return history.base64.withCString { bytes in
             url.withCString { expected in Int(restoreHistory(page, bytes, history.index, expected)) }
         }
+    }
+
+    func blockedPopups(of page: OpaquePointer) -> (ids: [NSNumber], urls: [String])? {
+        guard let visitBlockedPopups else { return nil }
+        var result: ([NSNumber], [String]) = ([], [])
+        let read = withUnsafeMutablePointer(to: &result) { buffer in
+            visitBlockedPopups(page, buffer, Self.receiveBlockedPopup)
+        }
+        return read == 1 ? result : nil
+    }
+
+    private static let receiveBlockedPopup: BlockedPopupVisit = { context, id, url in
+        guard let context, let url else { return }
+        let result = context.assumingMemoryBound(to: ([NSNumber], [String]).self)
+        result.pointee.0.append(NSNumber(value: id))
+        result.pointee.1.append(String(cString: url))
     }
 
     func sslStatus(of page: OpaquePointer) -> CraSSLStatus? {

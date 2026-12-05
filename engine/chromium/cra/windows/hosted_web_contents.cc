@@ -24,6 +24,7 @@
 #include "base/task/thread_pool.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/cra_engine_hooks.h"
+#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
@@ -67,6 +68,8 @@
 #include "cra/profile_privacy.h"
 #include "cra/protocol_handler_sites.h"
 #include "cra/secure_dns.h"
+#include "components/blocked_content/popup_blocker_tab_helper.h"
+#include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "cra/page_devtools.h"
 #include "cra/page_find.h"
@@ -87,6 +90,7 @@
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/views/controls/webview/cra_hosted_page.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 struct CraWindowsPage final : public content::WebContentsObserver,
                               public find_in_page::FindResultObserver,
@@ -104,6 +108,7 @@ struct CraWindowsPage final : public content::WebContentsObserver,
   void RequestLinkWindow(const GURL& url, CraHostedLinkWindow kind);
   void ReportExclusiveAccess(int notice, bool force_update);
   void ReportDevTools(bool opened);
+  void ReportBlockedPopups();
   void OnFindResultAvailable(content::WebContents* page) override;
   void OnFindTabHelperDestroyed(find_in_page::FindTabHelper* helper) override;
   cra::PageFindSession find_session;
@@ -512,6 +517,12 @@ void CraWindowsPage::ReportBackgroundColor() {
   const auto color = contents->GetBackgroundColor();
   Notify(CraPageBackgroundColorChanged, nullptr,
          color ? static_cast<int>(*color & 0x00FFFFFFu) : -1);
+}
+
+void CraWindowsPage::ReportBlockedPopups() {
+  if (!agent) {
+    Notify(CraPageBlockedPopupsChanged);
+  }
 }
 
 void CraWindowsPage::DidStartNavigation(content::NavigationHandle* handle) {
@@ -1455,6 +1466,48 @@ void __cdecl CraProbeHostedPageBackgroundColor(CraWindowsPage* page,
   }
 }
 
+int __cdecl CraHostedPopupSiteSetting(CraWindowsPage* page, int permission) {
+  auto* contents = static_cast<content::WebContents*>(CraGetHostedWebContents(page));
+  if (!contents || contents->IsBeingDestroyed() || page->agent ||
+      permission < -1 || permission > 1) {
+    return 0;
+  }
+  const auto& committed = contents->GetLastCommittedURL();
+  if (!committed.SchemeIsHTTPOrHTTPS() ||
+      !url::Origin::Create(committed).IsSameOriginWith(contents->GetVisibleURL())) {
+    return 0;
+  }
+  auto* settings =
+      HostContentSettingsMapFactory::GetForProfile(contents->GetBrowserContext());
+  if (!settings) {
+    return 0;
+  }
+  if (permission >= 0) {
+    settings->SetContentSettingDefaultScope(
+        committed, committed, ContentSettingsType::POPUPS,
+        permission ? CONTENT_SETTING_ALLOW : CONTENT_SETTING_DEFAULT);
+  }
+  return settings->GetContentSetting(committed, committed,
+                                     ContentSettingsType::POPUPS) ==
+         CONTENT_SETTING_ALLOW;
+}
+
+int __cdecl CraVisitHostedBlockedPopups(CraWindowsPage* page, void* context,
+                                         CraHostedBlockedPopupVisit visit) {
+  auto* contents = static_cast<content::WebContents*>(CraGetHostedWebContents(page));
+  if (!contents || contents->IsBeingDestroyed() || page->agent || !visit) {
+    return 0;
+  }
+  auto* blocker = blocked_content::PopupBlockerTabHelper::FromWebContents(contents);
+  if (!blocker) {
+    return 0;
+  }
+  for (const auto& [id, url] : blocker->GetBlockedPopupRequests()) {
+    visit(context, id, url.spec().c_str());
+  }
+  return 1;
+}
+
 int __cdecl CraObserveHostedWebContents(CraWindowsPage* page,
                                          void* context,
                                          CraPageObserver callback) {
@@ -1463,6 +1516,15 @@ int __cdecl CraObserveHostedWebContents(CraWindowsPage* page,
     return 0;
   }
   page->SetObserver(context, callback);
+  if (callback && !page->agent) {
+    blocked_content::PopupBlockerTabHelper::SetCraListChangedCallback(
+        base::BindRepeating([](content::WebContents* contents) {
+          if (auto* page = FindHostedPage(contents)) {
+            page->ReportBlockedPopups();
+          }
+        }));
+    page->ReportBlockedPopups();
+  }
   return 1;
 }
 
