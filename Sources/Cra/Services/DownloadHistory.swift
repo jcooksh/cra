@@ -94,6 +94,20 @@ final class DownloadHistory {
         if let i = live.firstIndex(where: { $0.id == id }) { live[i] = l } else { live.append(l) }
     }
 
+    #if os(Windows)
+    /// Chromium owns the download after the originating tab goes away.
+    func reportHostedDownloadWithoutPage(_ download: CraDownloadInfo) {
+        let name = download.fullPath.isEmpty ? download.suggestedName : URL(fileURLWithPath: download.fullPath).lastPathComponent
+        report(id: download.identifier, name: name, path: download.fullPath, received: download.receivedBytes,
+               total: download.totalBytes, percent: download.percent, complete: download.state == .complete,
+               cancelled: download.state == .cancelled, failed: download.state == .interrupted,
+               paused: download.paused, incognito: download.isIncognito)
+        if download.state == .complete, !download.fullPath.isEmpty {
+            add(path: download.fullPath, profile: download.profileFolder, incognito: download.isIncognito)
+        }
+    }
+    #endif
+
     // MARK: Acting on a row (#272)
 
     /// Pauses, resumes or cancels a download still in progress; Chromium's next report shows it.

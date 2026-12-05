@@ -101,6 +101,8 @@ WINDOWS_SOURCES = {
     "cra/windows/engine_startup_win.h": "cra/windows/engine_startup_win.h",
     "cra/windows/history_swipe_win.cc": "cra/windows/history_swipe_win.cc",
     "cra/windows/history_swipe_win.h": "cra/windows/history_swipe_win.h",
+    "cra/windows/hosted_downloads.cc": "cra/windows/hosted_downloads.cc",
+    "cra/windows/hosted_downloads.h": "cra/windows/hosted_downloads.h",
     "cra/windows/hosted_page_history.cc": "cra/windows/hosted_page_history.cc",
     "cra/windows/hosted_page_history.h": "cra/windows/hosted_page_history.h",
     "cra/windows/hosted_web_contents.cc": "cra/windows/hosted_web_contents.cc",

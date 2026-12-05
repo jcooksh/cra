@@ -76,6 +76,7 @@ enum ChromiumHistorySwipe {
             return
         }
         runtimeReady = true
+        CraCEFRuntime.setHostedDownloadWithoutPage { DownloadHistory.shared.reportHostedDownloadWithoutPage($0) }
         CraWindowsBrowserHost.whenStopping { CraCEFRuntime.stopNativePages() }
     }
 

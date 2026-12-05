@@ -12,10 +12,12 @@ public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didFinishLoadingURL url: String, title: String, statusCode: Int)
     func browser(_ browser: CraBrowser, didFailLoadingURL url: String, errorCode: Int)
     func browser(_ browser: CraBrowser, didRestoreHistoryEntries count: Int, error: String?)
+    func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo)
     func browserDidClose(_ browser: CraBrowser)
 }
 
 public extension CraBrowserDelegate {
+    func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo) {}
     func browser(_ browser: CraBrowser, didRestoreHistoryEntries count: Int, error: String?) {}
 }
 
@@ -198,6 +200,7 @@ public final class CraBrowser: NSObject {
     public func takeSpare(withURL url: String, history: [String: Any]?) {
         guard isSpare, isCreated, !isClosed else { return }
         isSpare = false
+        if let native { native.api.downloads.watch(native.page, token: native.token) }
         requestNavigation(url, restoring: history)
         syncViewport()
     }
@@ -346,6 +349,7 @@ public final class CraBrowser: NSObject {
             return
         }
         isCreated = true
+        if !isSpare { api.downloads.watch(page, token: token) }
         releaseHistoryBinding = NativeHostedPages.historyBinding?(view, contents, api.module)
         view.startViewportUpdates { [weak self] in self?.syncViewport() }
     }
@@ -354,6 +358,7 @@ public final class CraBrowser: NSObject {
         guard let native else { return }
         self.native = nil
         NativeHostedPages.running.removeValue(forKey: native.token)
+        native.api.downloads.unwatch(native.token)
         let contents = native.api.contents(native.page)
         if let contents {
             _ = native.api.observe(native.page, nil, nil)

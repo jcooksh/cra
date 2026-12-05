@@ -38,6 +38,7 @@ struct NativeHostedPageAPI {
 
     let module: HMODULE
     let root: URL
+    let downloads: NativeHostedDownloads
     let create: Create
     let ensureProfile: NativeProfileLoads.Ensure
     let releaseProfile: NativeProfileLoads.Release
@@ -58,7 +59,8 @@ struct NativeHostedPageAPI {
             guard let address = GetProcAddress(module, symbol) else { return nil }
             return unsafeBitCast(address, to: type)
         }
-        guard let create = resolve("CraCreateHostedWebContents", as: Create.self),
+        guard let downloads = NativeHostedDownloads(module: module),
+              let create = resolve("CraCreateHostedWebContents", as: Create.self),
               let ensureProfile = resolve("CraEnsureHostedProfileLoaded", as: NativeProfileLoads.Ensure.self),
               let releaseProfile = resolve("CraReleaseHostedProfileLoad", as: NativeProfileLoads.Release.self),
               let contents = resolve("CraGetHostedWebContents", as: Contents.self),
@@ -73,6 +75,7 @@ struct NativeHostedPageAPI {
               let readHistory = resolve("CraReadHostedPageHistory", as: ReadHistory.self),
               let restoreHistory = resolve("CraRestoreHostedPageHistory", as: RestoreHistory.self) else { return nil }
         self.module = module
+        self.downloads = downloads
         self.root = URL(fileURLWithPath: profileRoot, isDirectory: true).standardizedFileURL
         self.create = create
         self.ensureProfile = ensureProfile
@@ -159,6 +162,8 @@ extension CraCEFRuntime {
 
     public static func stopNativePages() {
         NativeHostedPages.stopping = true
+        NativeHostedPages.api?.downloads.stop()
+        NativeHostedDownloads.withoutPage = nil
         NativeProfileLoads.failPending()
         for browser in Array(NativeHostedPages.running.values) {
             browser.stopNativePage()

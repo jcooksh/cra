@@ -1609,8 +1609,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     }
 
     func browserManager(download: CraDownloadInfo) {
+        #if os(Windows)
+        let downloadIsIncognito = isIncognito || download.isIncognito
+        let downloadProfile = download.profileFolder ?? browsers.downloadSourceTab.map(store.profileDirectoryName(item:)) ?? profileDirectoryName
+        #else
+        let downloadIsIncognito = isIncognito
+        let downloadProfile = browsers.downloadSourceTab.map(store.profileDirectoryName(item:)) ?? profileDirectoryName
+        #endif
         let name = (download.fullPath as NSString).lastPathComponent.isEmpty ? download.suggestedName : (download.fullPath as NSString).lastPathComponent
-        if download.state == .inProgress, !finishedDownloads.contains(download.identifier),
+        if download.state == .inProgress, !downloadIsIncognito, !finishedDownloads.contains(download.identifier),
            let tab = browsers.downloadSourceTab, let item = store.item(tab), let t = item.tab {
             TidyDownloadsService.shared.noteSource(download.identifier, window: windowID, tabID: tab, tab: t,
                 referrer: t.referrerID.flatMap { store.item($0)?.tab })
@@ -1631,16 +1638,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         DownloadHistory.shared.report(id: download.identifier, name: name, path: download.fullPath, received: download.receivedBytes,
                                       total: download.totalBytes, percent: download.percent, complete: download.state == .complete,
                                       cancelled: download.state == .cancelled, failed: download.state == .interrupted,
-                                      paused: download.paused, incognito: isIncognito)
+                                      paused: download.paused, incognito: downloadIsIncognito)
         updateRecentDownload(download)
         if download.state == .cancelled || download.state == .interrupted || (download.state == .complete && download.fullPath.isEmpty) {
             TidyDownloadsService.shared.cancel(download.identifier, window: windowID)
         }
         if download.state == .complete, !download.fullPath.isEmpty, finishedDownloads.insert(download.identifier).inserted {
-            DownloadHistory.shared.add(path: download.fullPath, profile: browsers.downloadSourceTab.map(store.profileDirectoryName(item:)) ?? profileDirectoryName,
-                                       incognito: isIncognito)
+            DownloadHistory.shared.add(path: download.fullPath, profile: downloadProfile, incognito: downloadIsIncognito)
             // The address's scheme only, never the file: scenarios wait for this line.
             CraLog.note("Download finished from a \(URL(string: download.url)?.scheme ?? "unknown"): address")
+            guard !downloadIsIncognito else { return }
             let id = download.identifier
             TidyDownloadsService.shared.finished(id, path: download.fullPath, downloadURL: download.url, window: windowID, store: store,
                 ownerEligible: { [weak self] in self?.window != nil && self?.isPutAway == false }) { [weak self] path in
