@@ -8,7 +8,8 @@ param(
     [Parameter(Mandatory)][string] $PublicKey,
     [ValidatePattern('^[A-Za-z0-9._-]+$')][string] $Channel = 'win-x64',
     [string] $ReleaseNotes,
-    [string] $Icon
+    [string] $Icon,
+    [ValidatePattern('^[0-9a-f]{40}$')][string] $SourceCommit
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,6 +25,7 @@ foreach ($file in @('Cra.exe', 'CraHost.exe', 'CraApp.dll', 'chrome.dll', 'chrom
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 if (Test-Path -LiteralPath $destination) { throw 'Use a new output directory for each release.' }
 if (!$env:CRA_WINDOWS_FEED_PRIVATE_KEY) { throw 'The release requires a signed update feed.' }
+if ($SourceCommit -and !$env:CRA_WINDOWS_SIGN_PARAMS) { throw 'A paired release requires Authenticode signing.' }
 
 $vpk = (Get-Command vpk -CommandType Application -ErrorAction Stop).Source
 if ((& $vpk --help | Out-String) -notmatch 'Velopack CLI 1\.2\.161\b') {
@@ -56,8 +58,26 @@ try {
     if ($env:CRA_WINDOWS_SIGN_PARAMS -and (Get-AuthenticodeSignature -LiteralPath $installers[0].FullName).Status -ne 'Valid') {
         throw 'Windows could not verify the Authenticode signature on the installer.'
     }
-    $package = Write-CraSignedReleaseFeed -Directory $stage -PackageID $PackageID -Version $Version -Channel $Channel -PublicKey $PublicKey
-    $files = @($installers[0].FullName, $package, (Join-Path $stage "Cra-updates-$Channel.json"))
+    $installer = $installers[0]
+    $paired = @{}
+    if ($SourceCommit) {
+        $stableName = 'Cra-Windows-x64-Setup.exe'
+        if ($installer.Name -cne $stableName) {
+            Rename-Item -LiteralPath $installer.FullName -NewName $stableName
+            $installer = Get-Item -LiteralPath (Join-Path $stage $stableName)
+        }
+        $paired.Release = @{
+            commit = $SourceCommit
+            version = $Version
+            installer = @{
+                name = $installer.Name
+                size = $installer.Length
+                sha256 = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+        }
+    }
+    $package = Write-CraSignedReleaseFeed -Directory $stage -PackageID $PackageID -Version $Version -Channel $Channel -PublicKey $PublicKey @paired
+    $files = @($installer.FullName, $package, (Join-Path $stage "Cra-updates-$Channel.json"))
     $checksums = foreach ($file in $files) {
         $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
         "$hash  $([IO.Path]::GetFileName($file))"

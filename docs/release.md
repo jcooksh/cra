@@ -78,6 +78,28 @@ print, dialogs, prompts, choosers) on the release's own build, and stops the rel
 Clips come after the tag, not before: the build and Apple's check run while they're recorded. The
 clip hook checks the website push, not the tag (see "Clips in the release notes").
 
+### Paired Windows releases
+
+The Release workflow builds macOS alone until the repository variable `CRA_WINDOWS_RELEASE` is set to `true`.
+For pairing, enroll a prepared x64 Windows runner with the `cra-release` label, PowerShell 7.4 or later,
+the [Windows build prerequisites](../windows/README.md), and Velopack CLI 1.2.161. Set these repository variables:
+
+- `CRA_WINDOWS_CHROMIUM_ROOT` is the path on that runner to the prepared Chromium checkout root.
+- `CRA_WINDOWS_PACKAGE_ID` is the stable Velopack package ID used by installed Windows copies.
+- `CRA_WINDOWS_RELEASE_PUBLIC_KEY` is the base64 DER SubjectPublicKeyInfo for the P-256 update signing key.
+
+In the `windows-release` Actions environment, set `CRA_WINDOWS_FEED_PRIVATE_KEY` to the matching base64
+PKCS#8 key and `CRA_WINDOWS_SIGN_PARAMS` to the Velopack Authenticode signing parameters. Use the same package
+ID and feed key for subsequent Windows releases so installed copies accept their updates.
+
+Both platforms build the commit resolved by the tag. The publisher verifies the Windows feed signature,
+source commit, version, package, and installer before publishing either platform. Paired releases include
+`Cra-Windows-x64-Setup.exe`, `Cra-updates-win-x64.json`, the versioned full `.nupkg`, and `SHA256SUMS-Windows.txt`.
+The updater reads the stable feed from the repository’s `releases/latest/download/` directory. Once Windows
+is enrolled, keep these assets on releases designated latest so that URL keeps serving Windows updates.
+Manual workflow runs produce artifacts without publishing a release. Local Windows releases can still use
+`windows/build-release.ps1` independently.
+
 ### Notarization
 
 Each CPU is notarized twice (`scripts/notarize-dist.sh`): `release.sh` packages the signed app into its DMG,

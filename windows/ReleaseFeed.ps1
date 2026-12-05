@@ -5,7 +5,8 @@ function Write-CraSignedReleaseFeed {
         [Parameter(Mandatory)][string] $PackageID,
         [Parameter(Mandatory)][string] $Version,
         [Parameter(Mandatory)][string] $Channel,
-        [Parameter(Mandatory)][string] $PublicKey
+        [Parameter(Mandatory)][string] $PublicKey,
+        [hashtable] $Release
     )
 
     $feedPath = Join-Path $Directory "releases.$Channel.json"
@@ -36,7 +37,9 @@ function Write-CraSignedReleaseFeed {
             throw 'The signing key must be P-256 and match the public key embedded in Cra.'
         }
 
-        $payload = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject @{ channel = $Channel; feed = $feed } -Depth 10 -Compress))
+        $content = @{ channel = $Channel; feed = $feed }
+        if ($Release) { $content.release = $Release }
+        $payload = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $content -Depth 10 -Compress))
         $signature = $signer.SignData($payload, [Security.Cryptography.HashAlgorithmName]::SHA256,
             [Security.Cryptography.DSASignatureFormat]::Rfc3279DerSequence)
         $envelope = ConvertTo-Json -InputObject @{

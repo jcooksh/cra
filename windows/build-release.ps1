@@ -11,12 +11,21 @@ param(
     [ValidateRange(1, 128)][int] $EngineJobs = 6,
     [string] $VelopackArchive,
     [string] $ReleaseNotes,
-    [string] $Icon
+    [string] $Icon,
+    [switch] $PairedRelease
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (!$env:CRA_WINDOWS_FEED_PRIVATE_KEY) { throw 'The release requires a signed update feed.' }
+
+$commit = ''
+if ($PairedRelease) {
+    if (!$env:CRA_WINDOWS_SIGN_PARAMS) { throw 'A paired release requires Authenticode signing.' }
+    $repo = Split-Path $PSScriptRoot -Parent
+    if (git -C $repo status --porcelain --untracked-files=no) { throw 'A paired release requires an unmodified checkout.' }
+    $commit = (git -C $repo rev-parse --verify HEAD).Trim()
+}
 
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 if (Test-Path -LiteralPath $output) { throw 'Use a new output directory for each release.' }
@@ -33,8 +42,10 @@ try {
     # Build with public update settings. Keep the signing key out of compiler,
     # dependency build and launcher processes.
     $feedKey = $env:CRA_WINDOWS_FEED_PRIVATE_KEY
+    $signParams = $env:CRA_WINDOWS_SIGN_PARAMS
     try {
         $env:CRA_WINDOWS_FEED_PRIVATE_KEY = $null
+        $env:CRA_WINDOWS_SIGN_PARAMS = $null
         & "$PSScriptRoot/build.ps1" -BuildApplication -OutputDirectory $app -ReleaseBaseURL $ReleaseBaseURL `
             -ReleasePackageID $PackageID -ReleasePublicKey $PublicKey -ReleaseChannel $Channel -VelopackArchive $VelopackArchive
         & "$PSScriptRoot/build-launcher.ps1" -OutputDirectory $launcher -VelopackArchive $VelopackArchive
@@ -43,10 +54,17 @@ try {
             -ApplicationDirectory (Join-Path $app 'app') -OutputDirectory $stage -Version $Version
     } finally {
         $env:CRA_WINDOWS_FEED_PRIVATE_KEY = $feedKey
+        $env:CRA_WINDOWS_SIGN_PARAMS = $signParams
     }
 
+    $paired = @{}
+    if ($PairedRelease) {
+        if ((git -C $repo rev-parse --verify HEAD).Trim() -cne $commit -or
+            (git -C $repo status --porcelain --untracked-files=no)) { throw 'The paired release checkout changed during the build.' }
+        $paired.SourceCommit = $commit
+    }
     & "$PSScriptRoot/package-release.ps1" -AppDirectory $stage -OutputDirectory $output -Version $Version `
-        -PackageID $PackageID -PublicKey $PublicKey -Channel $Channel -ReleaseNotes $ReleaseNotes -Icon $Icon
+        -PackageID $PackageID -PublicKey $PublicKey -Channel $Channel -ReleaseNotes $ReleaseNotes -Icon $Icon @paired
 } finally {
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 }
