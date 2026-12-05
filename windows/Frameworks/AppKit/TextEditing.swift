@@ -2,6 +2,11 @@ import Foundation
 import WinHost
 import WinSDK
 
+public extension NSAttributedString.Key {
+    static let font = Self("NSFont")
+    static let foregroundColor = Self("NSColor")
+}
+
 @MainActor
 public protocol NSTextFieldDelegate: AnyObject {
     func controlTextDidChange(_ notification: Notification)
@@ -13,9 +18,12 @@ public extension NSTextFieldDelegate {
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool { false }
 }
 
+public typealias NSText = NSTextView
+
 open class NSTextView: NSView {
     weak var field: NSTextField?
     public var delegate: AnyObject? { field }
+    public var allowsUndo = true
 
     public var string: String {
         get { field?.stringValue ?? "" }
@@ -28,6 +36,8 @@ open class NSTextView: NSView {
     }
 
     public func setSelectedRange(_ range: NSRange) { selectedRange = range }
+
+    public func selectAllAtStart() { field?.nativeEditor?.selectAllAtStart() }
 
     @MainActor open override var nextResponder: NSResponder? { field }
 }
@@ -62,10 +72,20 @@ final class NativeTextFieldEditor {
     func updateOptions() {
         guard let field else { return }
         optionScale = field.window?.backingScaleFactor ?? 1
-        let font = Int32(((field.font?.pointSize ?? 13) * optionScale).rounded())
-        let string = (field.placeholderString ?? "").utf16
-        (Array(string) + [0]).withUnsafeBufferPointer {
-            craTextEditSetOptions(handle, $0.baseAddress, font, field.isBordered ? 1 : 0, field.isEditable ? 0 : 1)
+        let font = field.font ?? .systemFont(ofSize: 13)
+        let cue = field.placeholderAttributedString
+        let attributes = cue.map { $0.length > 0 ? $0.attributes(at: 0, effectiveRange: nil) : [:] } ?? [:]
+        let cueFont = attributes[.font] as? NSFont ?? font
+        let cueColor = attributes[.foregroundColor] as? NSColor
+        func pixels(_ font: NSFont) -> Int32 { Int32((font.pointSize * optionScale).rounded()) }
+        (Array((field.placeholderString ?? "").utf16) + [0]).withUnsafeBufferPointer {
+            var options = CraTextEditOptions(placeholder: $0.baseAddress,
+                 fontPixels: pixels(font), fontWeight: font.weight.rawValue, monospaced: font.monospaced ? 1 : 0,
+                 bordered: field.isBordered ? 1 : 0, readOnly: field.isEditable ? 0 : 1,
+                 textRGB: field.textColor.map { Int32($0.nativeRGB) } ?? -1,
+                 cuePixels: pixels(cueFont), cueWeight: cueFont.weight.rawValue, cueMonospaced: cueFont.monospaced ? 1 : 0,
+                 cueRGB: cueColor.map { Int32($0.nativeRGB) } ?? -1)
+            craTextEditSetOptions(handle, &options)
         }
     }
 
@@ -106,6 +126,7 @@ final class NativeTextFieldEditor {
     func focus() -> Bool { craTextEditFocus(handle) != 0 }
     var hasFocus: Bool { craTextEditHasFocus(handle) != 0 }
     func resign() { craTextEditResign(handle) }
+    func selectAllAtStart() { craTextEditSelectAllAtStart(handle) }
 
     var selection: NSRange {
         get {
@@ -163,10 +184,19 @@ final class NativeTextFieldEditor {
             case VK_END: keyCode = 119; characters = nil
             case 0x4a: keyCode = 38; characters = "j"
             case 0x4b: keyCode = 40; characters = "k"
+            case 0x59: keyCode = 16; characters = "y"
+            case 0x5a: keyCode = 6; characters = "z"
             default: return false
             }
+            var modifiers = NSEvent.ModifierFlags(rawValue: UInt(flags))
+            // Windows has one Ctrl key for both sets of shortcuts. J and K
+            // in the command editor are AppKit's Control navigation keys.
+            if (keyCode == 38 || keyCode == 40), modifiers.contains(.command) {
+                modifiers.remove(.command)
+                modifiers.insert(.control)
+            }
             let event = NSEvent(type: .keyDown, window: field.window, at: .zero, clickCount: 0,
-                                modifiers: .init(rawValue: UInt(flags)), keyCode: keyCode,
+                                modifiers: modifiers, keyCode: keyCode,
                                 characters: characters, charactersIgnoringModifiers: characters)
             return dispatch(event: event)
         default:
@@ -176,6 +206,18 @@ final class NativeTextFieldEditor {
 
     @MainActor func dispatch(event: NSEvent) -> Bool {
         guard let field else { return false }
+        let shortcut = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if !textView.allowsUndo && (shortcut == .command || shortcut == [.command, .shift]) {
+            if event.keyCode == 16 || (event.keyCode == 6 && shortcut.contains(.shift)) {
+                field.window?.undoManager?.redo()
+                return true
+            }
+            if event.keyCode == 6 {
+                field.window?.undoManager?.undo()
+                return true
+            }
+        }
+
         let name: String
         switch event.keyCode {
         case 36, 76:

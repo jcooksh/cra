@@ -230,6 +230,14 @@ open class NSWindow: NSResponder {
     private var content: NSView?
     private var hostedContentController: NSViewController?
     private weak var keyboardView: NSView?
+    private var editUndo: UndoManager?
+    @MainActor open var undoManager: UndoManager? {
+        if let editUndo { return editUndo }
+        let manager = UndoManager()
+        editUndo = manager
+        return manager
+    }
+
     private var changingKeyboardView = false
     private weak var pressedView: NSView?
     private final class SecondaryPress {

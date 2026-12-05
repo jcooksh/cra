@@ -1,4 +1,5 @@
 import AppKit
+import CraCore
 
 /// ⌘Z and ⇧⌘Z for what the user typed in a field whose owner also writes into it (#809): the command bar's inline
 /// completion and its arrowed-to rows replace the field's whole text, and each replacement emptied the field editor's
@@ -22,7 +23,11 @@ final class FieldTypingUndo: NSObject {
 
     /// The field has its editor: from now on the editor registers nothing of its own.
     func adopt(_ editor: NSText?) {
+        #if os(Windows)
+        editor?.allowsUndo = false
+        #else
         (editor as? NSTextView)?.allowsUndo = false
+        #endif
     }
 
     /// The user changed the text from `before` to `after` (typing, deleting, pasting).
@@ -45,7 +50,9 @@ final class FieldTypingUndo: NSObject {
     }
 
     private func register(_ text: String, on undoManager: UndoManager) {
-        undoManager.registerUndo(withTarget: self) { me in me.back(to: text) }
+        undoManager.registerUndo(withTarget: self) { me in
+            MainActor.assumeIsolated { me.back(to: text) }
+        }
         undoManager.setActionName("Typing")
     }
 

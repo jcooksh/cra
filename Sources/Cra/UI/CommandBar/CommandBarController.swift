@@ -6,11 +6,14 @@ import SwiftUI
 /// from here; MainWindowController owns commits.
 @MainActor
 @Observable
-final class CommandBarController {
+final class CommandBarController: CommandTextEditingModel {
     var isOpen = false
     var mode: CommandBarMode = .newTab
     var query = ""
     var result = SuggestionResult()
+    var inlineCompletion: String? { result.inlineCompletion }
+    var completionTargetsOpenTab: Bool { result.items.first?.tabID != nil }
+    var isScoped: Bool { scope != nil }
     var selectedIndex = 0
     /// Text pushed into the field from outside (prefill); bump version to apply.
     var fieldText = ""

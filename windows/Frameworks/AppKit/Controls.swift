@@ -45,8 +45,8 @@ public struct Selector: Equatable {
     public func perform(on target: AnyObject, sender: AnyObject? = nil) -> Bool { action(target, sender) }
 }
 
-public struct NSFont {
-    public enum Weight { case regular, semibold }
+public struct NSFont: Equatable {
+    public enum Weight: Int32 { case regular = 400, medium = 500, semibold = 600 }
     public static func systemFontSize(for size: NSControl.ControlSize) -> CGFloat {
         switch size {
         case .mini: return 9
@@ -56,10 +56,22 @@ public struct NSFont {
         }
     }
     public let pointSize: CGFloat
-    let isBold: Bool
+    let weight: Weight
+    let monospaced: Bool
+    var isBold: Bool { weight != .regular }
+
+    private init(pointSize: CGFloat, weight: Weight, monospaced: Bool) {
+        self.pointSize = pointSize.isFinite ? min(2048, max(1, pointSize)) : 13
+        self.weight = weight
+        self.monospaced = monospaced
+    }
 
     public static func systemFont(ofSize pointSize: CGFloat, weight: Weight = .regular) -> NSFont {
-        NSFont(pointSize: pointSize.isFinite ? min(2048, max(1, pointSize)) : 13, isBold: weight == .semibold)
+        NSFont(pointSize: pointSize, weight: weight, monospaced: false)
+    }
+
+    public static func monospacedSystemFont(ofSize pointSize: CGFloat, weight: Weight = .regular) -> NSFont {
+        NSFont(pointSize: pointSize, weight: weight, monospaced: true)
     }
 }
 
@@ -80,7 +92,7 @@ public extension NSColor {
                        blue: CGFloat(rgb & 255) / 255, alpha: 1)
     }
 
-    fileprivate var nativeRGB: UInt32 {
+    var nativeRGB: UInt32 {
         UInt32((red * 255).rounded()) << 16 | UInt32((green * 255).rounded()) << 8 | UInt32((blue * 255).rounded())
     }
 }
@@ -207,7 +219,12 @@ open class NSTextField: NSControl {
         defer { nativeEditor?.receivingText = false }
         stringValue = value
     }
-    public var textColor: NSColor? { didSet { needsDisplay = true } }
+    public var textColor: NSColor? {
+        didSet {
+            needsDisplay = true
+            nativeEditor?.updateOptions()
+        }
+    }
     public var wraps = false { didSet { needsDisplay = true } }
     public var lineBreakMode: NSLineBreakMode = .byClipping { didSet { needsDisplay = true } }
 

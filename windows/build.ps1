@@ -415,6 +415,22 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $findProof $appOutput
     Write-Host "Built $findProof from the original Find panel and its native text editor."
 
+    $commandWork = Join-Path $work 'command-editor'
+    $null = New-Item -ItemType Directory -Path $commandWork -Force
+    $commandCore = @('SidebarAddressPanel', 'CommandBarSelectionKeys', 'KeyChord', 'TypingUndoSteps' |
+        ForEach-Object { Join-Path $repo "Packages/CraCore/Sources/CraCore/$_.swift" })
+    $commandCoreObject = Join-Path $commandWork 'CraCore.obj'
+    & $swift @common -parse-as-library -static -whole-module-optimization -emit-object -emit-module -module-name CraCore `
+        -emit-module-path (Join-Path $commandWork 'CraCore.swiftmodule') -o $commandCoreObject @commandCore
+    $commandSource = @('CommandTextField', 'FieldEditorSelection', 'FieldTypingUndo' |
+        ForEach-Object { Join-Path $repo "Sources/Cra/UI/CommandBar/$_.swift" })
+    $commandSource += Join-Path $PSScriptRoot 'Tests/OriginalCommandEditor/main.swift'
+    $commandProof = Join-Path $appOutput 'CraOriginalCommandEditorTests.exe'
+    & $swift -I $commandWork @common -whole-module-optimization -emit-executable -module-name CraOriginalCommandEditorTests `
+        -o $commandProof @commandSource $commandCoreObject @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $commandProof $appOutput
+    Write-Host "Built $commandProof from the original Command field and typing history."
+
     $menuCheck = Join-Path $PSScriptRoot 'Tests/MenuInteraction'
     $menuSupport = Join-Path $menuCheck 'Native'
     $menuSupportObject = Join-Path $work 'MenuInteractionSupport.obj'

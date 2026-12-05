@@ -1,5 +1,10 @@
 import AppKit
 
+#if os(Windows)
+extension NSTextView {
+    func selectAllShowingStart() { selectAllAtStart() }
+}
+#else
 extension NSText {
     /// Selects the whole text and shows its start, as Arc, Chrome and Safari show a long address
     /// when it comes up selected. `selectAll` alone keeps the editor's scroll, so a field left
@@ -10,3 +15,4 @@ extension NSText {
         scrollRangeToVisible(NSRange(location: 0, length: 0))
     }
 }
+#endif

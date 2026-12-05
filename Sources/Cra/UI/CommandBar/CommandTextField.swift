@@ -1,4 +1,59 @@
 import AppKit
+import CraCore
+
+/// The command model operations used by the editor, independent of how the
+/// palette builds or renders its suggestion list.
+@MainActor
+protocol CommandTextEditingModel: AnyObject {
+    var placeholder: String { get }
+    var query: String { get }
+    var fieldText: String { get }
+    var fieldTextVersion: Int { get }
+    var fieldTextSelected: Bool { get }
+    var previewText: String? { get }
+    var previewVersion: Int { get }
+    var allowCompletion: Bool { get }
+    var inlineCompletion: String? { get }
+    var completionTargetsOpenTab: Bool { get }
+    var isScoped: Bool { get }
+
+    func update(query: String, allowCompletion: Bool)
+    func enterScope() -> Bool
+    func enterScopeBySpace(before: String, after: String, typed: Bool) -> Bool
+    func leaveScope()
+    func cancelScope()
+    func moveSelection(by delta: Int)
+    func commit()
+    func commitInstantLinks()
+    func commitInBackground()
+    func commitInSplit()
+    func close()
+}
+
+@MainActor
+private enum CommandFieldSelector {
+    #if os(Windows)
+    static let moveDown = Selector("moveDown:")
+    static let moveUp = Selector("moveUp:")
+    static let insertNewline = Selector("insertNewline:")
+    static let insertNewlineIgnoringFieldEditor = Selector("insertNewlineIgnoringFieldEditor:")
+    static let cancelOperation = Selector("cancelOperation:")
+    static let insertTab = Selector("insertTab:")
+    static let moveRight = Selector("moveRight:")
+    static let moveToEndOfLine = Selector("moveToEndOfLine:")
+    static let deleteBackward = Selector("deleteBackward:")
+    #else
+    static let moveDown = #selector(NSResponder.moveDown(_:))
+    static let moveUp = #selector(NSResponder.moveUp(_:))
+    static let insertNewline = #selector(NSResponder.insertNewline(_:))
+    static let insertNewlineIgnoringFieldEditor = #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:))
+    static let cancelOperation = #selector(NSResponder.cancelOperation(_:))
+    static let insertTab = #selector(NSResponder.insertTab(_:))
+    static let moveRight = #selector(NSResponder.moveRight(_:))
+    static let moveToEndOfLine = #selector(NSResponder.moveToEndOfLine(_:))
+    static let deleteBackward = #selector(NSResponder.deleteBackward(_:))
+    #endif
+}
 
 /// The command bar's NSTextField with Chrome/Arc-style inline completion: the
 /// completed suffix is inserted selected, so typing replaces it and
@@ -6,11 +61,11 @@ import AppKit
 /// whenever the controller changes.
 @MainActor
 final class CommandTextField {
-    let controller: CommandBarController
+    let controller: any CommandTextEditingModel
     let field: NSTextField
     private let coordinator: Coordinator
 
-    init(controller: CommandBarController) {
+    init(controller: any CommandTextEditingModel) {
         self.controller = controller
         coordinator = Coordinator(controller: controller)
         field = Self.makeField(controller: controller, coordinator: coordinator)
@@ -36,21 +91,27 @@ final class CommandTextField {
         }
     }
 
-    private static func makeField(controller: CommandBarController, coordinator: Coordinator) -> NSTextField {
+    private static func makeField(controller: any CommandTextEditingModel, coordinator: Coordinator) -> NSTextField {
         let field = NSTextField(string: controller.fieldText)
         field.isBordered = false
         field.isBezeled = false
+        field.font = .systemFont(ofSize: 18, weight: .medium)
+        #if os(Windows)
+        field.textColor = .labelColor
+        #else
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 18, weight: .medium)
         // Arc's typed text is (230,231,233) on its dark bar.
         field.textColor = NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.9, alpha: 1) : .labelColor }
+        #endif
         field.placeholderAttributedString = placeholder(controller.placeholder)
         field.delegate = coordinator
         field.lineBreakMode = .byTruncatingTail
+        #if os(macOS)
         field.cell?.usesSingleLineMode = true
         field.cell?.wraps = false
         field.cell?.isScrollable = true
+        #endif
         coordinator.field = field
         coordinator.undo = FieldTypingUndo(field: field) { [weak coordinator] text in coordinator?.restoreTyped(text) }
         return field
@@ -64,7 +125,7 @@ final class CommandTextField {
         ])
     }
 
-    private static func update(_ field: NSTextField, controller: CommandBarController, coordinator coord: Coordinator) {
+    private static func update(_ field: NSTextField, controller: any CommandTextEditingModel, coordinator coord: Coordinator) {
         // Runs on every keystroke: rebuild the placeholder only when its text changes.
         if field.placeholderAttributedString?.string != controller.placeholder {
             field.placeholderAttributedString = placeholder(controller.placeholder, size: field.font?.pointSize ?? 18)
@@ -91,16 +152,16 @@ final class CommandTextField {
         }
         if controller.previewText != nil {
             // Arrowed onto a row; the field shows that row, not a completion.
-        } else if let c = controller.result.inlineCompletion, controller.allowCompletion, coord.pendingCompletion != c {
+        } else if let c = controller.inlineCompletion, controller.allowCompletion, coord.pendingCompletion != c {
             coord.applyCompletion(c)
-        } else if controller.result.inlineCompletion == nil {
+        } else if controller.inlineCompletion == nil {
             coord.pendingCompletion = nil
         }
     }
 
     @MainActor
     final class Coordinator: NSObject, NSTextFieldDelegate {
-        let controller: CommandBarController
+        let controller: any CommandTextEditingModel
         weak var field: NSTextField?
         var appliedVersion = 0
         var appliedPreview = 0
@@ -110,7 +171,7 @@ final class CommandTextField {
         /// ⌘Z for what was typed (#809).
         var undo: FieldTypingUndo?
 
-        init(controller: CommandBarController) { self.controller = controller }
+        init(controller: any CommandTextEditingModel) { self.controller = controller }
 
         /// An undo or redo brings back `text` as typed: in the field with the caret at its end, listed without a
         /// completion (as after deleting).
@@ -157,7 +218,7 @@ final class CommandTextField {
         /// (reported on X, 1 Nov 2026).
         private func acceptSelectedCompletion(_ textView: NSTextView) {
             guard pendingCompletion != nil, textView.selectedRange.length > 0 else { return }
-            if controller.result.inlineCompletion == pendingCompletion, controller.result.items.first?.tabID != nil { return }
+            if controller.inlineCompletion == pendingCompletion, controller.completionTargetsOpenTab { return }
             lastTyped = textView.string
             controller.update(query: textView.string, allowCompletion: false)
         }
@@ -189,11 +250,11 @@ final class CommandTextField {
                 return true
             }
             switch selector {
-            case #selector(NSResponder.moveDown(_:)):
+            case CommandFieldSelector.moveDown:
                 controller.moveSelection(by: 1); return true
-            case #selector(NSResponder.moveUp(_:)):
+            case CommandFieldSelector.moveUp:
                 controller.moveSelection(by: -1); return true
-            case #selector(NSResponder.insertNewline(_:)):
+            case CommandFieldSelector.insertNewline:
                 acceptSelectedCompletion(textView)
                 // Shift-Return: Instant Links on a search row; Return everywhere else.
                 if NSApp.currentEvent.map({ $0.type == .keyDown && $0.modifierFlags.intersection([.shift, .control, .option, .command]) == .shift }) == true {
@@ -204,21 +265,21 @@ final class CommandTextField {
                 return true
             // The key bindings have nothing for ⌘Return, so the field editor sends noop:, never
             // insertNewline: (GitHub #85).
-            case Selector(("noop:")) where NSApp.currentEvent.map { $0.type == .keyDown && Shortcut.isCommandReturn(keyCode: $0.keyCode, modifiers: $0.modifierFlags.rawValue) } == true:
+            case Selector(("noop:")) where NSApp.currentEvent.map { $0.type == .keyDown && KeyChord.isCommandReturn(keyCode: $0.keyCode, modifiers: $0.modifierFlags.rawValue) } == true:
                 acceptSelectedCompletion(textView)
                 controller.commitInBackground()
                 return true
             // ⌥Return, which a field editor reads as a line break.
-            case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
+            case CommandFieldSelector.insertNewlineIgnoringFieldEditor:
                 acceptSelectedCompletion(textView)
                 controller.commitInSplit()
                 return true
-            case #selector(NSResponder.cancelOperation(_:)):
-                if controller.scope != nil { controller.cancelScope() } else { controller.close() }
+            case CommandFieldSelector.cancelOperation:
+                if controller.isScoped { controller.cancelScope() } else { controller.close() }
                 return true
-            case #selector(NSResponder.insertTab(_:)) where controller.enterScope():
+            case CommandFieldSelector.insertTab where controller.enterScope():
                 return true
-            case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.moveRight(_:)), #selector(NSResponder.moveToEndOfLine(_:)):
+            case CommandFieldSelector.insertTab, CommandFieldSelector.moveRight, CommandFieldSelector.moveToEndOfLine:
                 if pendingCompletion != nil, textView.selectedRange.length > 0 {
                     let text = textView.string
                     textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
@@ -227,9 +288,9 @@ final class CommandTextField {
                     controller.update(query: text, allowCompletion: false)
                     return true
                 }
-                return selector == #selector(NSResponder.insertTab(_:))
-            case #selector(NSResponder.deleteBackward(_:)):
-                if controller.scope != nil, textView.string.isEmpty {
+                return selector == CommandFieldSelector.insertTab
+            case CommandFieldSelector.deleteBackward:
+                if controller.isScoped, textView.string.isEmpty {
                     controller.leaveScope()
                     return true
                 }

@@ -7,6 +7,7 @@
 #include <oleacc.h>
 #include <dwmapi.h>
 #include <stdlib.h>
+#include <wchar.h>
 #include <math.h>
 #include <limits.h>
 #include "WinHost.h"
@@ -1216,8 +1217,9 @@ int craRunModalEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitOb
 
 struct CraTextEdit {
     HWND parent, hwnd;
-    HFONT font;
-    int fontPixels;
+    HFONT font, cueFont;
+    int fontPixels, fontWeight, monospaced, textRGB, cueRGB;
+    wchar_t *attributedCue;
     CraTextEditCallback callback;
     void *context;
     unsigned notifying;
@@ -1227,6 +1229,8 @@ struct CraTextEdit {
 
 static void disposeTextEdit(CraTextEdit *edit) {
     if (edit->font) DeleteObject(edit->font);
+    if (edit->cueFont) DeleteObject(edit->cueFont);
+    free(edit->attributedCue);
     free(edit);
 }
 
@@ -1253,8 +1257,36 @@ static void reportTextChange(CraTextEdit *edit) {
     free(text);
 }
 
+static COLORREF textEditColor(int rgb) { return RGB((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
+
+static HFONT makeEditFont(int pixels, int weight, int monospaced) {
+    return CreateFontW(-pixels, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH,
+                       monospaced ? L"Consolas" : L"Segoe UI");
+}
+
+static void paintAttributedCue(CraTextEdit *edit, HDC dc) {
+    if (!dc || !edit->hwnd || !edit->attributedCue || GetWindowTextLengthW(edit->hwnd)) return;
+    RECT bounds;
+    if (!GetClientRect(edit->hwnd, &bounds)) return;
+    const int state = SaveDC(dc);
+    if (!state) return;
+    FillRect(dc, &bounds, GetSysColorBrush(COLOR_WINDOW));
+    if (edit->cueFont) SelectObject(dc, edit->cueFont);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, textEditColor(edit->cueRGB));
+    DrawTextW(dc, edit->attributedCue, -1, &bounds, DT_SINGLELINE | DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
+    RestoreDC(dc, state);
+}
+
 static LRESULT CALLBACK textParentProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data) {
     CraTextEdit *edit = (CraTextEdit *)data;
+    if ((message == WM_CTLCOLOREDIT || message == WM_CTLCOLORSTATIC) &&
+        lp && (HWND)lp == edit->hwnd && edit->textRGB >= 0) {
+        SetTextColor((HDC)wp, textEditColor(edit->textRGB));
+        SetBkColor((HDC)wp, GetSysColor(COLOR_WINDOW));
+        return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
+    }
     if (message == WM_COMMAND && lp && (HWND)lp == edit->hwnd && HIWORD(wp) == EN_CHANGE) {
         reportTextChange(edit);
     } else if (message == WM_NCDESTROY) {
@@ -1267,12 +1299,28 @@ static LRESULT CALLBACK textParentProc(HWND hwnd, UINT message, WPARAM wp, LPARA
 static LRESULT CALLBACK textEditProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data) {
     CraTextEdit *edit = (CraTextEdit *)data;
     switch (message) {
+    case WM_PAINT:
+        if (edit->attributedCue && !GetWindowTextLengthW(hwnd)) {
+            PAINTSTRUCT paint;
+            HDC dc = BeginPaint(hwnd, &paint);
+            paintAttributedCue(edit, dc);
+            EndPaint(hwnd, &paint);
+            return 0;
+        }
+        break;
+    case WM_PRINTCLIENT:
+        if (edit->attributedCue && !GetWindowTextLengthW(hwnd)) {
+            paintAttributedCue(edit, (HDC)wp);
+            return 0;
+        }
+        break;
     case WM_NCDESTROY:
         edit->hwnd = NULL;
         RemoveWindowSubclass(hwnd, textEditProc, id);
         break;
     case WM_SETFOCUS: {
         LRESULT result = DefSubclassProc(hwnd, message, wp, lp);
+        InvalidateRect(hwnd, NULL, FALSE);
         notifyTextEdit(edit, CraTextFocused, 0, 0, NULL);
         return result;
     }
@@ -1302,7 +1350,8 @@ static LRESULT CALLBACK textEditProc(HWND hwnd, UINT message, WPARAM wp, LPARAM 
         case VK_BACK: charCode = '\b'; break;
         case VK_UP: case VK_DOWN: case VK_RIGHT: case VK_END: break;
         default:
-            if (!keyPressed(VK_CONTROL) || (wp != 'J' && wp != 'K')) return DefSubclassProc(hwnd, message, wp, lp);
+            if (!keyPressed(VK_CONTROL) || (wp != 'J' && wp != 'K' && wp != 'Y' && wp != 'Z'))
+                return DefSubclassProc(hwnd, message, wp, lp);
             charCode = (unsigned)(wp - 'A' + 1);
             break;
         }
@@ -1344,6 +1393,7 @@ CraTextEdit *craTextEditOpen(void *parent, CraTextEditCallback callback, void *c
     edit->parent = parent;
     edit->callback = callback;
     edit->context = context;
+    edit->textRGB = -1;
     edit->hwnd = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL,
                                  0, 0, 0, 0, edit->parent, NULL, GetModuleHandleW(NULL), NULL);
     if (edit->hwnd && SetWindowSubclass(edit->parent, textParentProc, (UINT_PTR)edit, (DWORD_PTR)edit) &&
@@ -1405,29 +1455,42 @@ void craTextEditSetText(CraTextEdit *edit, const uint16_t *text) {
     edit->changing = FALSE;
 }
 
-void craTextEditSetOptions(CraTextEdit *edit, const uint16_t *placeholder, int fontPixels,
-                           int bordered, int readOnly) {
-    if (!edit || !edit->hwnd) return;
+void craTextEditSetOptions(CraTextEdit *edit, const CraTextEditOptions *options) {
+    if (!edit || !edit->hwnd || !options) return;
     HWND hwnd = edit->hwnd;
-    if (fontPixels != edit->fontPixels) {
-        HFONT font = CreateFontW(-fontPixels, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    if (options->fontPixels != edit->fontPixels || options->fontWeight != edit->fontWeight ||
+        options->monospaced != edit->monospaced) {
+        HFONT font = makeEditFont(options->fontPixels, options->fontWeight, options->monospaced);
         if (font) {
             SendMessageW(hwnd, WM_SETFONT, (WPARAM)font, TRUE);
             if (edit->font) DeleteObject(edit->font);
             edit->font = font;
-            edit->fontPixels = fontPixels;
+            edit->fontPixels = options->fontPixels;
+            edit->fontWeight = options->fontWeight;
+            edit->monospaced = options->monospaced;
         }
     }
     LONG_PTR current = GetWindowLongPtrW(hwnd, GWL_STYLE);
-    LONG_PTR style = bordered ? current | WS_BORDER : current & ~(LONG_PTR)WS_BORDER;
+    LONG_PTR style = options->bordered ? current | WS_BORDER : current & ~(LONG_PTR)WS_BORDER;
     if (style != current) {
         SetWindowLongPtrW(hwnd, GWL_STYLE, style);
         SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
-    if (!!(style & ES_READONLY) != !!readOnly) SendMessageW(hwnd, EM_SETREADONLY, readOnly != 0, 0);
+    if (!!(style & ES_READONLY) != !!options->readOnly) SendMessageW(hwnd, EM_SETREADONLY, options->readOnly != 0, 0);
+    const wchar_t *placeholder = (const wchar_t *)options->placeholder;
+    if (edit->cueFont) DeleteObject(edit->cueFont);
+    free(edit->attributedCue);
+    edit->cueFont = NULL;
+    edit->attributedCue = NULL;
+    edit->textRGB = options->textRGB;
+    if (options->cueRGB >= 0 && placeholder && *placeholder) {
+        edit->attributedCue = _wcsdup(placeholder);
+        edit->cueFont = makeEditFont(options->cuePixels, options->cueWeight, options->cueMonospaced);
+        edit->cueRGB = options->cueRGB;
+    }
     SendMessageW(hwnd, EM_SETCUEBANNER, TRUE, (LPARAM)placeholder);
     SendMessageW(hwnd, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(0, 0));
+    InvalidateRect(hwnd, NULL, TRUE);
 }
 
 void craTextEditSelection(CraTextEdit *edit, uint32_t *start, uint32_t *end) {
@@ -1438,4 +1501,11 @@ void craTextEditSelection(CraTextEdit *edit, uint32_t *start, uint32_t *end) {
 
 void craTextEditSetSelection(CraTextEdit *edit, uint32_t start, uint32_t end) {
     if (edit && edit->hwnd) SendMessageW(edit->hwnd, EM_SETSEL, start, end);
+}
+
+
+void craTextEditSelectAllAtStart(CraTextEdit *edit) {
+    if (!edit || !edit->hwnd) return;
+    SendMessageW(edit->hwnd, EM_SETSEL, GetWindowTextLengthW(edit->hwnd), 0);
+    SendMessageW(edit->hwnd, EM_SCROLLCARET, 0, 0);
 }

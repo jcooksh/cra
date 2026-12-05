@@ -171,10 +171,15 @@ int craTextEditFocus(CraTextEdit *edit);
 int craTextEditHasFocus(CraTextEdit *edit);
 void craTextEditResign(CraTextEdit *edit);
 void craTextEditSetText(CraTextEdit *edit, const uint16_t *text);
-void craTextEditSetOptions(CraTextEdit *edit, const uint16_t *placeholder, int fontPixels,
-                           int bordered, int readOnly);
+typedef struct {
+    const uint16_t *placeholder;
+    int fontPixels, fontWeight, monospaced, bordered, readOnly, textRGB;
+    int cuePixels, cueWeight, cueMonospaced, cueRGB;
+} CraTextEditOptions;
+void craTextEditSetOptions(CraTextEdit *edit, const CraTextEditOptions *options);
 void craTextEditSelection(CraTextEdit *edit, uint32_t *start, uint32_t *end);
 void craTextEditSetSelection(CraTextEdit *edit, uint32_t start, uint32_t end);
+void craTextEditSelectAllAtStart(CraTextEdit *edit);
 void craPaintLayer(void *dc, CraRect rect, CraRect clip, double radius,
                    uint32_t fillARGB, uint32_t borderARGB, double borderWidth);
 #ifdef __cplusplus
