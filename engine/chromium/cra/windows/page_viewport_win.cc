@@ -50,6 +50,22 @@ content::WebContents* LivePage(void* ptr) {
   return page->IsBeingDestroyed() ? nullptr : page;
 }
 
+bool ContainsFocus(HWND viewport) {
+  const HWND focused = ::GetFocus();
+  return focused && (focused == viewport || ::IsChild(viewport, focused));
+}
+
+bool ReleaseViewportFocus(HWND viewport) {
+  const HWND parent = ::GetParent(viewport);
+  if (!IsAppParent(parent)) {
+    return false;
+  }
+  if (ContainsFocus(viewport)) {
+    ::SetFocus(parent);
+  }
+  return !ContainsFocus(viewport);
+}
+
 class Viewport final : public base::SupportsUserData::Data {
  public:
   explicit Viewport(HWND parent);
@@ -113,13 +129,15 @@ bool Viewport::Resize(int32_t x, int32_t y, int32_t width, int32_t height) {
 }
 
 bool Viewport::Show(bool visible) {
-  if (!Window()) {
+  const HWND child = Window();
+  if (!child) {
     return false;
   }
   if (visible) {
     widget_->ShowInactive();
   } else {
     widget_->Hide();
+    ReleaseViewportFocus(child);
   }
   return true;
 }
@@ -204,4 +222,34 @@ extern "C" __declspec(dllexport) int __cdecl CraDetachWindowsViewport(
   }
   page->RemoveUserData(&kViewportKey);
   return 1;
+}
+
+extern "C" __declspec(dllexport) int __cdecl CraFocusWindowsViewport(
+    void* web_contents,
+    int focused) {
+  auto* page = LivePage(web_contents);
+  auto* viewport = page ? Viewport::Get(*page) : nullptr;
+  const HWND child = viewport ? viewport->Window() : nullptr;
+  if (!child) {
+    return 0;
+  }
+  if (!focused) {
+    return ReleaseViewportFocus(child);
+  }
+  const HWND root = ::GetAncestor(child, GA_ROOT);
+  if (!root || root != ::GetForegroundWindow() || !::IsWindowVisible(child) ||
+      !::IsWindowEnabled(child) || !::IsWindowEnabled(root)) {
+    return 0;
+  }
+
+  auto live_page = page->GetWeakPtr();
+  if (!ContainsFocus(child)) {
+    ::SetFocus(child);
+  }
+  if (!live_page || Viewport::Get(*live_page) != viewport ||
+      !ContainsFocus(child)) {
+    return 0;
+  }
+  live_page->Focus();
+  return live_page && ContainsFocus(child);
 }

@@ -60,6 +60,7 @@ struct NativeHostedPageAPI {
     let attach: Attach
     let resize: Resize
     let show: Show
+    let focus: Show
     let detach: Detach
     private let readHistory: ReadHistory
     private let restoreHistory: RestoreHistory
@@ -82,6 +83,7 @@ struct NativeHostedPageAPI {
               let attach = resolve("CraAttachWindowsViewport", as: Attach.self),
               let resize = resolve("CraResizeWindowsViewport", as: Resize.self),
               let show = resolve("CraShowWindowsViewport", as: Show.self),
+              let focus = resolve("CraFocusWindowsViewport", as: Show.self),
               let detach = resolve("CraDetachWindowsViewport", as: Detach.self),
               let readHistory = resolve("CraReadHostedPageHistory", as: ReadHistory.self),
               let restoreHistory = resolve("CraRestoreHostedPageHistory", as: RestoreHistory.self) else { return nil }
@@ -107,6 +109,7 @@ struct NativeHostedPageAPI {
         self.attach = attach
         self.resize = resize
         self.show = show
+        self.focus = focus
         self.detach = detach
         self.readHistory = readHistory
         self.restoreHistory = restoreHistory

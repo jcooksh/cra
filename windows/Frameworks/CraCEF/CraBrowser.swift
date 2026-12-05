@@ -244,6 +244,13 @@ public final class CraBrowser: NSObject {
     public func reloadIgnoringCache() { command("reloadIgnoringCache", action: .reloadIgnoringCache) }
     public func stopLoading() { command("stop", action: .stop) }
 
+    public func setFocused(_ focused: Bool) {
+        guard !isClosed, !closing, viewportVisible, let native,
+              let contents = native.api.contents(native.page) else { return }
+        _ = native.api.focus(contents, focused ? 1 : 0)
+    }
+
+
     public func sslStatus() -> CraSSLStatus? {
         guard !isClosed, let native else { return nil }
         return native.api.sslStatus(of: native.page)

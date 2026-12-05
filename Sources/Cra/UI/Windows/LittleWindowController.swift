@@ -488,14 +488,18 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         w.styleMask.remove([.titled, .resizable])
         w.styleMask.insert(.fullSizeContentView)
         ChromiumWindowCorners.setSquare(true, for: w)
+        #if os(macOS)
         ChromiumChildHover.setDocked(true, for: w)
+        #endif
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
         w.isMovable = false
         w.hasShadow = false
         w.isOpaque = false
         w.backgroundColor = .clear
+        #if os(macOS)
         ChromiumChildFullscreen.attach(w)
+        #endif
         w.contentView?.isHidden = false   // a background tab's page (MainWindowController hides it)
         // CEF hands the page window over at its own small frame: shown during a Peek's open it
         // flashed as a black block in the corner.
@@ -504,7 +508,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         w.ignoresMouseEvents = isParked || isCard
         window.addChildWindow(w, ordered: .above)
         syncFloatingBar()
+        #if os(macOS)
         ChromiumChildFocus.attach(w)
+        #endif
         layoutPageWindows()
         w.orderFront(nil)
         rejoinPage()

@@ -2043,8 +2043,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 w.styleMask.remove([.titled, .resizable])
                 w.styleMask.insert(.fullSizeContentView)
                 ChromiumWindowCorners.setSquare(true, for: w)
+                #if os(macOS)
                 ChromiumChildHover.setDocked(true, for: w)
                 ChromiumChildFullscreen.attach(w)
+                #endif
                 #if os(macOS)
                 if let page = w.contentView.flatMap(EmbeddedPages.webContentsView(in:)) { PageDropRouter.install(on: page) }
                 #endif

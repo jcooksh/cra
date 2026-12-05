@@ -13,7 +13,9 @@ enum DevToolsWindowChrome {
         w.styleMask.remove([.titled, .resizable])
         w.styleMask.insert(.fullSizeContentView)
         ChromiumWindowCorners.setSquare(true, for: w)
+        #if os(macOS)
         ChromiumChildHover.setDocked(true, for: w)
+        #endif
         w.styleMask.remove([.closable, .miniaturizable])
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
@@ -31,7 +33,9 @@ enum DevToolsWindowChrome {
         w.styleMask.remove(.fullSizeContentView)
         w.styleMask.insert([.titled, .closable, .miniaturizable, .resizable])
         ChromiumWindowCorners.setSquare(false, for: w)
+        #if os(macOS)
         ChromiumChildHover.setDocked(false, for: w)
+        #endif
         w.titlebarAppearsTransparent = false
         w.titleVisibility = .visible
         if let url = pageURL, !url.isEmpty {

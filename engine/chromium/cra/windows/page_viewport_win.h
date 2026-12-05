@@ -30,5 +30,8 @@ typedef int(__cdecl* CraResizeWindowsViewportFn)(void* web_contents,
                                                  int32_t height);
 typedef int(__cdecl* CraShowWindowsViewportFn)(void* web_contents, int visible);
 typedef int(__cdecl* CraDetachWindowsViewportFn)(void* web_contents);
+// Focus the visible embedded page only while its Cra parent is foreground.
+// Release focus to the parent only when the focus belongs to this viewport.
+typedef int(__cdecl* CraFocusWindowsViewportFn)(void* web_contents, int focused);
 
 #endif  // CRA_WINDOWS_PAGE_VIEWPORT_WIN_H_

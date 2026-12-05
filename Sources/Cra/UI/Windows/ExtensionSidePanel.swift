@@ -416,7 +416,9 @@ final class ExtensionSidePanelController: NSObject, @preconcurrency CraBrowserDe
         host.styleMask.remove([.titled, .resizable])
         host.styleMask.insert(.fullSizeContentView)
         ChromiumWindowCorners.setSquare(true, for: host)
+        #if os(macOS)
         ChromiumChildHover.setDocked(true, for: host)
+        #endif
         host.titlebarAppearsTransparent = true
         host.titleVisibility = .hidden
         host.isMovable = false

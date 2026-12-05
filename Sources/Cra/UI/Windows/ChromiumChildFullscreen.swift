@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import ObjectiveC
 
@@ -53,3 +54,4 @@ enum ChromiumChildFullscreen {
         delegate.perform(sel, with: Notification(name: notification, object: w))
     }
 }
+#endif
