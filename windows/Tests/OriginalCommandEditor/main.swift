@@ -90,6 +90,7 @@ final class CommandChecks: NSApplicationDelegate {
         command.field.stringValue = "a"
         check(editBackground(editor, top: false) == (0x00996633, 0x00336699),
               "the regular Windows edit paint preserves the same underlying colors when it contains text")
+        checkSelectionAppearance(text, editor)
         command.field.stringValue = ""
 
         for character in "exa".utf16 { _ = SendMessageW(editor, UINT(WM_CHAR), WPARAM(character), 1) }
@@ -106,6 +107,41 @@ final class CommandChecks: NSApplicationDelegate {
             self.check(text.string == "exa" && self.model.query == "exa", "Ctrl+Shift+Z restores the original typed query")
             self.checkCommands(editor)
         }
+    }
+
+    private func checkSelectionAppearance(_ text: NSTextView, _ editor: HWND) {
+        let original = text.selectedTextAttributes
+        let caret = text.insertionPointColor
+        text.string = String(repeating: "W", count: 42)
+        text.selectedTextAttributes = [.foregroundColor: NSColor.white,
+                                      .backgroundColor: NSColor.white.withAlphaComponent(0.2)]
+        text.insertionPointColor = .white
+        text.selectAll(nil)
+        func colors() -> [COLORREF: Int] {
+            _ = InvalidateRect(editor, nil, false)
+            _ = UpdateWindow(editor)
+            guard let dc = GetDC(editor) else { return [:] }
+            defer { _ = ReleaseDC(editor, dc) }
+            var rect = RECT()
+            _ = GetClientRect(editor, &rect)
+            var counts: [COLORREF: Int] = [:]
+            for y in stride(from: 1 as Int32, to: rect.bottom, by: 2) {
+                for x in stride(from: 2 as Int32, to: rect.right - 2, by: 3) {
+                    counts[GetPixel(dc, x, y), default: 0] += 1
+                }
+            }
+            return counts
+        }
+        let custom = colors()
+        check(text.selectedRange == NSRange(location: 0, length: 42) &&
+              custom[0x00ad855c, default: 0] > 10 && custom[0x005c85ad, default: 0] > 10 &&
+              custom[0x00ffffff, default: 0] > 5,
+              "selection blends 20% ink over both sidebar colors and draws the selected glyphs")
+        text.selectedTextAttributes = original
+        text.insertionPointColor = caret
+        check(colors()[GetSysColor(COLOR_HIGHLIGHT), default: 0] > 20 &&
+              text.selectedRange == NSRange(location: 0, length: 42),
+              "restoring the field editor returns to system highlighting and preserves the selection")
     }
 
     private func checkCommands(_ editor: HWND) {
@@ -227,7 +263,7 @@ final class CommandChecks: NSApplicationDelegate {
     }
 
     private func finish() {
-        let success = results.count == 17 && results.allSatisfy { $0.hasPrefix("PASS ") }
+        let success = results.count == 19 && results.allSatisfy { $0.hasPrefix("PASS ") }
         if success { results.append("PASS framework integration finished") }
         let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
         try? (results.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)

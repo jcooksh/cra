@@ -109,6 +109,10 @@ public enum NSLineBreakMode {
 public extension NSColor {
     static let windowBackgroundColor = NSColor(name: "windowBackgroundColor") { _ in system(CraWindowBackground) }
     static var labelColor: NSColor { system(CraLabelInk) }
+    static let textColor = NSColor(name: "textColor") { _ in system(CraLabelInk) }
+    static let selectedTextBackgroundColor = NSColor(name: "selectedTextBackgroundColor") { _ in system(CraSelectionFill) }
+    static let unemphasizedSelectedTextBackgroundColor = NSColor(name: "unemphasizedSelectedTextBackgroundColor") { _ in system(CraInactiveSelectionFill) }
+    static let selectedTextColor = NSColor(name: "selectedTextColor") { _ in system(CraSelectionInk) }
     static var separatorColor: NSColor { system(CraSeparator) }
     static var secondaryLabelColor: NSColor { system(CraSecondaryInk) }
     static var linkColor: NSColor { system(CraLinkInk) }

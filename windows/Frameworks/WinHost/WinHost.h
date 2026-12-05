@@ -247,6 +247,8 @@ typedef struct {
     int cuePixels, cueWeight, cueMonospaced, cueRGB;
 } CraTextEditOptions;
 void craTextEditSetOptions(CraTextEdit *edit, const CraTextEditOptions *options);
+void craTextEditSetSelectionColors(CraTextEdit *edit, int custom, uint32_t fill, uint8_t fillAlpha,
+                                   uint32_t ink, uint8_t inkAlpha, int caretRGB);
 void craTextEditSelection(CraTextEdit *edit, uint32_t *start, uint32_t *end);
 void craTextEditSetSelection(CraTextEdit *edit, uint32_t start, uint32_t end);
 void craTextEditSelectAllAtStart(CraTextEdit *edit);

@@ -5,6 +5,7 @@ import WinSDK
 public extension NSAttributedString.Key {
     static let font = Self("NSFont")
     static let foregroundColor = Self("NSColor")
+    static let backgroundColor = Self("NSBackgroundColor")
 }
 
 @MainActor
@@ -28,6 +29,12 @@ open class NSTextView: NSView {
     weak var field: NSTextField?
     public var delegate: AnyObject? { field }
     public var allowsUndo = true
+    public var selectedTextAttributes: [NSAttributedString.Key: Any] = [
+        .backgroundColor: NSColor.selectedTextBackgroundColor, .foregroundColor: NSColor.selectedTextColor
+    ] { didSet { field?.nativeEditor?.updateSelectionColors() } }
+    public var insertionPointColor: NSColor = .textColor {
+        didSet { field?.nativeEditor?.updateSelectionColors() }
+    }
 
     public var string: String {
         get { field?.stringValue ?? "" }
@@ -40,6 +47,9 @@ open class NSTextView: NSView {
     }
 
     public func setSelectedRange(_ range: NSRange) { selectedRange = range }
+    public func selectAll(_ sender: Any?) {
+        selectedRange = NSRange(location: 0, length: string.utf16.count)
+    }
 
     public func selectAllAtStart() { field?.nativeEditor?.selectAllAtStart() }
 
@@ -108,6 +118,17 @@ final class NativeTextFieldEditor {
 
     deinit { craTextEditClose(handle) }
 
+    func updateSelectionColors() {
+        let attributes = textView.selectedTextAttributes
+        let fill = attributes[.backgroundColor] as? NSColor ?? .selectedTextBackgroundColor
+        let ink = attributes[.foregroundColor] as? NSColor ?? .selectedTextColor
+        let custom = fill != .selectedTextBackgroundColor || ink != .selectedTextColor
+        let caret = textView.insertionPointColor
+        craTextEditSetSelectionColors(handle, custom ? 1 : 0, fill.nativeRGB, UInt8((fill.alpha * 255).rounded()),
+                                      ink.nativeRGB, UInt8((ink.alpha * 255).rounded()),
+                                      caret == .textColor ? -1 : Int32(caret.nativeRGB))
+    }
+
     func updateOptions() {
         guard let field else { return }
         optionScale = field.window?.backingScaleFactor ?? 1
@@ -129,6 +150,7 @@ final class NativeTextFieldEditor {
                  cueRGB: cueColor.map { Int32($0.nativeRGB) } ?? -1)
             craTextEditSetOptions(handle, &options)
         }
+        updateSelectionColors()
     }
 
     func setText(_ value: String) {

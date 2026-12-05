@@ -1597,12 +1597,20 @@ struct CraTextEdit {
     unsigned notifying;
     unsigned ignoreChar, typingChar;
     BOOL composing, changing, closed;
+    BOOL customSelection;
+    uint32_t selectionFill, selectionInk;
+    uint8_t fillAlpha, inkAlpha;
+    int caretRGB;
+    HBITMAP caretBitmap;
+    HDC selectionMaskDC;
+    COLORREF selectionMaskKey;
 };
 
 static const UINT_PTR textEditSubclass = 1;
 static LRESULT CALLBACK textEditProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data);
 
 static void disposeTextEdit(CraTextEdit *edit) {
+    if (edit->caretBitmap) DeleteObject(edit->caretBitmap);
     if (edit->background) DeleteObject(edit->background);
     if (edit->inheritedBackground) DeleteObject(edit->inheritedBackground);
     if (edit->font) DeleteObject(edit->font);
@@ -1695,6 +1703,8 @@ static HBRUSH textEditBackground(CraTextEdit *edit, HDC dc) {
     return edit->drawsBackground && edit->background ? edit->background : GetSysColorBrush(COLOR_WINDOW);
 }
 
+#include "TextEditSelection.h"
+
 static void paintEditFocus(CraTextEdit *edit, HDC dc) {
     RECT bounds;
     if (dc && edit->focusRing && GetFocus() == edit->hwnd && GetClientRect(edit->hwnd, &bounds)) {
@@ -1731,6 +1741,12 @@ static LRESULT CALLBACK textParentProc(HWND hwnd, UINT message, WPARAM wp, LPARA
     if ((message == WM_CTLCOLOREDIT || message == WM_CTLCOLORSTATIC) &&
         lp && (HWND)lp == edit->hwnd) {
         HDC dc = (HDC)wp;
+        if (dc == edit->selectionMaskDC) {
+            SetTextColor(dc, edit->selectionMaskKey);
+            SetBkColor(dc, edit->selectionMaskKey);
+            SetDCBrushColor(dc, edit->selectionMaskKey);
+            return (LRESULT)GetStockObject(DC_BRUSH);
+        }
         SetTextColor(dc, edit->textRGB < 0 || craSystemHighContrast() ? GetSysColor(COLOR_WINDOWTEXT)
                                                                     : textEditColor(edit->textRGB));
         return (LRESULT)textEditBackground(edit, dc);
@@ -1746,6 +1762,14 @@ static LRESULT CALLBACK textParentProc(HWND hwnd, UINT message, WPARAM wp, LPARA
 
 static LRESULT CALLBACK textEditProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data) {
     CraTextEdit *edit = (CraTextEdit *)data;
+    // EDIT may draw directly into its DC during input. Schedule the themed repaint
+    // after the native editor has updated selection, scrolling and IME state.
+    if (edit->customSelection && (message == EM_SETSEL || message == WM_CHAR ||
+        message == WM_KEYDOWN || message == WM_LBUTTONDOWN || message == WM_LBUTTONUP ||
+        message == WM_LBUTTONDBLCLK || (message == WM_MOUSEMOVE && (wp & MK_LBUTTON)) ||
+        message == WM_HSCROLL || message == WM_VSCROLL || message == WM_MOUSEWHEEL)) {
+        InvalidateRect(hwnd, NULL, FALSE);
+    }
     switch (message) {
     case WM_PAINT:
         if (edit->attributedCue && !GetWindowTextLengthW(hwnd)) {
@@ -1755,10 +1779,10 @@ static LRESULT CALLBACK textEditProc(HWND hwnd, UINT message, WPARAM wp, LPARAM 
             EndPaint(hwnd, &paint);
             return 0;
         }
-        if (edit->focusRing && GetFocus() == hwnd) {
+        if ((edit->focusRing || edit->customSelection) && GetFocus() == hwnd) {
             const LRESULT result = DefSubclassProc(hwnd, message, wp, lp);
             HDC dc = GetDC(hwnd);
-            if (dc) { paintEditFocus(edit, dc); ReleaseDC(hwnd, dc); }
+            if (dc) { paintSelection(edit, dc); paintEditFocus(edit, dc); ReleaseDC(hwnd, dc); }
             return result;
         }
         break;
@@ -1766,6 +1790,11 @@ static LRESULT CALLBACK textEditProc(HWND hwnd, UINT message, WPARAM wp, LPARAM 
         if (edit->attributedCue && !GetWindowTextLengthW(hwnd)) {
             paintAttributedCue(edit, (HDC)wp);
             return 0;
+        }
+        if (edit->customSelection && (HDC)wp != edit->selectionMaskDC) {
+            LRESULT result = DefSubclassProc(hwnd, message, wp, lp);
+            paintSelection(edit, (HDC)wp);
+            return result;
         }
         break;
     case WM_NCDESTROY:
@@ -1776,6 +1805,7 @@ static LRESULT CALLBACK textEditProc(HWND hwnd, UINT message, WPARAM wp, LPARAM 
     case WM_KILLFOCUS: {
         edit->notifying++;
         LRESULT result = DefSubclassProc(hwnd, message, wp, lp);
+        if (message == WM_SETFOCUS && edit->caretRGB >= 0) updateEditCaret(edit);
         InvalidateRect(hwnd, NULL, FALSE);
         notifyTextEdit(edit, message == WM_SETFOCUS ? CraTextFocused : CraTextBlurred, 0, 0, NULL);
         edit->notifying--;
@@ -1853,6 +1883,7 @@ CraTextEdit *craTextEditOpen(void *parent, int multiline, int scrollable, CraTex
     edit->context = context;
     edit->textRGB = -1;
     edit->backgroundRGB = -1;
+    edit->caretRGB = -1;
     edit->multiline = multiline != 0;
     DWORD style = WS_CHILD | WS_TABSTOP;
     if (multiline) style |= ES_MULTILINE | ES_WANTRETURN | (scrollable ? ES_AUTOVSCROLL : 0);

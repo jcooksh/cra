@@ -26,7 +26,10 @@ enum CraControlColor {
     CraLabelInk,
     CraSeparator,
     CraSecondaryInk,
-    CraLinkInk
+    CraLinkInk,
+    CraSelectionFill,
+    CraInactiveSelectionFill,
+    CraSelectionInk
 };
 
 uint32_t craControlColor(enum CraControlColor role);

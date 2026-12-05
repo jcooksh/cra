@@ -89,6 +89,9 @@ uint32_t craControlColor(enum CraControlColor role) {
         case CraSeparator: index = COLOR_3DSHADOW; break;
         case CraSecondaryInk: index = COLOR_GRAYTEXT; break;
         case CraLinkInk: index = COLOR_HOTLIGHT; break;
+        case CraSelectionFill: index = COLOR_HIGHLIGHT; break;
+        case CraInactiveSelectionFill: index = COLOR_BTNFACE; break;
+        case CraSelectionInk: index = COLOR_HIGHLIGHTTEXT; break;
     }
     const COLORREF color = GetSysColor(index);
     return (GetRValue(color) << 16) | (GetGValue(color) << 8) | GetBValue(color);
