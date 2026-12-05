@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 
+#if !os(Windows)
 /// Cra and its helper processes through libproc: one `proc_pid_rusage` per process, about a
 /// millisecond for the lot. Public API, no task ports, works on a notarized hardened build
 /// (Chromium's helpers are Cra's children and the same user's processes).
@@ -86,6 +87,7 @@ struct PerfProcessSampler {
 
     static func nanoseconds(_ ticks: UInt64) -> UInt64 { ticks.multipliedReportingOverflow(by: timebase.numer).partialValue / timebase.denom }
 }
+#endif
 
 enum PerfFolderSizes {
     /// Chromium's caches inside a profile: they grow and shrink by themselves.

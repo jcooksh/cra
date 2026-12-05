@@ -35,6 +35,7 @@ $commonCrypto = Join-Path $frameworks 'CommonCrypto'
 $sqlite = Join-Path $frameworks 'SQLite3'
 $rawLZ4 = Join-Path $frameworks 'Compression'
 $syncIdentity = Join-Path $frameworks 'AppSupport/SyncIdentityNative'
+$processMetrics = Join-Path $frameworks 'AppSupport/ProcessMetrics'
 $support = Join-Path $test 'Support'
 if ($CheckApplication -and $BuildApplication) {
     throw 'Choose either -CheckApplication or -BuildApplication.'
@@ -88,7 +89,7 @@ $swift = Find-CraSwiftCompiler
 
 $target = 'x86_64-unknown-windows-msvc'
 $common = @('-target', $target, '-swift-version', '5', '-module-cache-path', (Join-Path $work 'module-cache'),
-    '-I', $work, '-I', $native, '-I', $sockets, '-I', $compression, '-I', $localeSupport, '-I', $fileAssociations, '-I', $thumbnails, '-I', $commonCrypto, '-I', $sqlite, '-I', $rawLZ4, '-I', $syncIdentity,
+    '-I', $work, '-I', $native, '-I', $sockets, '-I', $compression, '-I', $localeSupport, '-I', $fileAssociations, '-I', $thumbnails, '-I', $commonCrypto, '-I', $sqlite, '-I', $rawLZ4, '-I', $syncIdentity, '-I', $processMetrics,
     '-I', (Join-Path $drawing 'include'), '-I', (Join-Path $graphicsDrawing 'include'), '-I', (Join-Path $controls 'include'))
 $cl = (Get-Command cl.exe).Source
 & $swift --version
@@ -260,6 +261,7 @@ $nativeSources = @(
     @{ Directory = $thumbnails; File = 'ThumbnailSupport.cpp'; Standard = '/std:c++17' }
     @{ Directory = $graphicsDrawing; File = 'CraGraphics.cpp'; Standard = '/std:c++17' }
     @{ Directory = $controls; File = 'ControlDrawing.cpp'; Standard = '/std:c++17' }
+    @{ Directory = $processMetrics; File = 'ProcessMetrics.cpp'; Standard = '/std:c++17' }
     @{ Directory = $sockets; File = 'SocketSupport.c'; Standard = '/std:c17' }
     @{ Directory = $sockets; File = 'Files.c'; Standard = '/std:c17' }
     @{ Directory = $fileAssociations; File = 'FileAssociations.c'; Standard = '/std:c17' }
@@ -412,6 +414,14 @@ Copy-CraSwiftRuntime $swift $executable $appOutput
 Write-Host "Built $executable from $($sourcePaths.Count) original Cra Swift files."
 
 if ($IncludeTranslatedControls) {
+    if ($FullCore) {
+        $perfProof = Join-Path $appOutput 'CraProcessSamplerTests.exe'
+        $perfSources = @('Sources/Cra/App/CraCoreExports.swift','Sources/Cra/Perf/WindowsProcessSampler.swift',
+                         'windows/Tests/ProcessSampler/main.swift' | ForEach-Object { Join-Path $repo $_ })
+        & $swift @common -whole-module-optimization -emit-executable -module-name CraProcessSamplerTests `
+            -o $perfProof @perfSources $coreLibrary @objects @frameworkObjects @system
+        Copy-CraSwiftRuntime $swift $perfProof $appOutput
+    }
     if (!$TranslatorBuildDirectory) { $TranslatorBuildDirectory = Join-Path $work 'translator' }
     $translator = if ($TranslatorExecutable) { $TranslatorExecutable }
         else { Build-CraTranslator $swift (Join-Path $PSScriptRoot 'Translator') $TranslatorBuildDirectory }

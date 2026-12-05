@@ -2,6 +2,9 @@
 @_exported import ucrt
 import WinSocketSupport
 
+public typealias pid_t = Int32
+public typealias useconds_t = UInt32
+
 public typealias in_addr = CraIPv4Address
 public typealias in6_addr = CraIPv6Address
 public let AF_INET: Int32 = 2
