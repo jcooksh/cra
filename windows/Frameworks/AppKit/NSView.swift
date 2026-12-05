@@ -27,6 +27,16 @@ open class NSView: NSResponder {
     private weak var attachedWindow: NSWindow?
     public private(set) weak var superview: NSView?
     public private(set) var subviews: [NSView] = []
+    open var tag: Int { -1 }
+
+    open func viewWithTag(_ tag: Int) -> NSView? {
+        if self.tag == tag { return self }
+        for child in subviews {
+            if let match = child.viewWithTag(tag) { return match }
+        }
+        return nil
+    }
+
     public var window: NSWindow? { superview?.window ?? attachedWindow }
 
     open var isFlipped: Bool { false }

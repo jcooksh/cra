@@ -54,7 +54,8 @@ void craWindowSetTransitionsDisabled(CraWindow *window, int disabled);
 /* A snapshot of the window's Swift accessibility tree. Strings are copied while visiting. */
 typedef enum {
     CraAXGroup, CraAXButton, CraAXCheckBox, CraAXPopUpButton, CraAXStaticText,
-    CraAXTextField, CraAXImage, CraAXLink, CraAXRow, CraAXScrollArea, CraAXToolbar, CraAXProgressIndicator
+    CraAXTextField, CraAXImage, CraAXLink, CraAXRow, CraAXScrollArea, CraAXToolbar, CraAXProgressIndicator,
+    CraAXMenu, CraAXMenuItem
 } CraAXRole;
 enum {
     CraAXDisabled = 1, CraAXChecked = 2, CraAXFocusable = 4, CraAXFocused = 8,

@@ -195,6 +195,12 @@ private func measured(_ text: String, using font: NSFont, wrapWidth: CGFloat? = 
 }
 
 open class NSControl: NSView {
+    fileprivate var defaultTag: Int { 0 }
+    private var assignedTag: Int?
+    open override var tag: Int {
+        get { assignedTag ?? defaultTag }
+        set { assignedTag = newValue }
+    }
     public enum ControlSize { case mini, small, regular, large }
     public var controlSize: ControlSize = .regular { didSet { needsDisplay = true } }
     public func sizeToFit() { setFrameSize(fittingSize) }
@@ -480,6 +486,7 @@ extension NSTextField: NativeControlDrawing {
 }
 
 open class NSButton: NSControl {
+    fileprivate override var defaultTag: Int { -1 }
     public enum BezelStyle { case push }
     public enum ImagePosition { case noImage, imageOnly }
     public enum ButtonType { case momentaryPushIn, momentaryChange, `switch` }

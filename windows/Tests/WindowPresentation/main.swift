@@ -10,6 +10,7 @@ final class WindowPresentationChecks: NSApplicationDelegate {
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
     private var results: [String] = []
+    private var pickedRow: Int?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainWindowPresentation.configure(window)
@@ -66,10 +67,28 @@ final class WindowPresentationChecks: NSApplicationDelegate {
             craStopObservingSessionLock()
             check(!IsWindow(observer), "session observer unregisters and destroys its native window")
         }
+        exerciseTaggedRows()
         exerciseWindowLifetime()
     }
 
     private func check(_ passed: Bool, _ label: String) { results.append((passed ? "PASS " : "FAIL ") + label) }
+
+    private func exerciseTaggedRows() {
+        let menu = NSView(frame: NSRect(x: 20, y: 20, width: 230, height: 80))
+        let row = NSButton(title: "Back to previous page", target: self, action:
+            Selector(WindowPresentationChecks.self, sender: NSButton.self) { target, sender in target.pickedRow = sender.tag })
+        check(menu.tag == -1 && row.tag == -1 && NSTextField().tag == 0, "AppKit default view and control tags")
+        row.tag = 4
+        menu.addSubview(row)
+        window.contentView?.addSubview(menu)
+        menu.setAccessibilityRole(.menu)
+        row.setAccessibilityRole(.menuItem)
+        check(menu.viewWithTag(4) === row && menu.viewWithTag(-1) === menu && menu.viewWithTag(99) == nil,
+              "find a menu row by its tag in the view hierarchy")
+        check(row.accessibilityPerformPress() && pickedRow == 4 && menu.accessibilityRole() == .menu &&
+              row.accessibilityRole() == .menuItem, "an accessible menu action delivers the selected row tag")
+        menu.removeFromSuperview()
+    }
 
     private func exerciseWindowLifetime() {
         let app = NSApplication.shared
@@ -91,7 +110,7 @@ final class WindowPresentationChecks: NSApplicationDelegate {
               "assigning a window controller preserves its window across close")
 
         // Win32 dispatches a posted close request on its next message-loop turn.
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) { [panel] in
             self.check(!disposable.isReleasedWhenClosed && !app.windows.contains { $0 === disposable } &&
                        disposable.nativeWindowHandle == nil, "closing a disposable window releases its application registration")
             self.check(app.windows.contains { $0 === panel } && panel.nativeWindowHandle == nil &&
@@ -108,7 +127,7 @@ final class WindowPresentationChecks: NSApplicationDelegate {
     }
 
     private func finish() {
-        let success = results.count == 14 && results.allSatisfy { $0.hasPrefix("PASS ") }
+        let success = results.count == 17 && results.allSatisfy { $0.hasPrefix("PASS ") }
         if success { results.append("PASS framework integration finished") }
         let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
         try? (results.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)

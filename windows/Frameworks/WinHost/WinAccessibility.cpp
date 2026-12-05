@@ -117,6 +117,8 @@ struct Host {
 long Role(CraAXRole role) {
     switch (role) {
     case CraAXButton: return ROLE_SYSTEM_PUSHBUTTON;
+    case CraAXMenu: return ROLE_SYSTEM_MENUPOPUP;
+    case CraAXMenuItem: return ROLE_SYSTEM_MENUITEM;
     case CraAXCheckBox: return ROLE_SYSTEM_CHECKBUTTON;
     case CraAXPopUpButton: return ROLE_SYSTEM_BUTTONDROPDOWN;
     case CraAXStaticText: return ROLE_SYSTEM_STATICTEXT;

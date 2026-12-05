@@ -4,11 +4,14 @@ import WinHost
 public enum NSAccessibility {
     public enum Role: String {
         case group, button, checkBox, popUpButton, staticText, textField, image, link, row, scrollArea, toolbar, progressIndicator
+        case menu, menuItem
 
         var native: CraAXRole {
             switch self {
             case .group: CraAXGroup
             case .button: CraAXButton
+            case .menu: CraAXMenu
+            case .menuItem: CraAXMenuItem
             case .checkBox: CraAXCheckBox
             case .popUpButton: CraAXPopUpButton
             case .staticText: CraAXStaticText
@@ -24,7 +27,7 @@ public enum NSAccessibility {
 
         var pressable: Bool {
             switch self {
-            case .button, .checkBox, .popUpButton, .link: true
+            case .button, .checkBox, .popUpButton, .link, .menuItem: true
             default: false
             }
         }
