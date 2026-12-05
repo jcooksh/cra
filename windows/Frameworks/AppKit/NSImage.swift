@@ -115,6 +115,12 @@ public final class NSImage {
                 path.move(to: point(side * 0.10, side * 0.25))
                 path.addLine(to: point(side * 0.36, 0))
                 path.addLine(to: point(side * 0.10, -side * 0.25))
+            case "info.circle":
+                path.addEllipse(in: rect.insetBy(dx: side * 0.12, dy: side * 0.12))
+                path.move(to: point(0, -side * 0.15))
+                path.addLine(to: point(0, side * 0.025))
+                path.move(to: point(0, side * 0.16))
+                path.addLine(to: point(0, side * 0.17))
             case "globe":
                 path.addEllipse(in: rect.insetBy(dx: side * 0.12, dy: side * 0.12))
                 path.addEllipse(in: rect.insetBy(dx: side * 0.3, dy: side * 0.12))
@@ -168,7 +174,7 @@ public final class NSImage {
     }
 
     public convenience init?(systemSymbolName: String, accessibilityDescription: String?) {
-        guard ["xmark", "chevron.up", "chevron.down", "magnifyingglass", "arrow.right", "globe"].contains(systemSymbolName) else { return nil }
+        guard ["xmark", "chevron.up", "chevron.down", "magnifyingglass", "arrow.right", "globe", "info.circle"].contains(systemSymbolName) else { return nil }
         self.init(symbolName: systemSymbolName, description: accessibilityDescription, size: 12, bold: false)
     }
 

@@ -59,7 +59,7 @@ final class CommandBarController: CommandTextEditingModel {
     /// The arrows moved the selection since the text last changed: a late answer leaves the rows as they are
     /// (CraCore CommandBarRelist). Set by ↑ and ↓, cleared by the next edit, wherever the selection is.
     @ObservationIgnored private var arrowed = false
-    @ObservationIgnored private var searchEngineWatcher: DispatchSourceFileSystemObject?
+    @ObservationIgnored private var searchEngineWatcher: SearchEngineFileWatcher?
 
     unowned let engine: SuggestionEngine
     unowned let store: SidebarStore
@@ -536,11 +536,29 @@ final class CommandBarPanel: NSPanel {
         }
     }
 
+    func setFloatsAboveRegularWindows(_ floats: Bool) {
+        #if os(Windows)
+        isFloatingPanel = floats
+        #else
+        level = floats ? .floating : .normal
+        #endif
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
     /// ⌥⌘⌫ deletes the selected visited page, as Arc's Delete Suggestion (#779). The field editor never turns it into a
     /// command (⌘⌫ and ⌥⌫ are its own), so the panel takes it as it arrives; on any other row it does nothing.
+    #if os(Windows)
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, SuggestionDeletion.isShortcut(keyCode: event.keyCode, modifiers: event.modifierFlags.rawValue),
+           let bar = contentView as? CommandBarView {
+            bar.deleteSelectedSuggestion()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+    #else
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, SuggestionDeletion.isShortcut(keyCode: event.keyCode, modifiers: event.modifierFlags.rawValue),
            let bar = contentView as? CommandBarView {
@@ -550,18 +568,22 @@ final class CommandBarPanel: NSPanel {
         super.sendEvent(event)
     }
 
+    #endif
+
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 680, height: 60),
                    styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
                    backing: .buffered, defer: false)
         isFloatingPanel = true
+        hidesOnDeactivate = false
+        #if os(macOS)
         level = .floating
         backgroundColor = .clear
         isOpaque = false
         hasShadow = true
-        hidesOnDeactivate = false
         isMovableByWindowBackground = false
         animationBehavior = .utilityWindow
         collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
+        #endif
     }
 }

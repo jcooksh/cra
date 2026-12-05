@@ -24,7 +24,7 @@ enum CraControlColor {
 };
 
 uint32_t craControlColor(enum CraControlColor role);
-CraLabelSize craMeasureLabel(const uint16_t *text, int32_t fontPixels, int32_t wrapWidth, int32_t bold);
+CraLabelSize craMeasureLabel(const uint16_t *text, int32_t fontPixels, int32_t wrapWidth, int32_t weight);
 enum CraControlButton {
     CraNotAButton,
     CraPushButton,
@@ -33,16 +33,16 @@ enum CraControlButton {
 };
 typedef struct {
     int32_t offset, length;
-    int32_t fontPixels, weight, monospaced;
+    int32_t fontPixels, weight, monospaced, underline;
     uint32_t foregroundARGB;
 } CraAttributedRun;
 CraLabelSize craMeasureAttributedLabel(const uint16_t *text, const CraAttributedRun *runs, uint32_t count);
 void craPaintAttributedLabel(void *dc, CraControlRect frame, CraControlRect clip, const uint16_t *text,
-                             const CraAttributedRun *runs, uint32_t count, int32_t truncateTail);
+                             const CraAttributedRun *runs, uint32_t count, int32_t truncateTail, int32_t alignment);
 void craPaintControl(void *dc, CraControlRect frame, CraControlRect clip, const uint16_t *text,
                      int32_t fontPixels, uint32_t foregroundRGB, int32_t truncate,
-                     int32_t centered, enum CraControlButton button, int32_t pressed, int32_t closeIcon,
-                     int32_t wraps, int32_t bold, int32_t enabled);
+                     int32_t alignment, enum CraControlButton button, int32_t pressed, int32_t closeIcon,
+                     int32_t wraps, int32_t weight, int32_t enabled);
 
 #ifdef __cplusplus
 }

@@ -22,6 +22,7 @@
 #include "base/task/thread_pool.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/cra_engine_hooks.h"
+#include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
@@ -57,6 +58,7 @@
 #include "cra/profile_privacy.h"
 #include "cra/secure_dns.h"
 #include "components/prefs/pref_change_registrar.h"
+#include "components/history/core/browser/history_service.h"
 #include "cra/page_find.h"
 #include "components/find_in_page/find_result_observer.h"
 #include "cra/windows/hosted_document_start_win.h"
@@ -797,6 +799,24 @@ int __cdecl CraHostedSecureDNSManaged() {
 int __cdecl CraSetHostedSecureDNS(const char* mode, const char* templates) {
   return mode && templates && HostedProfileManager() && g_browser_process->local_state() &&
          cra::WriteSecureDNS(*g_browser_process->local_state(), mode, templates);
+}
+
+int __cdecl CraDeleteHostedHistoryURL(const wchar_t* folder, const char* url) {
+  auto* profile = LoadedHostedProfile(folder);
+  if (!profile || !url) {
+    return 0;
+  }
+  const GURL page(url);
+  if (!page.is_valid()) {
+    return 0;
+  }
+  auto* history = HistoryServiceFactory::GetForProfile(
+      profile, ServiceAccessType::EXPLICIT_ACCESS);
+  if (!history) {
+    return 0;
+  }
+  history->DeleteURLs({page});
+  return 1;
 }
 
 int __cdecl CraVisitHostedProfilePreference(const wchar_t* folder,

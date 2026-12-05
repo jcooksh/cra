@@ -16,6 +16,15 @@ extension CraCEFRuntime {
         return (Array(leaf.utf16) + [0]).withUnsafeBufferPointer { perform(api.module, $0.baseAddress) }
     }
 
+    @discardableResult public static func deleteHistoryURL(_ url: String, profilePath path: String?) -> Bool {
+        guard !url.isEmpty, !url.utf8.contains(0) else { return false }
+        typealias Delete = @convention(c) (UnsafePointer<UInt16>?, UnsafePointer<CChar>?) -> Int32
+        return withPreferenceProfile(path, fallback: false) { module, folder in
+            guard let address = GetProcAddress(module, "CraDeleteHostedHistoryURL") else { return false }
+            return url.withCString { unsafeBitCast(address, to: Delete.self)(folder, $0) == 1 }
+        }
+    }
+
     public static func loadState(ofProfile path: String?) -> Int {
         typealias LoadState = @convention(c) (UnsafePointer<UInt16>?) -> Int32
         return withPreferenceProfile(path, fallback: 0) { module, folder in

@@ -3,6 +3,7 @@ import CraCEF
 #if os(macOS)
 import ObjectiveC
 #endif
+import Observation
 import QuickLookThumbnailing
 import SwiftUI
 import UniformTypeIdentifiers
@@ -6270,7 +6271,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let panel = commandPanel!
         // Let CommandBarView's fade-out (0.08 s) play before the panel goes away.
         panel.orderOut(nil)
-        panel.level = .floating
+        panel.setFloatsAboveRegularWindows(true)
         // Lost to another window (a click in window 2 while ⌘L was open in window 1), the keys stay
         // there: taking them back went on sending typing to this window's page (#429).
         let lostTo = commandBarLostKeysTo
@@ -6283,7 +6284,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// below the other app's windows rather than floating over them.
     private func commandBarWaitsForCra() {
         if NSApp.isActive { commandPanel.makeKeyAndOrderFront(nil); return }
-        commandPanel.level = .normal
+        commandPanel.setFloatsAboveRegularWindows(false)
     }
 
     /// Cra is in front again: the bar that waited takes the keys back. A click that brought Cra back
@@ -6291,7 +6292,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// panel could lose them, so it never hears of that click otherwise.
     private func commandBarCraCameBack() {
         guard commandBar.isOpen, let panel = commandPanel else { return }
-        panel.level = .floating
+        panel.setFloatsAboveRegularWindows(true)
         if let e = NSApp.currentEvent, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(e.type), e.window !== panel {
             commandBarLostTheKeys()
             return

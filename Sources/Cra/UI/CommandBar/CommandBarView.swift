@@ -1,5 +1,8 @@
 import AppKit
+import Observation
+#if os(macOS)
 import SwiftUI
+#endif
 
 /// Arc's command bar: a wide translucent panel, input row with the top match's favicon,
 /// single-line rows "Title — url", the selected row tinted with the space color, "Switch to
@@ -65,7 +68,9 @@ final class CommandBarView: NSView {
     private let closeTile = CommandBarBadge()
     /// The scope shown last, to bounce when Tab enters one or Backspace leaves it.
     private var shownScope: CommandBarScope?
+    #if os(macOS)
     private var splash: NSPanel?
+    #endif
     private var innerSplash: NSView?
     /// Arc's shadow round the bar (#1049), in a panel of its own below the bar's: it spreads ~130 pt past the bar.
     #if os(Windows)
@@ -77,6 +82,9 @@ final class CommandBarView: NSView {
     private let shadowCut = CAShapeLayer()
     #endif
     nonisolated(unsafe) private var keyObserver: NSObjectProtocol?
+    #if os(Windows)
+    nonisolated(unsafe) private var appearanceObserver: NSObjectProtocol?
+    #endif
     /// The site's colour the bar holds while its search is on (#457), nil while it keeps its own.
     private var shownFill: RGB?
 
@@ -95,7 +103,7 @@ final class CommandBarView: NSView {
         leadingIcon.imageScaling = .scaleProportionallyUpOrDown
         leadingIcon.wantsLayer = true
         leadingIcon.layer?.cornerCurve = .continuous
-        info.image = SidebarSymbols.image("info.circle", size: 15, weight: .medium)
+        info.image = Self.infoGlyph(size: 15, weight: .medium)
         info.wantsLayer = true
         info.layer?.cornerRadius = 12
         info.imageScaling = .scaleNone
@@ -115,9 +123,11 @@ final class CommandBarView: NSView {
         divider.wantsLayer = true
         pill.wantsLayer = true
         pill.layer?.cornerCurve = .continuous
+        #if os(macOS)
         pill.layer?.shadowOpacity = 0.3
         pill.layer?.shadowRadius = 8
         pill.layer?.shadowOffset = .zero
+        #endif
         pillLabel.textColor = .white
         pill.addSubview(pillLabel)
         keycap.wantsLayer = true
@@ -153,11 +163,20 @@ final class CommandBarView: NSView {
         return tones
     }
 
-    static func ink(_ c: RGB, _ alpha: Double = 1) -> NSColor { NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: alpha) }
+    nonisolated static func ink(_ c: RGB, _ alpha: Double = 1) -> NSColor { NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: alpha) }
+
+    nonisolated static func infoGlyph(size: CGFloat, weight: NSFont.Weight) -> NSImage? {
+        #if os(Windows)
+        return NSImage(systemSymbolName: "info.circle", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: size, weight: weight))
+        #else
+        return SidebarSymbols.image("info.circle", size: size, weight: weight)
+        #endif
+    }
 
     var debugBadgeShown: Bool { !info.isHidden }
     var debugNoticeShown: Bool { !notice.isHidden }
-    func debugPressBadge() -> Bool { info.accessibilityPerformPress() }
+    func debugPressBadge() -> Bool { info.press() }
     func debugPressNotice(_ button: String) -> Bool { notice.debugPress(button) }
     /// "#RRGGBB" for the site's fill (#457), "default" for the bar's own.
     var debugFill: String {
@@ -166,19 +185,28 @@ final class CommandBarView: NSView {
     }
     /// The tint as drawn over the material, "#RRGGBB at <alpha>" in sRGB (#502).
     var debugPanel: String {
-        guard let c = tint.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))?.usingColorSpace(.sRGB) else { return "none" }
-        return String(format: "#%02X%02X%02X at %.2f", Int((c.redComponent * 255).rounded()), Int((c.greenComponent * 255).rounded()),
-                      Int((c.blueComponent * 255).rounded()), c.alphaComponent)
+        guard let source = tint.layer?.backgroundColor else { return "none" }
+        #if os(Windows)
+        let c = NSColor(cgColor: source)
+        let components = (c.red, c.green, c.blue, c.alpha)
+        #else
+        guard let c = NSColor(cgColor: source)?.usingColorSpace(.sRGB) else { return "none" }
+        let components = (c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent)
+        #endif
+        return String(format: "#%02X%02X%02X at %.2f", Int((components.0 * 255).rounded()),
+                      Int((components.1 * 255).rounded()), Int((components.2 * 255).rounded()), components.3)
     }
 
     override var isFlipped: Bool { true }
 
     private var dark: Bool { effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
 
+    #if os(macOS)
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         sync()
     }
+    #endif
 
     private func scheduleSync() {
         guard !syncQueued else { return }
@@ -255,7 +283,9 @@ final class CommandBarView: NSView {
         if let scope {
             let color = highlight.withAlphaComponent(1)
             pill.layer?.backgroundColor = color.cgColor
+            #if os(macOS)
             pill.layer?.shadowColor = color.cgColor
+            #endif
             pillLabel.stringValue = scope.name
         }
         // Arc shows no hint for the actions Tab offers on the empty field.
@@ -350,10 +380,16 @@ final class CommandBarView: NSView {
 
     override func layout() {
         super.layout()
+        MainActor.assumeIsolated { layoutContents() }
+    }
+
+    private func layoutContents() {
         let b = bounds
         // Tab into a scope empties the list and the panel shrinks to the field after the glow
         // started: the glow follows, or it stays centred on the old list below the bar.
+        #if os(macOS)
         if let splash, let window { splash.setFrame(window.frame.insetBy(dx: -Self.splashMargin, dy: -Self.splashMargin), display: false) }
+        #endif
         material.frame = b
         tint.frame = b
         defer { syncShadow() }
@@ -427,9 +463,13 @@ final class CommandBarView: NSView {
         // first one in view. A step that scrolls slides them a row (Arc animates it), then hides the one that left.
         let pitch = Self.rowHeight + 4
         list.frame = NSRect(x: 0, y: fh + 6, width: b.width, height: CGFloat(shownRows) * pitch)
+        #if os(macOS)
         let scrolled = laidOutFirstRow != firstRow
+        #endif
         laidOutFirstRow = firstRow
         let frames = rows.indices.map { i in NSRect(x: 10, y: CGFloat(i - firstRow) * pitch, width: b.width - 20, height: Self.rowHeight) }
+        var animating = false
+        #if os(macOS)
         if scrolled && window?.isVisible == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.12
@@ -442,7 +482,10 @@ final class CommandBarView: NSView {
                 }
             })
             for (r, f) in zip(rows, frames) where r.isHidden { r.frame = f }
-        } else {
+            animating = true
+        }
+        #endif
+        if !animating {
             for (i, (r, f)) in zip(rows, frames).enumerated() {
                 r.frame = f
                 if !(firstRow..<firstRow + shownRows).contains(i) { r.isHidden = true }
@@ -458,6 +501,14 @@ final class CommandBarView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let o = keyObserver { NotificationCenter.default.removeObserver(o) }
+        #if os(Windows)
+        if let o = appearanceObserver { NotificationCenter.default.removeObserver(o) }
+        appearanceObserver = window.map { _ in
+            NotificationCenter.default.addObserver(forName: NSApplication.appearanceDidChangeNotification, object: NSApp, queue: .main) {
+                [weak self] _ in MainActor.assumeIsolated { self?.sync() }
+            }
+        }
+        #endif
         keyObserver = window.map { w in
             // The panel is ordered in by makeKeyAndOrderFront, after its layout: the shadow comes with the keys.
             NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main) { [weak self] _ in
@@ -468,6 +519,9 @@ final class CommandBarView: NSView {
 
     deinit {
         if let o = keyObserver { NotificationCenter.default.removeObserver(o) }
+        #if os(Windows)
+        if let o = appearanceObserver { NotificationCenter.default.removeObserver(o) }
+        #endif
     }
 
     /// The ⌘T bar in the middle of the window casts Arc's shadow (CraCore CommandBarShadow): black at 41 %, σ 44 pt,
@@ -565,15 +619,38 @@ final class CommandBarView: NSView {
     /// Tab into a scope and Backspace out of it: the bar bounces, and a site's colour washes
     /// through it (Arc's arc_commandBarBounce and SplashView, read from its binary).
     private func scopeChanged(color: NSColor?) {
+        #if os(macOS)
         bounce()
         splash?.parent?.removeChildWindow(splash!)
         splash?.orderOut(nil)
         splash = nil
+        #endif
         innerSplash?.removeFromSuperview()
         innerSplash = nil
         if let color { showSplash(color) }
     }
 
+    #if os(Windows)
+    private func showSplash(_ color: NSColor) {
+        guard window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let inner = NSView(frame: bounds)
+        inner.autoresizingMask = [.width, .height]
+        inner.wantsLayer = true
+        inner.layer?.backgroundColor = color.cgColor
+        inner.alphaValue = 0.42
+        addSubview(inner, positioned: .above, relativeTo: material)
+        innerSplash = inner
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 1
+            inner.animator().alphaValue = 0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self, weak inner] in
+            guard let self, self.innerSplash === inner else { return }
+            inner?.removeFromSuperview()
+            self.innerSplash = nil
+        }
+    }
+    #else
     /// A spring toward 0.95 (damping ratio 0.9, response 0.7) cut off after 0.1 s and played
     /// back: the bar dips about 1% and returns within 0.2 s.
     private func bounce() {
@@ -645,8 +722,7 @@ final class CommandBarView: NSView {
         (0, 1), (0.17, 1), (0.21, 0.89), (0.27, 0.67), (0.33, 0.52), (0.39, 0.36), (0.45, 0.30), (0.51, 0.23),
         (0.57, 0.185), (0.69, 0.107), (0.75, 0.078), (0.87, 0.06), (0.93, 0.026), (1, 0),
     ]
-
-
+    #endif
 }
 
 /// The card ⌥⌘N opens (#337), as the Little Window lays it out: the bar's corners (the window's at
@@ -659,6 +735,7 @@ struct CommandBarCard: Equatable {
     var dividerInset: CGFloat
 }
 
+#if os(macOS)
 /// The glow's panel reaches 420 pt past the bar, so near the top of the screen it crosses the
 /// menu bar, and AppKit moves a window that does down below it: the glow sat under the bar, not
 /// around it (a Little Window's bar is a third of the way down a small window). Its frame is
@@ -690,6 +767,8 @@ private struct CommandBarSplash: View {
     }
 }
 
+#endif
+
 /// The info badge: a click (or an accessibility press) runs `onPress`, as the bar's rows do.
 private final class CommandBarBadge: NSImageView {
     var onPress: () -> Void = {}
@@ -699,9 +778,15 @@ private final class CommandBarBadge: NSImageView {
     override func mouseUp(with event: NSEvent) {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { onPress() }
     }
+    #if os(macOS)
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
     override func accessibilityLabel() -> String? { label }
     override func accessibilityPerformPress() -> Bool {
+        return press()
+    }
+    #endif
+
+    @discardableResult func press() -> Bool {
         onPress()
         return true
     }
@@ -727,7 +812,7 @@ private final class SearchSuggestionsBannerView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
-        icon.image = SidebarSymbols.image("info.circle", size: 13, weight: .regular)
+        icon.image = CommandBarView.infoGlyph(size: 13, weight: .regular)
         icon.imageScaling = .scaleNone
         icon.contentTintColor = NSColor(white: 115 / 255, alpha: 1)
         title.stringValue = "We talk to your search engine to help us suggest results."
@@ -741,9 +826,11 @@ private final class SearchSuggestionsBannerView: NSView {
         settings.onClick = { [weak self] in self?.onSettings() }
         dismiss.onClick = { [weak self] in self?.onDismiss() }
         for v in [icon, title, subtitle, link, settings, dismiss] as [NSView] { addSubview(v) }
+        #if os(macOS)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel(title.stringValue)
+        #endif
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -758,9 +845,9 @@ private final class SearchSuggestionsBannerView: NSView {
 
     func debugPress(_ name: String) -> Bool {
         switch name {
-        case "settings": return settings.accessibilityPerformPress()
-        case "dismiss": return dismiss.accessibilityPerformPress()
-        case "learnMore": return link.accessibilityPerformPress()
+        case "settings": return settings.press()
+        case "dismiss": return dismiss.press()
+        case "learnMore": return link.press()
         default: return false
         }
     }
@@ -795,10 +882,16 @@ private final class NoticeLinkLabel: NSView {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick() }
     }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    #if os(macOS)
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .link }
     override func accessibilityLabel() -> String? { "here" }
     override func accessibilityPerformPress() -> Bool {
+        return press()
+    }
+    #endif
+
+    @discardableResult func press() -> Bool {
         onClick()
         return true
     }
@@ -839,10 +932,16 @@ private final class NoticeButton: NSView {
     override func mouseUp(with event: NSEvent) {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick() }
     }
+    #if os(macOS)
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
     override func accessibilityLabel() -> String? { label.stringValue }
     override func accessibilityPerformPress() -> Bool {
+        return press()
+    }
+    #endif
+
+    @discardableResult func press() -> Bool {
         onClick()
         return true
     }

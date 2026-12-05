@@ -47,6 +47,11 @@ __declspec(dllexport) int __cdecl CraVisitHostedSecureDNS(int templates, void* c
 __declspec(dllexport) int __cdecl CraHostedSecureDNSManaged(void);
 __declspec(dllexport) int __cdecl CraSetHostedSecureDNS(const char* mode, const char* templates);
 
+// Schedules removal of one URL in the named regular loaded profile. Returns
+// 1 only when the history service accepted the request on the browser UI thread.
+__declspec(dllexport) int __cdecl CraDeleteHostedHistoryURL(
+    const wchar_t* folder, const char* url);
+
 __declspec(dllexport) int __cdecl CraVisitHostedProfilePreference(
     const wchar_t* folder, const char* name, void* context, CraHostedPreferenceVisit visit);
 __declspec(dllexport) int __cdecl CraUpdateHostedProfilePreference(

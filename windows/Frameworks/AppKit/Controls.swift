@@ -58,7 +58,7 @@ public struct Selector: Equatable {
 }
 
 public struct NSFont: Equatable {
-    public enum Weight: Int32 { case regular = 400, medium = 500, semibold = 600 }
+    public enum Weight: Int32 { case regular = 400, medium = 500, semibold = 600, bold = 700 }
     public static func systemFontSize(for size: NSControl.ControlSize) -> CGFloat {
         switch size {
         case .mini: return 9
@@ -70,7 +70,6 @@ public struct NSFont: Equatable {
     public let pointSize: CGFloat
     let weight: Weight
     let monospaced: Bool
-    var isBold: Bool { weight != .regular }
 
     private init(pointSize: CGFloat, weight: Weight, monospaced: Bool) {
         self.pointSize = pointSize.isFinite ? min(2048, max(1, pointSize)) : 13
@@ -86,6 +85,8 @@ public struct NSFont: Equatable {
         NSFont(pointSize: pointSize, weight: weight, monospaced: true)
     }
 }
+
+public enum NSTextAlignment: Int32 { case left, center, right }
 
 public enum NSLineBreakMode {
     case byClipping, byTruncatingTail
@@ -114,7 +115,7 @@ private struct ControlAppearance {
     let font: NSFont
     let color: NSColor
     var truncate = false
-    var centered = false
+    var alignment = NSTextAlignment.left
     var button = CraNotAButton
     var pressed = false
     var closeIcon = false
@@ -130,7 +131,7 @@ private func measured(_ text: String, using font: NSFont, wrapWidth: CGFloat? = 
     let utf16 = Array(text.utf16) + [0]
     let width = wrapWidth.map { Int32(min(Double(Int32.max), max(1, Double($0.rounded(.down))))) } ?? 0
     let size = utf16.withUnsafeBufferPointer {
-        craMeasureLabel($0.baseAddress, Int32(font.pointSize.rounded()), width, font.isBold ? 1 : 0)
+        craMeasureLabel($0.baseAddress, Int32(font.pointSize.rounded()), width, font.weight.rawValue)
     }
     return NSSize(width: CGFloat(size.width), height: CGFloat(size.height))
 }
@@ -256,6 +257,7 @@ open class NSTextField: NSControl {
             nativeEditor?.updateOptions()
         }
     }
+    public var alignment: NSTextAlignment = .left { didSet { needsDisplay = true } }
     public var wraps = false { didSet { needsDisplay = true } }
     public var lineBreakMode: NSLineBreakMode = .byClipping { didSet { needsDisplay = true } }
 
@@ -284,7 +286,7 @@ open class NSTextField: NSControl {
 extension NSTextField: NativeControlDrawing {
     fileprivate var controlAppearance: ControlAppearance {
         ControlAppearance(text: stringValue, font: resolvedFont, color: textColor ?? .labelColor,
-                          truncate: lineBreakMode == .byTruncatingTail, wraps: wraps)
+                          truncate: lineBreakMode == .byTruncatingTail, alignment: alignment, wraps: wraps)
     }
 }
 
@@ -379,7 +381,7 @@ extension NSButton: NativeControlDrawing {
         let nativeButton: CraControlButton
         if buttonType == .switch { nativeButton = state == .on ? CraCheckedCheckbox : CraCheckbox }
         else { nativeButton = isBordered ? CraPushButton : CraNotAButton }
-        return ControlAppearance(text: title, font: buttonFont, color: color, centered: buttonType != .switch,
+        return ControlAppearance(text: title, font: buttonFont, color: color, alignment: buttonType == .switch ? .left : .center,
                                  button: nativeButton, pressed: pressed,
                                  closeIcon: imagePosition == .imageOnly && image?.systemSymbolName == "xmark",
                                  enabled: isEnabled)
@@ -401,15 +403,16 @@ public extension NSWindow {
             let appearance = control.controlAppearance
             if let value = (view as? NSTextField)?.attributedLabel {
                 NativeAttributedLine(value, defaultFont: appearance.font, defaultColor: appearance.color, scale: scale)
-                    .draw(in: dc, frame: pixels(frame), clip: pixels(clip), truncateTail: appearance.truncate)
+                    .draw(in: dc, frame: pixels(frame), clip: pixels(clip), truncateTail: appearance.truncate,
+                          alignment: appearance.alignment)
                 return
             }
             let text = Array(appearance.text.utf16) + [0]
             text.withUnsafeBufferPointer {
                 craPaintControl(dc, pixels(frame), pixels(clip), $0.baseAddress, Int32((appearance.font.pointSize * scale).rounded()),
-                                appearance.color.nativeRGB, appearance.truncate ? 1 : 0, appearance.centered ? 1 : 0,
+                                appearance.color.nativeRGB, appearance.truncate ? 1 : 0, appearance.alignment.rawValue,
                                 appearance.button, appearance.pressed ? 1 : 0, appearance.closeIcon ? 1 : 0,
-                                appearance.wraps ? 1 : 0, appearance.font.isBold ? 1 : 0, appearance.enabled ? 1 : 0)
+                                appearance.wraps ? 1 : 0, appearance.font.weight.rawValue, appearance.enabled ? 1 : 0)
             }
         }
     }

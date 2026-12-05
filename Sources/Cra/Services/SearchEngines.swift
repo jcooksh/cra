@@ -144,14 +144,18 @@ final class SearchEngines {
 
     /// Chromium batches keyword writes for up to five seconds. A bar opened in that gap can
     /// pick up the saved shortcuts as soon as Web Data changes.
-    func watchKeywords(profilePath: String?, onChange: @escaping @MainActor () -> Void) -> DispatchSourceFileSystemObject? {
+    func watchKeywords(profilePath: String?, onChange: @escaping @MainActor () -> Void) -> SearchEngineFileWatcher? {
         let file = keywordsFile(profilePath: profilePath)
+        #if os(Windows)
+        guard let source = SearchEngineFileWatcher(file: file) else { return nil }
+        #else
         let fd = open(file.path, O_EVTONLY)
         guard fd >= 0 else { return nil }
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .global(qos: .userInitiated))
-        source.setEventHandler { [weak self, weak source] in
-            guard let modified = Self.modificationDate(file), let engines = Self.readKeywords(file),
-                  Self.modificationDate(file) == modified else { return }
+        #endif
+        let refresh: @Sendable () -> Bool = { [weak self, weak source] in
+            guard source?.isCancelled == false, let modified = Self.modificationDate(file), let engines = Self.readKeywords(file),
+                  Self.modificationDate(file) == modified else { return false }
             DispatchQueue.main.async { [weak self, weak source] in
                 guard let self, source?.isCancelled == false else { return }
                 // Another bar may already have picked up a newer edit.
@@ -161,9 +165,15 @@ final class SearchEngines {
                 }
                 onChange()
             }
+            return true
         }
+        #if os(Windows)
+        source.start(onChange: refresh)
+        #else
+        source.setEventHandler { _ = refresh() }
         source.setCancelHandler { close(fd) }
         source.resume()
+        #endif
         return source
     }
 

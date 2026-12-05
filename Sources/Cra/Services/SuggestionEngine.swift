@@ -355,7 +355,7 @@ final class SuggestionEngine {
 
     private var enginesRead: (default: ChromiumSearchEngine, keywords: [ChromiumSearchEngine])?
 
-    func watchSearchEngines(onChange: @escaping @MainActor () -> Void) -> DispatchSourceFileSystemObject? {
+    func watchSearchEngines(onChange: @escaping @MainActor () -> Void) -> SearchEngineFileWatcher? {
         SearchEngines.shared.watchKeywords(profilePath: store.profilePath(space: store.focusedSpaceID)) { [weak self] in
             guard let self, let previous = self.enginesRead else { return }
             self.enginesRead = nil

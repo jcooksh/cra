@@ -9,14 +9,10 @@
 namespace {
 RECT rect(CraControlRect r) { return RECT{r.x, r.y, r.x + r.width, r.y + r.height}; }
 
-HFONT attributedFont(int pixels, int weight, bool monospaced) {
-    return CreateFontW(-pixels, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+HFONT attributedFont(int pixels, int weight, bool monospaced, bool underline = false) {
+    return CreateFontW(-pixels, 0, 0, 0, weight, FALSE, underline, FALSE, DEFAULT_CHARSET,
                        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                        DEFAULT_PITCH, monospaced ? L"Consolas" : L"Segoe UI");
-}
-
-HFONT labelFont(int pixels, bool bold) {
-    return attributedFont(pixels, bold ? FW_SEMIBOLD : FW_NORMAL, false);
 }
 
 COLORREF colour(uint32_t rgb) {
@@ -55,12 +51,12 @@ uint32_t craControlColor(enum CraControlColor role) {
     return (GetRValue(color) << 16) | (GetGValue(color) << 8) | GetBValue(color);
 }
 
-CraLabelSize craMeasureLabel(const uint16_t *text, int32_t fontPixels, int32_t wrapWidth, int32_t bold) {
+CraLabelSize craMeasureLabel(const uint16_t *text, int32_t fontPixels, int32_t wrapWidth, int32_t weight) {
     CraLabelSize result{};
     if (!text || fontPixels < 1) return result;
     HDC dc = GetDC(nullptr);
     if (!dc) return result;
-    HFONT font = labelFont(fontPixels, bold != 0);
+    HFONT font = attributedFont(fontPixels, weight, false);
     if (font) {
         HGDIOBJ previous = SelectObject(dc, font);
         if (previous && previous != HGDI_ERROR) {
@@ -84,8 +80,8 @@ CraLabelSize craMeasureLabel(const uint16_t *text, int32_t fontPixels, int32_t w
 
 void craPaintControl(void *rawDC, CraControlRect frame, CraControlRect clip, const uint16_t *text,
                      int32_t fontPixels, uint32_t foregroundRGB, int32_t truncate,
-                     int32_t centered, enum CraControlButton button, int32_t pressed, int32_t closeIcon,
-                     int32_t wraps, int32_t bold, int32_t enabled) {
+                     int32_t alignment, enum CraControlButton button, int32_t pressed, int32_t closeIcon,
+                     int32_t wraps, int32_t weight, int32_t enabled) {
     if (!rawDC || frame.width <= 0 || frame.height <= 0 || clip.width <= 0 || clip.height <= 0) return;
     HDC dc = static_cast<HDC>(rawDC);
     const int state = SaveDC(dc);
@@ -110,7 +106,7 @@ void craPaintControl(void *rawDC, CraControlRect frame, CraControlRect clip, con
         if (closeIcon) {
             paintClose(dc, bounds, pressed != 0, ink);
         } else if (text && fontPixels > 0) {
-            HFONT font = labelFont(fontPixels, bold != 0);
+            HFONT font = attributedFont(fontPixels, weight, false);
             if (font) {
                 HGDIOBJ previous = SelectObject(dc, font);
                 if (previous && previous != HGDI_ERROR) {
@@ -118,7 +114,7 @@ void craPaintControl(void *rawDC, CraControlRect frame, CraControlRect clip, con
                     SetTextColor(dc, ink);
                     if (pressed && button == CraPushButton) OffsetRect(&bounds, 1, 1);
                     UINT format = (wraps ? DT_WORDBREAK : DT_SINGLELINE | DT_VCENTER) | DT_NOPREFIX |
-                                  (centered ? DT_CENTER : DT_LEFT);
+                                  (alignment == 1 ? DT_CENTER : alignment == 2 ? DT_RIGHT : DT_LEFT);
                     if (truncate) format |= DT_END_ELLIPSIS;
                     DrawTextW(dc, reinterpret_cast<const wchar_t *>(text), -1, &bounds, format);
                     SelectObject(dc, previous);
@@ -149,7 +145,7 @@ public:
         sized_.reserve(count);
         for (uint32_t i = 0; i < count; ++i) {
             const auto &run = runs[i];
-            SizedRun sized{attributedFont(run.fontPixels, run.weight, run.monospaced != 0)};
+            SizedRun sized{attributedFont(run.fontPixels, run.weight, run.monospaced != 0, run.underline != 0)};
             if (sized.font) {
                 HGDIOBJ previous = SelectObject(dc, sized.font);
                 if (previous && previous != HGDI_ERROR) {
@@ -203,7 +199,7 @@ CraLabelSize craMeasureAttributedLabel(const uint16_t *s, const CraAttributedRun
 }
 
 void craPaintAttributedLabel(void *rawDC, CraControlRect frame, CraControlRect clip, const uint16_t *s,
-                             const CraAttributedRun *runs, uint32_t count, int32_t truncateTail) {
+                             const CraAttributedRun *runs, uint32_t count, int32_t truncateTail, int32_t alignment) {
     if (!rawDC || !s || !runs || !count || frame.width <= 0 || frame.height <= 0 ||
         clip.width <= 0 || clip.height <= 0) return;
     HDC dc = static_cast<HDC>(rawDC);
@@ -218,7 +214,8 @@ void craPaintAttributedLabel(void *rawDC, CraControlRect frame, CraControlRect c
         const auto &size = line.size();
         const bool shortened = truncateTail && size.width > frame.width;
         const int y = bounds.top + (frame.height - size.ascent - size.descent) / 2 + size.ascent;
-        int x = bounds.left;
+        const int space = frame.width > size.width ? frame.width - size.width : 0;
+        int x = bounds.left + (alignment == 1 ? space / 2 : alignment == 2 ? space : 0);
         SetBkMode(dc, TRANSPARENT);
         SetTextAlign(dc, TA_LEFT | TA_BASELINE | TA_NOUPDATECP);
         const COLORREF sample = GetPixel(dc, bounds.left, bounds.top);

@@ -238,14 +238,18 @@ final class NativeTextFieldEditor {
             let event = NSEvent(type: .keyDown, window: field.window, at: .zero, clickCount: 0,
                                 modifiers: modifiers, keyCode: keyCode,
                                 characters: characters, charactersIgnoringModifiers: characters)
-            return dispatch(event: event)
+            return dispatch(event: event, checkWindowEquivalent: true)
         default:
             return false
         }
     }
 
-    @MainActor func dispatch(event: NSEvent) -> Bool {
+    @MainActor func dispatch(event: NSEvent, checkWindowEquivalent: Bool = false) -> Bool {
         guard let field else { return false }
+        if checkWindowEquivalent, let window = field.window,
+           NSApplication.shared.withCurrentEvent(event, perform: { window.performKeyEquivalent(with: event) }) {
+            return true
+        }
         let shortcut = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if !textView.allowsUndo && (shortcut == .command || shortcut == [.command, .shift]) {
             if event.keyCode == 16 || (event.keyCode == 6 && shortcut.contains(.shift)) {
