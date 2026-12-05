@@ -48,6 +48,32 @@ private final class DropZone: NSView {
 }
 
 @MainActor
+private final class DropSurface: NSView {
+    let left = DropZone("left", frame: .zero)
+    let right = DropZone("right", frame: .zero)
+    private let child = NSView(frame: .zero)
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        // The left receiver is reached through a nonregistered hit view.
+        left.addSubview(child)
+        addSubview(left)
+        addSubview(right)
+    }
+
+    required init?(coder: NSCoder) { fatalError("Constructed by the native drop fixture") }
+
+    override func layout() {
+        super.layout()
+        let y = bounds.height * 0.12
+        let height = bounds.height * 0.76
+        left.frame = NSRect(x: bounds.width * 0.26, y: y, width: bounds.width * 0.28, height: height)
+        right.frame = NSRect(x: bounds.width * 0.62, y: y, width: bounds.width * 0.31, height: height)
+        child.frame = left.bounds
+    }
+}
+
+@MainActor
 private final class DestinationTest: NSApplicationDelegate {
     private struct Event {
         let name: String
@@ -68,14 +94,9 @@ private final class DestinationTest: NSApplicationDelegate {
     private var fileItemCount = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let content = NSView(frame: .init(origin: .zero, size: window.frame.size))
-        let left = DropZone("left", frame: NSRect(x: 180, y: 50, width: 190, height: 320))
-        let right = DropZone("right", frame: NSRect(x: 440, y: 50, width: 200, height: 320))
-        // A nonregistered child is the hit view of the left receiver.
-        left.addSubview(NSView(frame: left.bounds))
-        for zone in [left, right] {
+        let content = DropSurface(frame: .init(origin: .zero, size: window.frame.size))
+        for zone in [content.left, content.right] {
             zone.events = { [weak self] name, sender in self?.record(name, sender: sender) }
-            content.addSubview(zone)
         }
         window.contentView = content
         window.title = "Cra OLE drag destination fixture"
