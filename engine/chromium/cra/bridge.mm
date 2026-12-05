@@ -17,7 +17,7 @@
 #import "cra/CraCEF.h"
 
 #include "cra/bridge.h"
-#include "cra/CraContentBlocker.h"
+#include "cra/content_blocking.h"
 #include "cra/downloads.h"
 #include "cra/extension_install_prompt.h"
 #include "cra/fetch.h"
@@ -1357,24 +1357,6 @@ bool TargetURL(content::WebContents* contents, const GURL& url) {
   return true;
 }
 
-// Cra's ad and tracker blocking (patches/cra-content-blocking.patch): a request third-party to its top-level
-// page, to a listed domain. The page is the asking frame's; a frame's navigation has none, and then it is the
-// navigation's top frame (up to engine -10 such frames were never blocked).
-bool BlockRequest(const GURL& url, const content::GlobalRenderFrameHostId& frame, const url::Origin* top_frame) {
-  if (!cra_blocker::Enabled().load(std::memory_order_relaxed)) {
-    return false;
-  }
-  std::string page;
-  if (content::RenderFrameHost* host = content::RenderFrameHost::FromID(frame)) {
-    page = cra_blocker::WebHost(host->GetOutermostMainFrame()->GetLastCommittedURL().spec());
-  } else if (top_frame && !top_frame->opaque()) {
-    page = cra_blocker::WebHost(top_frame->GetURL().spec());
-  } else {
-    return false;
-  }
-  return cra_blocker::ShouldBlock(cra_blocker::WebHost(url.spec()), page);
-}
-
 // The pop-ups Chrome's blocker holds back on a page, oldest first (patches/blocked-popups.patch), for Cra's
 // toolbar button.
 void BlockedPopupsChanged(content::WebContents* contents) {
@@ -2229,7 +2211,7 @@ void RunReadyBlocks() {
   g_is_cra_page = &IsCraPage;
   g_page_window_active = &PageWindowActive;
   g_exclusive_access_notice = &ExclusiveAccessNotice;
-  g_block_request = &BlockRequest;
+  g_block_request = &cra::BlockRequest;
   g_boost_tint = &BoostTint;
   g_page_menu_built = &BuildArcMenu;
   g_page_menu_command = &PageMenuCommand;

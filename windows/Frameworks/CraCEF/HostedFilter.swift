@@ -52,3 +52,47 @@ extension CraCEFRuntime {
         return unsafeBitCast(symbol, to: CraPublishHostedFilterFn.self)
     }
 }
+
+// BlockLists builds its domain snapshot on a background queue. Chromium's shared
+// blocker accepts these setters on any thread. Hold a loader reference during
+// the call so shutdown cannot unload the implementation while a publish runs.
+extension CraCEFRuntime {
+    nonisolated private static func withDomainBlocker(_ body: (HMODULE) -> Void) {
+        var module: HMODULE?
+        guard "chrome.dll".withCString(encodedAs: UTF16.self, { GetModuleHandleExW(0, $0, &module) }),
+              let module else { return }
+        defer { _ = FreeLibrary(module) }
+        body(module)
+    }
+
+    nonisolated public static func setContentBlockingEnabled(_ enabled: Bool) {
+        typealias SetEnabled = @convention(c) (Int32) -> Void
+        withDomainBlocker { module in
+            guard let entry = GetProcAddress(module, "CraSetDomainBlockingEnabled") else { return }
+            unsafeBitCast(entry, to: SetEnabled.self)(enabled ? 1 : 0)
+        }
+    }
+
+    nonisolated public static func setBlockedDomains(_ domains: [String]) {
+        setDomainHosts(domains, paused: false)
+    }
+
+    nonisolated public static func setContentBlockingPausedHosts(_ hosts: [String]) {
+        setDomainHosts(hosts, paused: true)
+    }
+
+    nonisolated private static func setDomainHosts(_ hosts: [String], paused: Bool) {
+        typealias SetHosts = @convention(c) (Int32, UnsafePointer<UInt8>?, Int) -> Void
+        withDomainBlocker { module in
+            guard let entry = GetProcAddress(module, "CraSetDomainBlockingHosts") else { return }
+            var bytes: [UInt8] = []
+            for host in hosts {
+                bytes.append(contentsOf: host.utf8.prefix { $0 != 0 })
+                bytes.append(0)
+            }
+            bytes.withUnsafeBufferPointer { buffer in
+                unsafeBitCast(entry, to: SetHosts.self)(paused ? 1 : 0, buffer.baseAddress, buffer.count)
+            }
+        }
+    }
+}

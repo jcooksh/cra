@@ -4,6 +4,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/compiler_specific.h"
@@ -18,6 +19,7 @@
 #include "base/scoped_multi_source_observation.h"
 #include "base/scoped_observation.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/strings/string_view_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "chrome/browser/browser_process.h"
@@ -54,6 +56,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "cra/hosted_browser.h"
 #include "cra/history_search.h"
+#include "cra/CraContentBlocker.h"
 #include "base/json/json_writer.h"
 #include "cra/preference_json.h"
 #include "cra/profile_privacy.h"
@@ -857,6 +860,36 @@ int __cdecl CraHostedSecureDNSManaged() {
 int __cdecl CraSetHostedSecureDNS(const char* mode, const char* templates) {
   return mode && templates && HostedProfileManager() && g_browser_process->local_state() &&
          cra::WriteSecureDNS(*g_browser_process->local_state(), mode, templates);
+}
+
+void __cdecl CraSetDomainBlockingEnabled(int enabled) {
+  cra_blocker::Enabled().store(enabled != 0);
+}
+
+void __cdecl CraSetDomainBlockingHosts(int paused, const char* hosts, size_t size) {
+  if (size && !hosts) {
+    return;
+  }
+  auto domains = std::make_unique<cra_blocker::DomainSet>();
+  auto buffer = base::as_string_view(UNSAFE_BUFFERS(base::span(hosts, size)));
+  while (!buffer.empty()) {
+    const size_t end = buffer.find('\0');
+    if (end == std::string_view::npos) {
+      return;
+    }
+    auto line = buffer.substr(0, end);
+    if (paused) {
+      domains->emplace(line);
+    } else {
+      cra_blocker::AddListLine(*domains, line);
+    }
+    buffer.remove_prefix(end + 1);
+  }
+  if (paused) {
+    cra_blocker::SetPausedHosts(std::move(*domains));
+  } else {
+    cra_blocker::Publish(domains.release());
+  }
 }
 
 void __cdecl CraVisitHostedLinkHandlers(const wchar_t* folder, void* context, CraHostedPreferenceVisit reply) {

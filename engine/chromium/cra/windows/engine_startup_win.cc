@@ -43,6 +43,7 @@
 #include "components/keep_alive_registry/scoped_keep_alive.h"
 #include "content/public/common/content_switches.h"
 #include "cra/engine_lifecycle.h"
+#include "cra/content_blocking.h"
 #include "cra/windows/extension_startup_win.h"
 #include "cra/windows/profile_lock_win.h"
 #include "ui/base/ui_base_switches.h"
@@ -741,6 +742,7 @@ bool PrepareWindowsEngineStartup(base::CommandLine& command_line,
     g_receive_hosted_relaunch = &ReceiveHostedRelaunch;
   }
   InstallWindowsHostedFullscreenHooks();
+  g_block_request = &cra::BlockRequest;
   InstallWindowsHostedPageMenuHooks();
   InstallWindowsHostedExclusiveAccessHook();
   g_extra_parts_factory = &MakeWindowsParts;

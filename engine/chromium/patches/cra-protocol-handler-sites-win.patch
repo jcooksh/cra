@@ -1,0 +1,13 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -313,7 +313,8 @@
+         "//chrome/browser:chrome_process_singleton",
+         "//chrome/browser:process_singleton",
+         "//chrome/browser:startup_data",
+-        "//chrome/browser/lifetime",
++        "//chrome/browser/custom_handlers",
++      "//chrome/browser/lifetime",
+         "//chrome/common:version_header",
+ 
+         # For the sampling profiler.

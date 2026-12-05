@@ -33,3 +33,5 @@ cra-prefs.patch
 fingerprinting-protection.patch
 cra-website-appearance-win.patch
 cra-history-search-win.patch
+cra-protocol-handler-sites-win.patch
+cra-content-blocking.patch

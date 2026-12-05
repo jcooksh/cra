@@ -53,6 +53,11 @@ __declspec(dllexport) int __cdecl CraVisitHostedSecureDNS(int templates, void* c
 __declspec(dllexport) int __cdecl CraHostedSecureDNSManaged(void);
 __declspec(dllexport) int __cdecl CraSetHostedSecureDNS(const char* mode, const char* templates);
 
+// Thread-safe fallback domain list used by Cra while Chromium installs network rules.
+// The buffer contains consecutive UTF-8 strings, each terminated by a NUL.
+__declspec(dllexport) void __cdecl CraSetDomainBlockingEnabled(int enabled);
+__declspec(dllexport) void __cdecl CraSetDomainBlockingHosts(int paused, const char* hosts, size_t size);
+
 // The real protocol registry of a loaded profile, shared with Mac Settings > Links.
 __declspec(dllexport) void __cdecl CraVisitHostedLinkHandlers(const wchar_t* folder, void* context,
                                                              CraHostedPreferenceVisit reply);

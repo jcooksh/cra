@@ -65,9 +65,13 @@ final class BlockLists {
     func setPausedHosts(_ hosts: Set<String>) {
         guard hosts != pausedHosts else { return }
         pausedHosts = hosts
+        #if os(Windows)
+        CraCEFRuntime.setContentBlockingPausedHosts(hosts.sorted())
+        #else
         if CraCEFRuntime.responds(to: NSSelectorFromString("setContentBlockingPausedHosts:")) {
             CraCEFRuntime.setContentBlockingPausedHosts(hosts.sorted())
         }
+        #endif
         hidingChanged?()
         publish()
     }
