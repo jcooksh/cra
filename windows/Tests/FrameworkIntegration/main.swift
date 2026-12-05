@@ -166,6 +166,9 @@ private final class FrameworkChecks {
             check(idle.isFinite && idle >= 0 && CGEventSource.secondsSinceLastEventType(
                 .combinedSessionState, eventType: .leftMouseDown) == .infinity,
                 "Windows session idle clock starts without a recorded Cra click")
+            MainActor.assumeIsolated {
+                for (passed, message) in checkColorBridge() { check(passed, message) }
+            }
             check(near(colorPixel, 0xf1645d), "original BrandMark color pixels \(String(describing: colorPixel))")
             check(libraryRendered, "all six original library icons paint, clip and composite on the native device context")
             check(near(monoPixel, 0), "original BrandMark monochrome pixels \(String(describing: monoPixel))")
@@ -202,7 +205,6 @@ private final class FrameworkChecks {
             let icons = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("app-icons")
             MainActor.assumeIsolated {
                 for (passed, message) in checkBezierDrawing() { check(passed, message) }
-                for (passed, message) in checkColorBridge() { check(passed, message) }
                 for (passed, message) in checkTrackingEvents() { check(passed, message) }
                 for (passed, message) in checkIconPixels(originalIcon: icons.appendingPathComponent("original.png")) {
                     check(passed, message)

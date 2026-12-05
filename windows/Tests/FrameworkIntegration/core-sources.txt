@@ -54,3 +54,5 @@ Packages/CraCore/Sources/CraCore/TabSleepPolicy.swift
 Packages/CraCore/Sources/CraCore/ThemeTones.swift
 Packages/CraCore/Sources/CraCore/WebApps.swift
 Packages/CraCore/Sources/CraCore/WheelSpaceSwitch.swift
+Packages/CraCore/Sources/CraCore/GroupColor.swift
+Packages/CraCore/Sources/CraCore/Reader.swift
