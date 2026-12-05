@@ -710,6 +710,17 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $swiftUIGradientProof $appOutput
     Write-Host "Built $swiftUIGradientProof from the original onboarding tile."
 
+    $newSpaceSwipe = Join-Path $repo 'Packages/CraCore/Sources/CraCore/NewSpaceSwipe.swift'
+    $newSpacePlus = Join-Path $repo 'Sources/Cra/UI/Sidebar/NewSpacePlusView.swift'
+    $generatedNewSpace = Join-Path $work 'NewSpacePlusView.windows.swift'
+    & $translator $newSpacePlus $generatedNewSpace
+    $shapeStrokeTest = Join-Path $PSScriptRoot 'Tests/ShapeStroke/main.swift'
+    $shapeStrokeProof = Join-Path $appOutput 'CraShapeStrokeTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraShapeStrokeTests `
+        -o $shapeStrokeProof $newSpaceSwipe $generatedNewSpace $shapeStrokeTest @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $shapeStrokeProof $appOutput
+    Write-Host "Built $shapeStrokeProof from the original sidebar overscroll view."
+
     $menuSource = Join-Path $repo 'Sources/Cra/UI/SiteControlCenterMenu.swift'
     $generatedMenu = Join-Path $work 'SiteControlCenterMenu.windows.swift'
     & $translator $menuSource $generatedMenu

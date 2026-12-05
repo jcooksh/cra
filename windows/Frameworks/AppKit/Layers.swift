@@ -175,7 +175,7 @@ open class CALayer {
 
     private var animations: [LayerPlayback] = []
 
-    private func animationValue(for property: LayerAnimationProperty) -> CGFloat? {
+    fileprivate func animationValue(for property: LayerAnimationProperty) -> CGFloat? {
         animationSample(for: property)?.scalar
     }
 
@@ -213,6 +213,8 @@ open class CALayer {
         case "transform.translation.x": return transform.m41
         case "transform.translation.y": return transform.m42
         case "sublayerTransform.translation.y": return sublayerTransform.m42
+        case "strokeStart": return (self as? CAShapeLayer)?.strokeStart
+        case "strokeEnd": return (self as? CAShapeLayer)?.strokeEnd
         case "transform": return transform
         case "sublayerTransform": return sublayerTransform
         default: return nil
@@ -240,6 +242,12 @@ open class CALayer {
     private func animationEndpoints(for property: LayerAnimationProperty) -> (LayerAnimationValue, LayerAnimationValue)? {
         switch property {
         case .opacity: return (.scalar(CGFloat(presentationOpacity)), .scalar(CGFloat(opacity)))
+        case .strokeStart:
+            guard let shape = self as? CAShapeLayer else { return nil }
+            return (.scalar(shape.presentationStrokeStart), .scalar(shape.strokeStart))
+        case .strokeEnd:
+            guard let shape = self as? CAShapeLayer else { return nil }
+            return (.scalar(shape.presentationStrokeEnd), .scalar(shape.strokeEnd))
         case .bounds: return (.rect(presentationGeometry().bounds), .rect(bounds))
         case .position: return (.point(presentationGeometry().position), .point(position))
         case .width: return (.scalar(presentationGeometry().bounds.width), .scalar(bounds.width))
@@ -269,9 +277,10 @@ open class CALayer {
     public func presentation() -> CALayer? {
         let viewFrame = presentedViewFrame?()
         let viewOpacity = presentedViewOpacity?()
+        let shape = self as? CAShapeLayer
         guard viewFrame != nil || viewOpacity != nil || frameTransition != nil ||
-              opacityTransition != nil || !animations.isEmpty else { return nil }
-        let layer = CALayer()
+              opacityTransition != nil || !animations.isEmpty || shape?.hasRunningStrokeTransition == true else { return nil }
+        let layer: CALayer = shape?.snapshotShape() ?? CALayer()
         let geometry = presentationGeometry()
         layer.modelBounds = geometry.bounds
         layer.modelPosition = geometry.position
@@ -359,6 +368,69 @@ public final class CAShapeLayer: CALayer {
     public var fillRule: CGPathFillRule = .winding { didSet { invalidate() } }
     public var lineWidth: CGFloat = 1 { didSet { invalidate() } }
     public var lineCap: CGLineCap = .butt { didSet { invalidate() } }
+    public var lineJoin: CGLineJoin = .miter { didSet { invalidate() } }
+
+    private var modelStrokeStart: CGFloat = 0
+    private var modelStrokeEnd: CGFloat = 1
+    private var startTransition: LayerTransition<CGFloat>?
+    private var endTransition: LayerTransition<CGFloat>?
+
+    public var strokeStart: CGFloat {
+        get { modelStrokeStart }
+        set {
+            guard newValue != modelStrokeStart else { return }
+            let from = presentationStrokeStart
+            modelStrokeStart = newValue
+            startTransition = animateStroke(from: from, to: newValue)
+            invalidate()
+        }
+    }
+
+    public var strokeEnd: CGFloat {
+        get { modelStrokeEnd }
+        set {
+            guard newValue != modelStrokeEnd else { return }
+            let from = presentationStrokeEnd
+            modelStrokeEnd = newValue
+            endTransition = animateStroke(from: from, to: newValue)
+            invalidate()
+        }
+    }
+
+    var presentationStrokeStart: CGFloat { animationValue(for: .strokeStart) ?? startTransition?.value ?? strokeStart }
+    var presentationStrokeEnd: CGFloat { animationValue(for: .strokeEnd) ?? endTransition?.value ?? strokeEnd }
+
+    fileprivate var hasRunningStrokeTransition: Bool {
+        startTransition?.isFinished == false || endTransition?.isFinished == false
+    }
+
+    private func animateStroke(from: CGFloat, to: CGFloat) -> LayerTransition<CGFloat>? {
+        guard from.isFinite, to.isFinite else { return nil }
+        return CATransaction.animate(from: from, to: to, interpolate: { $0 + ($1 - $0) * $2 },
+                                     redraw: { [weak self] in self?.invalidate() })
+    }
+
+    public override func removeAllAnimations() {
+        startTransition = nil
+        endTransition = nil
+        super.removeAllAnimations()
+    }
+
+    public override func presentation() -> CAShapeLayer? { super.presentation() as? CAShapeLayer }
+
+    fileprivate func snapshotShape() -> CAShapeLayer {
+        let snapshot = CAShapeLayer()
+        snapshot.path = path
+        snapshot.fillColor = fillColor
+        snapshot.strokeColor = strokeColor
+        snapshot.fillRule = fillRule
+        snapshot.lineWidth = lineWidth
+        snapshot.lineCap = lineCap
+        snapshot.lineJoin = lineJoin
+        snapshot.modelStrokeStart = presentationStrokeStart
+        snapshot.modelStrokeEnd = presentationStrokeEnd
+        return snapshot
+    }
 }
 
 public struct NSViewLayerSnapshot {

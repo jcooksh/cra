@@ -190,15 +190,19 @@ public class CGPath: @unchecked Sendable {
 
     /// Piecewise-linear outlines for backends without native Bézier support.
     public func flattened(tolerance: CGFloat, transform: CGAffineTransform = .identity) -> [[CGPoint]] {
+        flattenedSubpaths(tolerance: tolerance, transform: transform).map(\.points)
+    }
+
+    func flattenedSubpaths(tolerance: CGFloat, transform: CGAffineTransform = .identity) -> [FlattenedSubpath] {
         let tolerance = max(0.000_000_01, tolerance)
-        var paths: [[CGPoint]] = []
+        var paths: [FlattenedSubpath] = []
         var outline: [CGPoint] = []
         var current: CGPoint?
         var start: CGPoint?
         for raw in elements {
             switch raw.applying(transform) {
             case .move(let p):
-                if !outline.isEmpty { paths.append(outline) }
+                if !outline.isEmpty { paths.append(FlattenedSubpath(points: outline, closed: false)) }
                 outline = [p]
                 start = p
                 current = p
@@ -220,12 +224,12 @@ public class CGPath: @unchecked Sendable {
                 current = end
             case .close:
                 if let start, !outline.isEmpty, outline.last != start { outline.append(start) }
-                if !outline.isEmpty { paths.append(outline) }
+                if !outline.isEmpty { paths.append(FlattenedSubpath(points: outline, closed: true)) }
                 outline = []
                 current = start
             }
         }
-        if !outline.isEmpty { paths.append(outline) }
+        if !outline.isEmpty { paths.append(FlattenedSubpath(points: outline, closed: false)) }
         return paths
     }
 }

@@ -37,6 +37,8 @@ public final class CAKeyframeAnimation: CAAnimation {
 
 enum LayerAnimationProperty: String {
     case opacity
+    case strokeStart
+    case strokeEnd
     case bounds
     case position
     case height = "bounds.size.height"
