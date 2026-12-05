@@ -344,10 +344,6 @@ extension EnvironmentValues {
     }
 }
 
-extension UTType {
-    static let craSidebarItem = UTType(exportedAs: "dk.kildahl.cra.sidebar-item")
-}
-
 struct SidebarDragItem: Codable, Transferable {
     let id: UUID
 

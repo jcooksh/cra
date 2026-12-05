@@ -2,12 +2,6 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-extension NSPasteboard.PasteboardType {
-    static let craSidebarItem = NSPasteboard.PasteboardType(UTType.craSidebarItem.identifier)
-    /// A link's text, next to its `.URL` (Chromium and Safari write it).
-    static let urlName = NSPasteboard.PasteboardType("public.url-name")
-}
-
 /// A space's pinned and Today list, drawn by AppKit like Arc's sidebar (an AppKit list of
 /// cells), not SwiftUI. Scrolling moves one clip view; nothing is laid out or diffed per frame.
 /// The list reads the store inside an observation scope, rebuilds its flat row models when
@@ -1798,12 +1792,8 @@ final class SpaceListView: NSView, NSDraggingSource {
 
     /// The tab a drag would open; selected text searches with the default engine, as in Arc (#926).
     static func link(on pb: NSPasteboard) -> SidebarLinkDrop.Tab? {
-        guard pb.availableType(from: [.craSidebarItem]) == nil else { return nil }
         let engine = (NSApp.delegate as? AppDelegate)?.engine
-        return SidebarLinkDrop.tab(from: (pb.pasteboardItems ?? []).map {
-            SidebarLinkDrop.Item(url: $0.string(forType: .URL), name: $0.string(forType: .urlName), text: $0.string(forType: .string),
-                                 file: $0.string(forType: .fileURL))
-        }, search: engine.map { e in { e.searchURL($0) } })
+        return SidebarDropPasteboard.link(on: pb, search: engine.map { e in { e.searchURL($0) } })
     }
 
     /// `cra://debug?dropLink`: where a link is let go, in the list's coordinates: on the upper

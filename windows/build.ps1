@@ -447,6 +447,21 @@ if ($IncludeTranslatedControls) {
     Write-Host "Built $environmentProof with the original Air Traffic Control route field."
 
     if ($FullCore) {
+        $dragSource = Join-Path $PSScriptRoot 'Tests/DragDestination/DragSource.cpp'
+        $dragSourceObject = Join-Path $work 'DragDestinationSource.obj'
+        $dragSourceTest = Join-Path $appOutput 'CraDropSourceTests.exe'
+        & $cl /nologo /MD /EHsc /std:c++17 /utf-8 "/Fo$dragSourceObject" "/Fe$dragSourceTest" `
+            $dragSource /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup
+        $dragDestinationSources = @(
+            (Join-Path $PSScriptRoot 'Tests/DragDestination/main.swift')
+            (Join-Path $repo 'Sources/Cra/UI/Sidebar/SidebarDropPasteboard.swift')
+        )
+        $dragDestinationProof = Join-Path $appOutput 'CraDragDestinationTests.exe'
+        & $swift @common -whole-module-optimization -emit-executable -module-name CraDragDestinationTests `
+            -o $dragDestinationProof @dragDestinationSources @coreArguments @objects @frameworkObjects @system
+        Copy-CraSwiftRuntime $swift $dragDestinationProof $appOutput
+        Write-Host "Built $dragDestinationProof with the original sidebar drop parser and a native OLE source."
+
         $airTrafficSources = @('App/CraCoreExports', 'UI/SpaceMenuTitle',
             'UI/Settings/AirTrafficControlView', 'UI/Settings/AirTrafficControlRouteField' |
             ForEach-Object { Join-Path $repo "Sources/Cra/$_.swift" })
