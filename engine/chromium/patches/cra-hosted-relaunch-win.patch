@@ -1,0 +1,66 @@
+diff --git a/chrome/browser/win/chrome_process_finder.cc b/chrome/browser/win/chrome_process_finder.cc
+--- a/chrome/browser/win/chrome_process_finder.cc
++++ b/chrome/browser/win/chrome_process_finder.cc
+@@ -3,6 +3,8 @@
+ // found in the LICENSE file.
+
+ #include "chrome/browser/win/chrome_process_finder.h"
++
++#include "chrome/browser/win/cra_hosted_relaunch.h"
+
+ #include <windows.h>
+
+@@ -59,6 +61,9 @@
+     return NotifyChromeResult::kFailed;
+   }
+   base::CommandLine new_command_line(*base::CommandLine::ForCurrentProcess());
++  if (cra::g_format_hosted_relaunch) {
++    cra::g_format_hosted_relaunch(new_command_line);
++  }
+   // If this process was launched from a shortcut, add the shortcut path to
+   // the command line, so the process we rendezvous with can record the
+   // launch mode correctly.
+diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -247,6 +247,7 @@
+ #endif
+
+ #if BUILDFLAG(IS_WIN)
++#include "chrome/browser/win/cra_hosted_relaunch.h"
+ #include "base/win/win_util.h"
+ #include "chrome/browser/first_run/upgrade_util_win.h"
+ #include "chrome/browser/notifications/win/notification_launch_id.h"
+@@ -564,6 +565,10 @@
+   // be able to become the singleton process and will display a window asking
+   // the user to close running Chrome instances.
+   if (command_line.HasSwitch(switches::kUninstall)) {
++    return;
++  }
++  if (cra::g_receive_hosted_relaunch) {
++    cra::g_receive_hosted_relaunch(command_line);
+     return;
+   }
+ #endif
+diff --git a/chrome/browser/win/BUILD.gn b/chrome/browser/win/BUILD.gn
+--- a/chrome/browser/win/BUILD.gn
++++ b/chrome/browser/win/BUILD.gn
+@@ -148,6 +148,7 @@
+   sources = [
+     "chrome_process_finder.cc",
+     "chrome_process_finder.h",
++    "cra_hosted_relaunch.h",
+   ]
+   deps = [
+     "//base",
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -480,6 +480,7 @@
+       "//chrome/browser/ui/browser_window",
+       "//chrome/browser/ui/browser_window:create_browser_window",
+       "//chrome/browser/ui/tabs:tab_strip",
++      "//chrome/browser/win:chrome_process_finder",
+       "//chrome/browser/win/isolated_browser:isolated_browser_support",
+       "//chrome/chrome_elf",
+       "//chrome/common:buildflags",

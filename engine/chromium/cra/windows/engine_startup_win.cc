@@ -5,6 +5,7 @@
 #include <array>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -19,6 +20,9 @@
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
+#include "base/strings/string_split.h"
+#include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/synchronization/lock.h"
 #include "base/task/current_thread.h"
 #include "base/task/single_thread_task_runner.h"
@@ -26,6 +30,7 @@
 #include "base/win/scoped_handle.h"
 #include "chrome/browser/cra_engine_hooks.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
+#include "chrome/browser/win/cra_hosted_relaunch.h"
 #include "chrome/chrome_elf/chrome_elf_main.h"
 #include "chrome/common/chrome_constants.h"
 #include "chrome/common/chrome_switches.h"
@@ -39,6 +44,7 @@
 #include "cra/windows/extension_startup_win.h"
 #include "cra/windows/profile_lock_win.h"
 #include "ui/base/ui_base_switches.h"
+#include "url/gurl.h"
 
 // chrome_elf owns the primary install details. Read its payload before
 // ChromeMain sets up this DLL's own secondary copy.
@@ -73,6 +79,9 @@ struct Lifecycle {
   std::unique_ptr<ScopedKeepAlive> keep_alive;
   std::vector<HostedExtension> extensions;
   base::FilePath extension_profile_root;
+  base::FilePath relaunch_profile;
+  std::vector<std::string> relaunch_urls;
+  base::RepeatingCallback<void(const std::string&)> relaunch_received;
   bool quit_active = false;
   bool quit_pending = false;
   base::RepeatingClosure quit_cancelled;
@@ -85,6 +94,84 @@ Lifecycle::~Lifecycle() = default;
 Lifecycle& GetLifecycle() {
   static base::NoDestructor<Lifecycle> lifecycle;
   return *lifecycle;
+}
+
+constexpr size_t kMaxRelaunchBytes = 256 * 1024;
+constexpr size_t kMaxRelaunchURLs = 256;
+
+bool AddRelaunchURL(std::string_view input,
+                    std::vector<std::string>& urls,
+                    size_t& total_size) {
+  if (input.empty() || input.size() > kMaxRelaunchBytes - total_size ||
+      urls.size() >= kMaxRelaunchURLs ||
+      input.find_first_of("\\\r\n\t ") != std::string_view::npos ||
+      input.find('\0') != std::string_view::npos) {
+    return false;
+  }
+  const GURL url(input);
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || !url.has_host() ||
+      url.spec().size() >= kMaxRelaunchBytes - total_size) {
+    return false;
+  }
+  total_size += url.spec().size() + 1;
+  urls.push_back(url.spec());
+  return true;
+}
+
+void FormatHostedRelaunch(base::CommandLine& notification) {
+  auto& lifecycle = GetLifecycle();
+  base::AutoLock lock(lifecycle.lock);
+  if (lifecycle.relaunch_profile.empty() ||
+      lifecycle.owner_thread != ::GetCurrentThreadId()) {
+    return;
+  }
+
+  // Chromium's own startup switches (including logging and language) must not
+  // be forwarded as commands. Send only the accepted profile and web links.
+  base::CommandLine hosted(notification.GetProgram());
+  hosted.AppendSwitch("cra-hosted-browser");
+  hosted.AppendSwitchPath(switches::kUserDataDir, lifecycle.relaunch_profile);
+  for (const auto& url : lifecycle.relaunch_urls) {
+    hosted.AppendArg(url);
+  }
+  notification = std::move(hosted);
+}
+
+void ReceiveHostedRelaunch(const base::CommandLine& notification) {
+  const auto& switches_map = notification.GetSwitches();
+  for (const auto& [name, value] : switches_map) {
+    if (name != "cra-hosted-browser" && name != switches::kUserDataDir &&
+        name != switches::kSourceShortcut && name != switches::kSourceAppId) {
+      return;
+    }
+  }
+  if (!notification.HasSwitch("cra-hosted-browser") ||
+      !notification.GetSwitchValueNative("cra-hosted-browser").empty()) {
+    return;
+  }
+
+  auto& lifecycle = GetLifecycle();
+  base::RepeatingCallback<void(const std::string&)> callback;
+  {
+    base::AutoLock lock(lifecycle.lock);
+    if (!lifecycle.relaunch_received || lifecycle.relaunch_profile.empty() ||
+        lifecycle.owner_thread != ::GetCurrentThreadId() ||
+        !base::FilePath::CompareEqualIgnoreCase(
+            lifecycle.relaunch_profile.value(),
+            notification.GetSwitchValuePath(switches::kUserDataDir).value())) {
+      return;
+    }
+    callback = lifecycle.relaunch_received;
+  }
+
+  std::vector<std::string> urls;
+  size_t total_size = 0;
+  for (const auto& arg : notification.GetArgs()) {
+    if (!AddRelaunchURL(base::WideToUTF8(arg), urls, total_size)) {
+      return;
+    }
+  }
+  callback.Run(base::JoinString(urls, "\n"));
 }
 
 std::unique_ptr<ScopedKeepAlive> KeepHostedBrowserAlive() {
@@ -199,6 +286,14 @@ void WindowsEngineLifecycleParts::PostMainMessageLoopRun() {
   main_queue_event_.Close();
   quit_cancelled_subscription_ = {};
   ResolveHostedQuit(true);
+  {
+    auto& lifecycle = GetLifecycle();
+    base::AutoLock lock(lifecycle.lock);
+    // Keep the receiver hook installed so late notifications cannot fall
+    // through to Chrome's normal startup-window command processing.
+    lifecycle.relaunch_received.Reset();
+    lifecycle.relaunch_urls.clear();
+  }
   EngineLifecycleParts::PostMainMessageLoopRun();
 }
 
@@ -499,6 +594,38 @@ CraConfigureEngineLifecycleWithDispatch(
                            drain_main_queue);
 }
 
+extern "C" __declspec(dllexport) int __cdecl CraConfigureHostedRelaunch(
+    void* context,
+    CraHostedRelaunchCallback received,
+    const char* projected_urls,
+    size_t size) {
+  if (!received || (!projected_urls && size) || size > kMaxRelaunchBytes) {
+    return 0;
+  }
+  std::vector<std::string> urls;
+  size_t total_size = 0;
+  if (size) {
+    for (auto url : base::SplitStringPiece(
+             std::string_view(projected_urls, size), "\n",
+             base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL)) {
+      if (!AddRelaunchURL(url, urls, total_size)) {
+        return 0;
+      }
+    }
+  }
+  auto& lifecycle = GetLifecycle();
+  base::AutoLock lock(lifecycle.lock);
+  if (!MayPrepareHostedProfile(lifecycle) || lifecycle.relaunch_received) {
+    return 0;
+  }
+  lifecycle.relaunch_urls = std::move(urls);
+  lifecycle.relaunch_received = base::BindRepeating(
+      [](CraHostedRelaunchCallback handler, void* context,
+         const std::string& urls) { handler(context, urls.data(), urls.size()); },
+      received, context);
+  return 1;
+}
+
 extern "C" __declspec(dllexport) int __cdecl CraConfigureHostedQuit(
     void* context,
     CraEngineLifecycleCallback cancelled,
@@ -581,6 +708,12 @@ bool PrepareWindowsEngineStartup(base::CommandLine& command_line,
     lifecycle.extension_profile_root =
         command_line.GetSwitchValuePath(switches::kUserDataDir);
     g_hosted_extension_paths = &ExtensionsForHostedProfile;
+  }
+  if (lifecycle.relaunch_received) {
+    lifecycle.relaunch_profile =
+        command_line.GetSwitchValuePath(switches::kUserDataDir);
+    g_format_hosted_relaunch = &FormatHostedRelaunch;
+    g_receive_hosted_relaunch = &ReceiveHostedRelaunch;
   }
   g_extra_parts_factory = &MakeWindowsParts;
   return true;

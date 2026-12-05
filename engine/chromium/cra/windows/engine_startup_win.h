@@ -32,6 +32,18 @@ typedef int(__cdecl* CraConfigureEngineLifecycleWithDispatchFn)(
     void* main_queue_event,
     CraEngineDispatchCallback drain_main_queue);
 
+// Install with the native lifecycle before ChromeMain, on the browser owner
+// thread. URLs are UTF-8, separated by LF, and copied during registration.
+// The callback borrows the received batch only for the duration of the call.
+typedef void(__cdecl* CraHostedRelaunchCallback)(void* context,
+                                                 const char* urls,
+                                                 size_t size);
+typedef int(__cdecl* CraConfigureHostedRelaunchFn)(
+    void* context,
+    CraHostedRelaunchCallback received,
+    const char* urls,
+    size_t size);
+
 // Validate the native hosted marker and isolated profile in the loaded DLL
 // before loading Swift or initializing anything that may use the profile.
 // Returns 1 for a valid hosted launch, 0 otherwise. Does not register or seal
