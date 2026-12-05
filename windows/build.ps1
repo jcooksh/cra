@@ -608,6 +608,13 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $findProof $appOutput
     Write-Host "Built $findProof from the original Find panel and its native text editor."
 
+    $nativePanelProof = Join-Path $appOutput 'CraNativePanelTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraNativePanelTests -o $nativePanelProof `
+        (Join-Path $repo 'Sources/Cra/UI/FindBarPanel.swift') (Join-Path $PSScriptRoot 'Tests/NativePanels/main.swift') `
+        @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $nativePanelProof $appOutput
+    Write-Host "Built $nativePanelProof from the original Find panel and native window ordering checks."
+
     $commandWork = Join-Path $work 'command-editor'
     $null = New-Item -ItemType Directory -Path $commandWork -Force
     $commandCore = @('SidebarAddressPanel', 'CommandBarSelectionKeys', 'KeyChord', 'TypingUndoSteps',

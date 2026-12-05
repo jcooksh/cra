@@ -2,7 +2,7 @@ open class NSPanel: NSWindow {
     open override var canBecomeMain: Bool { false }
 
     open var isFloatingPanel = false {
-        didSet { platformHost?.configure(panel: self) }
+        didSet { level = isFloatingPanel ? .floating : .normal }
     }
 
     open var becomesKeyOnlyIfNeeded = false {

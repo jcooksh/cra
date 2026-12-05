@@ -92,6 +92,7 @@ int craIsLocalDragSource(void *data);
 
 CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, void *context);
 void craWindowShow(CraWindow *window, int maximized);
+void craWindowSetFloatingLevel(CraWindow *window, int floating);
 void craWindowOrderFront(CraWindow *window, int activate);
 void craWindowOrderBack(CraWindow *window);
 void craWindowSetLayeredInput(CraWindow *window, uint8_t alpha, int ignoresMouse);
@@ -107,7 +108,7 @@ enum CraPanelOptions {
     CraPanelTitled = 1 << 0, CraPanelClosable = 1 << 1,
     CraPanelMinimizable = 1 << 2, CraPanelResizable = 1 << 3,
     CraPanelNonactivating = 1 << 4, CraPanelCanBecomeKey = 1 << 5,
-    CraPanelOnlyKeyIfNeeded = 1 << 6, CraPanelFloating = 1 << 7
+    CraPanelOnlyKeyIfNeeded = 1 << 6
 };
 void craWindowConfigurePanel(CraWindow *window, unsigned options);
 enum CraCaptionControl { CraCaptionClose = 0, CraCaptionMinimize = 1, CraCaptionZoom = 2 };

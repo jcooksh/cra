@@ -34,6 +34,7 @@ struct CraWindow {
     BOOL captionConfigured;
     unsigned captionStyle, captionHidden, captionDisabled;
     unsigned panelOptions;
+    BOOL floatingLevel;
     BOOL activationSuppressed;
     BOOL applicationHidden;
     BOOL accessory;
@@ -337,15 +338,26 @@ static BOOL panelMayActivate(CraWindow *w) {
            (!(w->panelOptions & CraPanelNonactivating) || craForegroundApplicationWindow()));
 }
 
-static void updatePanelLevel(CraWindow *w) {
-    if (!w->panel) return;
-    const HWND owner = GetWindow(w->hwnd, GW_OWNER);
-    const BOOL floating = ((w->panelOptions & CraPanelFloating) && w->attachedOrder >= 0) ||
-                          (owner && (GetWindowLongPtrW(owner, GWL_EXSTYLE) & WS_EX_TOPMOST));
-    const BOOL topmost = (GetWindowLongPtrW(w->hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
-    if (floating != topmost)
+static BOOL isTopmost(HWND hwnd) {
+    return (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+}
+
+static void updateWindowLevel(CraWindow *w) {
+    const HWND parent = w->attachedParent;
+    // Above attachments inherit the HWND owner's band. Below attachments must
+    // stay in their parent's band so they can be placed immediately behind it.
+    const BOOL floating = (w->attachedOrder >= 0 && w->floatingLevel) ||
+                          (parent && isTopmost(parent));
+    if (floating != isTopmost(w->hwnd)) {
         SetWindowPos(w->hwnd, floating ? HWND_TOPMOST : HWND_NOTOPMOST,
                      0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
+
+void craWindowSetFloatingLevel(CraWindow *w, int floating) {
+    if (!w || w->closing || w->floatingLevel == !!floating) return;
+    w->floatingLevel = !!floating;
+    updateWindowLevel(w);
 }
 
 static void orderAttachedWindows(CraWindow *parent, int dx, int dy) {
@@ -370,7 +382,11 @@ static void orderAttachedWindows(CraWindow *parent, int dx, int dy) {
         if (anchor != parent || anchor->closing) break;
         if (!child || child->closing || child->attachedParent != owner) continue;
 
-        HWND hwnd = child->hwnd;
+        const HWND hwnd = child->hwnd;
+        updateWindowLevel(child);
+        child = findApplicationWindow(hwnd);
+        if (!child || child->closing || child->attachedParent != owner) continue;
+        if (findApplicationWindow(owner) != parent || parent->closing) break;
         UINT flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
         const BOOL visible = IsWindowVisible(owner) && !IsIconic(owner) &&
                              !child->activationSuppressed && !child->applicationHidden;
@@ -381,8 +397,7 @@ static void orderAttachedWindows(CraWindow *parent, int dx, int dy) {
         if ((!dx && !dy) || !GetWindowRect(hwnd, &frame)) flags |= SWP_NOMOVE;
         HWND after = child->attachedOrder < 0 ? owner : GetWindow(owner, GW_HWNDPREV);
         const BOOL floatsAboveOwner = child->attachedOrder > 0 &&
-            (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) &&
-            !(GetWindowLongPtrW(owner, GWL_EXSTYLE) & WS_EX_TOPMOST);
+            isTopmost(hwnd) && !isTopmost(owner);
         if (floatsAboveOwner || after == hwnd || GetWindow(hwnd, GW_HWNDPREV) == after)
             flags |= SWP_NOZORDER;
         if ((flags & SWP_NOMOVE) && (flags & SWP_NOZORDER) &&
@@ -415,7 +430,7 @@ int craWindowSetAttachment(void *window, void *parent, int order) {
     child->attachedParent = owner;
     child->attachedOrder = order;
     if (owner) child->requestedVisible = TRUE;
-    updatePanelLevel(child);
+    updateWindowLevel(child);
     orderAttachedWindows(findApplicationWindow(owner), 0, 0);
     return 1;
 }
@@ -1162,7 +1177,6 @@ static void applyWindowChrome(CraWindow *w) {
         const UINT previous = EnableMenuItem(systemMenu, SC_CLOSE, MF_BYCOMMAND | (closeAllowed ? MF_ENABLED : MF_GRAYED));
         if (previous != (UINT)-1 && (!!(previous & (MF_DISABLED | MF_GRAYED)) == closeAllowed)) DrawMenuBar(hwnd);
     }
-    if (findApplicationWindow(hwnd) == w && w->panel) updatePanelLevel(w);
 }
 
 static void updateFullscreenTaskbar(HWND hwnd, BOOL fullscreen) {
@@ -1245,9 +1259,11 @@ int craWindowSetFullscreen(void *window, int fullscreen) {
         if (findApplicationWindow(hwnd) != w) return 0;
     } else {
         const WINDOWPLACEMENT placement = w->windowedPlacement;
-        const LONG_PTR style = w->windowedStyle, extended = w->windowedExtendedStyle;
+        const LONG_PTR style = w->windowedStyle;
         const LONG_PTR fullscreenStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
         const LONG_PTR fullscreenExtended = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        const LONG_PTR extended = (w->windowedExtendedStyle & ~(LONG_PTR)WS_EX_TOPMOST) |
+                                  (fullscreenExtended & WS_EX_TOPMOST);
         RECT frame;
         if (!GetWindowRect(hwnd, &frame)) return 0;
         if (!restoreWindowedPlacement(hwnd, w, &placement, style, extended)) {
@@ -1387,14 +1403,6 @@ void craWindowOrderFront(CraWindow *w, int activate) {
     UpdateWindow(orderWindow);
 }
 
-struct LowestTopmostWindow { HWND self; HWND last; };
-static BOOL CALLBACK visitTopmostWindow(HWND hwnd, LPARAM parameter) {
-    struct LowestTopmostWindow *order = (struct LowestTopmostWindow *)parameter;
-    if (!(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST)) return FALSE;
-    if (hwnd != order->self) order->last = hwnd;
-    return TRUE;
-}
-
 void craWindowOrderBack(CraWindow *w) {
     if (!w || w->closing) return;
     w->requestedVisible = TRUE;
@@ -1404,13 +1412,16 @@ void craWindowOrderBack(CraWindow *w) {
         return;
     }
     HWND after = HWND_BOTTOM;
-    if (GetWindowLongPtrW(w->hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) {
-        struct LowestTopmostWindow order = {w->hwnd, HWND_TOPMOST};
-        EnumWindows(visitTopmostWindow, (LPARAM)&order);
-        after = order.last;
+    UINT flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW;
+    if (isTopmost(w->hwnd)) {
+        // HWND_BOTTOM demotes a topmost HWND. Follow the actual Z-order to
+        // the last topmost HWND below this one, if it isn't there already.
+        after = NULL;
+        for (HWND other = GetWindow(w->hwnd, GW_HWNDNEXT); other; other = GetWindow(other, GW_HWNDNEXT))
+            if (isTopmost(other)) after = other;
+        if (!after) flags |= SWP_NOZORDER;
     }
-    SetWindowPos(w->hwnd, after, 0, 0, 0, 0,
-                 SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+    SetWindowPos(w->hwnd, after, 0, 0, 0, 0, flags);
 }
 
 void craWindowSetLayeredInput(CraWindow *w, uint8_t alpha, int ignoresMouse) {

@@ -36,6 +36,60 @@ final class PanelChecks: NSApplicationDelegate {
         results.append((passed ? "PASS " : "FAIL ") + name)
     }
 
+    private func isTopmost(_ window: NSWindow) -> Bool {
+        guard let handle = hwnd(window) else { return false }
+        return (GetWindowLongPtrW(handle, GWL_EXSTYLE) & LONG_PTR(WS_EX_TOPMOST)) != 0
+    }
+
+    private func precedes(_ window: NSWindow, _ other: NSWindow) -> Bool {
+        guard let first = hwnd(window), let last = hwnd(other) else { return false }
+        var next = GetWindow(first, UINT(GW_HWNDNEXT))
+        while let handle = next {
+            if handle == last { return true }
+            next = GetWindow(handle, UINT(GW_HWNDNEXT))
+        }
+        return false
+    }
+
+    private func checkLevels() {
+        let first = NSWindow(contentRect: .init(x: 30, y: 90, width: 210, height: 135),
+                             styleMask: [.titled], backing: .buffered, defer: true)
+        let second = NSWindow(contentRect: .init(x: 70, y: 120, width: 210, height: 135),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        first.level = .floating
+        check(first.level.rawValue == 3 && !first.isVisible, "prepare floating level without showing a window")
+        first.orderFront(nil)
+        second.orderFront(nil)
+        check(isTopmost(first) && precedes(first, second) && GetForegroundWindow() == hwnd(root),
+              "floating window opens above normal windows without taking focus")
+        second.level = .floating
+        first.orderBack(nil)
+        check(isTopmost(first) && precedes(second, first), "orderBack stays inside the native topmost band")
+        first.orderFront(nil)
+        check(precedes(first, second), "orderFront raises inside the native topmost band")
+        root.level = .floating
+        root.addChildWindow(second, ordered: .above)
+        second.level = .normal
+        check(isTopmost(root) && isTopmost(second) && precedes(second, root),
+              "a normal owned window inherits its floating parent's native band")
+        root.removeChildWindow(second)
+        check(isTopmost(root) && !isTopmost(second), "detach reapplies the child's own level without demoting its former parent")
+        root.addChildWindow(second, ordered: .above)
+        second.level = .floating
+        root.level = .normal
+        check(!isTopmost(root) && isTopmost(second) && precedes(second, root),
+              "demoting the parent preserves an explicitly floating child")
+        root.removeChildWindow(second)
+        first.orderOut(nil)
+        first.level = .normal
+        check(!first.isVisible && !isTopmost(first), "changing a hidden window level preserves visibility")
+        first.orderFront(nil)
+        check(first.isVisible && !isTopmost(first) && precedes(second, first),
+              "a hidden window reopens at its current level")
+        first.close()
+        second.close()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         check(PlatformWindow(window: root).open(title: "Cra native panels", maximized: true),
               "create foreground host")
@@ -49,6 +103,7 @@ final class PanelChecks: NSApplicationDelegate {
                 MonitorFromPoint(POINT(x: 0, y: 0), DWORD(MONITOR_DEFAULTTOPRIMARY)),
               "use maximized primary interactive desktop")
 
+        checkLevels()
         find.setFrameOrigin(NSPoint(x: 230, y: 386))
         find.contentView = probe
         root.addChildWindow(find, ordered: .above)
@@ -85,6 +140,11 @@ final class PanelChecks: NSApplicationDelegate {
         check((GetWindowLongPtrW(floatingHandle, GWL_EXSTYLE) & required) == required &&
               app.keyWindow === root && floating.isVisible && persistent.isVisible,
               "floating nonactivating panel uses native topmost and tool-window styles")
+        check(floating.level == .floating, "floating-panel setter also sets the Cocoa window level")
+        floating.level = .normal
+        check(floating.isFloatingPanel && !isTopmost(floating), "explicit window level overrides the panel setting")
+        floating.isFloatingPanel = true
+        check(isTopmost(floating), "assigning the panel setting again resets its window level")
         floating.isFloatingPanel = false
         check((GetWindowLongPtrW(floatingHandle, GWL_EXSTYLE) & LONG_PTR(WS_EX_TOPMOST)) == 0,
               "clearing floating removes the native topmost style")

@@ -43,6 +43,17 @@ open class NSWindow: NSResponder {
         public static let fullSizeContentView = Self(rawValue: 1 << 15)
     }
 
+    public struct Level: RawRepresentable, Hashable, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+        public static let normal = Self(rawValue: 0)
+        public static let floating = Self(rawValue: 3)
+    }
+
+    open var level: Level = .normal {
+        didSet { platformHost?.updateLevel() }
+    }
+
     public enum OrderingMode: Int {
         case below = -1, out = 0, above = 1
     }

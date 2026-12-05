@@ -76,6 +76,7 @@ public final class PlatformWindow {
                 accessibility.install(on: handle)
                 dropDestination.install(on: handle)
                 if let panel = window as? NSPanel { configure(panel: panel) }
+                updateLevel()
                 updateCaption()
                 updateAnimationBehavior()
                 updateShadow()
@@ -146,8 +147,13 @@ public final class PlatformWindow {
         if !isModal, panel.sheetParent == nil, style.contains(.nonactivatingPanel) { options |= CraPanelNonactivating.rawValue }
         if panel.canBecomeKey { options |= CraPanelCanBecomeKey.rawValue }
         if panel.becomesKeyOnlyIfNeeded { options |= CraPanelOnlyKeyIfNeeded.rawValue }
-        if panel.isFloatingPanel { options |= CraPanelFloating.rawValue }
         craWindowConfigurePanel(host, UInt32(options))
+    }
+
+    func updateLevel() {
+        guard let host else { return }
+        // Win32 exposes one always-on-top band for above-normal levels.
+        craWindowSetFloatingLevel(host, window.level.rawValue > 0 ? 1 : 0)
     }
 
     func updateMinimumSize() {
