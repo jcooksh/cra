@@ -66,15 +66,16 @@ final class HostedExtensionSettingsProof {
         guard namedPage.matchesExtensionProfile(named), defaultPage.matchesExtensionProfile(nil),
               !namedPage.matchesExtensionProfile(nil), !defaultPage.matchesExtensionProfile(named),
               let access = namedPage.extensionSiteAccess(id), let origin = access["origin"] as? String,
-              state(namedPage) == "onAllSites", state(defaultPage) == "onAllSites",
-              Set(access["enabled"] as? [String] ?? []) == Set(["onClick", "onSite", "onAllSites"]),
+              state(namedPage) == "onSite", state(defaultPage) == "onSite",
+              Set(access["enabled"] as? [String] ?? []) == Set(["onClick", "onSite"]),
+              !namedPage.setExtensionSiteAccess("onAllSites", extension: id, expectedOrigin: origin),
               namedPage.extensionSiteAccess("invalid") == nil else {
             return "Chrome did not report the original site access choices for the selected profile"
         }
 
         guard namedPage.setExtensionSiteAccess("onClick", extension: id, expectedOrigin: origin),
               await wait({ state(namedPage) == "onClick" }),
-              state(defaultPage) == "onAllSites" else {
+              state(defaultPage) == "onSite" else {
             return "Withholding site access affected the wrong profile or was not applied"
         }
         namedPage.loadURL(checkURL + "?on-click")
@@ -91,7 +92,7 @@ final class HostedExtensionSettingsProof {
         guard let other = components.url else { return "Could not form the alternate fixture origin" }
         namedPage.loadURL(other.absoluteString)
         guard await wait({ namedPage.currentURL == other.absoluteString && !namedPage.isLoading }),
-              !namedPage.setExtensionSiteAccess("onAllSites", extension: id, expectedOrigin: origin),
+              !namedPage.setExtensionSiteAccess("onSite", extension: id, expectedOrigin: origin),
               state(namedPage) == "onClick" else {
             return "A stale menu origin modified the next document's site access"
         }
@@ -100,12 +101,11 @@ final class HostedExtensionSettingsProof {
         guard await wait({ namedPage.currentURL.hasSuffix("?return-to-site") && !namedPage.isLoading }),
               namedPage.setExtensionSiteAccess("onSite", extension: id, expectedOrigin: origin),
               await wait({ state(namedPage) == "onSite" }),
-              state(defaultPage) == "onAllSites" else {
+              state(defaultPage) == "onSite" else {
             return "The original site access action did not grant the selected site"
         }
         namedPage.loadURL(checkURL + "?allowed-site")
-        guard await wait({ namedPage.currentURL.hasSuffix("?allowed-site") && namedPage.currentTitle == enabledTitle }),
-              namedPage.setExtensionSiteAccess("onAllSites", extension: id, expectedOrigin: origin) else {
+        guard await wait({ namedPage.currentURL.hasSuffix("?allowed-site") && namedPage.currentTitle == enabledTitle }) else {
             return "The per-site grant did not restore the actual renderer content script"
         }
         return nil
