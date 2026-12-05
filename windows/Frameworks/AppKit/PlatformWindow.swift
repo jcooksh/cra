@@ -22,7 +22,16 @@ public final class PlatformWindow {
     }
 
     public func open(title: String, maximized: Bool = false) -> Bool {
-        guard host == nil else { return false }
+        create(title: title, contentFrame: nil) { craWindowShow($0, maximized ? 1 : 0) }
+    }
+
+    func open(title: String, contentFrame: NSRect, activate: Bool) -> Bool {
+        create(title: title, contentFrame: contentFrame) { craWindowOrderFront($0, activate ? 1 : 0) }
+    }
+
+    private func create(title: String, contentFrame: NSRect?, show: (OpaquePointer) -> Void) -> Bool {
+        guard host == nil, window.platformHost == nil else { return false }
+        window.platformHost = self
         let owner = Unmanaged.passRetained(self)
         let created = Array(title.utf16) + [0]
         host = created.withUnsafeBufferPointer { title in
@@ -35,11 +44,19 @@ public final class PlatformWindow {
                 return result
             }, owner.toOpaque())
         }
-        guard let host else { owner.release(); return false }
+        guard let host else {
+            window.platformHost = nil
+            owner.release()
+            return false
+        }
         handle = craWindowHandle(host)
         window.displayHandle = handle
         window.onInvalidate = { [weak self] _ in self?.invalidate() }
-        craWindowShow(host, maximized ? 1 : 0)
+        if let contentFrame {
+            craWindowSetContentFrame(host, CraRect(x: Double(contentFrame.origin.x), y: Double(contentFrame.origin.y),
+                                                  width: Double(contentFrame.width), height: Double(contentFrame.height)))
+        }
+        show(host)
         return true
     }
 
@@ -55,6 +72,19 @@ public final class PlatformWindow {
                 CFRunLoopGetMain().notify(waking == 0 ? .beforeWaiting : .afterWaiting)
             })
         }
+    }
+
+    func orderFront(activate: Bool) {
+        if let host { craWindowOrderFront(host, activate ? 1 : 0) }
+    }
+
+    func hide() {
+        if let host { craWindowHide(host) }
+    }
+
+    func setTitle(_ title: String) {
+        guard let host else { return }
+        (Array(title.utf16) + [0]).withUnsafeBufferPointer { craWindowSetTitle(host, $0.baseAddress) }
     }
 
     public func close() { if let host { craWindowClose(host) } }
@@ -121,6 +151,8 @@ public final class PlatformWindow {
             window.onInvalidate = nil
             handle = nil
             window.displayHandle = nil
+            window.platformHost = nil
+            window.updatePlatformState(isVisible: false, isKeyWindow: false)
             host = nil
             didClose?()
         default: break

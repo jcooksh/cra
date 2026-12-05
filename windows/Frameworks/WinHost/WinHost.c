@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <stdlib.h>
+#include <math.h>
+#include <limits.h>
 #include "WinHost.h"
 
 struct CraWindow {
@@ -36,8 +38,8 @@ static CraHostEvent eventFor(HWND hwnd, enum CraEvent kind) {
     e.screenX = bottomLeft.x / e.scale;
     e.screenY = (GetSystemMetrics(SM_CYSCREEN) - bottomLeft.y) / e.scale;
     e.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-    e.active = GetForegroundWindow() == hwnd;
     e.visible = IsWindowVisible(hwnd) && !IsIconic(hwnd);
+    e.active = e.visible && GetForegroundWindow() == hwnd;
     return e;
 }
 
@@ -209,6 +211,50 @@ void craWindowShow(CraWindow *w, int maximized) {
     SetForegroundWindow(w->hwnd);
     UpdateWindow(w->hwnd);
 }
+void craWindowOrderFront(CraWindow *w, int activate) {
+    if (activate) {
+        ShowWindow(w->hwnd, IsIconic(w->hwnd) ? SW_RESTORE : SW_SHOW);
+        SetForegroundWindow(w->hwnd);
+    } else {
+        SetWindowPos(w->hwnd, HWND_TOP, 0, 0, 0, 0,
+                     SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    }
+    CraHostEvent e = eventFor(w->hwnd, CraActive);
+    w->callback(w, &e, w->context);
+    UpdateWindow(w->hwnd);
+}
+
+void craWindowHide(CraWindow *w) {
+    ShowWindow(w->hwnd, SW_HIDE);
+    CraHostEvent e = eventFor(w->hwnd, CraActive);
+    w->callback(w, &e, w->context);
+}
+
+void craWindowSetTitle(CraWindow *w, const uint16_t *title) {
+    SetWindowTextW(w->hwnd, (LPCWSTR)title);
+}
+
+void craWindowSetContentFrame(CraWindow *w, CraRect frame) {
+    const DWORD dpi = GetDpiForWindow(w->hwnd);
+    const double scale = dpi / 96.0;
+    const double width = round(frame.width * scale), height = round(frame.height * scale);
+    if (!(width > 0 && height > 0)) return;
+
+    RECT insets = {0};
+    const DWORD style = (DWORD)GetWindowLongPtrW(w->hwnd, GWL_STYLE);
+    const DWORD exStyle = (DWORD)GetWindowLongPtrW(w->hwnd, GWL_EXSTYLE);
+    if (!AdjustWindowRectExForDpi(&insets, style, FALSE, exStyle, dpi)) return;
+
+    const double x = round(frame.x * scale) + insets.left;
+    const double y = round(GetSystemMetrics(SM_CYSCREEN) - (frame.y + frame.height) * scale) + insets.top;
+    const double outerWidth = width + insets.right - insets.left;
+    const double outerHeight = height + insets.bottom - insets.top;
+    if (!(x >= INT_MIN && x <= INT_MAX && y >= INT_MIN && y <= INT_MAX) ||
+        !(outerWidth <= INT_MAX && outerHeight <= INT_MAX)) return;
+    SetWindowPos(w->hwnd, NULL, (int)x, (int)y, (int)outerWidth, (int)outerHeight,
+                 SWP_NOACTIVATE | SWP_NOZORDER);
+}
+
 void *craWindowHandle(CraWindow *w) { return w->hwnd; }
 void craWindowClose(CraWindow *w) { PostMessageW(w->hwnd, WM_CLOSE, 0, 0); }
 void craWindowInvalidate(CraWindow *w) { InvalidateRect(w->hwnd, NULL, FALSE); }

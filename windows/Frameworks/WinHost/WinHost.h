@@ -8,6 +8,7 @@ extern "C" {
 #endif
 
 typedef struct CraWindow CraWindow;
+typedef struct { double x, y, width, height; } CraRect;
 enum CraEvent {
     CraGeometry, CraActive, CraPaint, CraPointerMove, CraPointerDown,
     CraPointerUp, CraPointerDouble, CraPointerLeave, CraPointerCancel,
@@ -28,6 +29,10 @@ enum CraCursor { CraArrow, CraHorizontalResize, CraVerticalResize };
 typedef int (*CraWindowCallback)(CraWindow *, const CraHostEvent *, void *);
 CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, void *context);
 void craWindowShow(CraWindow *window, int maximized);
+void craWindowOrderFront(CraWindow *window, int activate);
+void craWindowHide(CraWindow *window);
+void craWindowSetTitle(CraWindow *window, const uint16_t *title);
+void craWindowSetContentFrame(CraWindow *window, CraRect frame);
 typedef void (*CraLastWindowClosedCallback)(void);
 /* On the current UI thread, NULL restores the close-last-window quit used by raw hosts. */
 void craSetLastWindowClosedCallback(CraLastWindowClosedCallback callback);
@@ -50,7 +55,6 @@ CraDisplayLink *craDisplayLinkStart(void *window, CraDisplayCallback callback,
 void craDisplayLinkStop(CraDisplayLink *link);
 int craDisplayLinkDispatch(void *window, uintptr_t timer);
 void craDisplayLinkStopWindow(void *window);
-typedef struct { double x, y, width, height; } CraRect;
 void craPaintLayer(void *dc, CraRect rect, CraRect clip, double radius,
                    uint32_t fillARGB, uint32_t borderARGB, double borderWidth);
 #ifdef __cplusplus

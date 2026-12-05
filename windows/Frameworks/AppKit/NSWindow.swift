@@ -23,6 +23,12 @@ open class NSWindow: NSObject {
     var displayHandle: UnsafeMutableRawPointer?
     public var styleMask: StyleMask
     public var isMovable = true
+    public var title = "" {
+        didSet { platformHost?.setTitle(title) }
+    }
+    // The HWND owns its PlatformWindow until destruction. A weak reference here avoids
+    // a cycle and lets manually hosted windows use the same ordering methods.
+    weak var platformHost: PlatformWindow?
     public var onInvalidate: ((NSRect) -> Void)?
     private var content: NSView?
     private weak var pressedView: NSView?
@@ -36,6 +42,22 @@ open class NSWindow: NSObject {
         frame = contentRect
         self.styleMask = styleMask
         super.init()
+    }
+
+    open func makeKeyAndOrderFront(_ sender: Any?) { show(activate: true) }
+
+    open func orderFront(_ sender: Any?) { show(activate: false) }
+
+    open func orderOut(_ sender: Any?) { platformHost?.hide() }
+
+    open func close() { platformHost?.close() }
+
+    private func show(activate: Bool) {
+        if let platformHost {
+            platformHost.orderFront(activate: activate)
+        } else {
+            _ = PlatformWindow(window: self).open(title: title, contentFrame: frame, activate: activate)
+        }
     }
 
     public var contentView: NSView? {
