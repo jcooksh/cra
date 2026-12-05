@@ -42,6 +42,8 @@ int32_t craReadSystemDarkAppearance(void);
 CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, void *context);
 void craWindowShow(CraWindow *window, int maximized);
 void craWindowOrderFront(CraWindow *window, int activate);
+void craWindowOrderBack(CraWindow *window);
+void craWindowSetOpacity(CraWindow *window, uint8_t alpha);
 void craWindowHide(CraWindow *window);
 void craWindowFocus(CraWindow *window);
 /* Both handles must belong to WinHost on this thread. Order is 1 above, -1
@@ -94,6 +96,7 @@ void *craWindowHandle(CraWindow *window);
 /* Owned WinHost windows only, in the desktop's front-to-back order. */
 typedef void (*CraApplicationWindowVisitor)(void *context, void *hwnd, int visible);
 void craVisitApplicationWindows(CraApplicationWindowVisitor visit, void *context);
+int craVisitVisibleWindowNumbers(unsigned options, CraApplicationWindowVisitor visit, void *context);
 void *craForegroundApplicationWindow(void);
 int craActivateApplicationWindow(void *hwnd);
 /* Modal blocks are counted and release only the Win32 input restriction

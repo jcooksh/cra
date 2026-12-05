@@ -120,6 +120,15 @@ open class NSWindow: NSResponder {
 
     public private(set) var frame: NSRect
     public private(set) var backingScaleFactor: CGFloat = 1
+    private var opacity: CGFloat = 1
+    open var alphaValue: CGFloat {
+        get { opacity }
+        set {
+            guard newValue.isFinite else { return }
+            opacity = min(1, max(0, newValue))
+            platformHost?.applyOpacity(opacity)
+        }
+    }
     public private(set) var isVisible = false
     public private(set) var isKeyWindow = false
     #if os(Windows)
@@ -246,6 +255,29 @@ open class NSWindow: NSResponder {
     open func makeKeyAndOrderFront(_ sender: Any?) { show(activate: canBecomeKey) }
 
     open func orderFront(_ sender: Any?) { show(activate: false) }
+
+    open func orderBack(_ sender: Any?) {
+        guard !closingAttachment, attachedParent == nil || attachedParent?.nativeWindowHandle != nil else { return }
+        (platformHost ?? PlatformWindow(window: self)).showAtBack(title: title, contentFrame: frame)
+    }
+
+    public struct NumberListOptions: OptionSet {
+        public let rawValue: UInt
+        public init(rawValue: UInt) { self.rawValue = rawValue }
+        public static let allApplications = Self(rawValue: 1 << 0)
+        public static let allSpaces = Self(rawValue: 1 << 4)
+    }
+
+    @MainActor public static func windowNumbers(options: NumberListOptions) -> [NSNumber]? {
+        var result: [NSNumber] = []
+        let ok = withUnsafeMutablePointer(to: &result) { output in
+            craVisitVisibleWindowNumbers(UInt32(truncatingIfNeeded: options.rawValue), { context, handle, _ in
+                guard let context, let handle else { return }
+                context.assumingMemoryBound(to: [NSNumber].self).pointee.append(NSNumber(value: Int(bitPattern: handle)))
+            }, output)
+        }
+        return ok != 0 ? result : nil
+    }
 
     open func orderOut(_ sender: Any?) {
         if let sheetParent {

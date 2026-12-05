@@ -32,6 +32,7 @@ struct CraWindow {
     unsigned modalInputBlocks;
     BOOL wasEnabledBeforeModal;
     BOOL desktopBackdrop;
+    BOOL layeredForOpacity;
     CraWindow *next;
 };
 
@@ -291,6 +292,41 @@ static BOOL CALLBACK visitApplicationWindow(HWND hwnd, LPARAM parameter) {
 void craVisitApplicationWindows(CraApplicationWindowVisitor visit, void *context) {
     struct ApplicationWindowVisit request = {visit, context};
     if (visit) EnumWindows(visitApplicationWindow, (LPARAM)&request);
+}
+
+typedef HRESULT (WINAPI *CraGetDwmAttribute)(HWND, DWORD, PVOID, DWORD);
+
+struct VisibleWindowVisit {
+    CraApplicationWindowVisitor visit;
+    void *context;
+    unsigned options;
+    CraGetDwmAttribute getAttribute;
+};
+
+static BOOL CALLBACK visitVisibleWindow(HWND hwnd, LPARAM parameter) {
+    struct VisibleWindowVisit *request = (struct VisibleWindowVisit *)parameter;
+    if (!(request->options & 1) && !findApplicationWindow(hwnd)) return TRUE;
+    if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return TRUE;
+    DWORD cloaked = 0;
+    if (request->getAttribute &&
+        SUCCEEDED(request->getAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked)))) {
+        // Shell-cloaked windows can be on another virtual desktop. Windows
+        // cloaked by the app or inherited from a hidden owner stay invisible.
+        if (request->options & 16) cloaked &= ~DWM_CLOAKED_SHELL;
+        if (cloaked) return TRUE;
+    }
+    request->visit(request->context, hwnd, 1);
+    return TRUE;
+}
+
+int craVisitVisibleWindowNumbers(unsigned options, CraApplicationWindowVisitor visit, void *context) {
+    if (!visit) return 0;
+    HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    struct VisibleWindowVisit request = {visit, context, options,
+        dwm ? (CraGetDwmAttribute)GetProcAddress(dwm, "DwmGetWindowAttribute") : NULL};
+    BOOL result = EnumWindows(visitVisibleWindow, (LPARAM)&request);
+    if (dwm) FreeLibrary(dwm);
+    return result != FALSE;
 }
 
 void *craForegroundApplicationWindow(void) {
@@ -944,6 +980,50 @@ void craWindowOrderFront(CraWindow *w, int activate) {
     CraHostEvent e = eventFor(w->hwnd, CraActive);
     w->callback(w, &e, w->context);
     UpdateWindow(orderWindow);
+}
+
+struct LowestTopmostWindow { HWND self; HWND last; };
+static BOOL CALLBACK visitTopmostWindow(HWND hwnd, LPARAM parameter) {
+    struct LowestTopmostWindow *order = (struct LowestTopmostWindow *)parameter;
+    if (!(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST)) return FALSE;
+    if (hwnd != order->self) order->last = hwnd;
+    return TRUE;
+}
+
+void craWindowOrderBack(CraWindow *w) {
+    if (!w || w->closing) return;
+    w->requestedVisible = TRUE;
+    if (w->activationSuppressed) return;
+    if (w->attachedParent) {
+        orderAttachedWindows(findApplicationWindow(w->attachedParent), 0, 0);
+        return;
+    }
+    HWND after = HWND_BOTTOM;
+    if (GetWindowLongPtrW(w->hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) {
+        struct LowestTopmostWindow order = {w->hwnd, HWND_TOPMOST};
+        EnumWindows(visitTopmostWindow, (LPARAM)&order);
+        after = order.last;
+    }
+    SetWindowPos(w->hwnd, after, 0, 0, 0, 0,
+                 SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+}
+
+void craWindowSetOpacity(CraWindow *w, uint8_t alpha) {
+    if (!w || w->closing) return;
+    LONG_PTR style = GetWindowLongPtrW(w->hwnd, GWL_EXSTYLE);
+    if (alpha == 255 && w->layeredForOpacity) {
+        SetWindowLongPtrW(w->hwnd, GWL_EXSTYLE, style & ~WS_EX_LAYERED);
+        w->layeredForOpacity = FALSE;
+        RedrawWindow(w->hwnd, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+        return;
+    }
+    if (!(style & WS_EX_LAYERED)) {
+        if (alpha == 255) return;
+        SetLastError(0);
+        if (!SetWindowLongPtrW(w->hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED) && GetLastError()) return;
+        w->layeredForOpacity = TRUE;
+    }
+    SetLayeredWindowAttributes(w->hwnd, 0, alpha, LWA_ALPHA);
 }
 
 void craWindowFocus(CraWindow *window) {

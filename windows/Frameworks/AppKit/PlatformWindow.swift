@@ -55,6 +55,7 @@ public final class PlatformWindow {
             return false
         }
         handle = craWindowHandle(host)
+        applyOpacity(window.alphaValue)
         window.displayHandle = handle
         if let handle {
             MainActor.assumeIsolated {
@@ -143,6 +144,15 @@ public final class PlatformWindow {
 
     func orderFront(activate: Bool) {
         if let host { craWindowOrderFront(host, activate ? 1 : 0) }
+    }
+
+    func showAtBack(title: String, contentFrame: NSRect) {
+        if let host { craWindowOrderBack(host) }
+        else { _ = create(title: title, contentFrame: contentFrame) { craWindowOrderBack($0) } }
+    }
+
+    func applyOpacity(_ value: CGFloat) {
+        if let host { craWindowSetOpacity(host, UInt8((value * 255).rounded())) }
     }
 
     func hide() {

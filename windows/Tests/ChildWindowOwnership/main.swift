@@ -37,6 +37,34 @@ final class ChildWindowChecks: NSApplicationDelegate {
               IsZoomed(rootHandle) && MonitorFromWindow(rootHandle, DWORD(MONITOR_DEFAULTTOPRIMARY)) ==
                 MonitorFromPoint(POINT(x: 0, y: 0), DWORD(MONITOR_DEFAULTTOPRIMARY)),
               "native fixture on primary foreground desktop")
+        let probe = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 240, height: 120),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        probe.alphaValue = 0.5
+        probe.orderBack(nil)
+        func order() -> [Int] { (NSWindow.windowNumbers(options: []) ?? []).map(\.intValue) }
+        if let handle = hwnd(probe), let foreground = order().firstIndex(of: root.windowNumber),
+           let background = order().firstIndex(of: probe.windowNumber) {
+            var opacity: BYTE = 0
+            var flags: DWORD = 0
+            check(foreground < background && GetForegroundWindow() == rootHandle,
+                  "new window first appeared behind existing windows without activation")
+            check(GetLayeredWindowAttributes(handle, nil, &opacity, &flags) && flags & DWORD(LWA_ALPHA) != 0 && opacity == 128,
+                  "pre-show fractional opacity reached the Windows compositor")
+            probe.orderFront(nil)
+            check(order().first == probe.windowNumber, "ordering a visible window to front updated native z-order")
+            probe.orderBack(nil)
+            check(order().last == probe.windowNumber, "ordering a visible window back preserved the original foreground")
+            probe.alphaValue = 1
+            check(GetWindowLongPtrW(handle, GWL_EXSTYLE) & LONG_PTR(WS_EX_LAYERED) == 0,
+                  "restoring full opacity returned the window to ordinary composition")
+            check(NSWindow.windowNumbers(options: [.allApplications, .allSpaces])?.contains(NSNumber(value: probe.windowNumber)) == true,
+                  "native all-application window snapshot included the fixture")
+            probe.orderOut(nil)
+            check(!order().contains(probe.windowNumber), "ordered-out window disappeared from the visible snapshot")
+        } else {
+            check(false, "window snapshots include both visible fixture windows")
+        }
+        probe.close()
         parent.addChildWindow(above, ordered: .above)
         parent.addChildWindow(below, ordered: .below)
         above.addChildWindow(parent, ordered: .above)
