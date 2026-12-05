@@ -339,6 +339,7 @@ open class NSWindow: NSResponder {
         }
         #endif
         if keyChanged {
+            invalidateContents(NSRect(origin: .zero, size: frame.size))
             let name = isKeyWindow ? Self.didBecomeKeyNotification : Self.didResignKeyNotification
             let notification = Notification(name: name, object: self)
             if let delegate {
@@ -607,10 +608,11 @@ open class NSWindow: NSResponder {
 
     #if os(Windows)
     func renderLayers(in dc: UnsafeMutableRawPointer, windowHeight: CGFloat, scale: CGFloat,
+                      materials: @escaping (NSView, NSRect, NSRect, CGFloat) -> Void,
                       _ draw: (NSViewLayerSnapshot) -> Void) {
         render(draw, views: { view, clip, opacity in
             NSGraphicsContext.paint(view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
-        })
+        }, materials: materials)
     }
     #endif
 
@@ -620,13 +622,14 @@ open class NSWindow: NSResponder {
 
     private func render(_ draw: (NSViewLayerSnapshot) -> Void,
                         controls: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
-                        views: ((NSView, NSRect, CGFloat) -> Void)? = nil) {
+                        views: ((NSView, NSRect, CGFloat) -> Void)? = nil,
+                        materials: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil) {
         guard let content else { return }
         content.layoutSubtreeIfNeeded()
         updatePlatformPresentation()
         let clip = frame.isEmpty ? content.convert(content.bounds, to: nil) : NSRect(origin: .zero, size: frame.size)
         if content.render(at: ProcessInfo.processInfo.systemUptime, clip: clip, opacity: 1, drawLayer: draw,
-                          drawControl: controls, drawView: views) {
+                          drawControl: controls, drawView: views, drawMaterial: materials) {
             invalidateContents(clip)
         }
     }

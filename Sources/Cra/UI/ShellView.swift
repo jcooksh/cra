@@ -14,17 +14,21 @@ final class ShellView: NSView {
     /// backdrop pass-through, so Arc's measured intercept and slope were unreachable with
     /// them (docs, 25 Oct 2026). Falls back to `vibrancy` when the layer class is missing.
     let backdropHost = NSView()
+    #if os(macOS)
     private var backdropLayer: CALayer?
     /// In fullscreen there is nothing behind the window to capture (the backdrop read black),
     /// so NSVisualEffectView, and with it Arc's sidebar, swaps its capture for the desktop
     /// tint (CAChameleonLayer). We do the same (GitHub #83).
     private var desktopTintLayer: CALayer?
-    var windowFullscreen = false { didSet { if windowFullscreen != oldValue { refreshLift(); needsLayout = true } } }
-    /// AppKit's answer to whether the window draws its active look (MainWindowController.materialActiveNow).
-    let activeAppearance = ActiveAppearanceProbe()
     private var loggedBackdrop: String?
     private let dimLayer = CALayer()
     private let liftLayer = CAGradientLayer()
+    #else
+    private var materialPreferencesObserver: NSObjectProtocol?
+    #endif
+    var windowFullscreen = false { didSet { if windowFullscreen != oldValue { refreshLift(); needsLayout = true } } }
+    /// AppKit's answer to whether the window draws its active look (MainWindowController.materialActiveNow).
+    let activeAppearance = ActiveAppearanceProbe()
     /// Light theme that wants the blur path (setTheme).
     private(set) var vibrantLight = false
     /// Arc's one-colour themes, light or dark: the blur under SpacePalette.solidAlpha's material.
@@ -43,7 +47,13 @@ final class ShellView: NSView {
     /// System Settings ▸ Accessibility ▸ Display ▸ Reduce transparency (or Increase contrast):
     /// AppKit's materials, and Arc's sidebar, go opaque. The backdrop layer path follows (GitHub #156).
     private var reduceTransparency = ReduceTransparency.shared.isOn
-    var usesBackdropLayer: Bool { (solidBackdrop || vibrantLight && !vibrantDark) && backdropLayer != nil }
+    var usesBackdropLayer: Bool {
+        #if os(macOS)
+        (solidBackdrop || vibrantLight && !vibrantDark) && backdropLayer != nil
+        #else
+        false
+        #endif
+    }
     /// Lifts the dark blur toward Arc's mid-grey base before the gradient goes on.
     let vibrancyLift = NSView()
     let backgroundHost: NSView
@@ -295,6 +305,7 @@ final class ShellView: NSView {
         refreshLift()
     }
 
+    #if os(macOS)
     /// Core Animation's gaussian blur (the filter NSVisualEffectView uses), built
     /// through its private class; nil when the runtime does not provide it.
     static func makeBackdropBlur(radius: Double) -> NSObject? {
@@ -366,9 +377,11 @@ final class ShellView: NSView {
         let why = FeatureFlags.current.backdrop == .material ? "CRA_FLAGS" : "no CABackdropLayer or CAFilter"
         CraLog.note("sidebar backdrop: " + (layer ? "layer" : "material (\(why))"))
     }
+    #endif
 
     func refreshLift() {
         let t = CraTuning.shared
+        #if os(macOS)
         let lift = vibrantDark ? (windowActive ? 0.15 : 0.93) : (windowActive ? t.liftActive : t.liftInactive)
         vibrancyLift.layer?.backgroundColor = NSColor(white: 1, alpha: lift).cgColor
         if usesBackdropLayer {
@@ -414,6 +427,11 @@ final class ShellView: NSView {
             vibrancyLift.isHidden = false
             vibrancy.isHidden = !(vibrantLight || vibrantDark)
         }
+        #elseif os(Windows)
+        vibrancyLift.isHidden = true
+        vibrancy.isHidden = !(glass || solidBackdrop || vibrantLight || vibrantDark)
+        vibrancy.allowsDesktopBackdrop = !windowFullscreen && !reduceTransparency
+        #endif
         vibrancy.material = vibrantDark ? .underWindowBackground : t.material
         vibrancy.state = (t.forceActiveBlur || windowActive) ? .active : .inactive
         vibrancy.appearance = NSAppearance(named: t.darkBlur ? .darkAqua : .aqua)
@@ -437,6 +455,7 @@ final class ShellView: NSView {
         vibrancy.isHidden = true
         addSubview(vibrancy)
         addSubview(activeAppearance)
+        #if os(macOS)
         backdropHost.wantsLayer = true
         // A CABackdropLayer only blurs what is behind the window through Core
         // Animation's own filters (private CAFilter "gaussianBlur"); a CIFilter in
@@ -462,7 +481,15 @@ final class ShellView: NSView {
         addSubview(backdropHost)
         Self.logBackdropPath(layer: backdropLayer != nil)
         NotificationCenter.default.addObserver(
-            self, selector: #selector(accessibilityDisplayOptionsChanged), name: ReduceTransparency.changed, object: nil)
+            self, selector: #selector(macAccessibilityDisplayOptionsChanged), name: ReduceTransparency.changed, object: nil)
+        #elseif os(Windows)
+        backdropHost.isHidden = true
+        addSubview(backdropHost)
+        materialPreferencesObserver = NotificationCenter.default.addObserver(forName: ReduceTransparency.changed, object: nil,
+                                                                              queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.accessibilityDisplayOptionsChanged() }
+        }
+        #endif
         vibrancyLift.wantsLayer = true
         vibrancyLift.layer?.backgroundColor = NSColor(white: 1, alpha: 0.15).cgColor
         vibrancyLift.isHidden = true
@@ -509,7 +536,15 @@ final class ShellView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    @objc private func accessibilityDisplayOptionsChanged() {
+    #if os(Windows)
+    deinit {
+        if let materialPreferencesObserver { NotificationCenter.default.removeObserver(materialPreferencesObserver) }
+    }
+    #else
+    @objc private func macAccessibilityDisplayOptionsChanged() { accessibilityDisplayOptionsChanged() }
+    #endif
+
+    private func accessibilityDisplayOptionsChanged() {
         let reduce = ReduceTransparency.shared.isOn
         guard reduce != reduceTransparency else { return }
         reduceTransparency = reduce
@@ -1201,12 +1236,14 @@ final class ShellView: NSView {
         super.layout()
         vibrancy.frame = bounds
         backdropHost.frame = bounds
+        #if os(macOS)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         backdropLayer?.frame = backdropHost.bounds
         desktopTintLayer?.frame = backdropHost.bounds
         dimLayer.frame = backdropHost.bounds
         liftLayer.frame = backdropHost.bounds
         CATransaction.commit()
+        #endif
         vibrancyLift.frame = bounds
         backgroundHost.frame = bounds
         if animatingFrames { layoutContentChildren(); return }

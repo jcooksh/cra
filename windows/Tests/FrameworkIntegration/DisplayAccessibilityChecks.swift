@@ -22,6 +22,8 @@ func checkDisplayAccessibility() -> [(Bool, String)] {
     return [
         (supported, "swift-winrt subscribed to the native UISettings transparency event"),
         (matches, "original ReduceTransparency reads the projected Windows UISettings value"),
+        (NSVisualEffectView.systemAllowsDesktopBackdrop == !reduced,
+         "AppKit material backdrop follows native UISettings independently of Cra's local override"),
         (values.changes == [!reduced, reduced] && original.isOn == reduced,
          "original override and reset notify once per change after updating state")
     ]

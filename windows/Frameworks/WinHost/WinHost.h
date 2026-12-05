@@ -87,6 +87,9 @@ int craRunModalEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitOb
                          CraRunLoopContinue shouldContinue);
 void craWindowClose(CraWindow *window);
 void craWindowInvalidate(CraWindow *window);
+int craSystemHighContrast(void);
+int craSetDesktopBackdrop(CraWindow *window, int enabled);
+void craClearDesktopBackdrop(void *dc, CraRect rect);
 void *craWindowHandle(CraWindow *window);
 /* Owned WinHost windows only, in the desktop's front-to-back order. */
 typedef void (*CraApplicationWindowVisitor)(void *context, void *hwnd, int visible);

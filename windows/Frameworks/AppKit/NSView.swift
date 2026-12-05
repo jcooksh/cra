@@ -34,6 +34,14 @@ open class NSView: NSResponder {
     public var isHiddenOrHasHiddenAncestor: Bool { isHidden || superview?.isHiddenOrHasHiddenAncestor == true }
     public var identifier: NSUserInterfaceItemIdentifier?
     open var fittingSize: NSSize { bounds.size }
+    #if os(Windows)
+    public var appearance: NSAppearance? {
+        didSet { if appearance != oldValue { setNeedsDisplay(bounds) } }
+    }
+    @MainActor public var effectiveAppearance: NSAppearance {
+        appearance ?? superview?.effectiveAppearance ?? NSApplication.shared.effectiveAppearance
+    }
+    #endif
     public var clipsToBounds = false { didSet { setNeedsDisplay(bounds) } }
     public var autoresizesSubviews = true
     public var autoresizingMask: AutoresizingMask = []
@@ -438,13 +446,15 @@ open class NSView: NSResponder {
     func render(at now: TimeInterval, clip: NSRect, opacity: CGFloat,
                 drawLayer: (NSViewLayerSnapshot) -> Void,
                 drawControl: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
-                drawView: ((NSView, NSRect, CGFloat) -> Void)? = nil) -> Bool {
+                drawView: ((NSView, NSRect, CGFloat) -> Void)? = nil,
+                drawMaterial: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil) -> Bool {
         guard !isHidden, !clip.isEmpty else { return false }
         let opacity = opacity * presentationAlpha(at: now)
         let rect = convert(bounds, to: nil)
         let intersection = rect.intersection(clip)
         let layer = self.layer
         if !intersection.isEmpty, opacity > 0 {
+            drawMaterial?(self, rect, intersection, opacity)
             if let layer, layer.backgroundColor != nil || layer.borderColor != nil {
                 drawLayer(NSViewLayerSnapshot(rect: rect, clip: clip, fill: layer.backgroundColor.map(NSColor.init(cgColor:)),
                                              border: layer.borderColor.map(NSColor.init(cgColor:)), borderWidth: layer.borderWidth,
@@ -460,7 +470,7 @@ open class NSView: NSResponder {
         if opacity > 0 {
             for child in subviews {
                 if child.render(at: now, clip: childClip, opacity: opacity, drawLayer: drawLayer,
-                                drawControl: drawControl, drawView: drawView) { animating = true }
+                                drawControl: drawControl, drawView: drawView, drawMaterial: drawMaterial) { animating = true }
             }
         }
         return animating

@@ -73,6 +73,7 @@ final class WindowsDisplayAccessibility: @unchecked Sendable {
     private func refresh() {
         precondition(Thread.isMainThread)
         guard let settings, let effectsEnabled = try? settings.get_AdvancedEffectsEnabled() else { return }
+        MainActor.assumeIsolated { NSVisualEffectView.systemAllowsDesktopBackdrop = effectsEnabled }
         let next = !effectsEnabled
         let changed = lock.withLock {
             guard reduced != next else { return false }

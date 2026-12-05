@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <oleacc.h>
+#include <dwmapi.h>
 #include <stdlib.h>
 #include <math.h>
 #include <limits.h>
@@ -30,6 +31,7 @@ struct CraWindow {
     BOOL requestedVisible;
     unsigned modalInputBlocks;
     BOOL wasEnabledBeforeModal;
+    BOOL desktopBackdrop;
     CraWindow *next;
 };
 
@@ -41,6 +43,51 @@ static __declspec(thread) CraLastWindowClosedCallback lastWindowClosed;
 static const wchar_t className[] = L"CraFrameworkWindow";
 static const UINT_PTR timerID = 1;
 enum { closeFromApp = WM_APP + 1 };
+
+int craSystemHighContrast(void) {
+    HIGHCONTRASTW settings = {.cbSize = sizeof(HIGHCONTRASTW)};
+    // Fall back to solid material if the setting cannot be read.
+    return !SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(settings), &settings, 0) ||
+           (settings.dwFlags & HCF_HIGHCONTRASTON) != 0;
+}
+
+int craSetDesktopBackdrop(CraWindow *window, int enabled) {
+    if (!window || !window->hwnd) return 0;
+    if (window->desktopBackdrop == (enabled != 0)) return window->desktopBackdrop;
+
+    typedef HRESULT (WINAPI *SetAttributeFn)(HWND, DWORD, LPCVOID, DWORD);
+    typedef HRESULT (WINAPI *ExtendFrameFn)(HWND, const MARGINS *);
+    HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!dwm) return 0;
+    SetAttributeFn setAttribute = (SetAttributeFn)GetProcAddress(dwm, "DwmSetWindowAttribute");
+    ExtendFrameFn extendFrame = (ExtendFrameFn)GetProcAddress(dwm, "DwmExtendFrameIntoClientArea");
+    if (!setAttribute || !extendFrame) {
+        FreeLibrary(dwm);
+        return 0;
+    }
+
+    // Desktop Acrylic is available when the running DWM accepts the system backdrop attribute.
+    enum DWM_SYSTEMBACKDROP_TYPE backdrop = enabled ? DWMSBT_TRANSIENTWINDOW : DWMSBT_AUTO;
+    MARGINS margins = {enabled ? -1 : 0, 0, 0, 0};
+    if (SUCCEEDED(setAttribute(window->hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop))) &&
+        SUCCEEDED(extendFrame(window->hwnd, &margins))) {
+        window->desktopBackdrop = enabled != 0;
+    } else if (enabled) {
+        backdrop = DWMSBT_AUTO;
+        setAttribute(window->hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
+    }
+    FreeLibrary(dwm);
+    return window->desktopBackdrop;
+}
+
+void craClearDesktopBackdrop(void *dc, CraRect rect) {
+    int left = (int)floor(rect.x);
+    int top = (int)floor(rect.y);
+    int right = (int)ceil(rect.x + rect.width);
+    int bottom = (int)ceil(rect.y + rect.height);
+    // DWM exposes the extended frame at zero-valued client pixels.
+    PatBlt(dc, left, top, right - left, bottom - top, BLACKNESS);
+}
 
 static void setWindowIcons(HWND hwnd, HICON largeIcon, HICON smallIcon) {
     SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)largeIcon);
@@ -519,6 +566,10 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     }
+    case WM_DWMCOMPOSITIONCHANGED:
+        craSetDesktopBackdrop(w, 0);
+        InvalidateRect(hwnd, NULL, FALSE);
+        break;
     case WM_DISPLAYCHANGE:
     case WM_SETTINGCHANGE:
     case WM_SYSCOLORCHANGE:
@@ -528,6 +579,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             w->callback(w, &e, w->context);
         }
         if (msg != WM_DISPLAYCHANGE) {
+            InvalidateRect(hwnd, NULL, FALSE);
             CraHostEvent e = eventFor(hwnd, CraAppearanceChanged);
             w->callback(w, &e, w->context);
         }

@@ -78,6 +78,7 @@ final class NowPlayingFillView: NSView {
 
     /// The capture and the tint, made once the card is first glass. False where the capture can't be made.
     private func makeGround() -> Bool {
+        #if os(macOS)
         if capture != nil { return true }
         guard !captureUnavailable, let layer else { return false }
         guard let c = ShellView.makeBehindWindowCapture() else {
@@ -95,6 +96,9 @@ final class NowPlayingFillView: NSView {
         }
         placeGround()
         return true
+        #else
+        return false
+        #endif
     }
 
     /// Anchored at the card's bottom left and well past its top and right, which the card's corners clip.

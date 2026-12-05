@@ -245,11 +245,11 @@ public final class PlatformWindow {
         #endif
         case CraPaint:
             guard let dc = e.dc else { break }
-            window.renderLayers(in: dc, windowHeight: size.height, scale: scale) { layer in
-                func pixels(_ r: CGRect) -> CraRect {
-                    CraRect(x: Double(r.minX * scale), y: Double((size.height - r.maxY) * scale),
-                            width: Double(r.width * scale), height: Double(r.height * scale))
-                }
+            func pixels(_ r: CGRect) -> CraRect {
+                CraRect(x: Double(r.minX * scale), y: Double((size.height - r.maxY) * scale),
+                        width: Double(r.width * scale), height: Double(r.height * scale))
+            }
+            func paintLayer(_ layer: NSViewLayerSnapshot) {
                 func argb(_ color: NSColor?) -> UInt32 {
                     guard let color else { return 0 }
                     func byte(_ value: CGFloat) -> UInt32 { UInt32((min(1, max(0, value)) * 255).rounded()) }
@@ -259,6 +259,27 @@ public final class PlatformWindow {
                 craPaintLayer(dc, pixels(layer.rect), pixels(layer.clip), Double(layer.cornerRadius * scale),
                               argb(layer.fill), argb(layer.border), Double(layer.borderWidth * scale))
             }
+            var nativeBackdrop: Bool?
+            var highContrast: Bool?
+            window.renderLayers(in: dc, windowHeight: size.height, scale: scale, materials: { view, rect, clip, opacity in
+                guard let material = view as? NSVisualEffectView else { return }
+                MainActor.assumeIsolated {
+                    let contrast = highContrast ?? (craSystemHighContrast() != 0)
+                    highContrast = contrast
+                    if material.usesDesktopBackdrop(opacity: opacity, highContrast: contrast) {
+                        let available = nativeBackdrop ?? (craSetDesktopBackdrop(native, 1) != 0)
+                        nativeBackdrop = available
+                        if available {
+                            craClearDesktopBackdrop(dc, pixels(clip))
+                            return
+                        }
+                    }
+                    paintLayer(NSViewLayerSnapshot(rect: rect, clip: clip, fill: material.materialColor(highContrast: contrast),
+                                                   border: nil, borderWidth: 0, cornerRadius: material.layer?.cornerRadius ?? 0,
+                                                   opacity: opacity))
+                }
+            }, paintLayer)
+            if nativeBackdrop != true { _ = craSetDesktopBackdrop(native, 0) }
             window.renderNativeControls(in: dc, windowHeight: size.height, scale: scale)
             didPaint?(dc)
         case CraPointerDown, CraPointerDouble:
