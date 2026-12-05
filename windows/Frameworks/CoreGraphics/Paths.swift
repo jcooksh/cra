@@ -294,6 +294,35 @@ public final class CGMutablePath: CGPath, @unchecked Sendable {
         addRoundedRect(in: rect, cornerWidth: rect.width / 2, cornerHeight: rect.height / 2, transform: transform)
     }
 
+    public func addArc(center: CGPoint, radius: CGFloat, startAngle: CGFloat, endAngle: CGFloat,
+                       clockwise: Bool, transform: CGAffineTransform = .identity) {
+        guard center.x.isFinite, center.y.isFinite, radius.isFinite, radius >= 0,
+              startAngle.isFinite, endAngle.isFinite else { return }
+        let circle = CGFloat.pi * 2
+        let delta = endAngle - startAngle
+        guard delta.isFinite else { return }
+        var sweep = delta
+        if clockwise && delta > 0 || !clockwise && delta < 0 {
+            let remainder = delta.truncatingRemainder(dividingBy: circle)
+            if abs(delta) == circle { sweep = -delta }
+            else if remainder == 0 { sweep = 0 }
+            else { sweep = clockwise ? remainder - circle : remainder + circle }
+        }
+        // Keep an untrusted, finite coordinate from allocating an unbounded path.
+        guard abs(sweep) <= 16_777_216 else { return }
+        let first = CGPoint(x: center.x + radius * cos(startAngle), y: center.y + radius * sin(startAngle))
+        let last = CGPoint(x: center.x + radius * cos(endAngle), y: center.y + radius * sin(endAngle))
+        edit { trail in
+            let firstPoint = first.applying(transform)
+            if trail.isEmpty { trail.append(.move(firstPoint)) }
+            else if Self.currentPoint(in: trail) != firstPoint { trail.append(.line(firstPoint)) }
+            guard radius > 0, sweep != 0 else { return }
+            let curves = PathCurves.arcSegments(center: center, radius: radius, startAngle: startAngle,
+                                                sweep: sweep, first: first, last: last)
+            trail.append(contentsOf: curves.map { $0.applying(transform) })
+        }
+    }
+
     public func addArc(tangent1End corner: CGPoint, tangent2End end: CGPoint, radius: CGFloat,
                        transform: CGAffineTransform = .identity) {
         edit { trail in

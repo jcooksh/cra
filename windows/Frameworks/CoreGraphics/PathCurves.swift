@@ -140,9 +140,15 @@ enum PathCurves {
 
         let startAngle = atan2(first.y - center.y, first.x - center.x)
         let sweep = turn * (.pi - 2 * halfAngle)
+        return [.line(first)] + arcSegments(center: center, radius: radius, startAngle: startAngle,
+                                            sweep: sweep, first: first, last: last)
+    }
+
+    static func arcSegments(center: CGPoint, radius: CGFloat, startAngle: CGFloat,
+                            sweep: CGFloat, first: CGPoint, last: CGPoint) -> [CGPath.Element] {
         let count = max(1, Int(ceil(abs(sweep) / (.pi / 2))))
         let step = sweep / CGFloat(count)
-        var elements: [CGPath.Element] = [.line(first)]
+        var elements: [CGPath.Element] = []
         var from = first
         for index in 0..<count {
             let a = startAngle + step * CGFloat(index)

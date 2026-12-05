@@ -163,11 +163,14 @@ public final class CGContext {
     }
 
     public func fillEllipse(in rect: CGRect) {
-        let previous = path
-        path = CGMutablePath()
-        addPath(CGPath(ellipseIn: rect, transform: nil))
-        fillPath()
-        path = previous
+        draw(CGPath(ellipseIn: rect, transform: nil), using: .fill)
+    }
+
+    /// Draw an independent shape without consuming the CGContext's current path.
+    public func draw(_ shape: CGPath, using mode: CGPathDrawingMode) {
+        var transform = state.transform
+        guard !shape.isEmpty, let devicePath = shape.copy(using: &transform) else { return }
+        output(.draw(path: devicePath, mode: mode, state: state))
     }
 
     /// Paint premultiplied top-down BGRA pixels into a rectangle in user space.
@@ -190,10 +193,10 @@ public final class CGContext {
         path = CGMutablePath()
     }
 
-    public func clip(to shape: CGPath) {
+    public func clip(to shape: CGPath, using rule: CGPathFillRule = .winding) {
         var transform = state.transform
         if let devicePath = shape.copy(using: &transform) {
-            state.clips.append(CGClip(path: devicePath, fillRule: .winding))
+            state.clips.append(CGClip(path: devicePath, fillRule: rule))
         }
     }
 

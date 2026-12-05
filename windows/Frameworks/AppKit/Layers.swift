@@ -36,6 +36,13 @@ public struct NSColor: Equatable, Sendable {
 
     public init(white: CGFloat, alpha: CGFloat) { self.init(red: white, green: white, blue: white, alpha: alpha) }
     public init(cgColor: CGColor) { self.init(red: cgColor.red, green: cgColor.green, blue: cgColor.blue, alpha: cgColor.alpha) }
+    public func setFill() { NSGraphicsContext.current?.cgContext.setFillColor(cgColor) }
+    public func setStroke() { NSGraphicsContext.current?.cgContext.setStrokeColor(cgColor) }
+    public func set() {
+        setFill()
+        setStroke()
+    }
+
     public var cgColor: CGColor { CGColor(red: red, green: green, blue: blue, alpha: alpha) }
     public var alphaComponent: CGFloat { alpha }
     public static let clear = NSColor(white: 0, alpha: 0)
