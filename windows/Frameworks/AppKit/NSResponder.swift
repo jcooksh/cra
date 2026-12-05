@@ -2,6 +2,7 @@ import Foundation
 
 public func NSSelectorFromString(_ name: String) -> Selector { Selector(name) }
 
+@preconcurrency @MainActor
 open class NSResponder: NSObject {
     @MainActor open func acceptsAction(named name: String) -> Bool { false }
     @MainActor open func performAction(named name: String, sender: AnyObject?) -> Bool { false }
