@@ -379,12 +379,21 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             NSApp.sendAction(NSSelectorFromString(name), to: target, from: nil)
         }
 
+        func focusState() -> String {
+            let owner = window.nativeWindowHandle?.assumingMemoryBound(to: HWND__.self)
+            let foreground = GetForegroundWindow(), focus = GetFocus()
+            let ownerThread = GetWindowThreadProcessId(owner, nil)
+            return "UI=\(GetCurrentThreadId()) ownerThread=\(ownerThread) ownerIsForeground=\(owner == foreground) ownerHasFocus=\(owner == focus) childHasFocus=\(IsChild(owner, focus)) keyWindow=\(NSApp.keyWindow === window) pageIsResponder=\(window.firstResponder === browser.containerView)"
+        }
+        if NSApp.keyWindow !== window { window.makeKeyAndOrderFront(nil) }
+        let beforeFocus = focusState()
         browser.setFocused(true)
+        let afterFocus = focusState()
         let setup = "const e=document.createElement('textarea');e.id='cra-edit-test';e.value='shared source';document.body.append(e);e.focus();'cra-edit-pass'"
         let editor = "document.getElementById('cra-edit-test')"
         guard await evaluate(setup) else { fail("Could not create the editing test textarea"); return }
         guard window.firstResponder === browser.containerView else {
-            fail("Hosted viewport did not own Windows keyboard focus after setFocused(true)"); return
+            fail("Hosted viewport did not own keyboard focus. Before request [\(beforeFocus)], after request [\(afterFocus)], after DOM focus [\(focusState())]"); return
         }
         let actions = [("selectAll:", "\(editor).selectionStart === 0 && \(editor).selectionEnd === 13"),
                        ("delete:", "\(editor).value === ''"), ("undo:", "\(editor).value === 'shared source'"),
