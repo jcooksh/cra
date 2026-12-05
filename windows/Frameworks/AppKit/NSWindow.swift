@@ -4,6 +4,12 @@ import CoreGraphics
 #endif
 
 open class NSWindow: NSObject {
+    public static let willCloseNotification = Notification.Name("NSWindowWillCloseNotification")
+    public static let didBecomeKeyNotification = Notification.Name("NSWindowDidBecomeKeyNotification")
+    public static let didResignKeyNotification = Notification.Name("NSWindowDidResignKeyNotification")
+    public weak var delegate: (any NSWindowDelegate)?
+    public internal(set) weak var windowController: NSWindowController?
+
     public struct StyleMask: OptionSet {
         public let rawValue: UInt
         public init(rawValue: UInt) { self.rawValue = rawValue }
@@ -95,10 +101,33 @@ open class NSWindow: NSObject {
     }
 
     public func updatePlatformState(isVisible: Bool, isKeyWindow: Bool) {
+        let keyChanged = self.isKeyWindow != isKeyWindow
         let lostInput = (self.isKeyWindow && !isKeyWindow) || (self.isVisible && !isVisible)
         self.isVisible = isVisible
         self.isKeyWindow = isKeyWindow
         if lostInput { resetPointer() }
+        if keyChanged {
+            let name = isKeyWindow ? Self.didBecomeKeyNotification : Self.didResignKeyNotification
+            let notification = Notification(name: name, object: self)
+            if let delegate {
+                MainActor.assumeIsolated {
+                    if isKeyWindow { delegate.windowDidBecomeKey(notification) }
+                    else { delegate.windowDidResignKey(notification) }
+                }
+            }
+            NotificationCenter.default.post(notification)
+        }
+    }
+
+    func shouldClose() -> Bool {
+        guard let delegate else { return true }
+        return MainActor.assumeIsolated { delegate.windowShouldClose(self) }
+    }
+
+    func notifyWillClose() {
+        let notification = Notification(name: Self.willCloseNotification, object: self)
+        if let delegate { MainActor.assumeIsolated { delegate.windowWillClose(notification) } }
+        NotificationCenter.default.post(notification)
     }
 
     private func sizeContentView() {

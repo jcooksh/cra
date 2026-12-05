@@ -14,6 +14,7 @@ struct CraWindow {
     void *context;
     BOOL tracking;
     BOOL creating;
+    BOOL closing;
     CraWindow *next;
 };
 
@@ -24,6 +25,7 @@ static __declspec(thread) HICON applicationLargeIcon, applicationSmallIcon;
 static __declspec(thread) CraLastWindowClosedCallback lastWindowClosed;
 static const wchar_t className[] = L"CraFrameworkWindow";
 static const UINT_PTR timerID = 1;
+enum { closeFromApp = WM_APP + 1 };
 
 static void setWindowIcons(HWND hwnd, HICON large, HICON small) {
     SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)large);
@@ -145,6 +147,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SHOWWINDOW:
     case WM_ACTIVATE: {
         CraHostEvent e = eventFor(hwnd, msg == WM_ACTIVATE ? CraActive : CraGeometry);
+        if (msg == WM_ACTIVATE) e.active = e.visible && LOWORD(wp) != WA_INACTIVE;
         w->callback(w, &e, w->context);
         break;
     }
@@ -235,6 +238,22 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (craDisplayLinkDispatch(hwnd, wp)) return 0;
         break;
+    case WM_CLOSE:
+    case closeFromApp: {
+        if (w->creating || w->closing) return 0;
+        w->closing = TRUE;
+        if (msg == WM_CLOSE) {
+            CraHostEvent request = eventFor(hwnd, CraCloseRequested);
+            if (!w->callback(w, &request, w->context)) {
+                w->closing = FALSE;
+                return 0;
+            }
+        }
+        CraHostEvent notification = eventFor(hwnd, CraWillClose);
+        w->callback(w, &notification, w->context);
+        DestroyWindow(hwnd);
+        return 0;
+    }
     case WM_DESTROY: {
         craDisplayLinkStopWindow(hwnd);
         CraHostEvent e = eventFor(hwnd, CraClosed);
@@ -337,7 +356,7 @@ void craWindowSetContentFrame(CraWindow *w, CraRect frame) {
 }
 
 void *craWindowHandle(CraWindow *w) { return w->hwnd; }
-void craWindowClose(CraWindow *w) { PostMessageW(w->hwnd, WM_CLOSE, 0, 0); }
+void craWindowClose(CraWindow *w) { PostMessageW(w->hwnd, closeFromApp, 0, 0); }
 void craWindowInvalidate(CraWindow *w) { InvalidateRect(w->hwnd, NULL, FALSE); }
 void craWindowSetTimer(CraWindow *w, unsigned ms) { SetTimer(w->hwnd, timerID, ms, NULL); }
 void craWindowStopTimer(CraWindow *w) { KillTimer(w->hwnd, timerID); }

@@ -12,7 +12,7 @@ typedef struct { double x, y, width, height; } CraRect;
 enum CraEvent {
     CraGeometry, CraActive, CraPaint, CraPointerMove, CraPointerDown,
     CraPointerUp, CraPointerDouble, CraPointerLeave, CraPointerCancel,
-    CraWheel, CraTimer, CraClosed, CraQueryCursor
+    CraWheel, CraTimer, CraClosed, CraQueryCursor, CraCloseRequested, CraWillClose
 };
 
 typedef struct {

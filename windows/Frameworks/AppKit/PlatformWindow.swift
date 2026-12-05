@@ -146,6 +146,10 @@ public final class PlatformWindow {
             didScroll?(NSEvent(scrollAt: point, deltaX: CGFloat(e.wheelX), deltaY: CGFloat(e.wheelY), modifiers: modifiers))
         case CraTimer:
             didTick?()
+        case CraCloseRequested:
+            return window.shouldClose() ? 1 : 0
+        case CraWillClose:
+            window.notifyWillClose()
         case CraClosed:
             window.resetPointer()
             window.onInvalidate = nil
