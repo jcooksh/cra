@@ -200,7 +200,7 @@ try {
     }
     $profile = Join-Path $result 'profile'
     if (Test-Path -LiteralPath $profile) { throw 'The component requires a fresh isolated profile.' }
-    if ($ProfileLoads -or $Privacy -or $PluginFetch -or $Appearance) {
+    if ($ProfileLoads -or $Privacy -or $PluginFetch -or $Appearance -or $Translation) {
         $cache = Join-Path $profile 'Chromium'
         $named = Join-Path $cache 'Profile 1'
         $null = New-Item -ItemType Directory -Path $named -Force
@@ -284,8 +284,8 @@ try {
         }
         if ($Translation -and !$translationMenuInvoked -and $browser -and !$browser.HasExited -and
                 (Test-Path -LiteralPath (Join-Path $result 'translation-menu.request'))) {
-            $menu = Join-Path $PSScriptRoot 'invoke-link-menu.ps1'
-            & powershell.exe -NoProfile -NonInteractive -File $menu -BrowserPid $browser.Id -ItemName 'Translate to English'
+            & powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -File (Join-Path $PSScriptRoot 'invoke-link-menu.ps1') `
+                -BrowserPid $browser.Id -ItemName 'Translate to English' *> (Join-Path $result 'translation-menu-automation.log')
             $translationMenuInvoked = $true
         }
         Start-Sleep -Milliseconds 350
@@ -310,6 +310,9 @@ try {
     }
     if ($Editing -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Original edit actions reached' -Quiet)) {
         throw 'The responder-chain edit commands did not pass on the visible browser and text field.'
+    }
+    if ($Translation -and (!$translationMenuInvoked -or !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Native Chromium Translate context command' -Quiet))) {
+        throw 'The owned Chromium translation menu selection did not reach the original delegate.'
     }
     if ($Appearance -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Website appearance changed Blink' -Quiet)) {
         throw 'The native website appearance media query and profile round trip did not pass.'

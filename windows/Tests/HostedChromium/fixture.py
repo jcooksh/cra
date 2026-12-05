@@ -48,7 +48,7 @@ document.title = 'Cra canvas ' + (hash >>> 0);
         if self.path == "/translation":
             self.reply_html("""<!doctype html><html lang="fr"><meta charset="utf-8">
 <title>Cra French translation fixture</title>
-<body><main id="translation-target" tabindex="0">
+<body><main>
 <h1>Une promenade dans le jardin</h1>
 <p>Ce matin, le soleil éclaire les arbres et les fleurs du jardin. Les oiseaux
 chantent près de la fenêtre. Nous marchons tranquillement vers le vieux pont

@@ -90,6 +90,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var changedAppearance: [Int] = []
     private var checkAppearance: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_APPEARANCE_CHECK"] == "1" }
     #if !CRA_INSTALLED_UPGRADE
+    private var translationStateVerified = false
     private var translationMenuStarted = false
     private var translationVerified = false
     private var sawFrenchTranslationState = false
@@ -538,7 +539,13 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private func verifyTranslation(_ browser: CraBrowser) {
         let address = translationURL.absoluteString
         guard !translationMenuStarted, successfulURLs.contains(address), browser.currentURL == address,
-              let hwnd = host.handle?.assumingMemoryBound(to: HWND__.self), viewport() != nil else { return }
+              viewport() != nil else { return }
+        if translationStateVerified {
+            guard clickFixture(x: 0.20, y: 0.25, right: true) else { return }
+            translationMenuStarted = true
+            write("ready", to: "translation-menu.request")
+            return
+        }
         guard let state = translationCommand(browser, "Cra.getTranslateState") else {
             if !failed { fail("Chromium returned no translation state") }
             return
@@ -549,7 +556,6 @@ private final class HostedChromiumTest: CraBrowserDelegate {
               !state.neverSite, !state.translated, !state.pending else {
             fail("Unexpected native translation state for the French fixture"); return
         }
-        translationMenuStarted = true
         guard translationCommand(browser, "Cra.neverTranslateSite")?.neverSite == true,
               translationCommand(browser, "Cra.getTranslateState")?.neverSite == true,
               translationCommand(browser, "Cra.neverTranslateSite", parameters: #"{"never":false}"#)?.neverSite == false,
@@ -564,16 +570,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         }
         guard !failed else { return }
         note("PASS Native Chromium reported French translation state and target languages, round-tripped the site preference, handled baseline revert and rejected invalid parameters")
-        browser.setFocused(true)
-        browser.evaluate(inIsolatedWorld: "cra", params: #"{"expression":"document.getElementById('translation-target').focus(); document.activeElement.id","returnByValue":true}"#) {
-            [weak self] result, error in
-            guard let self else { return }
-            guard error == nil, result?.contains("translation-target") == true,
-                  self.postKey(UINT(VK_APPS), owner: hwnd) else {
-                self.fail("Could not open the native Chromium page context menu"); return
-            }
-            self.write("ready", to: "translation-menu.request")
-        }
+        translationStateVerified = true
     }
 
     func browser(_ browser: CraBrowser, didChangeTranslateState json: String) {
