@@ -14,6 +14,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/cra_engine_hooks.h"
+#include "components/input/native_web_keyboard_event.h"
 #include "cra/windows/hosted_tab_adoption_win.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/cra_viewport_input_win.h"
@@ -21,6 +22,7 @@
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/display/types/display_constants.h"
+#include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/controls/webview/cra_hosted_page.h"
 #include "ui/views/controls/webview/webview.h"
@@ -35,6 +37,7 @@ namespace {
 
 const int kViewportKey = 0;
 content::CraViewportInput viewport_input = {};
+CraHostedZoomKeyFn hosted_zoom_key = nullptr;
 // WinHost retains its menu during the native fullscreen frame transition.
 constexpr wchar_t kFullscreenProperty[] = L"CraHostedContentFullscreen";
 
@@ -366,6 +369,46 @@ int HostedFullscreenState(const content::WebContents* page) {
   return viewport && viewport->IsFullscreen();
 }
 
+int DispatchHostedZoomKey(content::WebContents* page,
+                          const input::NativeWebKeyboardEvent& event,
+                          bool unhandled) {
+  using Key = input::NativeWebKeyboardEvent;
+  const int modifiers = event.GetModifiers();
+  if (!hosted_zoom_key || unhandled || !event.os_event ||
+      event.GetType() != Key::Type::kRawKeyDown ||
+      !(modifiers & Key::kControlKey) ||
+      (modifiers & (Key::kAltKey | Key::kAltGrKey | Key::kMetaKey |
+                    Key::kIsComposing))) {
+    return -1;
+  }
+  switch (event.windows_key_code) {
+    case ui::VKEY_OEM_PLUS:
+    case ui::VKEY_ADD:
+    case ui::VKEY_OEM_MINUS:
+    case ui::VKEY_SUBTRACT:
+    case ui::VKEY_0:
+    case ui::VKEY_NUMPAD0:
+      break;
+    default:
+      return -1;
+  }
+
+  auto* live_page = LivePage(page);
+  auto* viewport = live_page ? Viewport::Get(*live_page) : nullptr;
+  const HWND child = viewport ? viewport->Window() : nullptr;
+  const HWND owner = FullscreenRoot(child);
+  if (!owner || owner != ::GetForegroundWindow() || !::IsWindowEnabled(owner) ||
+      !::IsWindowVisible(child) || !::IsWindowEnabled(child) ||
+      !ContainsFocus(child)) {
+    return -1;
+  }
+  return hosted_zoom_key(owner, event.windows_key_code,
+                         (modifiers & Key::kShiftKey) != 0,
+                         (modifiers & Key::kIsAutoRepeat) != 0)
+             ? 1
+             : -1;
+}
+
 bool SetHostedFullscreen(content::WebContents* page,
                          bool enter,
                          int64_t display_id) {
@@ -418,6 +461,16 @@ extern "C" __declspec(dllexport) int __cdecl CraConfigureHostedPointer(
     return 0;
   }
   viewport_input.pointer = callback;
+  return 1;
+}
+
+extern "C" __declspec(dllexport) int __cdecl CraConfigureHostedZoomKeys(
+    CraHostedZoomKeyFn callback) {
+  if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)) {
+    return 0;
+  }
+  hosted_zoom_key = callback;
+  cra::g_key_event = callback ? &DispatchHostedZoomKey : nullptr;
   return 1;
 }
 

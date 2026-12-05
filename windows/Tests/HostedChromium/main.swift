@@ -770,6 +770,35 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         let ownerAddress = UInt(bitPattern: hostHandle)
         let owner = hostHandle.assumingMemoryBound(to: HWND__.self)
         browser.setFocused(true)
+        browser.executeJavaScript("""
+            addEventListener('keydown', event => {
+                if (event.ctrlKey && (event.code === 'Equal' || event.key === '+')) {
+                    document.title = 'Cra renderer received declined zoom key';
+                    event.preventDefault();
+                }
+            });
+            document.title = 'Cra renderer zoom listener ready';
+            """)
+        for _ in 0..<24 where browser.currentTitle != "Cra renderer zoom listener ready" {
+            try? await Task.sleep(for: .milliseconds(75))
+        }
+        guard browser.currentTitle == "Cra renderer zoom listener ready" else {
+            fail("The hosted page could not install its zoom key listener")
+            return
+        }
+        zoomItem.isEnabled = false
+        guard Self.sendZoomKey(owner: ownerAddress, VK_OEM_PLUS, modifiers: [VK_CONTROL, VK_SHIFT]) else {
+            fail("Could not send the disabled zoom shortcut to the hosted page")
+            return
+        }
+        for _ in 0..<24 where browser.currentTitle != "Cra renderer received declined zoom key" {
+            try? await Task.sleep(for: .milliseconds(75))
+        }
+        guard browser.currentTitle == "Cra renderer received declined zoom key", browser.zoomLevel() == 0 else {
+            fail("Declining a zoom shortcut intercepted the webpage's key event")
+            return
+        }
+        zoomItem.isEnabled = true
         guard Self.sendZoomKey(owner: ownerAddress, VK_OEM_PLUS, modifiers: [VK_CONTROL, VK_SHIFT]),
               await waitFor("devicePixelRatio", value: initialDPR * 1.1),
               zoomLabels == ["110%"], !browser.chromeZoomBubbleShowing() else {
@@ -803,6 +832,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             fail("Ctrl+0 did not reset both Chromium zoom and visual viewport scale")
             return
         }
+        note("PASS The webpage received Ctrl+Plus when Cra's menu declined it")
         note("PASS Ctrl+Plus, native View Zoom In, and Ctrl+0 changed real Chromium zoom and reset pinch scale without a duplicate bubble")
         zoomVerified = true
         completeChecks()

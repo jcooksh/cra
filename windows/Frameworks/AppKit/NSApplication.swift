@@ -158,6 +158,18 @@ public final class NSApplication: NSObject {
         return perform()
     }
 
+    /// Offers a focused hosted-page shortcut to AppKit without dispatching a
+    /// declined key to an AppKit responder. Chromium already owns delivery.
+    public func performHostedKeyEquivalent(_ incoming: NSEvent) -> Bool {
+        guard incoming.type == .keyDown, let window = incoming.window,
+              window === keyWindow, window.isVisible else { return false }
+        return withCurrentEvent(incoming) {
+            guard let event = NSEvent.filterLocal(incoming) else { return true }
+            guard event.type == .keyDown, event.window === window else { return false }
+            return window.platformHost?.performMenuEquivalent(event) == true
+        }
+    }
+
     /// Dispatch inside the app's foreground loop. A numberless keyboard event
     /// goes to the current key window; a closed addressed window stays closed.
     public func sendEvent(_ event: NSEvent) {

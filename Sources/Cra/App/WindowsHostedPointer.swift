@@ -44,5 +44,40 @@ enum WindowsHostedPointer {
         }) != 0 else { return CraLog.note("page pointer: could not register Windows viewport hook") }
         CraWindowsBrowserHost.whenStopping { _ = configure(nil) }
     }
+
+    static func installZoomShortcuts() {
+        typealias ZoomKey = @convention(c) (UnsafeMutableRawPointer?, UInt32, Int32, Int32) -> Int32
+        typealias ConfigureZoomKeys = @convention(c) (ZoomKey?) -> Int32
+        guard let module = CraWindowsBrowserHost.chromeModule,
+              let address = GetProcAddress(module, "CraConfigureHostedZoomKeys") else { return }
+        let configure = unsafeBitCast(address, to: ConfigureZoomKeys.self)
+        guard configure({ owner, key, shifted, repeating in
+            guard let owner else { return 0 }
+            return MainActor.assumeIsolated {
+                let character: String
+                let keyCode: UInt16
+                switch Int32(key) {
+                case VK_OEM_PLUS: (character, keyCode) = ("=", 24)
+                case VK_ADD: (character, keyCode) = ("=", 69)
+                case VK_OEM_MINUS: (character, keyCode) = ("-", 27)
+                case VK_SUBTRACT: (character, keyCode) = ("-", 78)
+                case 0x30: (character, keyCode) = ("0", 29)
+                case VK_NUMPAD0: (character, keyCode) = ("0", 82)
+                default: return 0
+                }
+                let app = NSApplication.shared
+                guard let window = app.window(withWindowNumber: Int(bitPattern: owner)),
+                      window === app.keyWindow,
+                      let event = NSEvent.keyEvent(with: .keyDown, location: .zero,
+                                                  modifierFlags: shifted != 0 ? [.command, .shift] : [.command],
+                                                  timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: window.windowNumber, context: nil,
+                                                  characters: character, charactersIgnoringModifiers: character,
+                                                  isARepeat: repeating != 0, keyCode: keyCode) else { return 0 }
+                return app.performHostedKeyEquivalent(event) ? 1 : 0
+            }
+        }) != 0 else { return }
+        CraWindowsBrowserHost.whenStopping { _ = configure(nil) }
+    }
 }
 #endif

@@ -20,6 +20,10 @@ typedef int(__cdecl* CraHostedPointerFn)(void* window, int* type, double* x,
                                         double* y, unsigned* modifiers,
                                         double event_age, int event_number);
 typedef int(__cdecl* CraConfigureHostedPointerFn)(CraHostedPointerFn);
+// Offers only a focused hosted page's Ctrl zoom chords to its owning Cra menu.
+typedef int(__cdecl* CraHostedZoomKeyFn)(void* window, unsigned key, int shifted,
+                                         int repeat);
+typedef int(__cdecl* CraConfigureHostedZoomKeysFn)(CraHostedZoomKeyFn);
 
 typedef int(__cdecl* CraAttachWindowsViewportFn)(void* web_contents,
                                                  void* parent_hwnd,

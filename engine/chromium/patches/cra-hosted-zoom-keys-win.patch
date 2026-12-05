@@ -1,0 +1,24 @@
+diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+--- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+@@ -411,6 +411,9 @@
+     source->ExitFullscreen(false);
+     return content::KeyboardEventProcessingResult::HANDLED;
+   }
++  if (cra::g_key_event && cra::g_key_event(source, event, /*unhandled=*/false) == 1) {
++    return content::KeyboardEventProcessingResult::HANDLED;
++  }
+ #endif
+
+   return window_->PreHandleKeyboardEvent(event);
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -529,6 +529,7 @@
+       "//components/download/public/common:public",
+       "//components/find_in_page:find_in_page",
+       "//components/history/core/browser",
++      "//components/input",
+       "//components/query_parser",
+       "//components/keep_alive_registry",
+       "//components/memory_system",

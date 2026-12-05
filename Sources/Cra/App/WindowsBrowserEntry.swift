@@ -19,6 +19,7 @@ public func craStartWindowsBrowser(_ startup: UnsafePointer<CraWindowsBrowserSta
                                                  projection: projection) else { return 1 }
     return CraWindowsBrowserHost.run(startup, launchURLs: arguments.webURLs, didBecomeReady: {
         WindowsHostedPointer.install()
+        WindowsHostedPointer.installZoomShortcuts()
         NSApplication.shared.finishLaunching()
     }) {
         runCraApplication(arguments: arguments.commandLine, launchURLs: arguments.webURLs)
