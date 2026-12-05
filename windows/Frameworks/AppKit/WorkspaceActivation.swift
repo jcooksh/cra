@@ -1,10 +1,21 @@
 #if os(Windows)
 import Foundation
 import WinSDK
+import WinHost
 
 public extension NSWorkspace {
     static let didActivateApplicationNotification = Notification.Name("NSWorkspaceDidActivateApplicationNotification")
     static let applicationUserInfoKey = "NSWorkspaceApplicationKey"
+
+    /// The lock state of this process's own Windows session. nil means Windows
+    /// could not determine its state.
+    @MainActor var windowsSessionIsLocked: Bool? {
+        switch craSessionLockState() {
+        case 0: false
+        case 1: true
+        default: nil
+        }
+    }
 
     @MainActor var frontmostApplication: NSRunningApplication? {
         let observation = WorkspaceActivation.shared

@@ -1258,7 +1258,9 @@ final class ShellView: NSView {
             resizeHandle.isHidden = f.handle.isEmpty || !sidebarResizable
         }
         contentContainer.frame = f.content
+        #if os(macOS)
         if sidebarSide == .right { (window as? CraWindow)?.positionTrafficLights() }
+        #endif
         placeLoadingIndicator(over: f.content)
         cardCornerRadius = f.cornerRadius
         sidebarHost.layer?.cornerRadius = f.sidebarCorner

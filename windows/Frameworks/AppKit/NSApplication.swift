@@ -287,6 +287,7 @@ public final class NSApplication: NSObject {
         NotificationCenter.default.post(notification)
         #if os(Windows)
         WorkspaceActivation.shared.stop()
+        craStopObservingSessionLock()
         #endif
         if running { craQuitEventLoop() }
     }

@@ -152,13 +152,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                backing: .buffered, defer: false)
         super.init(window: window)
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.isMovableByWindowBackground = true
-        window.minSize = NSSize(width: 640, height: 420)
-        window.isReleasedWhenClosed = false
-        window.tabbingMode = .disallowed
-        window.title = "Cra"
+        MainWindowPresentation.configure(window)
         // The initializer can shift a saved global frame onto the current screen.
         // Apply it after construction so a window on another display stays there.
         // A test instance (CRA_TEST_SCREEN) keeps every window on its display.
@@ -204,7 +198,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         shell.pageMargin = store.settings.pageMargin
         shell.sidebarSide = store.settings.sidebarSide
         lastSidebarVisible = sidebarVisible
+        #if os(macOS)
         window.trafficLightsHidden = !sidebarVisible
+        #endif
         lastSidebarWidth = CGFloat(store.prefs.sidebarWidth)
         window.contentView = shell
         // Tab (with Full Keyboard Access) goes through the views there are now: toolbars come and go with
@@ -250,7 +246,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // AppKit asks the view under a press whether it may move the window. In the
         // sidebar's list that is SwiftUI's scroll container, which always says yes,
         // so the window's own flag is what keeps a row press for the row's drag.
+        #if os(macOS)
         sidebarUI.onPointerOverDraggableChange = { [weak window] over in window?.isMovableByWindowBackground = !over }
+        #endif
         browsers.paneHost = { [weak self] id in self?.shell.card(for: id)?.webArea }
         browsers.siteControlsAnchor = { [weak self] id in self?.siteControlsAnchor(for: id) }
         browsers.holdSiteControls = { [weak self] on in (self?.shell.sidebarHost as? SidebarView)?.holdURLFieldAccessories(on) }
@@ -868,11 +866,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                                              let drift = self?.shell.lastSidebarSlidePageDrift.map { ": page moved \($0) pt" } ?? ""
                                              CraLog.note("sidebar docked in place\(drift)")
                                          }
+                                         #if os(macOS)
                                          guard let self else { return }
                                          (self.window as? CraWindow)?.trafficLightsHidden = !self.lastSidebarVisible
+                                         #endif
                                      })
             } else {
+                #if os(macOS)
                 (window as? CraWindow)?.trafficLightsHidden = !lastSidebarVisible
+                #endif
                 // Anchoring while the sidebar floats: bring it home first so it slides from there.
                 if lastSidebarVisible { floatingSidebar?.prepareForAnchoring() }
                 // Hidden in a window with no tab, the sidebar is held open over it (#483): the shell lays
@@ -2104,8 +2106,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 #if os(macOS)
                 if let page = w.contentView.flatMap(EmbeddedPages.webContentsView(in:)) { PageDropRouter.install(on: page) }
                 #endif
+                #if os(macOS)
                 w.titlebarAppearsTransparent = true
                 w.titleVisibility = .hidden
+                #endif
                 w.isMovable = false
                 w.hasShadow = false
                 w.isOpaque = false
@@ -4071,7 +4075,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         shell.sidebarSide = side
         shell.needsLayout = true
         shell.layoutSubtreeIfNeeded()
+        #if os(macOS)
         (window as? CraWindow)?.positionTrafficLights()
+        #endif
         CraLog.note("sidebar on the \(side.rawValue)")
     }
 
@@ -4452,7 +4458,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         sidebarVisible = visible
         shell.sidebarVisible = visible
         shell.floatingSidebar = false
+        #if os(macOS)
         (window as? CraWindow)?.trafficLightsHidden = !visible
+        #endif
         floatingSidebar?.sidebarVisibilityChanged()
         shell.needsLayout = true
         shell.layoutSubtreeIfNeeded()
@@ -7251,16 +7259,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     // The sidebar header's toggle moves into the traffic lights' place while they are gone (Arc).
     func windowWillEnterFullScreen(_ notification: Notification) {
         updateFullscreenLayout(.willEnter)
+        #if os(macOS)
         (window as? CraWindow)?.fullScreenChanged()
+        #endif
     }
     func windowWillExitFullScreen(_ notification: Notification) {
         CraLog.note("full screen: leaving")
         updateFullscreenLayout(.willExit)
+        #if os(macOS)
         (window as? CraWindow)?.fullScreenWillExit()
+        #endif
     }
     func windowDidEnterFullScreen(_ notification: Notification) {
         updateFullscreenLayout(.didEnter)
+        #if os(macOS)
         (window as? CraWindow)?.fullScreenChanged()
+        #endif
         shell.needsLayout = true
         // Remembered for the next launch (#426), unless a page's video took the window there.
         if !pageFullscreenWindow.enteredForPage { store.updateWindow(windowID) { $0.fullScreen = true } }
@@ -7275,7 +7289,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     // window there leaves its full screen too, as in Chrome, rather than fill a window that stayed one.
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {
         updateFullscreenLayout(.didFailToEnter)
+        #if os(macOS)
         (self.window as? CraWindow)?.fullScreenChanged()
+        #endif
         if pageFullscreenWindow.windowFailedToEnterFullScreen(), let id = contentFullscreenTab {
             browsers.runtime(for: id)?.browser.exitFullscreen()
         }
@@ -7284,13 +7300,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     func windowDidFailToExitFullScreen(_ window: NSWindow) {
         CraLog.note("full screen: failed to leave")
         updateFullscreenLayout(.didFailToExit)
+        #if os(macOS)
         (self.window as? CraWindow)?.fullScreenChanged()
+        #endif
     }
     func windowDidExitFullScreen(_ notification: Notification) {
         CraLog.note("full screen: left")
+        #if os(macOS)
         (window as? CraWindow)?.showLightsAsAppKitDoes()
+        #endif
         updateFullscreenLayout(.didExit)
+        #if os(macOS)
         (window as? CraWindow)?.fullScreenChanged()
+        #endif
         // Put away into the menu bar, it leaves full screen only to order out: it comes back in it.
         if !isPutAway { store.updateWindow(windowID) { $0.fullScreen = false } }
         // Left with the green button or ⌃⌘F while a video was fullscreen: the page leaves too.
@@ -7526,6 +7548,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     /// Asked once, then kept by the system's lock and unlock notifications: the session query is a
     /// WindowServer round trip, and every occlusion change of a fullscreen window asked it (#136).
+    #if os(Windows)
+    private static var screenIsLocked: Bool { NSWorkspace.shared.windowsSessionIsLocked == true }
+    #else
     private static let screenLock = ScreenLockState()
     private static var screenIsLocked: Bool { screenLock.isLocked }
 
@@ -7542,6 +7567,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             }
         }
     }
+    #endif
 
     /// The frame lives in the store's observed prefs, which every sidebar row reads (selection):
     /// it is stored once a resize or move settles, not on every step of it.
@@ -7948,6 +7974,7 @@ final class CraWindow: NSWindow {
     }
     #endif
 
+    #if os(macOS)
     /// Arc hides the traffic lights with the sidebar; the floating sidebar carries its
     /// own set (FloatingSidebarController). Full screen keeps them in the revealed title bar.
     var trafficLightsHidden = false {
@@ -8056,6 +8083,9 @@ final class CraWindow: NSWindow {
             }
         }
     }
+    #else
+    var trafficLightsHidden: Bool { standardWindowButton(.closeButton)?.isHidden ?? true }
+    #endif
 }
 
 /// A sidebar swipe's detent tick (performSwipeHaptic). It counts for scenarios, as `SidebarReorderTick` does (#942).

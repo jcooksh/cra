@@ -32,9 +32,12 @@ public extension NSWindow {
         applyAnimatedFrame(frame, display: display, on: preferredScreen)
     }
 
-    @MainActor internal func applyAnimatedFrame(_ frame: NSRect, display: Bool, on preferredScreen: NSScreen? = nil) {
-        guard frame.minX.isFinite, frame.minY.isFinite, frame.width.isFinite, frame.height.isFinite,
-              frame.width > 0, frame.height > 0 else { return }
+    @MainActor internal func applyAnimatedFrame(_ requested: NSRect, display: Bool, on preferredScreen: NSScreen? = nil) {
+        guard requested.minX.isFinite, requested.minY.isFinite, requested.width.isFinite, requested.height.isFinite,
+              requested.width > 0, requested.height > 0 else { return }
+        let minimum = minimumContentSize
+        let frame = NSRect(origin: requested.origin, size: NSSize(width: max(requested.width, minimum.width),
+                                                                   height: max(requested.height, minimum.height)))
         let connected = preferredScreen.flatMap { preferred in NSScreen.screens.first { $0 == preferred } }
         let screen = connected ?? NSScreen.screen(forFrame: frame, preferring: self.screen)
         guard let hwnd = placementHandle else {

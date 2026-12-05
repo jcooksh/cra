@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
+#include <wtsapi32.h>
+#pragma comment(lib, "wtsapi32.lib")
 #include <oleacc.h>
 #include <dwmapi.h>
 #include <stdlib.h>
@@ -37,6 +39,7 @@ struct CraWindow {
     BOOL wasEnabledBeforeModal;
     BOOL desktopBackdrop;
     BOOL layeredForOpacity;
+    int minimumWidth, minimumHeight;
     CraWindow *next;
 };
 
@@ -48,6 +51,82 @@ static __declspec(thread) CraLastWindowClosedCallback lastWindowClosed;
 static const wchar_t className[] = L"CraFrameworkWindow";
 static const UINT_PTR timerID = 1;
 enum { closeFromApp = WM_APP + 1 };
+
+// A hidden window observes only the process's own Windows session.
+static __declspec(thread) HWND sessionObserver;
+static __declspec(thread) DWORD observedSession;
+static __declspec(thread) int sessionLockState = -1;
+
+static int querySessionLock(DWORD session) {
+    LPWSTR buffer = NULL;
+    DWORD size = 0;
+    if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, session, WTSSessionInfoEx, &buffer, &size))
+        return -1;
+    const WTSINFOEXW *info = (const WTSINFOEXW *)buffer;
+    int state = -1;
+    if (size >= sizeof(*info) && info->Level == 1 && info->Data.WTSInfoExLevel1.SessionId == session) {
+        const LONG flags = info->Data.WTSInfoExLevel1.SessionFlags;
+        if (flags == WTS_SESSIONSTATE_LOCK) state = 1;
+        else if (flags == WTS_SESSIONSTATE_UNLOCK) state = 0;
+    }
+    WTSFreeMemory(buffer);
+    return state;
+}
+
+static LRESULT CALLBACK sessionObserverProc(HWND hwnd, UINT message, WPARAM reason, LPARAM session) {
+    if (message == WM_WTSSESSION_CHANGE && (DWORD)session == observedSession) {
+        switch (reason) {
+        case WTS_SESSION_LOCK:
+        case WTS_SESSION_UNLOCK:
+        case WTS_CONSOLE_CONNECT:
+        case WTS_CONSOLE_DISCONNECT:
+        case WTS_REMOTE_CONNECT:
+        case WTS_REMOTE_DISCONNECT:
+        case WTS_SESSION_DESKTOP_READY:
+            sessionLockState = querySessionLock(observedSession);
+            break;
+        }
+        return 0;
+    }
+    return DefWindowProcW(hwnd, message, reason, session);
+}
+
+int craSessionLockState(void) {
+    if (sessionObserver) {
+        if (sessionLockState < 0) sessionLockState = querySessionLock(observedSession);
+        return sessionLockState;
+    }
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &observedSession)) return -1;
+    const WNDCLASSW observerClass = {
+        .lpfnWndProc = sessionObserverProc,
+        .hInstance = GetModuleHandleW(NULL),
+        .lpszClassName = L"CraSessionLockObserver"
+    };
+    if (RegisterClassW(&observerClass) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+        HWND hwnd = CreateWindowExW(0, observerClass.lpszClassName, L"", WS_POPUP,
+                                    0, 0, 0, 0, NULL, NULL, observerClass.hInstance, NULL);
+        if (hwnd) {
+            if (WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION)) sessionObserver = hwnd;
+            else DestroyWindow(hwnd);
+        }
+    }
+    sessionLockState = querySessionLock(observedSession);
+    return sessionLockState;
+}
+
+void craStopObservingSessionLock(void) {
+    if (!sessionObserver) return;
+    WTSUnRegisterSessionNotification(sessionObserver);
+    DestroyWindow(sessionObserver);
+    sessionObserver = NULL;
+    sessionLockState = -1;
+}
+
+void craWindowSetMinimumContentSize(CraWindow *window, int width, int height) {
+    if (!window) return;
+    window->minimumWidth = width;
+    window->minimumHeight = height;
+}
 
 int craSystemHighContrast(void) {
     HIGHCONTRASTW settings = {.cbSize = sizeof(HIGHCONTRASTW)};
@@ -618,6 +697,21 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
         }
         break;
+    case WM_GETMINMAXINFO: {
+        const LRESULT result = DefWindowProcW(hwnd, msg, wp, lp);
+        if (!w->minimumWidth && !w->minimumHeight) return result;
+        const UINT dpi = GetDpiForWindow(hwnd);
+        RECT client = {0, 0, MulDiv(w->minimumWidth, dpi, USER_DEFAULT_SCREEN_DPI),
+                             MulDiv(w->minimumHeight, dpi, USER_DEFAULT_SCREEN_DPI)};
+        const DWORD style = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE);
+        const DWORD extended = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if (AdjustWindowRectExForDpi(&client, style, GetMenu(hwnd) != NULL, extended, dpi)) {
+            MINMAXINFO *sizes = (MINMAXINFO *)lp;
+            if (w->minimumWidth) sizes->ptMinTrackSize.x = max(sizes->ptMinTrackSize.x, client.right - client.left);
+            if (w->minimumHeight) sizes->ptMinTrackSize.y = max(sizes->ptMinTrackSize.y, client.bottom - client.top);
+        }
+        return result;
+    }
     case WM_NCCALCSIZE:
     case WM_NCPAINT:
         if (GetPropW(hwnd, L"CraHostedContentFullscreen")) return 0;

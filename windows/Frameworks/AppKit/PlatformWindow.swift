@@ -72,6 +72,7 @@ public final class PlatformWindow {
                 app.hostedWindows[handle] = window
                 if let panel = window as? NSPanel { configure(panel: panel) }
                 updateCaption()
+                updateMinimumSize()
                 _ = setAccessory(app.activationPolicy() == .accessory)
                 setApplicationHidden(app.isHidden)
                 updateWindowActivation(app.isActive)
@@ -140,6 +141,11 @@ public final class PlatformWindow {
         if panel.becomesKeyOnlyIfNeeded { options |= CraPanelOnlyKeyIfNeeded.rawValue }
         if panel.isFloatingPanel { options |= CraPanelFloating.rawValue }
         craWindowConfigurePanel(host, UInt32(options))
+    }
+
+    func updateMinimumSize() {
+        let minimum = window.minimumContentSize
+        craWindowSetMinimumContentSize(host, Int32(minimum.width), Int32(minimum.height))
     }
 
     func updateCaption() {

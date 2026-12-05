@@ -122,6 +122,19 @@ open class NSWindow: NSResponder {
         closingAttachment = false
     }
 
+    public var minSize: NSSize = .zero {
+        didSet { platformHost?.updateMinimumSize() }
+    }
+
+    var minimumContentSize: NSSize {
+        func points(_ value: CGFloat) -> CGFloat {
+            let rounded = value.rounded(.up)
+            guard rounded > 0, Int32(exactly: rounded) != nil else { return 0 }
+            return rounded
+        }
+        return NSSize(width: points(minSize.width), height: points(minSize.height))
+    }
+
     public private(set) var frame: NSRect
     public private(set) var backingScaleFactor: CGFloat = 1
     var frameAnimation: WindowAnimation?

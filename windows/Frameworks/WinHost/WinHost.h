@@ -92,6 +92,11 @@ int craRunModalEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitOb
                          CraRunLoopContinue shouldContinue);
 void craWindowClose(CraWindow *window);
 void craWindowInvalidate(CraWindow *window);
+// -1 means the current session's lock state could not be queried.
+int craSessionLockState(void);
+void craStopObservingSessionLock(void);
+void craWindowSetMinimumContentSize(CraWindow *window, int width, int height);
+
 int craSystemHighContrast(void);
 int craSetDesktopBackdrop(CraWindow *window, int enabled);
 void craClearDesktopBackdrop(void *dc, CraRect rect);

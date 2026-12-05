@@ -391,6 +391,14 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $infoBarTest $appOutput
     Write-Host "Built $infoBarTest with the generated typed button actions."
 
+    $mainWindowPresentation = Join-Path $repo 'Sources/Cra/UI/Windows/MainWindowPresentation.swift'
+    $presentationTest = Join-Path $PSScriptRoot 'Tests/WindowPresentation/main.swift'
+    $presentationProof = Join-Path $appOutput 'CraWindowPresentationTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraWindowPresentationTests `
+        -o $presentationProof $mainWindowPresentation $presentationTest @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $presentationProof $appOutput
+    Write-Host "Built $presentationProof from the original main window setup."
+
     $menuCheck = Join-Path $PSScriptRoot 'Tests/MenuInteraction'
     $menuSupport = Join-Path $menuCheck 'Native'
     $menuSupportObject = Join-Path $work 'MenuInteractionSupport.obj'
