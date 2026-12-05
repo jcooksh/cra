@@ -549,20 +549,35 @@ int craSetApplicationWindowMenu(void *requested, void *menu) {
 
 static BOOL keyPressed(UINT key) { return (GetKeyState(key) & 0x8000) != 0; }
 
-static uint32_t appModifierFlags(void) {
+static uint32_t appModifierFlags(BOOL (*pressed)(UINT)) {
     uint32_t flags = 0;
-    const BOOL control = keyPressed(VK_CONTROL), alt = keyPressed(VK_MENU);
-    const BOOL altGr = control && keyPressed(VK_RMENU);
+    const BOOL control = pressed(VK_CONTROL), alt = pressed(VK_MENU);
+    const BOOL altGr = control && pressed(VK_RMENU);
     if (GetKeyState(VK_CAPITAL) & 1) flags |= 1u << 16;
-    if (keyPressed(VK_SHIFT)) flags |= 1u << 17;
+    if (pressed(VK_SHIFT)) flags |= 1u << 17;
     if (alt && !altGr) flags |= 1u << 19;
     if (control && !altGr) flags |= 1u << 20;
     return flags;
 }
 
+static BOOL physicalKeyPressed(UINT key) { return GetAsyncKeyState((int)key) < 0; }
+
+uint32_t craCurrentInputModifiers(void) { return appModifierFlags(physicalKeyPressed); }
+
+uint32_t craPressedMouseButtons(void) {
+    const BOOL swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+    const UINT buttons[] = {swapped ? VK_RBUTTON : VK_LBUTTON, swapped ? VK_LBUTTON : VK_RBUTTON,
+                            VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2};
+    uint32_t mask = 0;
+    for (unsigned index = 0; index < ARRAYSIZE(buttons); ++index) {
+        if (physicalKeyPressed(buttons[index])) mask |= 1u << index;
+    }
+    return mask;
+}
+
 static void addInputMetadata(CraHostEvent *event) {
     event->eventAge = (GetTickCount() - (DWORD)GetMessageTime()) / 1000.0;
-    event->keyModifiers = appModifierFlags();
+    event->keyModifiers = appModifierFlags(keyPressed);
 }
 
 static CraHostEvent eventFor(HWND hwnd, enum CraEvent kind) {

@@ -97,6 +97,22 @@ private final class FrameworkChecks {
     }
 
     func px(_ n: CGFloat) -> Int32 { Int32((n * native.scale).rounded()) }
+    private func readsCurrentInput() -> Bool {
+        guard let handle = native.handle, testHoldInputState(handle) != 0 else { return false }
+        func matches(pressed: Bool) -> Bool {
+            let deadline = Date().addingTimeInterval(0.5)
+            repeat {
+                if NSEvent.modifierFlags.contains(.command) == pressed,
+                   (NSEvent.pressedMouseButtons & 4 != 0) == pressed { return true }
+                Thread.sleep(forTimeInterval: 0.005)
+            } while Date() < deadline
+            return false
+        }
+        let held = matches(pressed: true)
+        testReleaseInputState()
+        return matches(pressed: false) && held && NSEvent.doubleClickInterval > 0
+    }
+
     func paint(_ dc: UnsafeMutableRawPointer) {
         func text(_ title: String, _ x: Int, _ y: Int, _ font: Int) {
             (Array(title.utf16) + [0]).withUnsafeBufferPointer {
@@ -171,6 +187,7 @@ private final class FrameworkChecks {
                 check(checkAppKitObservation(), "AppKit exposes Swift Observation and tracks selected item changes")
             }
             for (passed, message) in checkWeakCollections() { check(passed, message) }
+            check(readsCurrentInput(), "Live Windows Ctrl and middle-button state reaches the original AppKit queries")
             check(near(colorPixel, 0xf1645d), "original BrandMark color pixels \(String(describing: colorPixel))")
             check(libraryRendered, "all six original library icons paint, clip and composite on the native device context")
             check(near(monoPixel, 0), "original BrandMark monochrome pixels \(String(describing: monoPixel))")

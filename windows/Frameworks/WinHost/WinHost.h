@@ -42,6 +42,8 @@ typedef int (*CraWindowCallback)(CraWindow *, const CraHostEvent *, void *);
 int32_t craReadSystemDarkAppearance(void);
 typedef enum { CraHapticGeneric, CraHapticAlignment, CraHapticLevelChange } CraHapticPattern;
 /* -1 without the Windows API, 0 without a capable device, 1 when supported. */
+uint32_t craCurrentInputModifiers(void);
+uint32_t craPressedMouseButtons(void);
 int craInputHapticsStatus(void);
 int craPerformInputHaptic(CraHapticPattern pattern);
 void craWindowSetShadow(CraWindow *window, int enabled);

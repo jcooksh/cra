@@ -347,6 +347,10 @@ public extension NSApplication {
 }
 
 public extension NSEvent {
+    static var pressedMouseButtons: Int { Int(craPressedMouseButtons()) }
+    static var modifierFlags: ModifierFlags { ModifierFlags(rawValue: UInt(craCurrentInputModifiers())) }
+    static var doubleClickInterval: TimeInterval { TimeInterval(GetDoubleClickTime()) / 1000 }
+
     @MainActor static var mouseLocation: NSPoint {
         var cursor = POINT()
         guard GetCursorPos(&cursor), let screen = NSScreen.screen(atNative: cursor) else { return .zero }

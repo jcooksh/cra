@@ -2,6 +2,8 @@
 
 int testWindowIsVisibleOnPrimary(void *window);
 int testIsForeground(void *window);
+int testHoldInputState(void *window);
+void testReleaseInputState(void);
 int testShowPointer(void *window, int x, int y);
 enum TestInput { TestMove, TestDown, TestDrag, TestUp, TestDoubleClick, TestHorizontalWheel };
 void testSendInput(void *window, enum TestInput type, int x, int y);

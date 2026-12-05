@@ -13,6 +13,37 @@ int testShowPointer(void *window, int x, int y) {
     POINT p = {x, y};
     return ClientToScreen(window, &p) && SetCursorPos(p.x, p.y);
 }
+static INPUT controlAndMiddleKey(unsigned index, BOOL release) {
+    INPUT input = {0};
+    if (index == 0) {
+        input.type = INPUT_KEYBOARD;
+        input.ki.wVk = VK_LCONTROL;
+        input.ki.dwFlags = release ? KEYEVENTF_KEYUP : 0;
+    } else {
+        input.type = INPUT_MOUSE;
+        input.mi.dwFlags = release ? MOUSEEVENTF_MIDDLEUP : MOUSEEVENTF_MIDDLEDOWN;
+    }
+    return input;
+}
+
+int testHoldInputState(void *window) {
+    if (GetForegroundWindow() != window || GetAsyncKeyState(VK_CONTROL) < 0 ||
+        GetAsyncKeyState(VK_MBUTTON) < 0 || !testShowPointer(window, 50, 50)) return 0;
+    POINT cursor;
+    if (!GetCursorPos(&cursor) || GetAncestor(WindowFromPoint(cursor), GA_ROOT) != window) return 0;
+    INPUT input[] = {controlAndMiddleKey(0, FALSE), controlAndMiddleKey(1, FALSE)};
+    UINT sent = SendInput(2, input, sizeof(INPUT));
+    if (sent == 1) {
+        INPUT up = controlAndMiddleKey(0, TRUE);
+        SendInput(1, &up, sizeof(INPUT));
+    }
+    return sent == 2;
+}
+
+void testReleaseInputState(void) {
+    INPUT input[] = {controlAndMiddleKey(1, TRUE), controlAndMiddleKey(0, TRUE)};
+    SendInput(2, input, sizeof(INPUT));
+}
 void testSendInput(void *window, enum TestInput type, int x, int y) {
     UINT msg;
     WPARAM state = 0;
