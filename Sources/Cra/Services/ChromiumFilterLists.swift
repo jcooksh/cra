@@ -1,5 +1,8 @@
 import CraCEF
+import Dispatch
+#if os(macOS)
 import Darwin
+#endif
 import Foundation
 
 /// Runs the user's ABP rules in Chromium's own request pipeline. The signed bundle supplies
@@ -7,11 +10,12 @@ import Foundation
 enum ChromiumFilterLists {
     static let extensionID = ChromiumFilterMessageHost.extensionID
     static let origin = ChromiumFilterMessageHost.origin
-    private static let host = "dk.kildahl.cra.filters"
     static var directory: URL { AppPaths.supportDir.appendingPathComponent("NetworkFilters", isDirectory: true) }
     static var available = false // set once before Chromium starts
 
+    #if os(macOS)
     static func install() throws -> String {
+        let host = "dk.kildahl.cra.filters"
         let fm = FileManager.default
         let dir = directory
         guard let source = Bundle.main.resourceURL?.appendingPathComponent("blocklist/chromium"),
@@ -62,6 +66,8 @@ enum ChromiumFilterLists {
         }
     }
 
+    #endif
+
     private struct Snapshot: Encodable {
         let revision: String
         let rules: [DesktopNetworkRules.Rule]
@@ -73,19 +79,34 @@ enum ChromiumFilterLists {
     static func publish(_ rules: [DesktopNetworkRules.Rule], siteExceptions: [DesktopNetworkRules.Rule] = []) throws -> String {
         let revision = UUID().uuidString
         let encoder = JSONEncoder()
-        try encoder.encode(Snapshot(revision: revision, rules: rules, siteExceptions: siteExceptions)).write(to: directory.appendingPathComponent("rules.json"), options: .atomic)
+        let snapshot = try encoder.encode(Snapshot(revision: revision, rules: rules, siteExceptions: siteExceptions))
+        #if os(Windows)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try encoder.encode(["revision": revision]).write(to: directory.appendingPathComponent("revision.json"), options: .atomic)
+        let accepted = onBrowserUI {
+            if rules.isEmpty { return CraCEFRuntime.deactivateHostedFilter() }
+            return CraCEFRuntime.publishHostedFilter(revision: revision, rules: snapshot)
+        }
+        guard accepted else { throw CocoaError(.featureUnsupported) }
+        #else
+        try snapshot.write(to: directory.appendingPathComponent("rules.json"), options: .atomic)
         try encoder.encode(["revision": revision]).write(to: directory.appendingPathComponent("revision.json"), options: .atomic)
         expectNetworkRules(!rules.isEmpty)
+        #endif
         return revision
     }
 
     /// Frameworks that provision the helper per profile also wait for its first
     /// ruleset before navigating in a new profile. The setter is thread-safe.
     static func expectNetworkRules(_ expected: Bool) {
+        #if os(Windows)
+        if !expected { onBrowserUI { _ = CraCEFRuntime.deactivateHostedFilter() } }
+        #else
         let selector = NSSelectorFromString("setBundledNetworkRulesExpected:")
         if CraCEFRuntime.responds(to: selector) {
             CraCEFRuntime.setBundledNetworkRulesExpected(expected)
         }
+        #endif
     }
 
     static func isCurrent(_ revision: String) -> Bool {
@@ -93,9 +114,40 @@ enum ChromiumFilterLists {
         return (try? JSONDecoder().decode([String: String].self, from: data))?["revision"] == revision
     }
 
+    #if os(Windows)
+    enum Acknowledgement {
+        case pending, applied, failed
+    }
+
+    @MainActor static func acknowledgement(for revision: String) -> Acknowledgement {
+        switch CraCEFRuntime.inspectHostedFilter(revision: revision) {
+        case .pending:
+            return .pending
+        case .failed:
+            return .failed
+        case .staged(let directories):
+            var allApplied = true
+            for directory in directories {
+                if (try? String(contentsOf: directory.appendingPathComponent("failed"), encoding: .utf8)) == revision {
+                    return .failed
+                }
+                if (try? String(contentsOf: directory.appendingPathComponent("applied"), encoding: .utf8)) != revision {
+                    allApplied = false
+                }
+            }
+            return allApplied ? .applied : .pending
+        }
+    }
+
+    private static func onBrowserUI<Result: Sendable>(_ work: @MainActor () -> Result) -> Result {
+        if Thread.isMainThread { return MainActor.assumeIsolated { work() } }
+        return DispatchQueue.main.sync { work() }
+    }
+    #else
     /// Chromium launches a separate copy of the app on macOS for this port.
     static func watch() -> Never {
         guard let path = ProcessInfo.processInfo.environment["CRA_NETWORK_FILTER_DIR"] else { exit(1) }
         ChromiumFilterMessageHost.watch(directory: URL(fileURLWithPath: path, isDirectory: true))
     }
+    #endif
 }

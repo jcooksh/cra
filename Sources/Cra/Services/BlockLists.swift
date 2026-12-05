@@ -325,8 +325,13 @@ final class BlockLists {
     /// Chromium has swapped rules atomically. A superseded acknowledgement cannot change the engine.
     private func confirm(_ revision: String, key: [String], hasNetworkRules: Bool, filters: AcceptedFilters, fallback: [String], notice: String?) {
         networkFailure = notice
-        if !hasNetworkRules && CraCEFRuntime.responds(to: NSSelectorFromString("synchronizeBundledNetworkFilter")) {
-            CraCEFRuntime.synchronizeBundledNetworkFilter()
+        #if os(Windows)
+        let synchronized = !hasNetworkRules
+        #else
+        let synchronized = !hasNetworkRules && CraCEFRuntime.responds(to: NSSelectorFromString("synchronizeBundledNetworkFilter"))
+        if synchronized { CraCEFRuntime.synchronizeBundledNetworkFilter() }
+        #endif
+        if synchronized {
             queue.async {
                 guard ChromiumFilterLists.isCurrent(revision) else { return }
                 Self.chromiumOwnsDomains = false
@@ -339,22 +344,32 @@ final class BlockLists {
         Task { [weak self] in
             for _ in 0..<100 {
                 guard let self, publishedKey == key else { return }
+                #if os(Windows)
+                let acknowledgement = ChromiumFilterLists.acknowledgement(for: revision)
+                let applied = acknowledgement == .applied
+                let failed = acknowledgement == .failed
+                #else
                 let folder = ChromiumFilterLists.directory
-                if (try? String(contentsOf: folder.appendingPathComponent("applied"), encoding: .utf8)) == revision {
+                let applied = (try? String(contentsOf: folder.appendingPathComponent("applied"), encoding: .utf8)) == revision
+                let failed = (try? String(contentsOf: folder.appendingPathComponent("failed"), encoding: .utf8)) == revision
+                #endif
+                if applied {
                     queue.async {
                         guard ChromiumFilterLists.isCurrent(revision) else { return }
                         if notice == nil { Self.keep(filters) }
+                        #if os(macOS)
                         if hasNetworkRules {
                             Self.setNativeDomains([])
                             Self.chromiumOwnsDomains = true
                         } else {
                             Self.chromiumOwnsDomains = false
                         }
+                        #endif
                         CraLog.note("network filter revision active: " + revision)
                     }
                     return
                 }
-                if (try? String(contentsOf: folder.appendingPathComponent("failed"), encoding: .utf8)) == revision { break }
+                if failed { break }
                 try? await Task.sleep(nanoseconds: 200_000_000)
             }
             guard let self, publishedKey == key else { return }

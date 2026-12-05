@@ -5,7 +5,9 @@ import Sparkle
 #endif
 
 func runCraApplication(arguments: [String] = CommandLine.arguments) {
+    #if os(macOS)
     if arguments.dropFirst().first == ChromiumFilterLists.origin { ChromiumFilterLists.watch() }
+    #endif
     // Chromium's DevTools pipe (extension buttons' popups) can only use descriptors 3 and 4: hold them before AppKit
     // or anything else opens a file, and let go just before Chromium starts (#752).
     let pipeDescriptorsAtLaunch = DevToolsPipeDescriptors.reserve()
@@ -86,6 +88,7 @@ func runCraApplication(arguments: [String] = CommandLine.arguments) {
         #endif
 
         let extensions = ExtensionStore.loadList(profileIsFree: profileIsFree)
+        #if os(macOS)
         var paths = extensions.paths
         var scopes = extensions.profiles
         if profileIsFree && EngineFramework.isChromiumEngine {
@@ -94,7 +97,11 @@ func runCraApplication(arguments: [String] = CommandLine.arguments) {
                 scopes = scopes.map { $0 + ",*" }
             } catch { CraLog.note("network filter setup failed: " + error.localizedDescription) }
         }
-        #if os(Windows)
+        #else
+        // Enable the bundled filter only after validating the hosted browser
+        // startup, per-profile acknowledgement and fallback together.
+        let paths = extensions.paths
+        let scopes = extensions.profiles
         profileMaintenance?.finish()
         #endif
         CraCEFRuntime.setExtensionPaths(paths, profiles: scopes)
@@ -135,8 +142,8 @@ func runCraApplication(arguments: [String] = CommandLine.arguments) {
         var ready = false
         CraCEFRuntime.whenReady {
             ready = true
-            ChromiumFilterLists.finishStartupProfileInstall()
             #if os(macOS)
+            ChromiumFilterLists.finishStartupProfileInstall()
             ChromiumBluetoothCache.install()
             #endif
             #if os(macOS)
