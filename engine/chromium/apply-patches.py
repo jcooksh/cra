@@ -97,12 +97,16 @@ WINDOWS_SOURCES = {
     "cra/hosted_browser.h": "cra/hosted_browser.h",
     "cra/page_history.cc": "cra/page_history.cc",
     "cra/page_history.h": "cra/page_history.h",
-    # The native Windows bridge is mirrored into Chromium under the same path.
-    **{path.relative_to(HERE).as_posix(): path.relative_to(HERE).as_posix()
-       for path in (HERE / "cra/windows").iterdir() if path.suffix in {".cc", ".h"} and path.is_file()},
     "content/public/browser/cra_viewport_input_win.h": "hooks/cra_viewport_input_win.h",
     "content/browser/renderer_host/cra_viewport_input_impl_win.h": "hooks/cra_viewport_input_impl_win.h",
 }
+
+
+# The native Windows bridge is mirrored into Chromium under the same path.
+for source in sorted(HERE.glob("cra/windows/*")):
+    if source.is_file() and source.suffix in {".cc", ".h"}:
+        relative = source.relative_to(HERE).as_posix()
+        WINDOWS_SOURCES[relative] = relative
 
 
 def hook(work: pathlib.Path, hooks: list) -> None:
