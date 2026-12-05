@@ -21,8 +21,29 @@ private final class HostingButtonTarget {
     var invoke: (() -> Void)?
 }
 
-private final class HostingButton: NSButton {
+private final class HostingButton: NSButton, HostingMountContainer {
     var shortcut: KeyboardShortcut?
+    private let hostedLabel = HostedMount()
+
+    func setLabel(_ label: HostedPresentation?, disabled: Bool) {
+        hostedLabel.render(label, in: self, disabled: disabled)
+        needsLayout = true
+    }
+
+    func unmountHostedChildren() { hostedLabel.unmount() }
+
+    override var fittingSize: NSSize {
+        hostedLabel.isPresent ? hostedLabel.minimumSize(horizontal: true) : super.fittingSize
+    }
+
+    override func layout() {
+        super.layout()
+        hostedLabel.place(in: bounds)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
 
     @MainActor override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard isEnabled, !event.isARepeat, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
@@ -50,11 +71,18 @@ private final class HostingTextFieldDelegate: NSTextFieldDelegate {
     func controlTextDidBeginEditing(_ notification: Notification) { field?.focus?.update(true) }
 
     func controlTextDidEndEditing(_ notification: Notification) { field?.focus?.update(false) }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard commandSelector == Selector("insertNewline:"), let submit = field?.submit else { return false }
+        submit()
+        return true
+    }
 }
 
 private final class HostingTextField: NSTextField {
     var text: Binding<String>?
     var focus: HostedFocus?
+    var submit: (() -> Void)?
     private var focusUpdatePending = false
     private lazy var editorDelegate = MainActor.assumeIsolated { HostingTextFieldDelegate(field: self) }
 
@@ -243,11 +271,21 @@ private final class HostingNativeView: NSView, HostingMountContainer {
     }
 }
 
+private final class HostingHover: NSResponder {
+    var changed: (Bool) -> Void = { _ in }
+    lazy var area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                   owner: self, userInfo: nil)
+
+    override func mouseEntered(with event: NSEvent) { changed(true) }
+    override func mouseExited(with event: NSEvent) { changed(false) }
+}
+
 private final class HostedMount {
     private let buttonTarget = HostingButtonTarget()
     private(set) var view: NSView?
     private var description: HostedPresentation?
     private var shapeMask: CAShapeLayer?
+    private var hover: HostingHover?
 
     var isPresent: Bool { description != nil }
 
@@ -382,10 +420,22 @@ private final class HostedMount {
             let view = self.view as? HostingTextField ?? HostingTextField(frame: .zero)
             view.text = field.text
             view.focus = description?.focus
+            view.submit = description?.submit
+            view.isBordered = field.bordered
+            view.font = field.nativeFont
+            view.textColor = field.foregroundColor
             if view.isEditable == isDisabled { view.isEditable = !isDisabled }
             view.stringValue = value
-            let prompt = field.prompt?.string ?? field.title
-            if view.placeholderString != prompt { view.placeholderString = prompt }
+            if let prompt = field.prompt, let color = prompt.foregroundColor {
+                let attributed = NSAttributedString(string: prompt.string, attributes: [.foregroundColor: color])
+                if view.placeholderAttributedString?.isEqual(to: attributed) != true {
+                    view.placeholderAttributedString = attributed
+                }
+            } else {
+                if view.placeholderAttributedString != nil { view.placeholderAttributedString = nil }
+                let prompt = field.prompt?.string ?? field.title
+                if view.placeholderString != prompt { view.placeholderString = prompt }
+            }
             mount(view, in: parent)
             view.scheduleFocusUpdate()
         case .native(let description):
@@ -451,21 +501,29 @@ private final class HostedMount {
             let view = self.view as? HostingButton ?? HostingButton()
             switch label {
             case .text(let text):
+                view.setLabel(nil, disabled: isDisabled)
                 view.title = text.string
                 view.image = nil
                 view.imagePosition = .noImage
                 view.font = text.nativeFont
                 view.contentTintColor = text.foregroundColor ?? (text.foreground == .secondary ? .secondaryLabelColor : nil)
             case .image(let image):
+                view.setLabel(nil, disabled: isDisabled)
                 view.title = description?.label ?? image.image?.accessibilityDescription ?? ""
                 view.image = image.image
                 view.imagePosition = .imageOnly
                 view.font = nil
                 view.contentTintColor = image.foregroundColor ?? (image.foreground == .secondary ? .secondaryLabelColor : nil)
+            case .content(let label):
+                view.setLabel(label, disabled: isDisabled)
+                view.title = description?.label ?? ""
+                view.image = nil
+                view.imagePosition = .noImage
             }
             view.controlSize = description?.controlSize ?? .regular
             view.isBordered = description?.borderless != true
-            view.showsTitle = description?.hidesButtonTitle != true
+            if case .content = label { view.showsTitle = false }
+            else { view.showsTitle = description?.hidesButtonTitle != true }
             view.isEnabled = !isDisabled
             view.setButtonType(checked == nil ? .momentaryPushIn : .switch)
             view.state = checked == true ? .on : .off
@@ -480,6 +538,18 @@ private final class HostedMount {
             renderStack(.vertical(.center, 8), children: children, parent: parent, disabled: isDisabled)
         case .spacer, nil:
             mount(nil, in: parent)
+        }
+        view?.participatesInHitTesting = description?.allowsHitTesting != false
+        if let view, let changed = description?.hover {
+            if hover == nil {
+                let tracking = HostingHover()
+                hover = tracking
+                view.addTrackingArea(tracking.area)
+            }
+            hover?.changed = changed
+        } else if let hover {
+            view?.removeTrackingArea(hover.area)
+            self.hover = nil
         }
         view?.toolTip = description?.help
         view?.setAccessibilityLabel(description?.label)
@@ -527,6 +597,8 @@ private final class HostedMount {
 
     func unmount() {
         let previous = view
+        if let hover { previous?.removeTrackingArea(hover.area) }
+        hover = nil
         view = nil
         shapeMask = nil
         (previous as? HostingMountContainer)?.unmountHostedChildren()
@@ -843,8 +915,14 @@ open class NSHostingView<Content: View>: NSView {
                                  width: width, height: height))
     }
 
+    @MainActor open override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        render()
+    }
+
     @MainActor open override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if let window, window.backingScaleFactor != 1 { render() }
         state.updateSubscriptions(attached: window != nil)
         state.updateVisibility(window != nil)
         if window == nil { updateSheets() }
@@ -906,6 +984,7 @@ open class NSHostingView<Content: View>: NSView {
         renderGeneration += 1
         let generation = renderGeneration
         var environment = EnvironmentValues()
+        environment.displayScale = window?.backingScaleFactor ?? 1
         environment.colorScheme = MainActor.assumeIsolated {
             effectiveAppearance.name == .darkAqua ? .dark : .light
         }

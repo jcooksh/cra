@@ -573,8 +573,10 @@ open class NSView: NSResponder {
         return (transform.concatenating(parent.0), changed || frame != frameRect || parent.1)
     }
 
+    @_spi(WindowsHosting) public var participatesInHitTesting = true
+
     open func hitTest(_ point: NSPoint) -> NSView? {
-        guard !isHiddenOrHasHiddenAncestor else { return nil }
+        guard participatesInHitTesting, !isHiddenOrHasHiddenAncestor else { return nil }
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
         for child in subviews.reversed() where !child.isHidden {
@@ -646,7 +648,7 @@ open class NSView: NSResponder {
     }
 
     func collectTrackingAreas(at point: NSPoint, key: Bool, into result: inout [NSTrackingArea]) {
-        guard !isHidden else { return }
+        guard participatesInHitTesting, !isHidden else { return }
         if trackingAreasDirty {
             trackingAreasDirty = false
             updateTrackingAreas()

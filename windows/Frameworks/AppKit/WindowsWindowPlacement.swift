@@ -32,6 +32,11 @@ public extension NSWindow {
                         width: frame.width, height: frame.height), display: false, on: screen)
     }
 
+    @MainActor func setContentSize(_ size: NSSize) {
+        let height = max(size.height, minimumContentSize.height)
+        setFrame(NSRect(x: frame.minX, y: frame.maxY - height, width: size.width, height: height), display: true)
+    }
+
     @MainActor func setFrameOrigin(_ origin: NSPoint) {
         setFrame(NSRect(origin: origin, size: frame.size), display: false)
     }

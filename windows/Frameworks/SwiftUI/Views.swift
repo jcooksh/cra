@@ -246,6 +246,9 @@ public struct ModifiedView<Content: View>: View {
         case font(Font?)
         case lineLimit(Int?)
         case lineSpacing(CGFloat)
+        case onSubmit(() -> Void)
+        case onHover((Bool) -> Void)
+        case allowsHitTesting(Bool)
         case id(AnyHashable)
         case flexibleFrame(minWidth: CGFloat?, maxWidth: CGFloat?, minHeight: CGFloat?, maxHeight: CGFloat?, alignment: Alignment)
     }
@@ -443,6 +446,14 @@ public struct Text: View {
     public func foregroundStyle(_ style: HierarchicalShapeStyle) -> Text {
         var result = self
         result.foreground = style
+        result.foregroundColor = nil
+        return result
+    }
+
+    public func foregroundStyle(_ color: Color) -> Text {
+        var result = self
+        result.foregroundColor = color.native
+        result.foreground = nil
         return result
     }
 
@@ -477,6 +488,9 @@ public struct PlainButtonStyle {
 }
 
 public struct TextField: View {
+    var bordered = true
+    var nativeFont: NSFont?
+    var foregroundColor: NSColor?
     let title: String
     let text: Binding<String>
     let prompt: Text?
@@ -494,9 +508,22 @@ public struct RoundedBorderTextFieldStyle {
     public static var roundedBorder: Self { Self() }
 }
 
+public struct PlainTextFieldStyle {
+    public static var plain: Self { Self() }
+}
+
 public extension TextField {
-    // The Win32 EDIT control drawn by the host carries its native border.
-    func textFieldStyle(_ style: RoundedBorderTextFieldStyle) -> Self { self }
+    func textFieldStyle(_ style: RoundedBorderTextFieldStyle) -> Self {
+        var copy = self
+        copy.bordered = true
+        return copy
+    }
+
+    func textFieldStyle(_ style: PlainTextFieldStyle) -> Self {
+        var copy = self
+        copy.bordered = false
+        return copy
+    }
 }
 
 public enum ButtonRole { case cancel, destructive }
@@ -705,6 +732,7 @@ struct HostedIdentity {
     var scrollIndicatorVisibility = ScrollIndicatorVisibility.automatic
     var font: Font?
     var paragraph: HostedParagraphStyle?
+    var submit: (() -> Void)?
 
     func bindProperties<T>(of value: T) {
         let view = ObjectIdentifier(T.self)
@@ -818,6 +846,9 @@ struct HostedPresentation {
     var padding = Padding()
     var shortcut: KeyboardShortcut?
     var focus: HostedFocus?
+    var submit: (() -> Void)?
+    var hover: ((Bool) -> Void)?
+    var allowsHitTesting = true
     var tag: AnyHashable?
     var id: AnyHashable?
     var structuralPath: [HostedPosition] = []
@@ -859,9 +890,10 @@ struct HostedPresentation {
     }
 }
 
-enum HostedButtonLabel {
+indirect enum HostedButtonLabel {
     case image(Image)
     case text(Text)
+    case content(HostedPresentation)
 }
 
 enum HostedStack {
@@ -1050,7 +1082,7 @@ extension Text: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         var copy = self
         copy.foreground = foreground ?? identity.foreground
-        copy.foregroundColor = foreground == nil ? identity.foregroundColor : nil
+        copy.foregroundColor = foregroundColor ?? (foreground == nil ? identity.foregroundColor : nil)
         copy.nativeFont = nativeFont ?? identity.font?.native
         copy.paragraph = identity.paragraph
         return HostedPresentation(content: .text(copy))
@@ -1156,7 +1188,11 @@ extension Picker: HostedView {
 
 extension TextField: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
-        HostedPresentation(content: .textField(self, value: text.wrappedValue))
+        var copy = self
+        copy.nativeFont = identity.font?.native
+        copy.foregroundColor = identity.foregroundColor ??
+            (identity.foreground == .secondary ? .secondaryLabelColor : nil)
+        return HostedPresentation(content: .textField(copy, value: text.wrappedValue), submit: identity.submit)
     }
 }
 
@@ -1167,7 +1203,8 @@ extension Button: HostedView {
         switch presentation.content {
         case .text(let text): rendered = .text(text)
         case .image(let image): rendered = .image(image)
-        default: return nil
+        default:
+            return HostedPresentation(content: .button(.content(presentation), checked: nil, action: action))
         }
         presentation.content = .button(rendered, checked: nil, action: action)
         return presentation
@@ -1216,6 +1253,9 @@ extension ModifiedView: HostedView {
             child.scrollIndicatorVisibility = visibility
         case .font(let font):
             child.font = font
+        case .onSubmit(let action):
+            let outer = child.submit
+            child.submit = { action(); outer?() }
         case .lineLimit(let limit):
             var style = child.paragraph ?? HostedParagraphStyle()
             style.lineLimit = max(0, limit ?? 0)
@@ -1265,6 +1305,12 @@ extension ModifiedView: HostedView {
             case .keyboardShortcut(let shortcut):
                 presentation.shortcut = shortcut
             case .onAppear, .environment, .environmentValue, .scrollIndicators:
+                break
+            case .onHover(let action):
+                presentation.hover = action
+            case .allowsHitTesting(let enabled):
+                presentation.allowsHitTesting = presentation.allowsHitTesting && enabled
+            case .onSubmit:
                 break
             case .help(let help):
                 presentation.help = help
