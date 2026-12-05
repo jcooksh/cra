@@ -64,3 +64,24 @@ diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
        "//chrome/browser/win/isolated_browser:isolated_browser_support",
        "//chrome/chrome_elf",
        "//chrome/common:buildflags",
+diff --git a/chrome/app/chrome_main.cc b/chrome/app/chrome_main.cc
+--- a/chrome/app/chrome_main.cc
++++ b/chrome/app/chrome_main.cc
+@@ -230,6 +230,17 @@
+ #endif
+ 
++#if BUILDFLAG(IS_WIN)
++  // Swift distinguishes a delivered URL from an engine startup failure.
++  // Keep this value before ContentMain tears down process-global state.
++  const bool cra_host = command_line->HasSwitch("cra-hosted-browser") &&
++                        !command_line->HasSwitch("type");
++#endif
+   int rv = content::ContentMain(std::move(params));
+ 
++#if BUILDFLAG(IS_WIN)
++  if (cra_host && rv == CHROME_RESULT_CODE_NORMAL_EXIT_PROCESS_NOTIFIED) {
++    return rv;
++  }
++#endif
+   if (IsNormalResultCode(static_cast<ResultCode>(rv))) {
+     return content::RESULT_CODE_NORMAL_EXIT;

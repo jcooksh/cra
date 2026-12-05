@@ -36,6 +36,7 @@ public enum CraWindowsBrowserHost {
                 defer { _ = FreeLibrary(dispatch) }
                 guard session.registerLifecycle(dispatch: dispatch) else { return 1 }
                 launch()
+                if session.result == session.processNotifiedExitCode { return 0 }
                 return session.result ?? 1
             }
         }
