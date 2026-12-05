@@ -341,6 +341,7 @@ public extension View {
         ModifiedView(content: self, modifier: .foreground(style))
     }
 
+    @_disfavoredOverload
     func foregroundStyle(_ color: Color) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .foregroundColor(color))
     }
@@ -466,6 +467,7 @@ public struct Text: View {
         return result
     }
 
+    @_disfavoredOverload
     public func foregroundStyle(_ color: Color) -> Text {
         var result = self
         result.foregroundColor = color.native

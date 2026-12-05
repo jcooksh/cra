@@ -107,18 +107,58 @@ public enum NSLineBreakMode {
 }
 
 public extension NSColor {
-    static let windowBackgroundColor = NSColor(name: "windowBackgroundColor") { _ in system(CraWindowBackground) }
-    static var labelColor: NSColor { system(CraLabelInk) }
-    static let textColor = NSColor(name: "textColor") { _ in system(CraLabelInk) }
+    static let windowBackgroundColor = adaptiveSystem(.windowBackground, dark: 0x202020)
+    static let labelColor = adaptiveSystem(.label, dark: 0xF5F5F5)
+    static let textColor = labelColor
     static let selectedTextBackgroundColor = NSColor(name: "selectedTextBackgroundColor") { _ in system(CraSelectionFill) }
     static let unemphasizedSelectedTextBackgroundColor = NSColor(name: "unemphasizedSelectedTextBackgroundColor") { _ in system(CraInactiveSelectionFill) }
     static let selectedTextColor = NSColor(name: "selectedTextColor") { _ in system(CraSelectionInk) }
-    static var separatorColor: NSColor { system(CraSeparator) }
-    static var secondaryLabelColor: NSColor { system(CraSecondaryInk) }
-    static var linkColor: NSColor { system(CraLinkInk) }
+    static let separatorColor = adaptiveSystem(.separator, dark: 0x555555)
+    static let secondaryLabelColor = adaptiveSystem(.secondary, dark: 0xB9B9B9)
+    static let tertiaryLabelColor = labelColor.multiplyingAlpha(by: 0.40)
+    static let linkColor = adaptiveSystem(.link, dark: 0x69B6FF)
+    static let controlAccentColor = NSColor(name: "controlAccentColor") { _ in system(CraSelectionFill) }
 
-    private static func system(_ role: CraControlColor) -> NSColor {
-        let rgb = craControlColor(role)
+    static let systemRed = adaptiveTint(light: 0xFF3B30, dark: 0xFF453A)
+    static let systemGreen = adaptiveTint(light: 0x28A745, dark: 0x30D158)
+    static let systemOrange = adaptiveTint(light: 0xFF9500, dark: 0xFF9F0A)
+    static let systemYellow = adaptiveTint(light: 0xFFCC00, dark: 0xFFD60A)
+    static let systemPurple = adaptiveTint(light: 0xAF52DE, dark: 0xBF5AF2)
+    static let systemTeal = adaptiveTint(light: 0x30B0C7, dark: 0x40CBE0)
+
+    // Keep the user's native system colors in light and contrast themes.
+    private enum SystemColorRole: Sendable {
+        case windowBackground, label, separator, secondary, link
+
+        var native: CraControlColor {
+            switch self {
+            case .windowBackground: CraWindowBackground
+            case .label: CraLabelInk
+            case .separator: CraSeparator
+            case .secondary: CraSecondaryInk
+            case .link: CraLinkInk
+            }
+        }
+    }
+
+    private static func adaptiveSystem(_ role: SystemColorRole, dark: UInt32) -> NSColor {
+        NSColor(name: nil) { appearance in
+            if appearance.name == .darkAqua, craSystemHighContrast() == 0 {
+                return rgb(dark)
+            }
+            return system(role.native)
+        }
+    }
+
+    private static func adaptiveTint(light: UInt32, dark: UInt32) -> NSColor {
+        NSColor(name: nil) { rgb($0.name == .darkAqua ? dark : light) }
+    }
+
+    fileprivate static func system(_ role: CraControlColor) -> NSColor {
+        rgb(craControlColor(role))
+    }
+
+    private static func rgb(_ rgb: UInt32) -> NSColor {
         return NSColor(red: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
                        blue: CGFloat(rgb & 255) / 255, alpha: 1)
     }
@@ -542,10 +582,13 @@ open class NSButton: NSControl {
 
 extension NSButton: NativeControlDrawing {
     fileprivate var controlAppearance: ControlAppearance {
-        let color = isEnabled ? contentTintColor ?? .labelColor : .secondaryLabelColor
         let nativeButton: CraControlButton
         if buttonType == .switch { nativeButton = state == .on ? CraCheckedCheckbox : CraCheckbox }
         else { nativeButton = isBordered ? CraPushButton : CraNotAButton }
+        // Win32 draws a native push-button face using its system palette.
+        let titleColor: NSColor = nativeButton == CraPushButton ? .system(CraLabelInk) : .labelColor
+        let disabledColor: NSColor = nativeButton == CraPushButton ? .system(CraSecondaryInk) : .secondaryLabelColor
+        let color = isEnabled ? contentTintColor ?? titleColor : disabledColor
         return ControlAppearance(text: showsTitle ? title : "", font: buttonFont, color: color, alignment: buttonType == .switch ? .left : .center,
                                  button: nativeButton, pressed: pressed,
                                  closeIcon: imagePosition == .imageOnly && image?.systemSymbolName == "xmark",

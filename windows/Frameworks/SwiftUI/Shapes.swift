@@ -23,6 +23,14 @@ public struct Color: View {
     public static var black: Color { Color(red: 0, green: 0, blue: 0) }
     public static var clear: Color { Color(red: 0, green: 0, blue: 0, opacity: 0) }
 
+    public static let primary = Color(nsColor: .labelColor)
+    public static let secondary = Color(nsColor: .secondaryLabelColor)
+    public static let accentColor = Color(nsColor: .controlAccentColor)
+    public static let gray = Color(nsColor: .gray)
+    public static let green = Color(nsColor: .systemGreen)
+    public static let orange = Color(nsColor: .systemOrange)
+    public static let red = Color(nsColor: .systemRed)
+
     public func opacity(_ opacity: Double) -> Color {
         Color(nsColor: native.multiplyingAlpha(by: max(0, min(1, opacity))))
     }
