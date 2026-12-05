@@ -399,6 +399,21 @@ open class CraBrowser: NSObject {
         return actual.caseInsensitiveCompare(expected) == .orderedSame
     }
 
+    public func extensionActionMenuItems(_ id: String) -> [[String: Any]] {
+        guard !isIncognito, !isWindowless, !isSpare, !closing, !isClosed, let native,
+              CraCEFRuntime.isHostedExtensionID(id) else { return [] }
+        return native.api.extensionActionMenu(of: native.page, id: id)
+    }
+
+    public func runExtensionMenuItem(_ itemID: String, extension id: String, navigation: Int) -> Bool {
+        guard !isIncognito, !isWindowless, !isSpare, !closing, !isClosed, let native,
+              let run = native.api.runExtensionActionMenu, CraCEFRuntime.isHostedExtensionID(id),
+              let navigation = Int32(exactly: navigation), !itemID.isEmpty, !itemID.utf8.contains(0) else { return false }
+        return id.withCString { extensionID in
+            itemID.withCString { run(native.page, extensionID, id.utf8.count, $0, navigation) == 1 }
+        }
+    }
+
     public func extensionSiteAccess(_ id: String) -> [String: Any]? {
         guard !isIncognito, !isWindowless, !closing, !isClosed, let native,
               CraCEFRuntime.isHostedExtensionID(id) else { return nil }

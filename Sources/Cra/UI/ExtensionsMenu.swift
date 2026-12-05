@@ -89,7 +89,11 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
                 menu.addItem(item)
             case .ownItems:
                 // The extension's own rows (chrome.contextMenus for its action), from the engine (#695).
+                #if os(Windows)
+                guard let page = Self.page(), page.matchesExtensionProfile(ExtensionStore.profilePath(profile)) else { break }
+                #else
                 guard let page = Self.page(), page.responds(to: #selector(CraBrowser.extensionActionMenuItems(_:))) else { break }
+                #endif
                 let own = Self.ownMenuItems(page.extensionActionMenuItems(id), extension: id, page: page)
                 guard !own.isEmpty else { break }
                 own.forEach(menu.addItem)
@@ -143,9 +147,20 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
                 let sub = NSMenu(title: title)
                 ownMenuItems(children, extension: id, page: page).forEach(sub.addItem)
                 item.submenu = sub
+                #if os(Windows)
+                item.isEnabled = (row["enabled"] as? Bool) != false
+                #endif
                 return item
             }
+            #if os(Windows)
+            let navigation = row["navigation"] as? Int
+            let item = BlockMenuItem(title: title) { [weak page] in
+                guard let navigation else { return }
+                _ = page?.runExtensionMenuItem(itemID, extension: id, navigation: navigation)
+            }
+            #else
             let item = BlockMenuItem(title: title) { [weak page] in _ = page?.runExtensionMenuItem(itemID, extension: id) }
+            #endif
             if (row["enabled"] as? Bool) == false { item.action = nil }
             if (row["checked"] as? Bool) == true { item.state = .on }
             return item

@@ -147,6 +147,12 @@ enum CraHostedDevToolsOperation {
 };
 // Reads or changes Chrome's site access for the current page's regular
 // profile. A change must match the origin returned by the read.
+__declspec(dllexport) int __cdecl CraVisitHostedExtensionActionMenu(
+    CraWindowsPage* page, const char* id, size_t length,
+    void* context, CraHostedPreferenceVisit visit);
+__declspec(dllexport) int __cdecl CraRunHostedExtensionActionMenu(
+    CraWindowsPage* page, const char* id, size_t length,
+    const char* item_id, int navigation);
 __declspec(dllexport) int __cdecl CraVisitHostedExtensionSiteAccess(
     CraWindowsPage* page, const char* id, size_t length, void* context,
     CraHostedPreferenceVisit visit);

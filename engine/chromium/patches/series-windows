@@ -50,3 +50,4 @@ blocked-popups.patch
 cra-blocked-popups-deps-win.patch
 cra-extension-settings-deps-win.patch
 cra-extension-site-access-deps-win.patch
+cra-extension-action-menu-deps-win.patch

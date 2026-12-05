@@ -13,6 +13,8 @@ final class HostedExtensionSettingsProof {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         let manifest = """
             {"name":"\(name)","version":"1.0","manifest_version":3,
+             "action":{"default_title":"Cra menu fixture"},
+             "permissions":["contextMenus","scripting"],"background":{"service_worker":"worker.js"},
              "host_permissions":["http://127.0.0.1/*","http://localhost/*"],
              "content_scripts":[{"matches":["http://127.0.0.1/extension-settings-probe*"],
                                  "js":["marker.js"],"run_at":"document_end"}]}
@@ -20,6 +22,23 @@ final class HostedExtensionSettingsProof {
         try manifest.write(to: folder.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
         try #"document.title += " [enabled]";"#.write(
             to: folder.appendingPathComponent("marker.js"), atomically: true, encoding: .utf8)
+        let worker = """
+            chrome.runtime.onInstalled.addListener(() => {
+                chrome.contextMenus.create({id:"tools", title:"Cra tools", contexts:["action"]});
+                chrome.contextMenus.create({id:"count", title:"Run fixture", type:"checkbox",
+                                            checked:false, parentId:"tools", contexts:["action"]});
+                chrome.contextMenus.create({id:"disabled", title:"Disabled fixture", enabled:false, contexts:["action"]});
+                chrome.contextMenus.create({id:"hidden", title:"Hidden fixture", visible:false, contexts:["action"]});
+                chrome.contextMenus.create({id:"page", title:"Page only", contexts:["page"]});
+            });
+            chrome.contextMenus.onClicked.addListener(({menuItemId, checked}, tab) => {
+                if (menuItemId === "count" && checked && tab?.id !== undefined) {
+                    chrome.scripting.executeScript({target:{tabId:tab.id},
+                        func:() => { document.title += " [menu clicked]"; }});
+                }
+            });
+            """
+        try worker.write(to: folder.appendingPathComponent("worker.js"), atomically: true, encoding: .utf8)
         CraCEFRuntime.setExtensionPaths([folder.path], profiles: "Default|Profile 1")
         CraCEFRuntime.setExtensionSettingsChangeHandler { [weak self] in self?.changes += 1 }
     }
@@ -48,6 +67,11 @@ final class HostedExtensionSettingsProof {
             return "The fixture extension did not run in both loaded profiles"
         }
 
+        if let failure = await verifyActionMenu(id: id, checkURL: checkURL, enabledTitle: enabledTitle,
+                                                namedPage: namedPage, defaultPage: defaultPage) {
+            return failure
+        }
+        note("PASS The original menu ran the live MV3 action in its selected profile and rejected hidden, disabled, page-only and stale commands")
         if let failure = await verifySiteAccess(id: id, named: named, enabledTitle: enabledTitle,
                                                 checkURL: checkURL, namedPage: namedPage, defaultPage: defaultPage) {
             return failure
@@ -55,6 +79,45 @@ final class HostedExtensionSettingsProof {
         return await verifyProfileChanges(id: id, named: named, missing: missing, checkURL: checkURL,
                                           enabledTitle: enabledTitle, namedPage: namedPage, defaultPage: defaultPage,
                                           note: note)
+    }
+
+    private func verifyActionMenu(id: String, checkURL: String, enabledTitle: String,
+                                  namedPage: CraBrowser, defaultPage: CraBrowser) async -> String? {
+        func actionRow(_ page: CraBrowser) -> [String: Any]? {
+            let parent = page.extensionActionMenuItems(id).first { $0["title"] as? String == "Cra tools" }
+            return (parent?["children"] as? [[String: Any]])?.first
+        }
+        guard await wait({ actionRow(namedPage) != nil && actionRow(defaultPage) != nil }),
+              let row = actionRow(namedPage), let itemID = row["id"] as? String,
+              let navigation = row["navigation"] as? Int, row["checked"] as? Bool == false,
+              actionRow(defaultPage)?["checked"] as? Bool == false else {
+            return "Chromium did not build the fixture action rows in both loaded profiles"
+        }
+        let rows = namedPage.extensionActionMenuItems(id)
+        let menu = NSMenu()
+        ExtensionsMenu.ownMenuItems(rows, extension: id, page: namedPage).forEach(menu.addItem)
+        guard Set(menu.items.map(\.title)) == Set(["Cra tools", "Disabled fixture"]),
+              let submenu = menu.items.first(where: { $0.title == "Cra tools" })?.submenu,
+              submenu.items.map(\.title) == ["Run fixture"], submenu.items.first?.state == .off else {
+            return "The original menu projection did not preserve the visible Chromium action hierarchy"
+        }
+        for denied in ["disabled", "hidden", "page", "missing"] {
+            if namedPage.runExtensionMenuItem("s:" + denied, extension: id, navigation: navigation) {
+                return "Chromium accepted an unavailable extension action"
+            }
+        }
+        guard submenu.performActionForItem(at: 0),
+              await wait({ namedPage.currentTitle == enabledTitle + " [menu clicked]" }),
+              defaultPage.currentTitle == enabledTitle, actionRow(namedPage)?["checked"] as? Bool == true,
+              actionRow(defaultPage)?["checked"] as? Bool == false else {
+            return "The native action did not reach the named profile's worker and page independently"
+        }
+        namedPage.loadURL(checkURL + "?menu-navigation")
+        guard await wait({ namedPage.currentURL.hasSuffix("?menu-navigation") && namedPage.currentTitle == enabledTitle }),
+              !namedPage.runExtensionMenuItem(itemID, extension: id, navigation: navigation) else {
+            return "A previously displayed menu action accepted a different document"
+        }
+        return nil
     }
 
     private func verifySiteAccess(id: String, named: String, enabledTitle: String, checkURL: String,

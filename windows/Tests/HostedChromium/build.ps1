@@ -78,10 +78,21 @@ if (!$TranslatorExecutable) {
 }
 $locale = Join-Path $work 'ChromiumLocale.windows.swift'
 & $TranslatorExecutable (Join-Path $source 'Packages/CraCore/Sources/CraCore/ChromiumLocale.swift') $locale
+# Compile the original extension menu projection and closure-backed NSMenuItem.
+$menuSource = Get-Content -LiteralPath (Join-Path $source 'Sources/Cra/UI/ExtensionsMenu.swift') -Raw
+$ownItems = [regex]::Match($menuSource, '(?ms)^    static func ownMenuItems\(.*?^    \}').Value
+$actionSource = Get-Content -LiteralPath (Join-Path $source 'Sources/Cra/UI/SiteControlCenterMenu.swift') -Raw
+$blockMenuItem = [regex]::Match($actionSource, '(?ms)^final class BlockMenuItem: NSMenuItem \{.*?^\}').Value
+if (!$ownItems -or !$blockMenuItem) { throw 'Missing original extension menu dependencies.' }
+$menuInput = Join-Path $work 'ExtensionActionSource.swift'
+$menuOutput = Join-Path $work 'ExtensionActionSource.windows.swift'
+@('import AppKit', 'import CraCEF', '@MainActor enum ExtensionsMenu {', $ownItems, '}', $blockMenuItem) |
+    Set-Content -LiteralPath $menuInput -Encoding utf8NoBOM
+& $TranslatorExecutable --prepare-application $menuInput $menuOutput
 $inputs = @((Join-Path $PSScriptRoot 'main.swift'), (Join-Path $PSScriptRoot 'AdoptionProof.swift'),
     (Join-Path $PSScriptRoot 'PopupSiteProof.swift'),
     (Join-Path $PSScriptRoot 'VideoPictureInPictureProof.swift'),
-    (Join-Path $PSScriptRoot 'ExtensionSettingsProof.swift'), $locale)
+    (Join-Path $PSScriptRoot 'ExtensionSettingsProof.swift'), $locale, $menuOutput)
 $inputs += 'Sources/Cra/App/WindowsBrowserEntry.swift', 'Sources/Cra/App/WindowsLaunchArguments.swift',
     'Sources/Cra/Services/ChromiumQuitCancel.swift', 'Packages/CraCore/Sources/CraCore/DataFolderPath.swift',
     'Sources/Cra/App/EngineFramework.swift', 'windows/Frameworks/FoundationSupport/Compatibility.swift',

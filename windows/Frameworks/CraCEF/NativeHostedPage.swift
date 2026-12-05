@@ -40,7 +40,8 @@ struct NativeHostedPageAPI {
     typealias BlockedPopupVisit = @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafePointer<CChar>?) -> Void
     typealias VisitBlockedPopups = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?, BlockedPopupVisit) -> Int32
     typealias SiteAccessReply = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Int) -> Void
-    typealias ReadExtensionSiteAccess = @convention(c) (OpaquePointer?, UnsafePointer<CChar>, Int, UnsafeMutableRawPointer?, SiteAccessReply) -> Int32
+    typealias ReadExtensionPageJSON = @convention(c) (OpaquePointer?, UnsafePointer<CChar>, Int, UnsafeMutableRawPointer?, SiteAccessReply) -> Int32
+    typealias RunExtensionActionMenu = @convention(c) (OpaquePointer?, UnsafePointer<CChar>, Int, UnsafePointer<CChar>, Int32) -> Int32
     typealias SetExtensionSiteAccess = @convention(c) (OpaquePointer?, UnsafePointer<CChar>, Int, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32
     typealias ProbeBackgroundColor = @convention(c) (OpaquePointer?, Int32) -> Void
     typealias Close = @convention(c) (OpaquePointer?) -> Void
@@ -100,7 +101,9 @@ struct NativeHostedPageAPI {
     let translation: NativeHostedTranslation?
     let release: Close
     let observe: Observe
-    private let readExtensionSiteAccess: ReadExtensionSiteAccess?
+    private let readExtensionSiteAccess: ReadExtensionPageJSON?
+    let readExtensionActionMenu: ReadExtensionPageJSON?
+    let runExtensionActionMenu: RunExtensionActionMenu?
     let setExtensionSiteAccess: SetExtensionSiteAccess?
     let popupSetting: PopupSetting?
     private let visitBlockedPopups: VisitBlockedPopups?
@@ -144,7 +147,9 @@ struct NativeHostedPageAPI {
         self.downloads = downloads
         self.root = URL(fileURLWithPath: profileRoot, isDirectory: true).standardizedFileURL
         self.create = create
-        readExtensionSiteAccess = resolve("CraVisitHostedExtensionSiteAccess", as: ReadExtensionSiteAccess.self)
+        readExtensionSiteAccess = resolve("CraVisitHostedExtensionSiteAccess", as: ReadExtensionPageJSON.self)
+        readExtensionActionMenu = resolve("CraVisitHostedExtensionActionMenu", as: ReadExtensionPageJSON.self)
+        runExtensionActionMenu = resolve("CraRunHostedExtensionActionMenu", as: RunExtensionActionMenu.self)
         setExtensionSiteAccess = resolve("CraSetHostedExtensionSiteAccess", as: SetExtensionSiteAccess.self)
         popupSetting = resolve("CraHostedPopupSiteSetting", as: PopupSetting.self)
         visitBlockedPopups = resolve("CraVisitHostedBlockedPopups", as: VisitBlockedPopups.self)
@@ -236,11 +241,19 @@ struct NativeHostedPageAPI {
     }
 
     func extensionSiteAccess(of page: OpaquePointer, id: String) -> [String: Any]? {
-        guard let readExtensionSiteAccess else { return nil }
+        extensionPageJSON(of: page, id: id, using: readExtensionSiteAccess)
+    }
+
+    func extensionActionMenu(of page: OpaquePointer, id: String) -> [[String: Any]] {
+        extensionPageJSON(of: page, id: id, using: readExtensionActionMenu)?["rows"] as? [[String: Any]] ?? []
+    }
+
+    private func extensionPageJSON(of page: OpaquePointer, id: String, using read: ReadExtensionPageJSON?) -> [String: Any]? {
+        guard let read else { return nil }
         var result: [String: Any]?
         let accepted = withUnsafeMutablePointer(to: &result) { destination in
             id.withCString { value in
-                readExtensionSiteAccess(page, value, id.utf8.count, destination) { context, bytes, count in
+                read(page, value, id.utf8.count, destination) { context, bytes, count in
                     guard let context, let bytes, count > 0 else { return }
                     let data = Data(bytes: bytes, count: count)
                     context.assumingMemoryBound(to: [String: Any]?.self).pointee =

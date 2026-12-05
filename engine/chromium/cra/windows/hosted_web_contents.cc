@@ -20,6 +20,7 @@
 #include "base/no_destructor.h"
 #include "base/scoped_multi_source_observation.h"
 #include "base/scoped_observation.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/strings/string_view_util.h"
 #include "base/task/sequenced_task_runner.h"
@@ -30,6 +31,7 @@
 #include "chrome/browser/cra_engine_hooks.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/devtools/devtools_window.h"
+#include "chrome/browser/extensions/menu_manager.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
@@ -96,6 +98,7 @@
 #include "extensions/browser/permissions/site_permissions_helper.h"
 #include "extensions/browser/permissions_manager.h"
 #include "extensions/browser/uninstall_reason.h"
+#include "extensions/common/api/extension_action/action_info.h"
 #include "net/base/net_errors.h"
 #include "net/cert/x509_util.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -1402,6 +1405,136 @@ int __cdecl CraSetHostedExtensionSiteAccess(CraWindowsPage* page,
       extensions::SitePermissionsHelper(context).UpdateSiteAccess(
           *extension, contents, access, origin);
       return 1;
+    }
+  }
+  return 0;
+}
+
+namespace {
+bool IsExtensionActionItem(const extensions::Extension& extension,
+                           const extensions::MenuItem& item) {
+  const auto* info = extensions::ActionInfo::GetExtensionActionInfo(&extension);
+  if (!info) {
+    return false;
+  }
+  const auto& contexts = item.contexts();
+  using Item = extensions::MenuItem;
+  using Type = extensions::ActionInfo::Type;
+  return contexts.Contains(Item::ALL) ||
+         (contexts.Contains(Item::PAGE_ACTION) && info->type == Type::kPage) ||
+         (contexts.Contains(Item::BROWSER_ACTION) && info->type == Type::kBrowser) ||
+         (contexts.Contains(Item::ACTION) && info->type == Type::kAction);
+}
+
+std::string ExtensionActionItemID(const extensions::MenuItem& item) {
+  return item.id().string_uid.empty() ? "n:" + base::NumberToString(item.id().uid)
+                                     : "s:" + item.id().string_uid;
+}
+
+base::DictValue ExtensionActionRow(extensions::MenuItem& item,
+                                   int navigation) {
+  using Item = extensions::MenuItem;
+  const char* kind = item.type() == Item::CHECKBOX ? "checkbox" :
+                     item.type() == Item::RADIO ? "radio" :
+                     item.type() == Item::SEPARATOR ? "separator" : "normal";
+  base::ListValue children;
+  for (const auto& child : item.children()) {
+    if (child->visible()) {
+      children.Append(ExtensionActionRow(*child, navigation));
+    }
+  }
+  base::DictValue row;
+  row.Set("id", ExtensionActionItemID(item));
+  row.Set("title", item.title());
+  row.Set("enabled", item.enabled());
+  row.Set("checked", item.checked());
+  row.Set("kind", kind);
+  row.Set("children", std::move(children));
+  row.Set("navigation", navigation);
+  return row;
+}
+
+const extensions::MenuItem* FindEnabledExtensionAction(
+    extensions::MenuItem& item, std::string_view id) {
+  if (!item.visible() || !item.enabled()) {
+    return nullptr;
+  }
+  if (item.children().empty() && item.type() != extensions::MenuItem::SEPARATOR &&
+      ExtensionActionItemID(item) == id) {
+    return &item;
+  }
+  for (const auto& child : item.children()) {
+    if (const auto* match = FindEnabledExtensionAction(*child, id)) {
+      return match;
+    }
+  }
+  return nullptr;
+}
+}  // namespace
+
+int __cdecl CraVisitHostedExtensionActionMenu(CraWindowsPage* page,
+                                             const char* id,
+                                             size_t length,
+                                             void* context,
+                                             CraHostedPreferenceVisit visit) {
+  auto* contents = LiveExtensionSite(page);
+  if (!contents || !visit) {
+    return 0;
+  }
+  const auto* entry = contents->GetController().GetLastCommittedEntry();
+  const auto* extension = EnabledExtension(*contents, id, length);
+  auto* manager = extensions::MenuManager::Get(contents->GetBrowserContext());
+  if (!entry || !extension || !manager) {
+    return 0;
+  }
+  const auto* all = manager->MenuItems(extensions::MenuItem::ExtensionKey(extension->id()));
+  if (!all) {
+    return 0;
+  }
+
+  base::ListValue rows;
+  for (const auto& item : *all) {
+    if (item->visible() && IsExtensionActionItem(*extension, *item)) {
+      rows.Append(ExtensionActionRow(*item, entry->GetUniqueID()));
+    }
+  }
+  base::DictValue result;
+  result.Set("rows", std::move(rows));
+  auto json = base::WriteJson(result);
+  if (!json) {
+    return 0;
+  }
+  visit(context, json->data(), json->size());
+  return 1;
+}
+
+int __cdecl CraRunHostedExtensionActionMenu(CraWindowsPage* page,
+                                            const char* id,
+                                            size_t length,
+                                            const char* item_id,
+                                            int navigation) {
+  auto* contents = LiveExtensionSite(page);
+  if (!contents || !item_id || !*item_id) {
+    return 0;
+  }
+  const auto* entry = contents->GetController().GetLastCommittedEntry();
+  const auto* extension = EnabledExtension(*contents, id, length);
+  auto* browser_context = contents->GetBrowserContext();
+  auto* manager = extensions::MenuManager::Get(browser_context);
+  if (!entry || entry->GetUniqueID() != navigation || !extension || !manager) {
+    return 0;
+  }
+  const auto* all = manager->MenuItems(extensions::MenuItem::ExtensionKey(extension->id()));
+  if (!all) {
+    return 0;
+  }
+  for (const auto& item : *all) {
+    if (IsExtensionActionItem(*extension, *item)) {
+      if (const auto* match = FindEnabledExtensionAction(*item, item_id)) {
+        manager->ExecuteCommand(browser_context, contents, nullptr,
+                                content::ContextMenuParams(), match->id());
+        return 1;
+      }
     }
   }
   return 0;

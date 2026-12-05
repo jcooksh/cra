@@ -1,0 +1,18 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -510,5 +510,6 @@
+       "//chrome/browser:startup_data",
+       "//chrome/browser/lifetime",
+       "//chrome/browser/profiles:profile",
+       "//chrome/browser/devtools:devtools",
++      "//chrome/browser/extensions",
+       "//chrome/browser/media/webrtc:webrtc",
+@@ -554,6 +555,7 @@
+       "//content/public/browser",
+       "//crypto",
+       "//extensions/browser",
++      "//extensions/common",
+       "//net",
+       "//net:net_resources",
+       "//sandbox/win:sandbox",
