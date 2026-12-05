@@ -32,9 +32,14 @@ final class InstalledApps {
         }
         let order = InstalledWebApp.sorted(found.map(\.app)).map(\.id)
         apps = found.sorted { (order.firstIndex(of: $0.app.id) ?? 0) < (order.firstIndex(of: $1.app.id) ?? 0) }
+        #if os(Windows)
+        CraLog.note("installed apps: \(apps.map { "\($0.app.name) (\($0.app.profile))" }.joined(separator: ", "))")
+        #else
         CraLog.note("installed apps: \(apps.map { "\($0.app.name) (\($0.app.profile), launcher \(Self.launcher(named: $0.app.name).map { _ in "in Cra Apps" } ?? "missing"))" }.joined(separator: ", "))")
+        #endif
     }
 
+    #if !os(Windows)
     /// The app's launcher, which the engine writes to ~/Applications/Cra Apps (app_mode_loader in an app of the
     /// app's name), or nil when it isn't there.
     static func launcher(named name: String) -> URL? {
@@ -42,6 +47,8 @@ final class InstalledApps {
         let url = apps.appendingPathComponent("Cra Apps.localized", isDirectory: true).appendingPathComponent(name + ".app", isDirectory: true)
         return FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/MacOS/app_mode_loader").path) ? url : nil
     }
+
+    #endif
 
     func open(_ app: App) {
         let opened = CraCEFRuntime.launchApp(app.app.id, profilePath: app.profilePath)

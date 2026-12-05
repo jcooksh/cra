@@ -1,0 +1,35 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -457,5 +457,9 @@
+       "//cra/windows/hosted_plugin_fetch.h",
+       "//cra/windows/hosted_translate_win.cc",
+       "//cra/windows/hosted_translate_win.h",
++      "//cra/web_app_registry.cc",
++      "//cra/web_app_registry.h",
++      "//cra/windows/hosted_web_apps.cc",
++      "//cra/windows/hosted_web_apps.h",
+       "//cra/windows/hosted_web_contents.cc",
+       "//cra/windows/hosted_web_contents.h",
+@@ -505,6 +509,8 @@
+       "//chrome/browser/ui:unload_controller",
+       "//chrome/browser/ui/browser_window",
+       "//chrome/browser/ui/browser_window:create_browser_window",
++      "//chrome/browser/ui/web_applications",
++      "//chrome/browser/web_applications",
+       "//chrome/browser/ui/tabs:tab_strip",
+       "//chrome/browser/ui/tabs:utils",
+       "//chrome/browser/ui/exclusive_access",
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -5846,6 +5846,9 @@
+ void ChromeContentBrowserClient::CreateThrottlesForNavigation(
+     content::NavigationThrottleRegistry& registry) {
+   CreateAndAddChromeThrottlesForNavigation(registry);
++  if (cra::g_navigation_throttles) {
++    cra::g_navigation_throttles(registry);
++  }
+ }
+ 
+ void ChromeContentBrowserClient::CreateThrottlesForCommitWithoutUrlLoader(

@@ -445,7 +445,7 @@ if ($IncludeTranslatedControls) {
         Copy-CraSwiftRuntime $swift $airTrafficProof $appOutput
         Write-Host "Built $airTrafficProof from the original Links control and Air Traffic Control sheet."
 
-        $linksPaneSources = @('App/CraCoreExports', 'App/KeyBindings', 'Services/Persistence', 'Services/CraLog',
+        $linksPaneSources = @('App/CraCoreExports', 'App/KeyBindings', 'Services/Persistence', 'Services/CraLog', 'Services/InstalledApps',
             'Perf/Perf', 'UI/Colors', 'UI/SpaceMenuTitle', 'UI/Settings/LinksPane', 'UI/Settings/LinksHero',
             'UI/Settings/SettingsScallopedBand', 'UI/Settings/SettingsKit', 'UI/Settings/AirTrafficControlView',
             'UI/Settings/AirTrafficControlRouteField', 'UI/Settings/InstalledAppsView', 'UI/Settings/LinkHandlersView',

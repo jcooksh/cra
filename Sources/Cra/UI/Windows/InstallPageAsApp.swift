@@ -42,6 +42,14 @@ extension PageCommands {
 
     /// The sheet: the app's icon, its name to edit, Install and Cancel. `done` gets the cleaned name, or nil.
     private static func ask(name: String, icon: NSImage?, over window: NSWindow, done: @escaping (String?) -> Void) {
+        #if os(Windows)
+        let dialog = AppDialog(title: "Install Page as App", message: "It opens in a window of its own.",
+                               actions: [DialogAction("Install"), .cancel], input: name,
+                               placeholder: "Name", requiresInput: true, icon: .application)
+        dialog.present(over: window) { response in
+            done(response == .alertFirstButtonReturn ? dialog.input.flatMap(WebAppName.cleaned) : nil)
+        }
+        #else
         let alert = NSAlert()
         alert.messageText = "Install Page as App"
         alert.informativeText = "It opens in a window of its own, with its own icon in the Dock and in Applications ▸ Cra Apps."
@@ -60,8 +68,10 @@ extension PageCommands {
             NotificationCenter.default.removeObserver(watcher)
             done(response == .alertFirstButtonReturn ? WebAppName.cleaned(field.stringValue) : nil)
         }
+        #endif
     }
 
+    #if !os(Windows)
     /// Install stays off while the name is empty.
     private final class NameWatcher: NSObject {
         let button: NSButton
@@ -70,4 +80,5 @@ extension PageCommands {
             button.isEnabled = (note.object as? NSTextField).flatMap { WebAppName.cleaned($0.stringValue) } != nil
         }
     }
+    #endif
 }

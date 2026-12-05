@@ -12,7 +12,7 @@ struct InstalledAppsView: View {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Apps").font(.system(size: 13, weight: .bold))
-                    Text("Sites you installed as apps, each with its own window and Dock icon.")
+                    Text(summary)
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
@@ -42,7 +42,7 @@ struct InstalledAppsView: View {
             }
             .overlay {
                 if installed.apps.isEmpty {
-                    Text("Use File ▸ Install Page as App… on any site to give it a window and Dock icon of its own.")
+                    Text(emptyMessage)
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 300)
@@ -50,7 +50,7 @@ struct InstalledAppsView: View {
             }
             .frame(maxHeight: .infinity)
             Divider()
-            Text("Apps open on the profile you installed them from, so you stay signed in. Their launchers are in Applications ▸ Cra Apps.")
+            Text(profileMessage)
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -59,6 +59,30 @@ struct InstalledAppsView: View {
         .padding(.horizontal, 24)
         .frame(width: 508, height: 440)
         .onAppear { installed.reload(store: store) }
+    }
+
+    private var summary: String {
+        #if os(Windows)
+        "Sites you installed as apps, each with its own window."
+        #else
+        "Sites you installed as apps, each with its own window and Dock icon."
+        #endif
+    }
+
+    private var emptyMessage: String {
+        #if os(Windows)
+        "Use File ▸ Install Page as App… on any site to give it a window of its own."
+        #else
+        "Use File ▸ Install Page as App… on any site to give it a window and Dock icon of its own."
+        #endif
+    }
+
+    private var profileMessage: String {
+        #if os(Windows)
+        "Apps open on the profile you installed them from, so you stay signed in."
+        #else
+        "Apps open on the profile you installed them from, so you stay signed in. Their launchers are in Applications ▸ Cra Apps."
+        #endif
     }
 
     private func row(_ app: InstalledApps.App) -> some View {

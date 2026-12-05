@@ -262,6 +262,7 @@ extension CraCEFRuntime {
             startProfileNotificationsIfRequested()
             applyHostedPageMenu()
             applyHostedTabAdoption()
+            applyInstalledAppLinkHandler()
             observeHostedDNS()
             api.downloads.registerDestinationPolicy()
         }
@@ -280,6 +281,7 @@ extension CraCEFRuntime {
         NativeHostedDownloads.withoutPage = nil
         NativeHostedDownloads.destinationPolicy = nil
         finishPendingHistorySearches()
+        stopInstalledApps()
         NativeProfileLoads.failPending()
         for browser in Array(NativeHostedPages.running.values) {
             browser.stopNativePage()

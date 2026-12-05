@@ -312,6 +312,18 @@ public final class CraBrowser: NSObject {
         if isCreated { navigate() }
     }
 
+    public func prepareAppInstall(_ completion: @escaping ([String: Any]?) -> Void) {
+        guard !isIncognito, !isSpare, !isClosed, !closing, hasCommittedLoad,
+              !NativeHostedPages.stopping, let native else { completion(nil); return }
+        NativeHostedAppInstalls.prepare(module: native.api.module, page: native.page, completion: completion)
+    }
+
+    public func finishAppInstall(named name: String?, completion: @escaping (String?) -> Void) {
+        guard !isIncognito, !isSpare, !isClosed, !closing,
+              !NativeHostedPages.stopping, let native else { completion(nil); return }
+        NativeHostedAppInstalls.finish(module: native.api.module, page: native.page, name: name, completion: completion)
+    }
+
     public func goBack() { command("back", action: .back) }
     public func goForward() { command("forward", action: .forward) }
     public func reload() { command("reload", action: .reload) }

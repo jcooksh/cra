@@ -8,7 +8,7 @@ extension CraCEFRuntime {
     private typealias ReadPreference = @convention(c) (UnsafePointer<UInt16>?, UnsafePointer<CChar>?, UnsafeMutableRawPointer?, VisitPreference) -> Int32
     private typealias UpdatePreference = @convention(c) (UnsafePointer<UInt16>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32
 
-    private static func withPreferenceProfile<T>(_ path: String?, fallback: T,
+    static func withPreferenceProfile<T>(_ path: String?, fallback: T,
                                                   perform: (HMODULE, UnsafePointer<UInt16>?) -> T) -> T {
         guard !NativeHostedPages.stopping, let api = NativeHostedPages.api else { return fallback }
         guard let path else { return perform(api.module, nil) }

@@ -43,6 +43,8 @@ source_set("core") {
     "profile_prefs.mm",
     "spike_checks.h",
     "spike_checks.mm",
+    "web_app_registry.cc",
+    "web_app_registry.h",
     "web_apps.h",
     "web_apps.mm",
   ]
@@ -108,6 +110,7 @@ source_set("core") {
     "//components/keyed_service/core",
     "//components/query_parser",
     "//components/url_formatter",
+    "//chrome/browser/ui/web_applications",
     "//chrome/browser/web_applications",
     "//chrome/browser/web_applications/mojom:mojom_web_apps_enum",
     "//components/webapps/browser",

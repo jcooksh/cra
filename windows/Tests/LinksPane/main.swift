@@ -6,7 +6,7 @@ import SwiftUI
 import WinSDK
 
 // The original settings controls, sheets, and persisted model are exercised here.
-// An installed-app engine and the browser's full sidebar are outside this host.
+// The browser's full sidebar is outside this host.
 @MainActor @Observable
 final class SidebarStore {
     private let file = JSONStore<AppSettings>("settings.json")
@@ -24,20 +24,6 @@ final class SidebarStore {
         file.flush()
         return file.load(or: { AppSettings() })
     }
-}
-
-@MainActor @Observable
-final class InstalledApps {
-    struct App: Identifiable {
-        let app: InstalledWebApp
-        var id: String { app.id }
-    }
-
-    static let shared = InstalledApps()
-    let apps: [App] = []
-    func reload(store: SidebarStore) {}
-    func open(_ app: App) {}
-    func remove(_ app: App) {}
 }
 
 enum ExtensionStore {
