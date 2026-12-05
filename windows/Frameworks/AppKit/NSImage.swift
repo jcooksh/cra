@@ -5,12 +5,30 @@ import CraDrawing
 #endif
 
 /// An image backed by decoded bitmap pixels, a drawing closure, or a supported system glyph.
-public final class NSImage {
+public final class NSImage: NSCopying {
     public let sourceURL: URL?
     public let systemSymbolName: String?
     public var accessibilityDescription: String?
     public var isTemplate = false
-    public let size: NSSize
+    public var size: NSSize
+
+    private init(copying source: NSImage) {
+        sourceURL = source.sourceURL
+        systemSymbolName = source.systemSymbolName
+        accessibilityDescription = source.accessibilityDescription
+        isTemplate = source.isTemplate
+        size = source.size
+        symbolStroke = source.symbolStroke
+        symbolColors = source.symbolColors
+        #if os(Windows)
+        bitmap = source.bitmap
+        drawing = source.drawing
+        drawingIsFlipped = source.drawingIsFlipped
+        #endif
+    }
+
+    public func copy() -> Any { NSImage(copying: self) }
+    public func copy(with zone: NSZone?) -> Any { copy() }
 
     #if os(Windows)
     private let bitmap: CGImage?
@@ -352,6 +370,21 @@ public final class NSImage {
                 let x: CGFloat = systemSymbolName == "sidebar.left" ? -0.13 : 0.13
                 path.move(to: point(x * side, -side * 0.27))
                 path.addLine(to: point(x * side, side * 0.27))
+            case "plus":
+                path.move(to: point(-arm, 0))
+                path.addLine(to: point(arm, 0))
+                path.move(to: point(0, -arm))
+                path.addLine(to: point(0, arm))
+            case "puzzlepiece.extension":
+                path.move(to: point(-arm, -arm))
+                path.addLine(to: point(arm, -arm))
+                path.addLine(to: point(arm, -side * 0.09))
+                path.addQuadCurve(to: point(arm, side * 0.09), control: point(side * 0.03, 0))
+                path.addLine(to: point(arm, arm))
+                path.addLine(to: point(side * 0.09, arm))
+                path.addQuadCurve(to: point(-side * 0.09, arm), control: point(0, side * 0.55))
+                path.addLine(to: point(-arm, arm))
+                path.closeSubpath()
             case "arrow.clockwise":
                 path.move(to: point(side * 0.26, side * 0.23))
                 path.addQuadCurve(to: point(-side * 0.32, side * 0.13), control: point(-side * 0.09, side * 0.56))
@@ -462,7 +495,8 @@ public final class NSImage {
                "link", "arrow.turn.down.right", "minus.circle.fill", "lock.fill", "arrow.left", "arrow.turn.down.left",
                "arrow.up.left.and.arrow.down.right", "envelope", "envelope.fill", "cursorarrow", "pin.fill",
                "folder", "computermouse.fill", "calendar", "phone", "message", "star.circle.fill", "circle.fill",
-               "ellipsis", "arrow.down", "checkmark", "sidebar.left", "sidebar.right", "arrow.clockwise"].contains(systemSymbolName) else { return nil }
+               "ellipsis", "arrow.down", "checkmark", "sidebar.left", "sidebar.right", "arrow.clockwise",
+               "plus", "puzzlepiece.extension"].contains(systemSymbolName) else { return nil }
         self.init(symbolName: systemSymbolName, description: accessibilityDescription, size: 12, stroke: 0.13)
     }
 

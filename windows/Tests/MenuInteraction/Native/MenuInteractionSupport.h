@@ -14,6 +14,17 @@ typedef struct {
     int submenuOpened;
     int submenuDestroyed;
     int chineseLabels;
+    uint32_t images;
+    uint32_t releasedImages;
+    int imageSize;
+    int imageDpi;
+    int transparentPixels;
+    int translucentPixels;
+    int colorPixels;
+    int bitmapColorBalance;
+    int disabledGray;
+    int displayedRedPixels;
+    int displayedGreenPixels;
 } TestMenuReceipt;
 
 int testMenuBegin(void *owner, int rowToClick, int submenuRowToClick, int x, int y);

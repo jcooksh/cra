@@ -29,6 +29,7 @@ open class NSMenuItem: NSObject {
         set { explicitlyEnabled = newValue }
     }
     public var representedObject: Any?
+    public var image: NSImage?
     public var state: NSControl.StateValue = .off
     public private(set) var isSeparatorItem = false
     public fileprivate(set) weak var menu: NSMenu?
@@ -182,7 +183,9 @@ public final class NSMenu: NSObject {
         Self.trackingMenu = self
         defer { Self.trackingMenu = nil }
         var commands: [Selection] = []
-        guard let native = makeNativeMenu(commands: &commands) else { return nil }
+        let images = WindowsMenuImages(dpi: GetDpiForWindow(owner))
+        defer { images.release() }
+        guard let native = makeNativeMenu(commands: &commands, images: images) else { return nil }
         defer { _ = DestroyMenu(native) }
         guard GetMenuItemCount(native) > 0 else { return nil }
 
@@ -191,7 +194,7 @@ public final class NSMenu: NSObject {
     }
 
     @MainActor
-    private func makeNativeMenu(commands: inout [Selection]) -> HMENU? {
+    private func makeNativeMenu(commands: inout [Selection], images: WindowsMenuImages) -> HMENU? {
         update()
         guard let native = CreatePopupMenu() else { return nil }
         var completed = false
@@ -204,10 +207,12 @@ public final class NSMenu: NSObject {
             }
             // Win32 treats ampersands as access keys and tabs as shortcut alignment.
             let text = item.nativeTitle
+            let enabled: Bool
             if let submenu = item.submenu {
-                guard let child = submenu.makeNativeMenu(commands: &commands) else { return nil }
-                let enabled = item.isEnabled && !submenu.items.isEmpty
-                let flags = UInt32(MF_STRING | MF_POPUP | (enabled ? MF_ENABLED : MF_GRAYED))
+                guard let child = submenu.makeNativeMenu(commands: &commands, images: images) else { return nil }
+                enabled = item.isEnabled && !submenu.items.isEmpty
+                let flags = UInt32(MF_STRING | MF_POPUP | (enabled ? MF_ENABLED : MF_GRAYED) |
+                                   (item.state == .on ? MF_CHECKED : MF_UNCHECKED))
                 let attached = text.withUnsafeBufferPointer {
                     AppendMenuW(native, flags, UINT_PTR(UInt(bitPattern: child)), $0.baseAddress)
                 }
@@ -218,13 +223,14 @@ public final class NSMenu: NSObject {
             } else {
                 guard commands.count < Int(Int32.max) else { return nil }
                 commands.append((self, item))
-                let enabled = item.isEnabled
+                enabled = item.isEnabled
                 let flags = UInt32(MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED) | (item.state == .on ? MF_CHECKED : MF_UNCHECKED))
                 let appended = text.withUnsafeBufferPointer {
                     AppendMenuW(native, flags, UINT_PTR(commands.count), $0.baseAddress)
                 }
                 guard appended else { return nil }
             }
+            images.set(item.image, enabled: enabled, in: native, at: GetMenuItemCount(native) - 1)
         }
         completed = true
         return native

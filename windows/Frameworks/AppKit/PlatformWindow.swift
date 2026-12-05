@@ -243,7 +243,7 @@ public final class PlatformWindow {
     @MainActor
     func setApplicationMenu(_ source: NSMenu?) {
         guard let handle else { return }
-        let next = window.canBecomeMain ? source.flatMap(WindowsApplicationMenu.init) : nil
+        let next = window.canBecomeMain ? source.flatMap { WindowsApplicationMenu($0, owner: handle.assumingMemoryBound(to: HWND__.self)) } : nil
         if source != nil, window.canBecomeMain, next == nil { return }
         if next == nil, applicationMenu == nil { return }
         if craSetApplicationWindowMenu(handle, next.map { UnsafeMutableRawPointer($0.handle) }) != 0 {
@@ -459,8 +459,7 @@ public final class PlatformWindow {
             softwareShadow = nil
             window.platformWindowClosed()
             MainActor.assumeIsolated {
-                // Win32 releases the menu still attached to a destroyed HWND.
-                applicationMenu?.attachedWindowDestroyed()
+                applicationMenu?.attachedWindowClosing()
                 applicationMenu = nil
             }
             window.resetPointer()

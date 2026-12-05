@@ -29,7 +29,7 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
             item.target = self
             item.representedObject = e.extensionID
             // Arc lists the manifest's action icon here, not the one the extension set (#106).
-            item.image = Self.menuIcon(e.icon)
+            item.image = ExtensionMenuIcon.image(e.icon)
             menu.addItem(item)
         }
         if !entries.isEmpty { menu.addItem(.separator()) }
@@ -46,11 +46,11 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
         let pin = NSMenuItem(title: "Pin Extensions…", action: nil, keyEquivalent: "")
         let pinMenu = NSMenu(title: "Pin Extensions")
         for e in entries {
-            let item = NSMenuItem(title: e.name, action: #selector(togglePin(_:)), keyEquivalent: "")
+            let item = ExtensionMenuIcon.pinItem(name: e.name, icon: e.icon,
+                                                 isPinned: store.isPinned(e.extensionID, inProfile: profile),
+                                                 action: #selector(togglePin(_:)))
             item.target = self
             item.representedObject = [e.extensionID, profile]
-            item.image = Self.menuIcon(e.icon)
-            item.state = store.isPinned(e.extensionID, inProfile: profile) ? .on : .off
             pinMenu.addItem(item)
         }
         pin.submenu = pinMenu
@@ -61,7 +61,7 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
         let iconsMenu = NSMenu(title: "Toolbar Icons")
         for e in entries {
             let item = NSMenuItem(title: e.name, action: nil, keyEquivalent: "")
-            item.image = Self.menuIcon(store.toolbarIcon(for: e, profile: profile, tab: tab))
+            item.image = ExtensionMenuIcon.image(store.toolbarIcon(for: e, profile: profile, tab: tab))
             item.submenu = Self.iconMenu(for: e)
             iconsMenu.addItem(item)
         }
@@ -84,7 +84,7 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
             case .separator: menu.addItem(.separator())
             case .name(_, let opensWebStore):
                 let item = BlockMenuItem(title: row.title) { open(ExtensionActionMenu.webStorePage(id: id)) }
-                item.image = menuIcon(e.icon)
+                item.image = ExtensionMenuIcon.image(e.icon)
                 if !opensWebStore { item.action = nil }
                 menu.addItem(item)
             case .ownItems:
@@ -251,13 +251,6 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
         case #selector(runExtension(_:)), #selector(manageExtensions): return app.store.settings.chromeEngine
         default: return true
         }
-    }
-
-    private static func menuIcon(_ image: NSImage?) -> NSImage? {
-        guard let image else { return NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: nil) }
-        let sized = image.copy() as! NSImage
-        sized.size = NSSize(width: 16, height: 16)
-        return sized
     }
 
     // MARK: Actions

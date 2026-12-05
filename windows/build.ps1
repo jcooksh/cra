@@ -458,6 +458,15 @@ if ($IncludeTranslatedControls) {
     $menuSupport = Join-Path $menuCheck 'Native'
     $menuSupportObject = Join-Path $work 'MenuInteractionSupport.obj'
     & $cl /nologo /c /MD /O2 /utf-8 /std:c17 "/Fo$menuSupportObject" (Join-Path $menuSupport 'MenuInteractionSupport.c')
+    $menuImageSources = @(
+        (Join-Path $repo 'Sources/Cra/UI/ExtensionMenuIcon.swift')
+        (Join-Path $PSScriptRoot 'Tests/MenuImages/main.swift')
+    )
+    $menuImageProof = Join-Path $appOutput 'CraMenuImagesTests.exe'
+    & $swift @common -I $support -I $menuSupport -whole-module-optimization -emit-executable -module-name CraMenuImagesTests `
+        -o $menuImageProof @menuImageSources @objects @frameworkObjects $menuSupportObject @system
+    Copy-CraSwiftRuntime $swift $menuImageProof $appOutput
+    Write-Host "Built $menuImageProof with the original Pin Extensions row."
     $environmentSources = @(
         (Join-Path $repo 'Sources/Cra/UI/Settings/AirTrafficControlRouteField.swift')
         (Join-Path $PSScriptRoot 'Tests/SwiftUIEnvironment/main.swift')

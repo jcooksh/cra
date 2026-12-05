@@ -13,20 +13,23 @@ extension NSMenuItem {
 final class WindowsApplicationMenu {
     private struct Branch {
         let source: NSMenu
+        let images: WindowsMenuImages
         var rows: [NSMenuItem] = []
         var children: [HMENU] = []
     }
 
     let handle: HMENU
     private let source: NSMenu
+    private let owner: HWND
     private var branches: [HMENU: Branch] = [:]
     private var ownsMenu = true
     private var refreshing = false
 
-    init?(_ source: NSMenu) {
+    init?(_ source: NSMenu, owner: HWND) {
         guard let handle = CreateMenu() else { return nil }
         self.handle = handle
         self.source = source
+        self.owner = owner
         guard populate(handle, source: source, validate: false) else { return nil }
     }
 
@@ -34,16 +37,23 @@ final class WindowsApplicationMenu {
         if ownsMenu { _ = DestroyMenu(handle) }
     }
 
-    func attachedWindowDestroyed() { ownsMenu = false }
+    func attachedWindowClosing() {
+        guard GetMenu(owner) == handle, !SetMenu(owner, nil) else { return }
+        // A menu left attached is destroyed by Win32 after WM_DESTROY returns.
+        ownsMenu = false
+        DispatchQueue.main.async { withExtendedLifetime(self) {} }
+    }
 
     func refresh(_ handle: HMENU) -> Bool {
         guard !refreshing, let branch = branches[handle], branch.source.descends(from: source) else { return false }
         refreshing = true
         defer { refreshing = false }
-        forget(handle)
-        while GetMenuItemCount(handle) > 0 {
-            guard DeleteMenu(handle, 0, UInt32(MF_BYPOSITION)) else { return false }
+        let count = GetMenuItemCount(handle)
+        guard count >= 0 else { return false }
+        for position in (0..<count).reversed() {
+            guard DeleteMenu(handle, UInt32(position), UInt32(MF_BYPOSITION)) else { return false }
         }
+        forget(handle)
         _ = populate(handle, source: branch.source, validate: true)
         return true
     }
@@ -56,6 +66,7 @@ final class WindowsApplicationMenu {
 
     private func forget(_ handle: HMENU) {
         guard let branch = branches.removeValue(forKey: handle) else { return }
+        branch.images.release()
         for child in branch.children { forget(child) }
     }
 
@@ -66,7 +77,8 @@ final class WindowsApplicationMenu {
         info.dwStyle = DWORD(MNS_NOTIFYBYPOS)
         guard SetMenuInfo(handle, &info) else { return false }
         if validate { source.update() }
-        var branch = Branch(source: source)
+        let images = WindowsMenuImages(dpi: GetDpiForWindow(owner))
+        var branch = Branch(source: source, images: images)
         defer { branches[handle] = branch }
 
         for item in source.items {
@@ -76,13 +88,14 @@ final class WindowsApplicationMenu {
             } else if let submenu = item.submenu {
                 if item.isHidden { continue }
                 guard let child = CreatePopupMenu() else { return false }
-                let flags = UInt32(MF_STRING | MF_POPUP | (item.isEnabled ? MF_ENABLED : MF_GRAYED))
+                let flags = UInt32(MF_STRING | MF_POPUP | (item.isEnabled ? MF_ENABLED : MF_GRAYED) |
+                                   (item.state == .on ? MF_CHECKED : MF_UNCHECKED))
                 guard populate(child, source: submenu, validate: false),
                       item.nativeTitle.withUnsafeBufferPointer({
                           AppendMenuW(handle, flags, UINT_PTR(UInt(bitPattern: child)), $0.baseAddress)
                       }) else {
-                    forget(child)
                     _ = DestroyMenu(child)
+                    forget(child)
                     return false
                 }
                 branch.children.append(child)
@@ -94,6 +107,9 @@ final class WindowsApplicationMenu {
                 guard item.nativeTitle.withUnsafeBufferPointer({ AppendMenuW(handle, flags, 0, $0.baseAddress) }) else {
                     return false
                 }
+            }
+            if !item.isSeparatorItem {
+                images.set(item.image, enabled: item.isEnabled, in: handle, at: Int32(branch.rows.count))
             }
             branch.rows.append(item)
         }

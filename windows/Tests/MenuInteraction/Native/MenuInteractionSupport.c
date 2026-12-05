@@ -9,6 +9,7 @@ static const UINT_PTR probeID = 2101;
 static HMENU popup, submenu;
 static TestMenuReceipt receipt;
 static int rowToClick, submenuRowToClick;
+static HBITMAP images[32];
 static BOOL requestedSubmenu;
 static POINT expectedOrigin, originalCursor;
 static ULONGLONG deadline;
@@ -22,9 +23,39 @@ static LRESULT CALLBACK observe(HWND window, UINT message, WPARAM wparam, LPARAM
         if (submenu) receipt.submenuCount = GetMenuItemCount(submenu);
         for (int index = 0; index < receipt.count && index < 32; ++index) {
             wchar_t title[96] = {0};
-            MENUITEMINFOW item = { .cbSize = sizeof(item), .fMask = MIIM_FTYPE | MIIM_STATE | MIIM_STRING,
+            MENUITEMINFOW item = { .cbSize = sizeof(item), .fMask = MIIM_FTYPE | MIIM_STATE | MIIM_STRING | MIIM_BITMAP,
                                    .dwTypeData = title, .cch = ARRAYSIZE(title) };
             if (!GetMenuItemInfoW(popup, index, TRUE, &item)) continue;
+            if (item.hbmpItem && GetObjectType(item.hbmpItem) == OBJ_BITMAP) {
+                images[index] = item.hbmpItem;
+                receipt.images |= 1u << index;
+                DIBSECTION dib = {0};
+                if (GetObjectW(item.hbmpItem, sizeof(dib), &dib) == sizeof(dib) &&
+                    dib.dsBm.bmBitsPixel == 32 && dib.dsBm.bmBits) {
+                    const BYTE *bits = dib.dsBm.bmBits;
+                    int colored = 0, gray = 0, transparent = 0, translucent = 0, colorBalance = 0;
+                    for (int y = 0; y < dib.dsBm.bmHeight; ++y) {
+                        for (int x = 0; x < dib.dsBm.bmWidth; ++x) {
+                            const BYTE *p = bits + y * dib.dsBm.bmWidthBytes + x * 4;
+                            if (!p[3]) ++transparent;
+                            else if (p[0] == p[1] && p[1] == p[2]) ++gray;
+                            else ++colored;
+                            if (p[3] && p[3] < 255) ++translucent;
+                            if (p[2] > p[1] + 32 && p[2] > p[0] + 32) ++colorBalance;
+                            if (p[1] > p[2] + 32 && p[1] > p[0] + 32) --colorBalance;
+                        }
+                    }
+                    if (index == 0) {
+                        receipt.imageSize = dib.dsBm.bmWidth;
+                        receipt.imageDpi = GetDpiForWindow(window);
+                        receipt.transparentPixels = transparent;
+                        receipt.translucentPixels = translucent;
+                        receipt.colorPixels = colored;
+                        receipt.bitmapColorBalance = colorBalance;
+                    }
+                    if ((item.fState & MFS_DISABLED) && gray && !colored) receipt.disabledGray = 1;
+                }
+            }
             if (item.fType & MFT_SEPARATOR) receipt.separators |= 1u << index;
             if (item.fState & MFS_DISABLED) receipt.disabledRows |= 1u << index;
             if (item.fState & MFS_CHECKED) receipt.checkedRows |= 1u << index;
@@ -55,6 +86,26 @@ static VOID CALLBACK interact(HWND window, UINT message, UINT_PTR id, DWORD time
     // The popup border adds a few pixels to the top-left of the first item.
     receipt.anchorMatches = abs(first.left - expectedOrigin.x) < 16 && abs(first.top - expectedOrigin.y) < 16;
     if (receipt.sentInput) return;
+    if (receipt.bitmapColorBalance) {
+        receipt.displayedRedPixels = receipt.displayedGreenPixels = 0;
+        // Inspect the visible popup itself, before keyboard or pointer highlight can repaint it.
+        HDC screen = GetDC(NULL);
+        if (screen) {
+            int right = min(first.right, first.left + receipt.imageSize * 4);
+            for (int y = first.top; y < first.bottom; ++y) {
+                for (int x = first.left; x < right; ++x) {
+                    COLORREF pixel = GetPixel(screen, x, y);
+                    int r = GetRValue(pixel), g = GetGValue(pixel), b = GetBValue(pixel);
+                    if (r > g + 48 && r > b + 48) ++receipt.displayedRedPixels;
+                    if (g > r + 48 && g > b + 48) ++receipt.displayedGreenPixels;
+                }
+            }
+            ReleaseDC(NULL, screen);
+        }
+        // Menu geometry can become available one compositor frame before its bitmap pixels.
+        int matchingPixels = receipt.bitmapColorBalance > 0 ? receipt.displayedRedPixels : receipt.displayedGreenPixels;
+        if (!matchingPixels && GetTickCount64() < deadline - 2100) return;
+    }
     if (submenuRowToClick >= 0 && !receipt.submenuOpened) {
         if (requestedSubmenu) return;
         // Open the branch with the same pointer path as the popup it belongs to.
@@ -87,6 +138,7 @@ int testMenuBegin(void *owner, int row, int childRow, int x, int y) {
     if (!SetWindowSubclass(window, observe, probeID, 0)) return 0;
     expectedOrigin = anchor;
     receipt = (TestMenuReceipt){0};
+    ZeroMemory(images, sizeof(images));
     popup = submenu = NULL;
     rowToClick = row;
     submenuRowToClick = childRow;
@@ -106,6 +158,13 @@ TestMenuReceipt testMenuEnd(void *owner) {
     }
     receipt.destroyed = popup && !IsMenu(popup);
     receipt.submenuDestroyed = submenu && !IsMenu(submenu);
+    GdiFlush();
+    for (int index = 0; index < ARRAYSIZE(images); ++index) {
+        BITMAP bitmap = {0};
+        // GetObjectType can still infer OBJ_BITMAP from a stale handle.
+        if (images[index] && !GetObjectW(images[index], sizeof(bitmap), &bitmap))
+            receipt.releasedImages |= 1u << index;
+    }
     popup = submenu = NULL;
     return receipt;
 }
