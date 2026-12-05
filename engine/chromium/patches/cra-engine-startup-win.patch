@@ -1,18 +1,22 @@
 diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
-@@ -427,6 +427,10 @@
+@@ -427,6 +427,14 @@
      defines = []
 
      sources = [
 +      "//cra/engine_lifecycle.cc",
 +      "//cra/engine_lifecycle.h",
++      "//cra/hosted_browser.cc",
++      "//cra/hosted_browser.h",
 +      "//cra/windows/engine_startup_win.cc",
 +      "//cra/windows/engine_startup_win.h",
++      "//cra/windows/hosted_web_contents.cc",
++      "//cra/windows/hosted_web_contents.h",
        "//base/win/dllmain.cc",
        "app/chrome_main.cc",
        "app/chrome_main.h",
-@@ -446,6 +450,7 @@
+@@ -446,9 +454,17 @@
        "//chrome/app/theme:chrome_unscaled_resources",
        "//chrome/browser:chrome_content_browser_client",
        "//chrome/browser:chrome_process_singleton",
@@ -20,6 +24,16 @@ diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
        "//chrome/browser:process_singleton",
        "//chrome/browser:startup_data",
        "//chrome/browser/lifetime",
++      "//chrome/browser/profiles:profile",
++      "//chrome/browser/ui:browser_tabstrip",
++      "//chrome/browser/ui:unload_controller",
++      "//chrome/browser/ui/browser_window",
++      "//chrome/browser/ui/browser_window:create_browser_window",
++      "//chrome/browser/ui/tabs:tab_strip",
++      "//ui/views/controls/webview",
+       "//chrome/browser/win/isolated_browser:isolated_browser_support",
+       "//chrome/chrome_elf",
+       "//chrome/common:buildflags",
 diff --git a/chrome/app/chrome_main.cc b/chrome/app/chrome_main.cc
 --- a/chrome/app/chrome_main.cc
 +++ b/chrome/app/chrome_main.cc

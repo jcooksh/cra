@@ -4,6 +4,7 @@ already patched. It used to ask each patch whether it was in (`git apply --rever
 lines a later patch edits next to answered no, so apply.sh stopped on the tree it had made (30 Nov 2026,
 extension-profiles.patch). Run by scripts/test.sh."""
 import pathlib
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -114,8 +115,8 @@ class ApplyPatches(unittest.TestCase):
         git = ["git", "-C", str(self.src)]
         subprocess.run(git + ["add", browser_main], check=True)
         subprocess.run(git + ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "browser"], check=True)
-        for source in ("hooks/cra_engine_hooks.h", "cra/engine_lifecycle.cc", "cra/engine_lifecycle.h",
-                       "cra/windows/engine_startup_win.cc", "cra/windows/engine_startup_win.h"):
+        windows_sources = runpy.run_path(str(SCRIPT))["WINDOWS_SOURCES"]
+        for source in windows_sources.values():
             target = script.parent / source
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((SCRIPT.parent / source).read_bytes())
@@ -136,8 +137,8 @@ class ApplyPatches(unittest.TestCase):
         self.assertEqual((self.src / "chrome/service.cc").read_text(), want)
         browser_source = (self.src / browser_main).read_text()
         self.assertIn("cra::g_extra_parts_factory()", browser_source)
-        self.assertEqual((self.src / "cra/windows/engine_startup_win.cc").read_bytes(),
-                         (SCRIPT.parent / "cra/windows/engine_startup_win.cc").read_bytes())
+        for destination, source in windows_sources.items():
+            self.assertEqual((self.src / destination).read_bytes(), (SCRIPT.parent / source).read_bytes())
         again = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual(again.stdout, "")

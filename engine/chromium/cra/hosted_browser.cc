@@ -1,0 +1,34 @@
+#include "cra/hosted_browser.h"
+
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+#include "ui/base/base_window.h"
+#include "ui/views/controls/webview/cra_hosted_page.h"
+#include "ui/views/widget/widget.h"
+
+namespace cra {
+
+namespace {
+views::Widget* BrowserWidget(const BrowserWindowInterface& browser) {
+  const auto* window = browser.GetWindow();
+  return window ? views::Widget::GetWidgetForNativeWindow(window->GetNativeWindow())
+                : nullptr;
+}
+}  // namespace
+
+BrowserWindowInterface* CreateHostedBrowser(Profile& profile) {
+  auto* browser = CreateBrowserWindow(BrowserWindowCreateParams(profile, false));
+  if (browser) {
+    if (auto* widget = BrowserWidget(*browser)) {
+      widget->SetNativeWindowProperty(views::kCraPageHostWindow, widget);
+    }
+  }
+  return browser;
+}
+
+bool IsHostedBrowser(const BrowserWindowInterface& browser) {
+  const auto* widget = BrowserWidget(browser);
+  return widget && widget->GetNativeWindowProperty(views::kCraPageHostWindow);
+}
+
+}  // namespace cra

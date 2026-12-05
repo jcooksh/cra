@@ -85,8 +85,12 @@ WINDOWS_SOURCES = {
     "chrome/browser/cra_engine_hooks.h": "hooks/cra_engine_hooks.h",
     "cra/engine_lifecycle.cc": "cra/engine_lifecycle.cc",
     "cra/engine_lifecycle.h": "cra/engine_lifecycle.h",
+    "cra/hosted_browser.cc": "cra/hosted_browser.cc",
+    "cra/hosted_browser.h": "cra/hosted_browser.h",
     "cra/windows/engine_startup_win.cc": "cra/windows/engine_startup_win.cc",
     "cra/windows/engine_startup_win.h": "cra/windows/engine_startup_win.h",
+    "cra/windows/hosted_web_contents.cc": "cra/windows/hosted_web_contents.cc",
+    "cra/windows/hosted_web_contents.h": "cra/windows/hosted_web_contents.h",
 }
 
 

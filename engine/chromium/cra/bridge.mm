@@ -89,7 +89,6 @@
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
-#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_active_state_manager/browser_active_state_manager.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -123,6 +122,7 @@
 #include "content/public/browser/render_process_host_observer.h"
 #include "content/public/browser/site_instance.h"
 #include "content/public/common/result_codes.h"
+#include "cra/hosted_browser.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "components/blocked_content/popup_blocker_tab_helper.h"
@@ -1611,12 +1611,10 @@ PageHost* HostFor(Profile* profile) {
     return nullptr;
   }
   g_making_host = true;
-  BrowserWindowInterface* browser = CreateBrowserWindow(BrowserWindowCreateParams(*profile, false));
+  BrowserWindowInterface* browser = cra::CreateHostedBrowser(*profile);
   g_making_host = false;
-  // Its WebViews attach no page (cra_hosted_page.h): a page Chrome puts in front here (a link opened in a new
-  // tab) drew into this never-shown window from then on, and its Cra tab stayed blank (GitHub #469).
-  if (views::Widget* widget = views::Widget::GetWidgetForNativeWindow(browser->GetWindow()->GetNativeWindow())) {
-    widget->SetNativeWindowProperty(views::kCraPageHostWindow, widget);
+  if (!browser) {
+    return nullptr;
   }
   auto* host = new PageHost(browser);
   Hosts()[profile] = host;
