@@ -45,12 +45,7 @@ extension CraCEFRuntime {
             nextRemovalID += 1
             let token = nextRemovalID
             pendingRemovals[token] = completion
-            unsafeBitCast(address, to: RemoveApp.self)(folder, id, UnsafeMutableRawPointer(bitPattern: token)) { context, removed in
-                MainActor.assumeIsolated {
-                    guard let context else { return }
-                    pendingRemovals.removeValue(forKey: UInt(bitPattern: context))?(removed == 1)
-                }
-            }
+            unsafeBitCast(address, to: RemoveApp.self)(folder, id, UnsafeMutableRawPointer(bitPattern: token), removalReply)
             return true
         }
         if !accepted { completion(false) }
@@ -75,6 +70,13 @@ extension CraCEFRuntime {
         NativeHostedAppInstalls.stop()
     }
 
+    private static let removalReply: RemoveReply = { context, removed in
+        MainActor.assumeIsolated {
+            guard let context else { return }
+            pendingRemovals.removeValue(forKey: UInt(bitPattern: context))?(removed == 1)
+        }
+    }
+
     private static let handleWebAppLink: LinkReply = { url, scope, folder in
         MainActor.assumeIsolated {
             guard let url, let scope, let folder, let handler = webAppLinkHandler else { return 0 }
@@ -82,6 +84,7 @@ extension CraCEFRuntime {
         }
     }
 }
+
 @MainActor
 enum NativeHostedAppInstalls {
     private typealias PreviewReply = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Int) -> Void
@@ -98,17 +101,19 @@ enum NativeHostedAppInstalls {
         nextRequestID += 1
         let token = nextRequestID
         previews[token] = completion
-        unsafeBitCast(address, to: ReadPreview.self)(page, UnsafeMutableRawPointer(bitPattern: token)) { context, bytes, count in
-            MainActor.assumeIsolated {
-                guard let context, let done = previews.removeValue(forKey: UInt(bitPattern: context)) else { return }
-                guard let bytes, count > 0,
-                      var row = (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: count))) as? [String: Any] else {
-                    done(nil)
-                    return
-                }
-                if let icon = row["icon"] as? String { row["icon"] = Data(base64Encoded: icon) }
-                done(row)
+        unsafeBitCast(address, to: ReadPreview.self)(page, UnsafeMutableRawPointer(bitPattern: token), previewReply)
+    }
+
+    private static let previewReply: PreviewReply = { context, bytes, count in
+        MainActor.assumeIsolated {
+            guard let context, let done = previews.removeValue(forKey: UInt(bitPattern: context)) else { return }
+            guard let bytes, count > 0,
+                  var row = (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: count))) as? [String: Any] else {
+                done(nil)
+                return
             }
+            if let icon = row["icon"] as? String { row["icon"] = Data(base64Encoded: icon) }
+            done(row)
         }
     }
 
@@ -120,12 +125,15 @@ enum NativeHostedAppInstalls {
         installs[token] = completion
         let name = Array((name ?? "").utf16) + [0]
         name.withUnsafeBufferPointer { name in
-            unsafeBitCast(address, to: CompleteInstall.self)(page, name.baseAddress, UnsafeMutableRawPointer(bitPattern: token)) { context, id in
-                MainActor.assumeIsolated {
-                    guard let context else { return }
-                    installs.removeValue(forKey: UInt(bitPattern: context))?(id.map { String(cString: $0) })
-                }
-            }
+            unsafeBitCast(address, to: CompleteInstall.self)(page, name.baseAddress,
+                                                               UnsafeMutableRawPointer(bitPattern: token), installReply)
+        }
+    }
+
+    private static let installReply: InstallReply = { context, id in
+        MainActor.assumeIsolated {
+            guard let context else { return }
+            installs.removeValue(forKey: UInt(bitPattern: context))?(id.map { String(cString: $0) })
         }
     }
 
