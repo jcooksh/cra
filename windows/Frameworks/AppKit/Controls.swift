@@ -343,6 +343,8 @@ open class NSTextField: NSControl {
         get { cell?.usesSingleLineMode ?? false }
         set { cell?.usesSingleLineMode = newValue }
     }
+    public var maximumNumberOfLines = 0 { didSet { needsDisplay = true } }
+    public var preferredMaxLayoutWidth: CGFloat = 0 { didSet { needsDisplay = true } }
     public var lineBreakMode: NSLineBreakMode {
         get { cell?.lineBreakMode ?? .byClipping }
         set { cell?.lineBreakMode = newValue }
@@ -362,7 +364,16 @@ open class NSTextField: NSControl {
             let size = NativeAttributedLine(attributedLabel, defaultFont: resolvedFont, defaultColor: textColor ?? .labelColor).size
             if !attributedLabel.string.isEmpty { return size }
         }
-        return measured(stringValue, using: resolvedFont, wrapWidth: cell?.wrapsText == true ? proposedWidth : nil)
+        let width = proposedWidth ?? (preferredMaxLayoutWidth > 0 ? preferredMaxLayoutWidth : nil)
+        let wrapWidth = cell?.wrapsText == true && maximumNumberOfLines != 1 ? width : nil
+        let size = measured(stringValue, using: resolvedFont, wrapWidth: wrapWidth)
+        let height = maximumLineHeight ?? size.height
+        return NSSize(width: size.width, height: min(size.height, height))
+    }
+
+    fileprivate var maximumLineHeight: CGFloat? {
+        guard cell?.wrapsText == true, maximumNumberOfLines > 0 else { return nil }
+        return measured("X", using: resolvedFont).height * CGFloat(maximumNumberOfLines)
     }
 
     open override func hitTest(_ point: NSPoint) -> NSView? {
@@ -374,7 +385,7 @@ extension NSTextField: NativeControlDrawing {
     fileprivate var controlAppearance: ControlAppearance {
         ControlAppearance(text: stringValue, font: resolvedFont, color: textColor ?? .labelColor,
                           truncate: lineBreakMode == .byTruncatingTail || cell?.truncatesLastVisibleLine == true,
-                          alignment: alignment, wraps: cell?.wrapsText == true)
+                          alignment: alignment, wraps: cell?.wrapsText == true && maximumNumberOfLines != 1)
     }
 }
 
@@ -535,9 +546,14 @@ public extension NSWindow {
                           alignment: appearance.alignment)
                 return
             }
+            var textFrame = frame
+            if let height = (view as? NSTextField)?.maximumLineHeight, height < frame.height {
+                textFrame.origin.y = frame.maxY - height
+                textFrame.size.height = height
+            }
             let text = Array(appearance.text.utf16) + [0]
             text.withUnsafeBufferPointer {
-                craPaintControl(dc, pixels(frame), pixels(clip), $0.baseAddress, Int32((appearance.font.pointSize * scale).rounded()),
+                craPaintControl(dc, pixels(textFrame), pixels(clip), $0.baseAddress, Int32((appearance.font.pointSize * scale).rounded()),
                                 appearance.color.nativeRGB, appearance.truncate ? 1 : 0, appearance.alignment.rawValue,
                                 appearance.button, appearance.pressed ? 1 : 0, appearance.closeIcon ? 1 : 0,
                                 appearance.wraps ? 1 : 0, appearance.font.weight.rawValue, appearance.enabled ? 1 : 0)

@@ -235,6 +235,10 @@ final class CommandBarView: NSView {
         let c = controller
         let items = c.result.items
         let dark = self.dark
+        #if os(Windows)
+        let fieldInk = dark ? NSColor(white: 0.9, alpha: 1) : .labelColor
+        if text.field.textColor != fieldInk { text.field.textColor = fieldInk }
+        #endif
         text.update()
         attached = c.attached
         compact = c.compact && card == nil

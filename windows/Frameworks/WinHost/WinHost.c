@@ -1431,7 +1431,8 @@ struct CraTextEdit {
     BOOL composing, changing, closed;
 };
 
-static const wchar_t textEditProperty[] = L"CraWinHost.TextEdit";
+static const UINT_PTR textEditSubclass = 1;
+static LRESULT CALLBACK textEditProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data);
 
 static void disposeTextEdit(CraTextEdit *edit) {
     if (edit->background) DeleteObject(edit->background);
@@ -1470,9 +1471,13 @@ static COLORREF textEditColor(int rgb) { return RGB((rgb >> 16) & 255, (rgb >> 8
 // The parent paints its layers into a full client bitmap before clipping
 // out native children. Copy just the pixels behind each borderless editor.
 static void captureTextEditBackgrounds(HWND parent, HDC canvas, const RECT *painted) {
+    RECT bounds;
+    if (!GetClientRect(parent, &bounds)) return;
     for (HWND child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
-        CraTextEdit *edit = GetPropW(child, textEditProperty);
-        if (!edit || edit->drawsBackground || !IsWindowVisible(child)) continue;
+        DWORD_PTR context;
+        if (!GetWindowSubclass(child, textEditProc, textEditSubclass, &context)) continue;
+        CraTextEdit *edit = (CraTextEdit *)context;
+        if (edit->drawsBackground || !IsWindowVisible(child)) continue;
         RECT client, intersection;
         if (!GetClientRect(child, &client) || IsRectEmpty(&client)) continue;
         const int width = client.right, height = client.bottom;
@@ -1484,9 +1489,14 @@ static void captureTextEditBackgrounds(HWND parent, HDC canvas, const RECT *pain
         if (bitmap) {
             HGDIOBJ previous = SelectObject(behind, bitmap);
             if (previous && previous != HGDI_ERROR) {
-                FillRect(behind, &(RECT){0, 0, width, height}, GetSysColorBrush(COLOR_WINDOW));
-                if (BitBlt(behind, 0, 0, width, height, canvas, client.left, client.top, SRCCOPY))
+                const RECT bitmapBounds = {0, 0, width, height};
+                FillRect(behind, &bitmapBounds, GetSysColorBrush(COLOR_WINDOW));
+                if (IntersectRect(&intersection, &client, &bounds) &&
+                    BitBlt(behind, intersection.left - client.left, intersection.top - client.top,
+                           intersection.right - intersection.left, intersection.bottom - intersection.top,
+                           canvas, intersection.left, intersection.top, SRCCOPY)) {
                     brush = CreatePatternBrush(bitmap);
+                }
                 SelectObject(behind, previous);
             }
             DeleteObject(bitmap);
@@ -1502,6 +1512,7 @@ static void captureTextEditBackgrounds(HWND parent, HDC canvas, const RECT *pain
 
 static HBRUSH textEditBackground(CraTextEdit *edit, HDC dc) {
     if (craSystemHighContrast()) {
+        SetBkMode(dc, OPAQUE);
         SetBkColor(dc, GetSysColor(COLOR_WINDOW));
         return GetSysColorBrush(COLOR_WINDOW);
     }
@@ -1590,7 +1601,6 @@ static LRESULT CALLBACK textEditProc(HWND hwnd, UINT message, WPARAM wp, LPARAM 
         }
         break;
     case WM_NCDESTROY:
-        RemovePropW(hwnd, textEditProperty);
         edit->hwnd = NULL;
         RemoveWindowSubclass(hwnd, textEditProc, id);
         break;
@@ -1682,8 +1692,7 @@ CraTextEdit *craTextEditOpen(void *parent, int multiline, int scrollable, CraTex
     edit->hwnd = CreateWindowExW(0, L"EDIT", L"", style, 0, 0, 0, 0,
                                  edit->parent, NULL, GetModuleHandleW(NULL), NULL);
     if (edit->hwnd && SetWindowSubclass(edit->parent, textParentProc, (UINT_PTR)edit, (DWORD_PTR)edit) &&
-        SetWindowSubclass(edit->hwnd, textEditProc, (UINT_PTR)edit, (DWORD_PTR)edit) &&
-        SetPropW(edit->hwnd, textEditProperty, edit)) return edit;
+        SetWindowSubclass(edit->hwnd, textEditProc, textEditSubclass, (DWORD_PTR)edit)) return edit;
     craTextEditClose(edit);
     return NULL;
 }

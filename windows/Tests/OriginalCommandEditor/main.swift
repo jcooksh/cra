@@ -49,6 +49,13 @@ final class CommandChecks: NSApplicationDelegate {
         guard let content = window.contentView else { finish(); return }
         let field = command.field
         field.frame = NSRect(x: 20, y: 20, width: 300, height: 23)
+        for (offset, color) in [(0.0, NSColor(red: 0.2, green: 0.4, blue: 0.6, alpha: 1)),
+                                (150.0, NSColor(red: 0.6, green: 0.4, blue: 0.2, alpha: 1))] {
+            let underlay = NSView(frame: NSRect(x: 20 + offset, y: 16, width: 150, height: 31))
+            underlay.wantsLayer = true
+            underlay.layer?.backgroundColor = color.cgColor
+            content.addSubview(underlay)
+        }
         content.addSubview(field)
         content.needsLayout = true
         model.didUpdate = { [weak self] in self?.command.update() }
@@ -66,6 +73,13 @@ final class CommandChecks: NSApplicationDelegate {
             finish()
             return
         }
+        check(command.field.cell?.controlView === command.field && command.field.cell?.usesSingleLineMode == true
+              && GetWindowLongPtrW(editor, GWL_STYLE) & LONG_PTR(ES_MULTILINE) == 0,
+              "original Command field uses its attached single-line native cell")
+        let top = editBackground(editor, top: true)
+        let bottom = editBackground(editor, top: false)
+        check(top == (0x00996633, 0x00336699) && bottom == top,
+              "original Command field uses the two actual backdrop colors and suppresses its focus ring (top \(top), bottom \(bottom))")
         check(usesCueColor(editor) && command.field.placeholderAttributedString?.string == model.placeholder &&
               readFont(editor)?.lfWeight == FW_MEDIUM,
               "paint the original attributed placeholder and use the requested native medium font")
@@ -73,6 +87,10 @@ final class CommandChecks: NSApplicationDelegate {
         check(readFont(editor)?.lfWeight == FW_NORMAL && fontFace(editor) == "Consolas",
               "apply the original developer command field's native monospaced font")
         command.setCompact(false)
+        command.field.stringValue = "a"
+        check(editBackground(editor, top: false) == (0x00996633, 0x00336699),
+              "the regular Windows edit paint preserves the same underlying colors when it contains text")
+        command.field.stringValue = ""
 
         for character in "exa".utf16 { _ = SendMessageW(editor, UINT(WM_CHAR), WPARAM(character), 1) }
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) {
@@ -110,8 +128,57 @@ final class CommandChecks: NSApplicationDelegate {
             let selection = self.command.field.currentEditor()?.selectedRange
             self.check(selection == NSRange(location: 0, length: self.model.fieldText.utf16.count),
                        "original command prefill selects the complete native UTF-16 range")
+            self.checkMultiline(host: GetParent(editor))
+        }
+    }
+
+    private func checkMultiline(host: HWND?) {
+        let value = "Measure this text across several wrapped lines"
+        let cell = NSTextFieldCell(textCell: value)
+        cell.font = .systemFont(ofSize: 14)
+        cell.lineBreakMode = .byWordWrapping
+        let wrapped = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: 95, height: 100))
+        check(wrapped.height >= cell.cellSize.height * 2 && wrapped.width <= 95,
+              "standalone text field cell measures wrapped lines for original settings and agent cards")
+        let field = NSTextField(string: "")
+        field.cell = cell
+        field.frame = NSRect(x: 20, y: 64, width: 95, height: 90)
+        field.backgroundColor = NSColor(red: 0.2, green: 0.4, blue: 0.6, alpha: 1)
+        field.focusRingType = .exterior
+        window.contentView?.addSubview(field)
+        window.makeFirstResponder(field)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
+            guard let editor = GetFocus(), GetParent(editor) == host else {
+                self.check(false, "focus the native wrapped field")
+                self.finish()
+                return
+            }
+            let wrappedLines = SendMessageW(editor, UINT(EM_GETLINECOUNT), 0, 0)
+            self.check(wrappedLines >= 2 && field.stringValue == value && field.currentEditor() != nil,
+                       "the attached cell's wrapped text is visible and editable in a real multiline HWND")
+            field.stringValue = ""
+            self.check(self.editBackground(editor, top: false) == (0x00996633, 0x00996633)
+                       && self.editBackground(editor, top: true).0 == GetSysColor(COLOR_HIGHLIGHT),
+                       "opaque background and explicit native focus ring draw independently")
+            field.usesSingleLineMode = true
+            let singleLineEditor = GetFocus()
+            self.check(singleLineEditor != nil && GetParent(singleLineEditor) == host
+                       && GetWindowLongPtrW(singleLineEditor, GWL_STYLE) & LONG_PTR(ES_MULTILINE) == 0
+                       && field.currentEditor() != nil && field.cell === cell,
+                       "changing cell mode keeps cell ownership and restores native editor focus")
             self.finish()
         }
+    }
+
+    private func editBackground(_ editor: HWND, top: Bool) -> (COLORREF, COLORREF) {
+        _ = InvalidateRect(editor, nil, true)
+        _ = UpdateWindow(editor)
+        guard let dc = GetDC(editor) else { return (COLORREF.max, COLORREF.max) }
+        defer { _ = ReleaseDC(editor, dc) }
+        var rect = RECT()
+        guard GetClientRect(editor, &rect) else { return (COLORREF.max, COLORREF.max) }
+        let y: Int32 = top ? 0 : rect.bottom - 4
+        return (GetPixel(dc, rect.right / 4, y), GetPixel(dc, rect.right * 3 / 4, y))
     }
 
     private func key(_ code: Int32, modifiers: [Int32] = [], to editor: HWND) {
@@ -160,7 +227,7 @@ final class CommandChecks: NSApplicationDelegate {
     }
 
     private func finish() {
-        let success = results.count == 10 && results.allSatisfy { $0.hasPrefix("PASS ") }
+        let success = results.count == 17 && results.allSatisfy { $0.hasPrefix("PASS ") }
         if success { results.append("PASS framework integration finished") }
         let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
         try? (results.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)
