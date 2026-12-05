@@ -133,7 +133,8 @@ final class CommandChecks: NSApplicationDelegate {
             return counts
         }
         let custom = colors()
-        check(text.selectedRange == NSRange(location: 0, length: 42) &&
+        let client: NSTextInputClient = text
+        check(client.selectedRange() == NSRange(location: 0, length: 42) && !client.hasMarkedText() &&
               custom[0x00ad855c, default: 0] > 10 && custom[0x005c85ad, default: 0] > 10 &&
               custom[0x00ffffff, default: 0] > 5,
               "selection blends 20% ink over both sidebar colors and draws the selected glyphs")

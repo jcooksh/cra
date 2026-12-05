@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
+#include <imm.h>
+#pragma comment(lib, "imm32.lib")
 #include <wtsapi32.h>
 #pragma comment(lib, "wtsapi32.lib")
 #include <oleacc.h>
@@ -1949,6 +1951,15 @@ int craTextEditFocus(CraTextEdit *edit) {
 }
 
 int craTextEditHasFocus(CraTextEdit *edit) { return edit && edit->hwnd && GetFocus() == edit->hwnd; }
+
+int craTextEditHasMarkedText(CraTextEdit *edit) {
+    if (!edit || !edit->hwnd || !edit->composing) return 0;
+    HIMC input = ImmGetContext(edit->hwnd);
+    if (!input) return 0;
+    LONG bytes = ImmGetCompositionStringW(input, GCS_COMPSTR, NULL, 0);
+    ImmReleaseContext(edit->hwnd, input);
+    return bytes > 0;
+}
 
 void craTextEditResign(CraTextEdit *edit) {
     if (edit && edit->parent && edit->hwnd && GetFocus() == edit->hwnd) SetFocus(edit->parent);

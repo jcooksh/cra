@@ -239,6 +239,7 @@ void craTextEditClose(CraTextEdit *edit);
 void craTextEditPlace(CraTextEdit *edit, int x, int y, int width, int height, CraRect clip);
 int craTextEditFocus(CraTextEdit *edit);
 int craTextEditHasFocus(CraTextEdit *edit);
+int craTextEditHasMarkedText(CraTextEdit *edit);
 void craTextEditResign(CraTextEdit *edit);
 void craTextEditSetText(CraTextEdit *edit, const uint16_t *text);
 typedef struct {

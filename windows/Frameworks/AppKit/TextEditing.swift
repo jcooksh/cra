@@ -25,7 +25,17 @@ public extension NSTextFieldDelegate {
 
 public typealias NSText = NSTextView
 
-open class NSTextView: NSView {
+public protocol NSTextInputClient: AnyObject {
+    func selectedRange() -> NSRange
+    func hasMarkedText() -> Bool
+}
+
+public extension NSTextInputClient where Self: NSTextView {
+    func selectedRange() -> NSRange { selectedRange }
+    func hasMarkedText() -> Bool { craTextEditHasMarkedText(field?.nativeEditor?.handle) != 0 }
+}
+
+open class NSTextView: NSView, NSTextInputClient {
     weak var field: NSTextField?
     public var delegate: AnyObject? { field }
     public var allowsUndo = true
