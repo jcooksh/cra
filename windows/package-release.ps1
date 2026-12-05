@@ -16,7 +16,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 . (Join-Path $PSScriptRoot 'ReleaseFeed.ps1')
 
 $app = (Get-Item -LiteralPath $AppDirectory).FullName
-foreach ($file in @('Cra.exe', 'chrome.dll', 'velopack_libc.dll')) {
+foreach ($file in @('Cra.exe', 'CraHost.exe', 'CraApp.dll', 'chrome.dll', 'chrome_elf.dll', 'velopack_libc.dll')) {
     if (!(Test-Path -LiteralPath (Join-Path $app $file) -PathType Leaf)) {
         throw "The staged Windows browser is missing $file."
     }

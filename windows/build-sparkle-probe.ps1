@@ -35,40 +35,15 @@ if (!(Get-Command cl.exe -ErrorAction SilentlyContinue) -or !(Get-Command dumpbi
     Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64' | Out-Null
 }
 
-$archiveName = 'velopack_libc_1.2.161.zip'
-$digest = '31de8f2cf05a47bd5328a9f98b0c41aec1582156f6075f1058b26941f7f17c20'
-if (!$VelopackArchive) {
-    $VelopackArchive = Join-Path $work $archiveName
-    if (!(Test-Path -LiteralPath $VelopackArchive -PathType Leaf) -or
-        (Get-FileHash -LiteralPath $VelopackArchive -Algorithm SHA256).Hash -ne $digest) {
-        Invoke-WebRequest -Uri "https://github.com/velopack/velopack/releases/download/1.2.161/$archiveName" `
-            -OutFile $VelopackArchive -TimeoutSec 120
-    }
-}
-if ((Get-FileHash -LiteralPath $VelopackArchive -Algorithm SHA256).Hash -ne $digest) {
-    throw 'The Velopack archive did not match the pinned SHA-256.'
-}
-$vendor = Join-Path $work 'Velopack'
-if (!(Test-Path -LiteralPath (Join-Path $vendor 'include/Velopack.h') -PathType Leaf)) {
-    Expand-Archive -LiteralPath $VelopackArchive -DestinationPath $vendor -Force
-}
-
 $module = Join-Path $PSScriptRoot 'Frameworks/Sparkle'
-$native = Join-Path $module 'UpdateHost'
-$include = Join-Path $native 'include'
-$vendorInclude = Join-Path $vendor 'include'
-$objects = foreach ($file in Get-ChildItem -LiteralPath $native -File -Filter '*.cpp') {
-    $object = Join-Path $work ($file.BaseName + '.obj')
-    & (Get-Command cl.exe).Source /nologo /c /MD /O2 /EHsc /std:c++17 /utf-8 "/I$include" "/I$vendorInclude" "/Fo$object" $file.FullName | Out-Host
-    $object
-}
-$library = Join-Path $vendor 'lib/velopack_libc_win_x64_msvc.dll.lib'
-Copy-Item -LiteralPath (Join-Path $vendor 'lib/velopack_libc_win_x64_msvc.dll') -Destination (Join-Path $app 'velopack_libc.dll') -Force
-Copy-Item -LiteralPath (Join-Path $native 'VELOPACK-LICENSE.txt') -Destination $app -Force
+. (Join-Path $PSScriptRoot 'NativeUpdateHost.ps1')
+$updateHost = Build-CraNativeUpdateHost $work (Get-Command cl.exe).Source $VelopackArchive
+Copy-Item -LiteralPath $updateHost.Runtime -Destination (Join-Path $app 'velopack_libc.dll') -Force
+Copy-Item -LiteralPath $updateHost.License -Destination $app -Force
 
 . (Join-Path $PSScriptRoot 'SwiftToolchain.ps1')
 $swift = Find-CraSwiftCompiler
-$common = @('-target', 'x86_64-unknown-windows-msvc', '-swift-version', '5', '-I', $work, '-I', $include,
+$common = @('-target', 'x86_64-unknown-windows-msvc', '-swift-version', '5', '-I', $work, '-I', $updateHost.Include,
     '-module-cache-path', (Join-Path $work 'module-cache'), '-whole-module-optimization')
 $moduleSources = @(Get-ChildItem -LiteralPath $module -File -Filter '*.swift' | ForEach-Object FullName)
 $moduleObject = Join-Path $work 'Sparkle.obj'
@@ -78,9 +53,10 @@ $moduleObject = Join-Path $work 'Sparkle.obj'
 $test = Join-Path $PSScriptRoot 'Tests/SparkleCompatibility'
 $original = Join-Path $repo 'Packages/CraCore/Sources/CraCore/UpdateNotice.swift'
 $compiled = Join-Path $work 'SparkleCompatibilityChecks.exe'
+$objects = $updateHost.Objects
 & $swift @common -parse-as-library -emit-executable -module-name SparkleCompatibilityChecks -o $compiled `
     (Join-Path $test 'main.swift') (Join-Path $test 'SignedFixture.swift') $original `
-    $moduleObject @objects -Xlinker $library -Xlinker bcrypt.lib -Xlinker winhttp.lib
+    $moduleObject @objects -Xlinker $updateHost.Library -Xlinker bcrypt.lib -Xlinker winhttp.lib
 $executable = Join-Path $app 'SparkleCompatibilityChecks.exe'
 Copy-Item -LiteralPath $compiled -Destination $executable -Force
 Copy-CraSwiftRuntime $swift $executable $app
