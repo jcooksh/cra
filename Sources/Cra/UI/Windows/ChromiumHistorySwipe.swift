@@ -1,5 +1,9 @@
 import AppKit
+#if os(macOS)
 import ObjectiveC
+#elseif os(Windows)
+import WinSDK
+#endif
 
 /// Chromium's two-finger history swipe over a page, and a Magic Mouse's (HistorySwiper, through
 /// ChromeRenderWidgetHostViewMacDelegate). It starts only when the page's own history can move
@@ -12,6 +16,7 @@ import ObjectiveC
 /// page, LittleWindowBack does and the window closes (#495). Forward stays Chromium's.
 @MainActor
 enum ChromiumHistorySwipe {
+    #if os(macOS)
     private typealias CanIMP = @convention(c) (AnyObject, Selector, Int32, NSWindow?) -> Bool
     private typealias GoIMP = @convention(c) (AnyObject, Selector, Int32, NSWindow?) -> Void
     private typealias ViewIMP = @convention(c) (AnyObject, Selector) -> NSView?
@@ -55,8 +60,31 @@ enum ChromiumHistorySwipe {
     /// screen or a Little Window (DevTools, an extension's popup), or one Back doesn't close.
     private static func closeToReferrer(_ delegate: AnyObject) -> (() -> Void)? {
         guard let method = class_getInstanceMethod(type(of: delegate), viewSel),
-              let view = unsafeBitCast(method_getImplementation(method), to: ViewIMP.self)(delegate, viewSel),
-              let app = NSApp.delegate as? AppDelegate else { return nil }
+              let view = unsafeBitCast(method_getImplementation(method), to: ViewIMP.self)(delegate, viewSel) else { return nil }
+        return closeToReferrer(pageView: view)
+    }
+    #elseif os(Windows)
+    private static var runtimeReady = false
+
+    static func install() {
+        runtimeReady = true
+    }
+
+    /// The Chromium page owner supplies the live WebContents and the actual
+    /// loaded engine module. It retains the binding for the lifetime of the page
+    /// and calls unbind before destruction or pageDidDestroy after it.
+    static func bind(pageView: NSView, webContents: UnsafeMutableRawPointer,
+                     engineModule: HMODULE) -> WindowsHistorySwipeBinding? {
+        guard runtimeReady, let setter = WindowsHistorySwipeBinding.setter(in: engineModule) else { return nil }
+        return WindowsHistorySwipeBinding(webContents: webContents, setHandler: setter, pageView: pageView) { view in
+            guard let view = view as? NSView else { return nil }
+            return closeToReferrer(pageView: view)
+        }
+    }
+    #endif
+
+    private static func closeToReferrer(pageView view: NSView) -> (() -> Void)? {
+        guard let app = NSApp.delegate as? AppDelegate else { return nil }
         for main in app.mainWindows {
             if let id = main.browsers.visibleTabID(ofPageView: view) { return main.swipeBackClose(id) }
         }
@@ -67,6 +95,7 @@ enum ChromiumHistorySwipe {
         return nil
     }
 
+    #if os(macOS)
     /// `cra://debug?swipeBack=`: asks the page's swipe delegate what Chromium's swipe asks before
     /// it starts (`can`), and with `perform` calls what it calls at the end, as a real swipe back
     /// over the page in `root` would. "no page" or "no delegate" when there's nothing to ask.
@@ -81,4 +110,15 @@ enum ChromiumHistorySwipe {
         if perform, answer { unsafeBitCast(method_getImplementation(go), to: GoIMP.self)(delegate, goSel, backwards, page.window) }
         return "can=\(answer ? 1 : 0)"
     }
+    #elseif os(Windows)
+    /// Checks the app's fallback. Chromium decides whether history takes priority.
+    static func debugSwipeBack(in root: NSView, perform: Bool) -> String {
+        guard let binding = WindowsHistorySwipeBinding.binding(where: {
+            guard let view = $0 as? NSView else { return false }
+            return view === root || view.isDescendant(of: root)
+        }) else { return "no registered Chromium page" }
+        if perform { return "a native touchpad swipe is required" }
+        return "canClose=\(binding.handle(perform: false) ? 1 : 0)"
+    }
+    #endif
 }
