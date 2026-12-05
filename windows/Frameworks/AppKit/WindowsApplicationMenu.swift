@@ -5,7 +5,9 @@ import WinSDK
 extension NSMenuItem {
     var nativeTitle: [UInt16] {
         let escaped = title.replacingOccurrences(of: "&", with: "&&").replacingOccurrences(of: "\t", with: " ")
-        return Array(escaped.utf16) + [0]
+        // Win32 draws the leading em spaces with the menu font at the current DPI.
+        let indentation = String(repeating: "\u{2003}", count: indentationLevel)
+        return Array((indentation + escaped).utf16) + [0]
     }
 }
 

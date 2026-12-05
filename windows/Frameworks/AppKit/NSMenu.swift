@@ -28,6 +28,14 @@ open class NSMenuItem: NSObject {
         get { explicitlyEnabled && (menu?.autoenablesItems != true || validationAllowsAction) }
         set { explicitlyEnabled = newValue }
     }
+    private var storedIndentation = 0
+    public var indentationLevel: Int {
+        get { storedIndentation }
+        set {
+            precondition(newValue >= 0, "A menu item cannot have negative indentation")
+            storedIndentation = min(newValue, 15)
+        }
+    }
     public var representedObject: Any?
     public var image: NSImage?
     public var state: NSControl.StateValue = .off
@@ -107,6 +115,10 @@ public final class NSMenu: NSObject {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: keyEquivalent)
         addItem(item)
         return item
+    }
+
+    public func index(of item: NSMenuItem) -> Int {
+        items.firstIndex { $0 === item } ?? -1
     }
 
     public func removeItem(_ item: NSMenuItem) {

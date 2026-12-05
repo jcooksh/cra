@@ -116,6 +116,17 @@ private func run(result: URL?) -> Bool {
         bar.addItem(branch)
         let owner = handle.assumingMemoryBound(to: HWND__.self)
         pinned.image = ExtensionMenuIcon.image(red)
+        let folder = NSMenuItem(title: "Design & Research", action: nil, keyEquivalent: "")
+        let nested = NSMenuItem(title: folder.title, action: nil, keyEquivalent: "")
+        menu.addItem(folder)
+        menu.addItem(nested)
+        nested.indentationLevel = 16
+        guard nested.indentationLevel == 15, menu.index(of: nested) == menu.numberOfItems - 1,
+              menu.index(of: folder) == menu.numberOfItems - 2, bar.index(of: nested) == -1 else {
+            finish("FAIL looking up identically named folder rows by identity and bounding indentation")
+            return
+        }
+        nested.indentationLevel = 2
         NSApplication.shared.mainMenu = bar
         func bitmap(_ submenu: HMENU, at index: UINT) -> HBITMAP? {
             var info = MENUITEMINFOW()
@@ -130,6 +141,17 @@ private func run(result: URL?) -> Bool {
         guard let menuBar = GetMenu(owner), let submenu = GetSubMenu(menuBar, 0),
               let oldBitmap = bitmap(submenu, at: 0), isLive(oldBitmap) else {
             finish("FAIL attaching app menu artwork to an owned HWND")
+            return
+        }
+        var label = [WCHAR](repeating: 0, count: 128)
+        let copied = GetMenuStringW(submenu, UINT(menu.index(of: nested)), &label, Int32(label.count), UINT(MF_BYPOSITION))
+        guard copied > 0, String(decoding: label.prefix(Int(copied)), as: UTF16.self) == "\u{2003}\u{2003}Design && Research" else {
+            finish("FAIL drawing the nested folder's depth in the attached native menu")
+            return
+        }
+        menu.removeItem(folder)
+        guard menu.index(of: folder) == -1, menu.index(of: nested) == menu.numberOfItems - 1 else {
+            finish("FAIL updating folder row indices after removal")
             return
         }
         pinned.image = nil
