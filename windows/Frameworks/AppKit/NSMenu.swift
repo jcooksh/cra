@@ -12,6 +12,20 @@ open class NSMenuItem: NSObject {
     public private(set) var isSeparatorItem = false
     public fileprivate(set) weak var menu: NSMenu?
 
+    private var attachedSubmenu: NSMenu?
+    public var submenu: NSMenu? {
+        get { attachedSubmenu }
+        set {
+            guard newValue !== attachedSubmenu else { return }
+            if let child = newValue {
+                guard !isSeparatorItem, child.parentItem == nil, menu?.descends(from: child) != true else { return }
+            }
+            attachedSubmenu?.parentItem = nil
+            attachedSubmenu = newValue
+            newValue?.parentItem = self
+        }
+    }
+
     public init(title: String, action: Selector?, keyEquivalent: String) {
         self.title = title
         self.action = action
@@ -30,7 +44,10 @@ open class NSMenuItem: NSObject {
 }
 
 public final class NSMenu: NSObject {
+    private typealias Selection = (menu: NSMenu, item: NSMenuItem)
     @MainActor private static weak var trackingMenu: NSMenu?
+    fileprivate weak var parentItem: NSMenuItem?
+    public var supermenu: NSMenu? { parentItem?.menu }
 
     public var title: String
     public var autoenablesItems = true
@@ -46,6 +63,7 @@ public final class NSMenu: NSObject {
 
     public func addItem(_ item: NSMenuItem) {
         guard item.menu == nil else { return }
+        if let child = item.submenu, descends(from: child) { return }
         items.append(item)
         item.menu = self
     }
@@ -65,8 +83,7 @@ public final class NSMenu: NSObject {
     /// A screen anchor uses the foreground window’s screen coordinate space.
     @MainActor @discardableResult
     public func popUp(positioning item: NSMenuItem?, at location: NSPoint, in view: NSView?) -> Bool {
-        guard item == nil, Self.trackingMenu == nil, !items.isEmpty,
-              items.allSatisfy({ $0.keyEquivalent.isEmpty }) else { return false }
+        guard item == nil, Self.trackingMenu == nil, !items.isEmpty else { return false }
 
         let owner: HWND
         let point: POINT
@@ -89,11 +106,9 @@ public final class NSMenu: NSObject {
         guard GetWindowThreadProcessId(owner, nil) == GetCurrentThreadId(), IsWindowVisible(owner),
               GetForegroundWindow() == owner || SetForegroundWindow(owner) else { return false }
 
-        let rows = items
-        guard let index = track(rows, at: point, owner: owner), rows.indices.contains(index),
-              IsWindow(owner) else { return false }
-        let selected = rows[index]
-        guard selected.menu === self, !selected.isSeparatorItem, selected.isEnabled,
+        guard let (menu, selected) = track(at: point, owner: owner), IsWindow(owner),
+              selected.menu === menu, selected.submenu == nil, selected.isEnabled,
+              menu.descends(from: self, enabledOnly: true),
               let target = selected.target, let action = selected.action else { return false }
         return action.perform(on: target)
     }
@@ -108,28 +123,66 @@ public final class NSMenu: NSObject {
         return POINT(x: screenX, y: screenY)
     }
 
+    fileprivate func descends(from root: NSMenu, enabledOnly: Bool = false) -> Bool {
+        var current = self
+        while current !== root {
+            guard let parent = current.parentItem,
+                  !enabledOnly || parent.isEnabled, let parentMenu = parent.menu else { return false }
+            current = parentMenu
+        }
+        return true
+    }
+
     @MainActor
-    private func track(_ rows: [NSMenuItem], at point: POINT, owner: HWND) -> Int? {
-        guard rows.count <= Int(Int32.max), let native = CreatePopupMenu() else { return nil }
+    private func track(at point: POINT, owner: HWND) -> Selection? {
+        var commands: [Selection] = []
+        guard let native = makeNativeMenu(commands: &commands) else { return nil }
         defer { _ = DestroyMenu(native) }
-        for (index, item) in rows.enumerated() {
+
+        Self.trackingMenu = self
+        defer { Self.trackingMenu = nil }
+        let command = Int(craTrackPopupMenu(native, owner, point.x, point.y))
+        return command > 0 && command <= commands.count ? commands[command - 1] : nil
+    }
+
+    private func makeNativeMenu(commands: inout [Selection]) -> HMENU? {
+        guard let native = CreatePopupMenu() else { return nil }
+        var completed = false
+        // A parent HMENU destroys its attached submenus, including on partial construction failure.
+        defer { if !completed { _ = DestroyMenu(native) } }
+        for item in items {
+            guard item.keyEquivalent.isEmpty else { return nil }
             if item.isSeparatorItem {
                 guard AppendMenuW(native, UInt32(MF_SEPARATOR), 0, nil) else { return nil }
                 continue
             }
-            let enabled = item.isEnabled && (!autoenablesItems || (item.action != nil && item.target != nil))
-            let flags = UInt32(MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED))
             // Win32 treats ampersands as access keys and tabs as shortcut alignment.
             let title = item.title.replacingOccurrences(of: "&", with: "&&").replacingOccurrences(of: "\t", with: " ")
             let text = Array(title.utf16) + [0]
-            guard (text.withUnsafeBufferPointer { AppendMenuW(native, flags, UINT_PTR(index + 1), $0.baseAddress) }) else {
-                return nil
+            if let submenu = item.submenu {
+                guard let child = submenu.makeNativeMenu(commands: &commands) else { return nil }
+                let enabled = item.isEnabled && !submenu.items.isEmpty
+                let flags = UInt32(MF_STRING | MF_POPUP | (enabled ? MF_ENABLED : MF_GRAYED))
+                let attached = text.withUnsafeBufferPointer {
+                    AppendMenuW(native, flags, UINT_PTR(UInt(bitPattern: child)), $0.baseAddress)
+                }
+                guard attached else {
+                    _ = DestroyMenu(child)
+                    return nil
+                }
+            } else {
+                guard commands.count < Int(Int32.max) else { return nil }
+                commands.append((self, item))
+                let enabled = item.isEnabled && (!autoenablesItems || (item.action != nil && item.target != nil))
+                let flags = UInt32(MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED))
+                let appended = text.withUnsafeBufferPointer {
+                    AppendMenuW(native, flags, UINT_PTR(commands.count), $0.baseAddress)
+                }
+                guard appended else { return nil }
             }
         }
-        Self.trackingMenu = self
-        defer { Self.trackingMenu = nil }
-        let command = craTrackPopupMenu(native, owner, point.x, point.y)
-        return command > 0 ? Int(command) - 1 : nil
+        completed = true
+        return native
     }
 }
 

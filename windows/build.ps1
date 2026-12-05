@@ -315,16 +315,16 @@ if ($IncludeTranslatedControls) {
     $menuSource = Join-Path $repo 'Sources/Cra/UI/SiteControlCenterMenu.swift'
     $generatedMenu = Join-Path $work 'SiteControlCenterMenu.windows.swift'
     & $translator $menuSource $generatedMenu
-    $menuSources = @('SiteMoreMenu', 'ProtectedMedia', 'ProtectedVideos' | ForEach-Object {
+    $menuSources = @('SiteMoreMenu', 'PageTranslation', 'ProtectedMedia', 'ProtectedVideos' | ForEach-Object {
         Join-Path $repo "Packages/CraCore/Sources/CraCore/$_.swift"
     })
     $menuSources += (Join-Path $frameworks 'FoundationSupport/Exports.swift'), (Join-Path $frameworks 'FoundationSupport/Cookies.swift')
-    $menuSources += $generatedMenu, (Join-Path $menuCheck 'main.swift')
+    $menuSources += $generatedMenu, (Join-Path $repo 'Sources/Cra/UI/TranslateOptionsMenu.swift'), (Join-Path $menuCheck 'main.swift')
     $menuTest = Join-Path $appOutput 'CraMenuTests.exe'
     $builtMenuTest = Join-Path $work 'CraMenuTests.exe'
     & $swift @common -I $support -I $menuSupport -whole-module-optimization -emit-executable -module-name CraMenuTests -o $builtMenuTest `
         @menuSources @objects @frameworkObjects $menuSupportObject @system -Xlinker comctl32.lib
     Copy-Item -LiteralPath $builtMenuTest -Destination $menuTest -Force
     Copy-CraSwiftRuntime $swift $menuTest $appOutput
-    Write-Host "Built $menuTest from the original Site Control Center More menu."
+    Write-Host "Built $menuTest from the original Site Control Center and Translate Options menus."
 }
