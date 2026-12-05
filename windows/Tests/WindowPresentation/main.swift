@@ -66,13 +66,49 @@ final class WindowPresentationChecks: NSApplicationDelegate {
             craStopObservingSessionLock()
             check(!IsWindow(observer), "session observer unregisters and destroys its native window")
         }
-        finish()
+        exerciseWindowLifetime()
     }
 
     private func check(_ passed: Bool, _ label: String) { results.append((passed ? "PASS " : "FAIL ") + label) }
 
+    private func exerciseWindowLifetime() {
+        let app = NSApplication.shared
+        let frame = NSRect(x: 120, y: 120, width: 260, height: 160)
+        let disposable = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: true)
+        check(disposable.isReleasedWhenClosed && app.windows.contains { $0 === disposable } &&
+              !app.orderedWindows.contains { $0 === disposable }, "unshown windows are registered outside native z-order")
+        disposable.orderFront(nil)
+        disposable.close()
+        let panel = NSPanel(contentRect: frame, styleMask: .titled, backing: .buffered, defer: true)
+        check(!panel.isReleasedWhenClosed, "panels default to reuse")
+        let content = panel.contentView
+        panel.orderFront(nil)
+        panel.close()
+        let owned = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: true)
+        let controller = NSWindowController(window: owned)
+        controller.close()
+        check(!owned.isReleasedWhenClosed && controller.window === owned && app.windows.contains { $0 === owned },
+              "assigning a window controller preserves its window across close")
+
+        // Win32 dispatches a posted close request on its next message-loop turn.
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) {
+            self.check(!disposable.isReleasedWhenClosed && !app.windows.contains { $0 === disposable } &&
+                       disposable.nativeWindowHandle == nil, "closing a disposable window releases its application registration")
+            self.check(app.windows.contains { $0 === panel } && panel.nativeWindowHandle == nil &&
+                       !app.orderedWindows.contains { $0 === panel }, "retained closed panel stays registered without a native window")
+            panel.orderFront(nil)
+            self.check(panel.nativeWindowHandle != nil && panel.contentView === content &&
+                       app.windows.filter { $0 === panel }.count == 1, "reopening a panel reuses its content and registration")
+            panel.close()
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) { [weak panel] in
+                self.check(panel == nil, "application registry releases closed panels with their last Swift owner")
+                self.finish()
+            }
+        }
+    }
+
     private func finish() {
-        let success = results.count == 7 && results.allSatisfy { $0.hasPrefix("PASS ") }
+        let success = results.count == 14 && results.allSatisfy { $0.hasPrefix("PASS ") }
         if success { results.append("PASS framework integration finished") }
         let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
         try? (results.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)

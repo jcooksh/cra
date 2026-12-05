@@ -139,6 +139,10 @@ public final class NSApplication: NSObject {
     private var launched = false
     private var running = false
     var hostedWindows: [UnsafeMutableRawPointer: NSWindow] = [:]
+    struct WindowReference {
+        weak var window: NSWindow?
+    }
+    var knownWindows: [WindowReference] = []
     weak var lastMainWindow: NSWindow?
     var modalSessions: [ModalWindowSession] = []
     let modalInputBlocks = WindowInputBlocks()

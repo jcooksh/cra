@@ -11,6 +11,7 @@ open class NSPanel: NSWindow {
 
     public override init(contentRect: NSRect, styleMask: StyleMask, backing: NSBackingStoreType, defer flag: Bool) {
         super.init(contentRect: contentRect, styleMask: styleMask, backing: backing, defer: flag)
+        isReleasedWhenClosed = false
         hidesOnDeactivate = true
     }
 }

@@ -8,7 +8,11 @@ public extension NSApplication {
     nonisolated static let willResignActiveNotification = Notification.Name("NSApplicationWillResignActiveNotification")
     nonisolated static let didResignActiveNotification = Notification.Name("NSApplicationDidResignActiveNotification")
 
-    var windows: [NSWindow] { nativeWindows(visibleOnly: false) }
+    var windows: [NSWindow] {
+        let native = nativeWindows(visibleOnly: false)
+        let hosted = Set(native.map(ObjectIdentifier.init))
+        return native + knownWindows.compactMap(\.window).filter { !hosted.contains(ObjectIdentifier($0)) }
+    }
     var orderedWindows: [NSWindow] { nativeWindows(visibleOnly: true) }
 
     var isActive: Bool { keyWindow != nil }
@@ -76,6 +80,17 @@ public extension NSApplication {
 }
 
 extension NSApplication {
+    func rememberWindow(_ window: NSWindow) {
+        knownWindows.removeAll { $0.window == nil }
+        if !knownWindows.contains(where: { $0.window === window }) {
+            knownWindows.append(WindowReference(window: window))
+        }
+    }
+
+    func forgetWindow(_ window: NSWindow) {
+        knownWindows.removeAll { $0.window == nil || $0.window === window }
+    }
+
     func setMainWindow(_ next: NSWindow?) {
         let previous = lastMainWindow
         guard previous !== next else { return }

@@ -28,5 +28,6 @@ open class NSWindowController: NSObject {
         newWindow?.windowController?.setWindow(nil)
         controlledWindow = newWindow
         newWindow?.windowController = self
+        newWindow?.isReleasedWhenClosed = false
     }
 }

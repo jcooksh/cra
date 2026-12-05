@@ -72,6 +72,7 @@ public final class PlatformWindow {
         if let handle {
             MainActor.assumeIsolated {
                 let app = NSApplication.shared
+                app.rememberWindow(window)
                 app.hostedWindows[handle] = window
                 accessibility.install(on: handle)
                 dropDestination.install(on: handle)

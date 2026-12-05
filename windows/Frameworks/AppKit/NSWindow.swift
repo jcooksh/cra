@@ -29,6 +29,7 @@ open class NSWindow: NSResponder {
 
     public weak var delegate: (any NSWindowDelegate)?
     public internal(set) weak var windowController: NSWindowController?
+    open var isReleasedWhenClosed = true
 
     public struct StyleMask: OptionSet {
         public let rawValue: UInt
@@ -148,6 +149,10 @@ open class NSWindow: NSResponder {
         MainActor.assumeIsolated { endWindowModality() }
         closeWindowAttachments()
         closingAttachment = false
+        if isReleasedWhenClosed {
+            isReleasedWhenClosed = false
+            NSApplication.shared.forgetWindow(self)
+        }
     }
 
     public var minSize: NSSize = .zero {
@@ -363,6 +368,7 @@ open class NSWindow: NSResponder {
         frame = contentRect
         self.styleMask = styleMask
         super.init()
+        NSApplication.shared.rememberWindow(self)
         #if os(Windows)
         appearanceObserver = NotificationCenter.default.addObserver(forName: NSApplication.appearanceDidChangeNotification,
                                                                     object: NSApplication.shared, queue: nil) { [weak self] note in
