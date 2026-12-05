@@ -10,7 +10,7 @@ diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
        "//chrome/browser/win/isolated_browser:isolated_browser_support",
        "//chrome/chrome_elf",
 @@ -512,6 +513,7 @@
-       "//sandbox/win:sandbox",
+       "//services/network/public/cpp",
        "//third_party/cld_3/src/src:cld_3",
        "//third_party/wtl",
 +      "//ui/menus",
