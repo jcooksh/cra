@@ -99,6 +99,35 @@ enum WindowlessPageWatchProof {
             return "The original PageWatch cancellation left a live page or sent the refused request"
         }
         note("PASS Original PageWatch cancellation closed its live windowless Chromium page")
+
+        // The isolated profile talks only to the loopback fixture, which
+        // answers the reserved .example host and never forwards requests.
+        guard let port = first.port else { return "The loopback fixture had no port" }
+        let oldProxy = CraCEFRuntime.preference("proxy", forProfile: regular.profilePath)
+        let proxy = #"{"mode":"fixed_servers","server":"127.0.0.1:\#(port)"}"#
+        guard CraCEFRuntime.setPreference("proxy", json: proxy, forProfile: regular.profilePath) else {
+            return "Could not set the disposable profile's fixture proxy"
+        }
+        defer {
+            if let oldProxy {
+                _ = CraCEFRuntime.setPreference("proxy", json: oldProxy, forProfile: regular.profilePath)
+            } else {
+                _ = CraCEFRuntime.resetPreference("proxy", forProfile: regular.profilePath)
+            }
+        }
+        let publicURL = "http://cra-pagewatch.example/public"
+        let watched = await PageWatchPage.load(url: publicURL, profilePath: regular.profilePath)
+        guard watched?.url == publicURL, watched?.status == 200, watched?.title == "Cra watched release",
+              watched?.text.contains("Release notice") == true else {
+            return "The original PageWatch helper did not read the controlled eligible document"
+        }
+        let redirected = await PageWatchPage.load(url: "http://cra-pagewatch.example/redirect",
+                                                  profilePath: regular.profilePath)
+        guard redirected?.url == forbidden, redirected?.text.isEmpty == true,
+              !FileManager.default.fileExists(atPath: request) else {
+            return "The original PageWatch helper failed to intercept a redirect to loopback"
+        }
+        note("PASS Original PageWatch loaded an eligible HTTP 200 through the local fixture and stopped its restricted redirect")
         return nil
     }
 }

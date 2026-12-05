@@ -21,6 +21,17 @@ def app_icon(size):
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "http://cra-pagewatch.example/public":
+            self.reply_html(b"""<!doctype html><title>Cra watched release</title>
+<main><h1>Release notice</h1><p>The controlled service reports a new release version.
+This content is long enough to exercise the app's original watched-page extraction
+and includes the new release details for the comparison.</p></main>""")
+            return
+        if self.path == "http://cra-pagewatch.example/redirect":
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/page-watch-forbidden")
+            self.end_headers()
+            return
         if self.path == "/page-watch-cookie":
             body = b"<!doctype html><title>Cra test signed in</title>"
             self.send_response(200)
