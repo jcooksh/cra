@@ -22,4 +22,4 @@ The runner validates HTTPS with a disposable loopback CA in the account's own ro
 
 Add `-FullProduct` to the build command to build the original Windows Cra application against the same disposable signed feed. It requires a checkout that passes the full Windows application build.
 
-Run the same foreground runner. It opens tabs, creates a space, and changes settings through Cra's existing command-file input and SidebarStore. After the automatic installed update, it checks matching space, tab, window and selection identities on disk, then confirms the live window displays the restored tab order, selection and sidebar side. A hosted component cannot pass this mode.
+Run the same foreground runner. It opens tabs, creates a space, and changes settings through Cra's existing command-file input and SidebarStore. The runner checks matching Space, tab, window, and selection identities on disk across the automatic installed update. On both versions it also switches away and back using Cra’s Next Tab and Previous Tab actions and reads each active Chromium document’s title. The replacement must show the restored selection, tab order, and sidebar side before those actions.

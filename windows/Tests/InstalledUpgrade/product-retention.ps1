@@ -1,6 +1,7 @@
 # Runs only after run-installed.ps1 validates the disposable standard account,
 # the isolated installer, and its fresh data directory.
-$script:ProductStage=@{initial=0; replacement=0}
+$script:ProductStage=@{initial=0; replacement=2}
+$script:ProductNextProbe=@{}
 $script:RetainedProductState=$null
 $productCommandFile=Join-Path $result 'product.commands'
 $productLog=Join-Path $profile 'cra.log'
@@ -32,9 +33,29 @@ function Read-CraProductState {
         selected=$tabs[0].id; side=$settings.sidebarSide; height=$settings.tabHeight } | ConvertTo-Json -Depth 4 -Compress
 }
 
+function Test-CraProductSelection([string] $label,[string] $url,[string] $title,[string] $log,[switch] $ReadWindow) {
+    $selected=[regex]::Escape("selected tab $($label): $url") + '\r?$'
+    $rendered=[regex]::Escape("page eval $($label): $title") + '\r?$'
+    $windowReady=!$ReadWindow -or (
+        $log.Contains("today order $($label): $productSecond | $($plan.url)") -and
+        $log -match "(?m)window state $($label): main\d+.*visible=1.*sidebar=right")
+    if ($windowReady -and $log -cmatch "(?m)$selected" -and $log -cmatch "(?m)$rendered") { return $true }
+
+    $now=[DateTime]::UtcNow
+    if (!$script:ProductNextProbe.ContainsKey($label) -or $now -ge $script:ProductNextProbe[$label]) {
+        $commands=@("cra://debug?selectedTab=$label", "cra://debug?pageEval=$label&js=document.title")
+        if ($ReadWindow) {
+            $commands+=@("cra://debug?todayOrder=$label", "cra://debug?windowState=$label", 'cra://debug?checkStore=1')
+        }
+        Add-Content -LiteralPath $productCommandFile $commands
+        $script:ProductNextProbe[$label]=$now.AddSeconds(1)
+    }
+    return $false
+}
+
 function Update-CraProductRetention([string] $phase,[int] $browserID,[bool] $renderersVerified) {
     $stage=$script:ProductStage[$phase]
-    if ($stage -ge 3) { return $true }
+    if ($stage -ge 5) { return $true }
     if (!(Test-Path -LiteralPath $productLog -PathType Leaf)) { return $false }
     # The current launch wrote this marker after it opened the actual command file.
     $log=Get-Content -LiteralPath $productLog -Raw
@@ -58,28 +79,39 @@ function Update-CraProductRetention([string] $phase,[int] $browserID,[bool] $ren
         $script:ProductStage[$phase]=2
         return $false
     }
-    $snapshot=Read-CraProductState
-    if (!$snapshot -or !$renderersVerified) { return $false }
+    if (!$renderersVerified) { return $false }
+    if ($log -match 'fault: sidebar:') { throw "The original sidebar store reported a fault during $phase." }
     $label="installed-$phase"
-    if ($stage -lt 2 -or !$log.Contains("today order ${label}:")) {
-        Add-Content -LiteralPath $productCommandFile @(
-            "cra://debug?todayOrder=$label", "cra://debug?selectedTab=$label", "cra://debug?windowState=$label",
-            'cra://debug?checkStore=1')
-        $script:ProductStage[$phase]=2
+    if ($stage -eq 2) {
+        $snapshot=Read-CraProductState
+        if (!$snapshot -or !(Test-CraProductSelection "$label-start" $productSecond 'Cra DOM second' $log -ReadWindow)) { return $false }
+        if ($phase -eq 'initial') { $script:RetainedProductState=$snapshot }
+        elseif ($snapshot -cne $script:RetainedProductState) {
+            throw 'The updated original Cra instance restored different tab, space, window or setting identities.'
+        }
+        Add-Content -LiteralPath $productCommandFile 'cra://action/nextTab'
+        $script:ProductStage[$phase]=3
         return $false
     }
-    if (!$log.Contains("today order ${label}: $productSecond | $($plan.url)") -or
-        !$log.Contains("selected tab ${label}: $productSecond") -or
-        $log -notmatch "(?m)window state ${label}: main\d+.*visible=1.*sidebar=right" -or
-        $log -match 'fault: sidebar:') { return $false }
-    $evidence=Join-Path $result "$phase/component.log"
-    if ($phase -eq 'initial') { $script:RetainedProductState=$snapshot }
-    elseif (!$script:RetainedProductState -or $snapshot -cne $script:RetainedProductState) {
-        throw 'The updated original Cra instance restored different tab, space, window or setting identities.'
+    if ($stage -eq 3) {
+        if (!(Test-CraProductSelection "$label-alternate" $plan.url 'Cra DOM first' $log)) { return $false }
+        Add-Content -LiteralPath $productCommandFile 'cra://action/previousTab'
+        $script:ProductStage[$phase]=4
+        return $false
     }
-    $log -split '\r?\n' | Where-Object { $_.Contains("$label" + ':') } | Set-Content -LiteralPath $evidence
-    Add-Content -LiteralPath $evidence 'PASS original SidebarStore data and live window agreed'
-    $script:ProductStage[$phase]=3
+    if (!(Test-CraProductSelection "$label-returned" $productSecond 'Cra DOM second' $log)) { return $false }
+    $snapshot=Read-CraProductState
+    if (!$snapshot) { return $false }
+    if ($snapshot -cne $script:RetainedProductState) {
+        throw "The original Cra instance changed retained identities after switching tabs during $phase."
+    }
+
+    $evidence=Join-Path $result "$phase/component.log"
+    $receiptPattern=[regex]::Escape($label) + '-(?:start|alternate|returned):'
+    $log -split '\r?\n' | Where-Object { $_ -cmatch $receiptPattern } |
+        Set-Content -LiteralPath $evidence
+    Add-Content -LiteralPath $evidence 'PASS original main window switched between both live Chromium documents and retained SidebarStore identities'
+    $script:ProductStage[$phase]=5
     if ($phase -eq 'replacement') { Add-Content -LiteralPath $productCommandFile 'cra://debug?quit=1' }
     return $true
 }

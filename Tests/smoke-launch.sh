@@ -1,6 +1,6 @@
 #!/bin/bash
-# Launch the built app three times on a throwaway data folder (no pages, a page opened, the page
-# restored) and quit it each time like ⌘Q, just after a settings write or resize. Fails if it dies, hangs,
+# Launch the built app three times on a throwaway data folder (no pages, two pages opened, then
+# restored and switched). Quit it each time like ⌘Q, just after a settings write or resize. Fails if it dies, hangs,
 # exits with an error or leaves a crash report: the only check that sees a CHECK inside Chromium.
 #   Tests/smoke-launch.sh [path/to/Cra.app]     (default build/Cra.app)
 set -euo pipefail
@@ -22,7 +22,7 @@ trap cleanup EXIT
 fail() {
   echo "Smoke: FAIL: $*"
   echo "--- last lines of the app's output"
-  tail -40 "$TEST_DIR/run-"*.log 2>/dev/null || true
+  tail -40 "$TEST_DIR/run-"*.log "$DATA/cra.log" 2>/dev/null || true
   exit 1
 }
 
@@ -52,9 +52,34 @@ cat > "$DATA/settings.json" <<'EOF'
 {"hasSeenImportPrompt": true, "warnBeforeQuitting": false, "toolbarDefaultMigrated": true, "showToolbar": false}
 EOF
 "$TEST_DIR/quit" frame > "$DATA/windows.json"
-cat > "$TEST_DIR/page.html" <<'EOF'
-<!doctype html><title>Smoke</title><p>Cra smoke test</p>
-EOF
+FIRST="file://$TEST_DIR/first.html"
+SECOND="file://$TEST_DIR/second.html"
+printf '%s\n' '<!doctype html><title>Cra smoke first</title><p>First tab</p>' > "$TEST_DIR/first.html"
+printf '%s\n' '<!doctype html><title>Cra smoke second</title><p>Second tab</p>' > "$TEST_DIR/second.html"
+
+check_page() {
+  local label="$1" url="$2" title="$3"
+  for _ in $(seq 20); do
+    printf '%s\n' "cra://debug?selectedTab=$label" "cra://debug?pageEval=$label&js=document.title" >> "$TEST_DIR/commands"
+    for _ in $(seq 5); do
+      if grep -Fq "selected tab $label: $url" "$DATA/cra.log" &&
+         grep -Fq "page eval $label: $title" "$DATA/cra.log"; then
+        return
+      fi
+      kill -0 "$PID" 2>/dev/null || fail "app exited while checking $label"
+      sleep 0.2
+    done
+  done
+  fail "the selected tab and its renderer did not agree at $label"
+}
+
+check_toolbar() {
+  python3 - "$DATA/settings.json" "$1" <<'PY_CHECK' || fail "toolbar state should be $1"
+import json, sys
+actual = json.load(open(sys.argv[1]))["showToolbar"]
+assert actual is (sys.argv[2] == "true"), actual
+PY_CHECK
+}
 
 run() {
   local n="$1" what="$2"
@@ -69,8 +94,20 @@ run() {
     sleep 0.5
   done
   [ -e "$TEST_DIR/commands" ] || fail "launch $n ($what): not ready after 60 s"
-  [ "$what" = "opens a page" ] && echo "cra://open?url=file://$TEST_DIR/page.html" >> "$TEST_DIR/commands"
-  sleep 8
+  if [ "$n" = 2 ]; then
+    check_toolbar true
+    echo "cra://open?url=$FIRST" >> "$TEST_DIR/commands"
+    check_page opened-first "$FIRST" 'Cra smoke first'
+    echo "cra://open?url=$SECOND" >> "$TEST_DIR/commands"
+    check_page opened-second "$SECOND" 'Cra smoke second'
+  elif [ "$n" = 3 ]; then
+    check_toolbar false
+    check_page restored-second "$SECOND" 'Cra smoke second'
+    echo 'cra://action/nextTab' >> "$TEST_DIR/commands"
+    check_page switched-first "$FIRST" 'Cra smoke first'
+    echo 'cra://action/previousTab' >> "$TEST_DIR/commands"
+    check_page switched-back "$SECOND" 'Cra smoke second'
+  fi
   kill -0 "$PID" 2>/dev/null || fail "launch $n ($what): the app died before quitting"
   echo "cra://debug?windows=1" >> "$TEST_DIR/commands"
   for _ in $(seq 50); do
@@ -113,6 +150,7 @@ PY
   PID=""
   rm -f "$TEST_DIR/commands"
   [ "$status" = 0 ] || fail "launch $n ($what): exited with status $status"
+  if [ "$n" = 2 ]; then check_toolbar false; else check_toolbar true; fi
   if [ "$n" = 2 ]; then
     python3 - "$DATA/windows.json" "$TEST_DIR/expected-$n.json" <<'PY' || fail "the last resize was lost at quit"
 import json, re, sys
@@ -129,8 +167,8 @@ PY
 }
 
 run 1 "starts with no pages"
-run 2 "opens a page"
-run 3 "restores the page"
+run 2 "opens two fixture tabs"
+run 3 "restores and switches between both tabs"
 sleep 3  # ReportCrash writes a moment after the process is gone
 CRASHES="$(find "$REPORTS" -maxdepth 1 -name "$EXE*.ips" -newer "$TEST_DIR/started" 2>/dev/null || true)"
 [ -z "$CRASHES" ] || fail "crash reports were written:"$'\n'"$CRASHES"
