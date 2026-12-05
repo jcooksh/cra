@@ -768,6 +768,7 @@ struct HostedParagraphStyle {
 
 struct HostedIdentity {
     let state: HostingStateContext?
+    var coordinateSpaces: [AnyHashable: HostedCoordinateSpace] = [:]
     var path: [HostedPosition] = []
     var environment = EnvironmentValues()
     var scrollCoordinator: HostedScrollCoordinator?
@@ -897,7 +898,9 @@ struct HostedPresentation {
     var hover: ((Bool) -> Void)?
     var allowsHitTesting = true
     var hitShape: (@MainActor (CGRect) -> Path)?
-    var geometryChanged: (@MainActor (CGSize) -> Void)?
+    var geometryChanged: (@MainActor (NSView) -> Void)?
+    var coordinateSpaces: [HostedCoordinateSpace] = []
+    var isGeometryReader = false
     var tag: AnyHashable?
     var id: AnyHashable?
     var structuralPath: [HostedPosition] = []
@@ -1186,8 +1189,38 @@ extension GeometryObservationView: HostedView {
         let key = HostingStateContext.Key(path: identity.path, view: ObjectIdentifier(Self.self), field: 0)
         let reading = MainActor.assumeIsolated { identity.state?.retain(GeometryReading<Value>(), at: key) ?? GeometryReading<Value>() }
         var result = content.hostedPresentation(at: identity.child())
-        result?.geometryChanged = { size in
-            reading.deliver(transform(GeometryProxy(size: size)), to: action)
+        let previous = result?.geometryChanged
+        let spaces = identity.coordinateSpaces
+        result?.geometryChanged = { view in
+            previous?(view)
+            reading.deliver(transform(GeometryProxy(view, spaces: spaces)), to: action)
+        }
+        return result
+    }
+}
+
+extension CoordinateSpaceView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        var child = identity.child()
+        guard case .named(let name) = space else { return content.hostedPresentation(at: child) }
+        let space = HostedCoordinateSpace()
+        child.coordinateSpaces[name] = space
+        var result = content.hostedPresentation(at: child)
+        result?.coordinateSpaces.append(space)
+        return result
+    }
+}
+
+extension GeometryReader: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        identity.bindProperties(of: self)
+        let children = geometry.map { stackChildren(content($0), at: identity) } ?? []
+        var result = HostedPresentation(content: .stack(.overlaid(.topLeading), children))
+        result.isGeometryReader = true
+        let spaces = identity.coordinateSpaces
+        result.geometryChanged = { view in
+            let next = GeometryProxy(view, spaces: spaces)
+            if geometry != next { geometry = next }
         }
         return result
     }

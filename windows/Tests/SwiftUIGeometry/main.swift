@@ -1,0 +1,70 @@
+import AppKit
+import Dispatch
+import Foundation
+import SwiftUI
+import WinSDK
+
+private struct Card: View {
+    let read: (GeometryProxy) -> Void
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            GeometryReader { g in
+                let _ = read(g)
+                Rectangle().fill(Color.red).frame(width: g.size.width / 2, height: g.size.height)
+            }
+            .frame(width: 76, height: 36)
+            .offset(x: 17, y: 11)
+        }
+        .frame(width: 180, height: 100)
+        .coordinateSpace(.named("card"))
+    }
+}
+
+@MainActor private final class Checks: NSApplicationDelegate {
+    let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 700, height: 500),
+                          styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    private var reading: GeometryProxy?
+    private lazy var host = NSHostingView(rootView: Card { [weak self] in self?.reading = $0 })
+    private var passed: [String] = []
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let opened = PlatformWindow(window: window).open(title: "Cra SwiftUI layout measurements", maximized: true)
+        record(opened, "open the geometry test window")
+        host.frame = CGRect(x: 110, y: 90, width: 320, height: 200)
+        window.contentView?.addSubview(host)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(450)) { self.checkFrames() }
+    }
+
+    private func checkFrames() {
+        let handle = window.nativeWindowHandle?.assumingMemoryBound(to: HWND__.self)
+        record(handle != nil && GetForegroundWindow() == handle && IsZoomed(handle) &&
+               MonitorFromWindow(handle, DWORD(MONITOR_DEFAULTTOPRIMARY)) ==
+               MonitorFromPoint(POINT(x: 0, y: 0), DWORD(MONITOR_DEFAULTTOPRIMARY)), "primary foreground desktop")
+        record(reading?.size == CGSize(width: 76, height: 36) &&
+               reading?.frame(in: .local) == CGRect(x: 0, y: 0, width: 76, height: 36), "local layout proposal")
+        record(reading?.frame(in: .named("card")) == CGRect(x: 17, y: 11, width: 76, height: 36),
+               "offset measured from the named ancestor's top left")
+        record(reading?.frame(in: .global) == CGRect(x: 87, y: 61, width: 76, height: 36),
+               "global frame measured from the hosting root")
+        host.frame.size = CGSize(width: 440, height: 260)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(450)) {
+            self.record(self.reading?.frame(in: .global) == CGRect(x: 147, y: 91, width: 76, height: 36) &&
+                        self.reading?.frame(in: .named("card")).origin == CGPoint(x: 17, y: 11),
+                        "resizing updates the global origin and preserves named coordinates")
+            let success = self.passed.allSatisfy { $0.hasPrefix("PASS ") }
+            if success { self.passed.append("PASS framework integration finished") }
+            let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
+            try? (self.passed.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)
+            exit(success ? 0 : 1)
+        }
+    }
+
+    private func record(_ result: Bool, _ label: String) { passed.append((result ? "PASS " : "FAIL ") + label) }
+}
+
+MainActor.assumeIsolated {
+    let checks = Checks()
+    NSApplication.shared.delegate = checks
+    NSApplication.shared.run()
+}

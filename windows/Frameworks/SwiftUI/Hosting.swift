@@ -319,8 +319,9 @@ private final class HostedMount {
     private var description: HostedPresentation?
     private var shapeMask: CAShapeLayer?
     private var hover: HostingHover?
-    private var pendingGeometry: CGSize?
     private var geometryDeliveryPending = false
+    private weak var geometryWindow: NSWindow?
+    private var geometryObserver: UUID?
 
     var isPresent: Bool { description != nil }
 
@@ -332,6 +333,8 @@ private final class HostedMount {
         let contentHeight = (description.height ?? proposedHeight).map { max(0, $0 - padHeight) }
         let intrinsic: NSSize
         switch (description.content, view) {
+        case _ where description.isGeometryReader:
+            intrinsic = NSSize(width: 10, height: 10)
         case (.spacer(let length), _):
             intrinsic = horizontal ? NSSize(width: length, height: 0) : NSSize(width: 0, height: length)
         case (.textField, let field as HostingTextField):
@@ -360,6 +363,7 @@ private final class HostedMount {
     func expands(horizontal: Bool) -> Bool {
         guard let description, (horizontal ? description.width : description.height) == nil else { return false }
         let maximum = horizontal ? description.maxWidth : description.maxHeight
+        if description.isGeometryReader { return true }
         if maximum == .infinity { return true }
         if case .spacer = description.content { return true }
         if case .shape = description.content { return true }
@@ -423,22 +427,30 @@ private final class HostedMount {
         if let view {
             view.frame = frame
             if view.bounds.size != unscaled { view.bounds.size = unscaled }
-            if description.geometryChanged != nil && view.window != nil { scheduleGeometry(for: unscaled) }
+            observeGeometry(in: description.geometryChanged != nil ? view.window : nil)
+            if geometryWindow != nil { scheduleGeometry() }
         }
         applyClip()
         (view as? HostingTextField)?.scheduleFocusUpdate()
     }
 
-    private func scheduleGeometry(for size: CGSize) {
-        pendingGeometry = size
+    private func observeGeometry(in window: NSWindow?) {
+        guard window !== geometryWindow else { return }
+        MainActor.assumeIsolated {
+            if let geometryObserver { geometryWindow?.removePlatformPresentationObserver(geometryObserver) }
+            geometryWindow = window
+            geometryObserver = window?.addPlatformPresentationObserver { [weak self] in self?.scheduleGeometry() }
+        }
+    }
+
+    private func scheduleGeometry() {
         guard !geometryDeliveryPending else { return }
         geometryDeliveryPending = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.geometryDeliveryPending = false
-            guard let pendingGeometry = self.pendingGeometry, self.view?.window != nil else { return }
-            self.pendingGeometry = nil
-            self.description?.geometryChanged?(pendingGeometry)
+            guard let view = self.view, view.window != nil else { return }
+            self.description?.geometryChanged?(view)
         }
     }
 
@@ -614,6 +626,9 @@ private final class HostedMount {
         case .spacer, nil:
             mount(nil, in: parent)
         }
+        if let description {
+            for space in description.coordinateSpaces { space.view = view }
+        }
         view?.participatesInHitTesting = description?.allowsHitTesting != false
         if let view, let shape = description?.hitShape {
             view.hitTestRegion = { [weak view] point in
@@ -682,7 +697,7 @@ private final class HostedMount {
     }
 
     func unmount() {
-        pendingGeometry = nil
+        observeGeometry(in: nil)
         let previous = view
         if let hover { previous?.removeTrackingArea(hover.area) }
         hover = nil
@@ -1099,7 +1114,7 @@ private final class PresentedHostingSheet {
     }
 }
 
-open class NSHostingView<Content: View>: NSView {
+open class NSHostingView<Content: View>: NSView, HostingGeometryRoot {
     public var rootView: Content { didSet { render() } }
     @_spi(WindowsHosting) public var onFittingSizeChange: (@MainActor (NSSize) -> Void)?
     private var lastFittingSize: NSSize?

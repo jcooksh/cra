@@ -448,6 +448,10 @@ if ($IncludeTranslatedControls) {
     & $swift @common -whole-module-optimization -emit-executable -module-name CraWindowPresentationTests `
         -o $presentationProof $mainWindowPresentation $presentationTest @objects @frameworkObjects @system
     Copy-CraSwiftRuntime $swift $presentationProof $appOutput
+    $geometryReaderProof = Join-Path $appOutput 'CraSwiftUIGeometryTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraSwiftUIGeometryTests `
+        -o $geometryReaderProof (Join-Path $PSScriptRoot 'Tests/SwiftUIGeometry/main.swift') @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $geometryReaderProof $appOutput
     Write-Host "Built $presentationProof from the original main window setup."
 
     $windowFocusTest = Join-Path $PSScriptRoot 'Tests/WindowFocusAndBackground/main.swift'
