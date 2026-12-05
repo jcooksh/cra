@@ -12,3 +12,4 @@ cra-filter-native-messaging-win.patch
 cra-filter-demand-win.patch
 cra-page-link-drop-win.patch
 cra-hosted-relaunch-win.patch
+cra-page-screenshot-win.patch

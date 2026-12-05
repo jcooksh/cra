@@ -109,6 +109,8 @@ WINDOWS_SOURCES = {
     "cra/windows/hosted_page_history.h": "cra/windows/hosted_page_history.h",
     "cra/windows/hosted_web_contents.cc": "cra/windows/hosted_web_contents.cc",
     "cra/windows/hosted_web_contents.h": "cra/windows/hosted_web_contents.h",
+    "cra/windows/page_screenshot_win.cc": "cra/windows/page_screenshot_win.cc",
+    "cra/windows/page_screenshot_win.h": "cra/windows/page_screenshot_win.h",
     "cra/windows/page_viewport_win.cc": "cra/windows/page_viewport_win.cc",
     "cra/windows/page_viewport_win.h": "cra/windows/page_viewport_win.h",
     "cra/windows/profile_lock_win.h": "cra/windows/profile_lock_win.h",
