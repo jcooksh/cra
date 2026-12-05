@@ -146,6 +146,24 @@ class ApplyPatches(unittest.TestCase):
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual(again.stdout, "")
 
+        next_version = want.replace("hosted page", "new hosted page")
+        (self.patches / "windows.patch").write_text(diff("chrome/service.cc", SERVICE, next_version))
+        changed = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(changed.returncode, 0, changed.stderr)
+        self.assertEqual((self.src / "chrome/service.cc").read_text(), next_version)
+
+        (self.patches / "series-windows").write_text("")
+        self.write("chrome/service.cc", next_version + "hand edit\n")
+        conflict = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(conflict.returncode, 1)
+        self.assertIn("would replace local changes", conflict.stderr)
+        self.assertEqual((self.src / "chrome/service.cc").read_text(), next_version + "hand edit\n")
+
+        self.write("chrome/service.cc", next_version)
+        restored = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        self.assertEqual((self.src / "chrome/service.cc").read_text(), SERVICE)
+
     def test_windows_preserves_local_changes_before_writing_any_patch(self):
         script, pin = self.windows_script()
         pin.write_bytes(subprocess.check_output(["git", "-C", str(self.src), "rev-parse", "HEAD"]))
