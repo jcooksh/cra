@@ -1,6 +1,8 @@
 #ifndef CRA_WINDOWS_ENGINE_STARTUP_WIN_H_
 #define CRA_WINDOWS_ENGINE_STARTUP_WIN_H_
 
+#include <stddef.h>
+
 // The browser host starts with --cra-hosted-browser and --user-data-dir=<path>
 // in its native Windows command line, using a canonical, existing directory
 // dedicated to Cra. Pass browser URLs and app options to the app separately.
@@ -35,6 +37,15 @@ typedef int(__cdecl* CraConfigureEngineLifecycleWithDispatchFn)(
 // Returns 1 for a valid hosted launch, 0 otherwise. Does not register or seal
 // lifecycle state; ChromeMain independently validates the final launch.
 typedef int(__cdecl* CraValidateEngineLaunchFn)();
+
+// Configure the same canonical profile already selected by the native launcher.
+// Call after registering lifecycle handlers and before ChromeMain on their UI
+// thread. Locale and log file are optional. Returns 1 only on acceptance.
+typedef int(__cdecl* CraConfigureHostedStartupFn)(const wchar_t* cache_path,
+                                                  const wchar_t* log_path,
+                                                  const wchar_t* locale);
+// Returns the built-in version string, owned by the loaded Chromium module.
+typedef const char*(__cdecl* CraHostedChromiumVersionFn)();
 
 // Resolve from the loaded Chrome DLL. Install quit callbacks during its ready
 // callback, then request quit on the browser UI thread. A request returns 1 when

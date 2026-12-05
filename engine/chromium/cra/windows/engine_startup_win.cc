@@ -29,7 +29,9 @@
 #include "chrome/install_static/install_details.h"
 #include "chrome/install_static/install_util.h"
 #include "chrome/install_static/user_data_dir.h"
+#include "content/public/common/content_switches.h"
 #include "cra/engine_lifecycle.h"
+#include "ui/base/ui_base_switches.h"
 
 // chrome_elf owns the primary install details. Read its payload before
 // ChromeMain sets up this DLL's own secondary copy.
@@ -37,6 +39,12 @@ extern "C" const install_static::InstallDetails::Payload __declspec(dllimport)*
 GetInstallDetailsPayload();
 
 namespace {
+
+struct HostedStartup {
+  base::FilePath profile;
+  base::FilePath log_file;
+  std::wstring locale;
+};
 
 struct Lifecycle {
   Lifecycle();
@@ -49,6 +57,7 @@ struct Lifecycle {
   base::win::ScopedHandle main_queue_event;
   CraEngineDispatchCallback drain_main_queue = nullptr;
   DWORD owner_thread = 0;
+  std::optional<HostedStartup> startup;
   bool quit_active = false;
   bool quit_pending = false;
   base::RepeatingClosure quit_cancelled;
@@ -286,6 +295,49 @@ extern "C" __declspec(dllexport) int __cdecl CraValidateEngineLaunch() {
                                native_command_line, marker, *details->mode);
 }
 
+extern "C" __declspec(dllexport) int __cdecl CraConfigureHostedStartup(
+    const wchar_t* cache_path,
+    const wchar_t* log_path,
+    const wchar_t* locale) {
+  auto& lifecycle = GetLifecycle();
+  base::AutoLock lock(lifecycle.lock);
+  if (!cache_path || lifecycle.sealed || !lifecycle.ready ||
+      lifecycle.startup || lifecycle.owner_thread != ::GetCurrentThreadId() ||
+      !CraValidateEngineLaunch()) {
+    return 0;
+  }
+
+  // Swift's file URL and Win32 may spell separators differently. The actual
+  // directory must resolve to the exact existing profile accepted by Chrome.
+  const auto expected_profile =
+      base::FilePath(cache_path).NormalizePathSeparators();
+  const auto native_profile = base::CommandLine::FromString(::GetCommandLineW())
+                                  .GetSwitchValuePath(switches::kUserDataDir);
+  base::FilePath resolved;
+  if (!expected_profile.IsAbsolute() ||
+      !base::NormalizeFilePath(expected_profile, &resolved) ||
+      !base::FilePath::CompareEqualIgnoreCase(resolved.value(),
+                                             native_profile.value())) {
+    return 0;
+  }
+
+  auto log_file = log_path ? base::FilePath(log_path).NormalizePathSeparators()
+                           : base::FilePath();
+  if (!log_file.empty() &&
+      (!log_file.IsAbsolute() || log_file.ReferencesParent() ||
+       base::DirectoryExists(log_file))) {
+    return 0;
+  }
+  lifecycle.startup = HostedStartup{std::move(resolved), std::move(log_file),
+                                    locale ? locale : L""};
+  return 1;
+}
+
+extern "C" __declspec(dllexport) const char* __cdecl
+CraHostedChromiumVersion() {
+  return chrome::kChromeVersion;
+}
+
 extern "C" __declspec(dllexport) int __cdecl CraConfigureEngineLifecycle(
     void* context,
     CraEngineLifecycleCallback ready,
@@ -375,6 +427,21 @@ bool PrepareWindowsEngineStartup(base::CommandLine& command_line,
     return false;
   }
 
+  if (auto startup = std::move(lifecycle.startup)) {
+    if (!base::FilePath::CompareEqualIgnoreCase(
+            startup->profile.value(),
+            command_line.GetSwitchValuePath(switches::kUserDataDir).value())) {
+      return false;
+    }
+    if (!startup->locale.empty()) {
+      command_line.AppendSwitchNative(switches::kLang, startup->locale);
+    }
+    if (!startup->log_file.empty()) {
+      command_line.AppendSwitch(switches::kEnableLogging);
+      command_line.AppendSwitchPath(switches::kLogFile, startup->log_file);
+      command_line.AppendSwitchASCII(switches::kLoggingLevel, "1");
+    }
+  }
   command_line.AppendSwitch(switches::kNoFirstRun);
   command_line.AppendSwitch(switches::kNoDefaultBrowserCheck);
   command_line.AppendSwitch(switches::kNoStartupWindow);
