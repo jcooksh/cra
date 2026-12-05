@@ -180,8 +180,8 @@ if ($application) {
         Set-Content -LiteralPath $appList -Encoding utf8
 }
 
-if ($CheckApplication) {
-    # Report both compiler statuses even if the original core has errors.
+if ($application) {
+    # Gate product linking on the same original-source diagnostics as the audit.
     $PSNativeCommandUseErrorActionPreference = $false
     $coreStatus = 0
     if (!$FullCore) {
@@ -200,7 +200,8 @@ if ($CheckApplication) {
     if ($coreStatus -ne 0 -or $appStatus -ne 0) {
         throw "Original application check failed (CraCore $coreStatus, Cra $appStatus)."
     }
-    return
+    if ($CheckApplication) { return }
+    $PSNativeCommandUseErrorActionPreference = $true
 }
 
 $zlibArchive = Join-Path $work 'zlib-1.4.tar.gz'
