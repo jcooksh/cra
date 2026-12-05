@@ -649,6 +649,35 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         completeChecks()
     }
 
+    private nonisolated static func sendZoomKey(owner address: UInt, _ code: Int32, modifiers: [Int32] = []) -> Bool {
+        guard let owner = HWND(bitPattern: address), GetForegroundWindow() == owner else { return false }
+        var process: DWORD = 0
+        guard GetWindowThreadProcessId(owner, &process) != 0, process == GetCurrentProcessId() else { return false }
+        let chord = modifiers + [code]
+        func input(_ key: Int32, up: Bool) -> INPUT {
+            var event = INPUT()
+            event.type = DWORD(INPUT_KEYBOARD)
+            event.ki.wVk = WORD(key)
+            event.ki.dwFlags = up ? DWORD(KEYEVENTF_KEYUP) : 0
+            return event
+        }
+        var events = chord.map { input($0, up: false) } + chord.reversed().map { input($0, up: true) }
+        return SendInput(UINT(events.count), &events, Int32(MemoryLayout<INPUT>.size)) == events.count
+    }
+
+    private nonisolated static func chooseViewZoomItem(owner address: UInt, thread: DWORD) async -> Bool {
+        func inMenu() -> Bool {
+            var info = GUITHREADINFO()
+            info.cbSize = DWORD(MemoryLayout<GUITHREADINFO>.size)
+            return GetGUIThreadInfo(thread, &info) && (info.flags & DWORD(GUI_INMENUMODE)) != 0
+        }
+        guard sendZoomKey(owner: address, VK_F10) else { return false }
+        for _ in 0..<20 where !inMenu() { try? await Task.sleep(for: .milliseconds(50)) }
+        guard inMenu(), sendZoomKey(owner: address, VK_DOWN) else { return false }
+        try? await Task.sleep(for: .milliseconds(120))
+        return sendZoomKey(owner: address, VK_RETURN)
+    }
+
     private func verifyZoom(_ browser: CraBrowser) async {
         func evaluateNumber(_ expression: String) async -> Double? {
             let params = #"{"expression":"\#(expression)","returnByValue":true}"#
@@ -670,28 +699,8 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             }
             return false
         }
-        func key(_ code: Int32, modifiers: [Int32] = []) -> Bool {
-            guard let owner = host.handle, GetForegroundWindow() == owner else { return false }
-            let chord = modifiers + [code]
-            func input(_ key: Int32, up: Bool) -> INPUT {
-                var event = INPUT()
-                event.type = DWORD(INPUT_KEYBOARD)
-                event.ki.wVk = WORD(key)
-                event.ki.dwFlags = up ? DWORD(KEYEVENTF_KEYUP) : 0
-                return event
-            }
-            var events = chord.map { input($0, up: false) } + chord.reversed().map { input($0, up: true) }
-            return SendInput(UINT(events.count), &events, Int32(MemoryLayout<INPUT>.size)) == events.count
-        }
-        func inMenu() -> Bool {
-            guard let owner = host.handle else { return false }
-            var info = GUITHREADINFO()
-            info.cbSize = DWORD(MemoryLayout<GUITHREADINFO>.size)
-            return GetGUIThreadInfo(GetWindowThreadProcessId(owner, nil), &info) &&
-                (info.flags & DWORD(GUI_INMENUMODE)) != 0
-        }
 
-        guard let initialDPR = await evaluateNumber("devicePixelRatio"), initialDPR > 0,
+        guard let owner = host.handle, let initialDPR = await evaluateNumber("devicePixelRatio"), initialDPR > 0,
               browser.zoomLevel() == 0, !browser.chromeZoomBubbleShowing() else {
             fail("Chromium has no baseline page zoom state")
             return
@@ -721,20 +730,21 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         resetItem.target = self
         NSApplication.shared.mainMenu = menu
 
+        let ownerAddress = UInt(bitPattern: owner)
         browser.setFocused(true)
-        guard key(VK_OEM_PLUS, modifiers: [VK_CONTROL, VK_SHIFT]),
+        guard Self.sendZoomKey(owner: ownerAddress, VK_OEM_PLUS, modifiers: [VK_CONTROL, VK_SHIFT]),
               await waitFor("devicePixelRatio", value: initialDPR * 1.1),
               zoomLabels == ["110%"], !browser.chromeZoomBubbleShowing() else {
             fail("Ctrl+Plus did not apply the first Chromium preset without a duplicate bubble")
             return
         }
-        guard let owner = host.handle else { fail("The View menu owner disappeared"); return }
         _ = SetFocus(owner)
-        guard key(VK_F10) else { fail("The View menu did not receive native activation"); return }
-        for _ in 0..<15 where !inMenu() { try? await Task.sleep(for: .milliseconds(50)) }
-        guard inMenu(), key(VK_DOWN) else { fail("The native View menu did not open"); return }
-        try? await Task.sleep(for: .milliseconds(150))
-        guard key(VK_RETURN), await waitFor("devicePixelRatio", value: initialDPR * 1.25),
+        let menuThread = GetWindowThreadProcessId(owner, nil)
+        // Native menu tracking may run a nested loop on the window thread.
+        let selected = await Task.detached {
+            await Self.chooseViewZoomItem(owner: ownerAddress, thread: menuThread)
+        }.value
+        guard selected, await waitFor("devicePixelRatio", value: initialDPR * 1.25),
               zoomLabels == ["110%", "125%"], !browser.chromeZoomBubbleShowing() else {
             fail("Choosing Zoom In in the View menu did not apply Chromium’s second preset")
             return
@@ -749,7 +759,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             return
         }
         browser.setFocused(true)
-        guard key(0x30, modifiers: [VK_CONTROL]),
+        guard Self.sendZoomKey(owner: ownerAddress, 0x30, modifiers: [VK_CONTROL]),
               await waitFor("visualViewport.scale", value: 1), await waitFor("devicePixelRatio", value: initialDPR),
               zoomLabels == ["110%", "125%", "100%"], browser.zoomLevel() == 0, !browser.chromeZoomBubbleShowing() else {
             fail("Ctrl+0 did not reset both Chromium zoom and visual viewport scale")
