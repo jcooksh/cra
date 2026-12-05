@@ -50,7 +50,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, translation, appearance, editing, commands, pageScript, zoom, relaunch, updating, quitting }
+    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, editing, commands, pageScript, zoom, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -90,6 +90,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var linkMenuVerified = false
     private var historyVerified = false
     private var websiteRulesVerified = false
+    private var installedWebAppsVerified = false
     private var tabMenuCount = 0
     private var tabMenuShowing = false
     private var editingVerified = false
@@ -333,7 +334,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 phase = .quitting
                 quit()
             }
-        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .commands, .pageScript, .zoom, .updating, .quitting: break
+        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
@@ -381,6 +382,11 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         phase = .updating
         upgrade?.activate(note: note, quit: finishUpgrade, fail: fail)
         #else
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_WEB_APPS_CHECK"] == "1", !installedWebAppsVerified {
+            phase = .installedWebApps
+            Task { await verifyInstalledWebApps() }
+            return
+        }
         if ProcessInfo.processInfo.environment["CRA_HOSTED_WEBSITE_RULES_CHECK"] == "1", !websiteRulesVerified, let browser {
             phase = .websiteRules
             Task { await verifyWebsiteRules(browser) }
@@ -885,6 +891,98 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         }
         websiteRulesVerified = true
         note("PASS Original domain blocker toggled live third-party requests and honored the paused top-level site")
+        completeChecks()
+    }
+
+    private func verifyInstalledWebApps() async {
+        func matchingApps(_ profile: String?, id: String) -> [[String: Any]] {
+            CraCEFRuntime.installedApps(forProfile: profile).filter { ($0["id"] as? String) == id }
+        }
+        func remove(_ id: String, profile: String?) async -> Bool {
+            await withCheckedContinuation { completion in
+                CraCEFRuntime.uninstallApp(id, profilePath: profile) { completion.resume(returning: $0) }
+            }
+        }
+        func appWindows() -> Set<HWND> {
+            var windows = Set<HWND>()
+            var candidate = GetTopWindow(nil)
+            while let hwnd = candidate {
+                var process: DWORD = 0
+                GetWindowThreadProcessId(hwnd, &process)
+                var windowClass = [WCHAR](repeating: 0, count: 80)
+                if process == GetCurrentProcessId(), IsWindowVisible(hwnd),
+                   GetClassNameW(hwnd, &windowClass, Int32(windowClass.count)) > 0,
+                   String(decodingCString: windowClass, as: UTF16.self) == "Chrome_WidgetWin_1" {
+                    windows.insert(hwnd)
+                }
+                candidate = GetWindow(hwnd, UINT(GW_HWNDNEXT))
+            }
+            return windows
+        }
+
+        let profile = DataFolderPath.craChromiumDirectory.appendingPathComponent("Profile 1").path
+        let start = URL(string: "/pwa/start", relativeTo: first)!.absoluteURL
+        let scope = URL(string: "/pwa/", relativeTo: first)!.absoluteURL
+        let page = CraBrowser(frame: frame.bounds, url: start.absoluteString, delegate: nil,
+                              incognito: false, profilePath: profile)
+        defer { page.close() }
+        for _ in 0..<60 {
+            if page.hasCommittedLoad, page.currentTitle == "Cra Loopback PWA" { break }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        guard page.hasCommittedLoad, page.currentTitle == "Cra Loopback PWA" else {
+            fail("The loopback PWA did not load in the named test profile")
+            return
+        }
+
+        let preview: [String: Any]? = await withCheckedContinuation { ready in
+            page.prepareAppInstall { ready.resume(returning: $0) }
+        }
+        guard preview?["name"] as? String == "Cra Loopback PWA",
+              preview?["startURL"] as? String == start.absoluteString,
+              preview?["scope"] as? String == scope.absoluteString,
+              preview?["hasManifest"] as? Bool == true,
+              ((preview?["icon"] as? Data)?.count ?? 0) > 0 else {
+            page.finishAppInstall(named: nil) { _ in }
+            fail("Chromium did not read the original loopback manifest, scope and PNG")
+            return
+        }
+
+        let name = "Cra Loopback PWA " + Foundation.UUID().uuidString
+        let installed: String? = await withCheckedContinuation { done in
+            page.finishAppInstall(named: name) { done.resume(returning: $0) }
+        }
+        guard let id = installed else {
+            fail("The genuine Chromium PWA install did not complete")
+            return
+        }
+
+        let rows = matchingApps(profile, id: id)
+        let correct = rows.count == 1 && rows[0]["name"] as? String == name
+            && rows[0]["startURL"] as? String == start.absoluteString
+            && rows[0]["scope"] as? String == scope.absoluteString
+        let visibleBefore = appWindows()
+        let wrongProfileLaunch = CraCEFRuntime.launchApp(id, profilePath: nil)
+        let wrongProfileRemoval = await remove(id, profile: nil)
+        let launch = CraCEFRuntime.launchApp(id, profilePath: profile)
+        var visibleApp = false
+        if launch {
+            for _ in 0..<50 {
+                if !appWindows().subtracting(visibleBefore).isEmpty { visibleApp = true; break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+
+        let removed = await remove(id, profile: profile)
+        let leftNamed = matchingApps(profile, id: id)
+        let leftDefault = matchingApps(nil, id: id)
+        guard correct, !wrongProfileLaunch, !wrongProfileRemoval, launch, visibleApp,
+              removed, leftNamed.isEmpty, leftDefault.isEmpty else {
+            fail("Installed app check failed: registry=\(correct), wrong profile=\(wrongProfileLaunch)/\(wrongProfileRemoval), launched=\(launch)/\(visibleApp), removed=\(removed)")
+            return
+        }
+        installedWebAppsVerified = true
+        note("PASS Installed web app profile isolation, original manifest, visible launch and native removal")
         completeChecks()
     }
 

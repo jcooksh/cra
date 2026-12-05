@@ -21,6 +21,7 @@ param(
     [switch] $TabMenu,
     [switch] $History,
     [switch] $WebsiteRules,
+    [switch] $InstalledWebApps,
     [switch] $Appearance,
     [switch] $Editing,
     [switch] $Commands,
@@ -66,6 +67,7 @@ if (!$OnDesktop) {
     if ($TabMenu) { $args += ' -TabMenu' }
     if ($History) { $args += ' -History' }
     if ($WebsiteRules) { $args += ' -WebsiteRules' }
+    if ($InstalledWebApps) { $args += ' -InstalledWebApps' }
     if ($Translation) { $args += ' -Translation' }
     if ($ProfileLoads -and !$Privacy) { $args += ' -ProfileLoads' }
     $action = New-ScheduledTaskAction -Execute $pwsh -Argument $args -WorkingDirectory $app
@@ -240,7 +242,7 @@ try {
     }
     $profile = Join-Path $result 'profile'
     if (Test-Path -LiteralPath $profile) { throw 'The component requires a fresh isolated profile.' }
-    if ($ProfileLoads -or $Privacy -or $PluginFetch -or $Appearance -or $Translation -or $History -or $WebsiteRules) {
+    if ($ProfileLoads -or $Privacy -or $PluginFetch -or $Appearance -or $Translation -or $History -or $WebsiteRules -or $InstalledWebApps) {
         $cache = Join-Path $profile 'Chromium'
         $named = Join-Path $cache 'Profile 1'
         $null = New-Item -ItemType Directory -Path $named -Force
@@ -271,6 +273,7 @@ try {
     if ($TabMenu) { $env:CRA_HOSTED_TAB_MENU_CHECK = '1' }
     if ($History) { $env:CRA_HOSTED_HISTORY_CHECK = '1' }
     if ($WebsiteRules) { $env:CRA_HOSTED_WEBSITE_RULES_CHECK = '1' }
+    if ($InstalledWebApps) { $env:CRA_HOSTED_WEB_APPS_CHECK = '1' }
     if ($Translation) {
         $env:CRA_HOSTED_TRANSLATION_CHECK = '1'
         # Chromium suppresses the menu without a configured key. This fixture
@@ -392,6 +395,9 @@ try {
             $request = Select-String -LiteralPath (Join-Path $result 'fixture.log') -SimpleMatch "GET /filter-resource-$step HTTP" -Quiet
             if ($request -ne ($step -in @(0, 2, 4))) { throw "Unexpected request at domain blocker trial $step" }
         }
+    }
+    if ($InstalledWebApps -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Installed web app profile isolation' -Quiet)) {
+        throw 'The real Chromium web app did not install, open, and remove in its isolated profile.'
     }
     if ($History -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Shared command bar history query' -Quiet)) {
         throw 'Live history search and deletion did not pass on both isolated profiles.'

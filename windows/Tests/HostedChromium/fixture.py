@@ -2,14 +2,40 @@
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import json
 import ssl
+import struct
 import sys
 import threading
 import time
+import zlib
+
+
+def app_icon(size):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    header = struct.pack(">2I5B", size, size, 8, 2, 0, 0, 0)
+    pixels = (b"\x00" + b"\x37\x60\xd0" * size) * size
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b"")
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/pwa/start":
+            self.reply_html(b"""<!doctype html><title>Cra Loopback PWA</title>
+<link rel="manifest" href="/pwa/manifest.json">
+<h1>Cra Loopback PWA</h1><a href="/second">Outside the app</a>""")
+            return
+        if self.path == "/pwa/manifest.json":
+            manifest = dict(name="Cra Loopback PWA", short_name="Cra Loopback PWA", id="/pwa/start",
+                            start_url="/pwa/start", scope="/pwa/", display="standalone",
+                            icons=[dict(src=f"/pwa/icon-{size}.png", sizes=f"{size}x{size}", type="image/png")
+                                   for size in (192, 512)])
+            self.reply(200, json.dumps(manifest).encode(), "application/manifest+json")
+            return
+        if self.path in ("/pwa/icon-192.png", "/pwa/icon-512.png"):
+            self.reply(200, app_icon(int(self.path[10:13])), "image/png")
+            return
         if self.path in {f"/filter-page-{step}" for step in range(5)}:
             step = int(self.path[-1])
             self.reply_html(f"""<!doctype html><title>Loading filter trial</title><script>
