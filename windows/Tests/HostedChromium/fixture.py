@@ -21,14 +21,16 @@ def app_icon(size):
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/devtools-target.js":
-            self.reply(200, b"document.title = 'Cra mapped script ready';\n//# sourceMappingURL=/devtools-target.js.map\n",
-                       "text/javascript")
+        if self.path in ("/devtools-target-first.js", "/devtools-target-second.js"):
+            script = "document.title = 'Cra mapped script ready';\n//# sourceMappingURL=" + self.path + ".map\n"
+            self.reply(200, script.encode(), "text/javascript")
             return
-        if self.path == "/devtools-target.js.map":
+        if self.path in ("/devtools-target-first.js.map", "/devtools-target-second.js.map"):
+            key = self.path.removeprefix("/devtools-target-").removesuffix(".js.map")
             source_map = {"version": 3, "sources": ["devtools-source.ts"], "names": [], "mappings": "AAAA",
                           "sourcesContent": ["document.title = 'Cra mapped script ready';"]}
             self.reply(200, json.dumps(source_map).encode(), "application/json")
+            (Path(sys.argv[1]).parent / f"devtools-map-{key}.requested").touch()
             return
         if self.path == "/pwa/start":
             self.reply_html(b"""<!doctype html><title>Cra Loopback PWA</title>

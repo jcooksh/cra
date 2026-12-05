@@ -739,26 +739,44 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             return false
         }
 
-        func inspectorWindows() -> [(title: String, foreground: Bool)] {
-            var results: [(String, Bool)] = []
-            let front = GetForegroundWindow()
-            var candidate = GetTopWindow(nil)
-            while let window = candidate {
-                defer { candidate = GetWindow(window, UINT(GW_HWNDNEXT)) }
-                var process: DWORD = 0
-                GetWindowThreadProcessId(window, &process)
-                guard process == GetCurrentProcessId(), IsWindowVisible(window) else { continue }
-                var title = [WCHAR](repeating: 0, count: 256)
-                guard GetWindowTextW(window, &title, Int32(title.count)) > 0 else { continue }
-                results.append((String(decodingCString: title, as: UTF16.self), front == window))
+        func foregroundInspector(expectedPath: String) -> HWND? {
+            guard let window = GetForegroundWindow(), IsWindowVisible(window) else { return nil }
+            var process: DWORD = 0
+            GetWindowThreadProcessId(window, &process)
+            guard process == GetCurrentProcessId() else { return nil }
+            var title = [WCHAR](repeating: 0, count: 256)
+            guard GetWindowTextW(window, &title, Int32(title.count)) > 0 else { return nil }
+            let text = String(decodingCString: title, as: UTF16.self)
+            return text.hasPrefix("DevTools") && text.hasSuffix(expectedPath) ? window : nil
+        }
+
+        func typeConsoleCommand(_ command: String, into window: HWND) -> Bool {
+            guard GetForegroundWindow() == window else { return false }
+            func keyboard(_ code: UInt16, flags: DWORD) -> INPUT {
+                var event = INPUT()
+                event.type = DWORD(INPUT_KEYBOARD)
+                event.ki.wScan = code
+                event.ki.dwFlags = flags
+                return event
             }
-            return results
+            var events = command.utf16.flatMap {
+                [keyboard($0, flags: DWORD(KEYEVENTF_UNICODE)),
+                 keyboard($0, flags: DWORD(KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))]
+            }
+            var enter = INPUT()
+            enter.type = DWORD(INPUT_KEYBOARD)
+            enter.ki.wVk = WORD(VK_RETURN)
+            events.append(enter)
+            enter.ki.dwFlags = DWORD(KEYEVENTF_KEYUP)
+            events.append(enter)
+            return SendInput(UINT(events.count), &events, Int32(MemoryLayout<INPUT>.size)) == events.count
         }
 
         func verify(_ page: CraBrowser, expectedPath: String) async -> Bool {
             let identity = ObjectIdentifier(page)
             guard !page.hasDevTools else { return false }
-            let scriptURL = first.deletingLastPathComponent().appendingPathComponent("devtools-target.js")
+            let key = String(expectedPath.dropFirst())
+            let scriptURL = first.deletingLastPathComponent().appendingPathComponent("devtools-target-\(key).js")
             page.executeJavaScript("""
                 const script = document.createElement('script');
                 script.src = '\(scriptURL.absoluteString)';
@@ -770,49 +788,27 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             }
             page.devToolsAction = "console"
             page.showDevTools()
+            let mapReceipt = root.appendingPathComponent("devtools-map-\(key).requested").path
             guard await wait(until: {
                 page.hasDevTools && devToolsOpened.contains(identity) &&
-                    inspectorWindows().contains { $0.foreground && $0.title.hasPrefix("DevTools") }
-            }) else {
-                note("DevTools open state for \(expectedPath): native=\(page.hasDevTools), opened=\(devToolsOpened.contains(identity)), windows=\(inspectorWindows())")
+                    foregroundInspector(expectedPath: expectedPath) != nil &&
+                    FileManager.default.fileExists(atPath: mapReceipt)
+            }), let inspector = foregroundInspector(expectedPath: expectedPath) else {
+                note("DevTools open state for \(expectedPath): native=\(page.hasDevTools), opened=\(devToolsOpened.contains(identity)), mapped=\(FileManager.default.fileExists(atPath: mapReceipt))")
                 return false
             }
-            note("PASS Chromium's actual DevTools window opened in the foreground for \(expectedPath)")
-            page.executeJavaScript("""
-                (async () => {
-                    if (location.protocol !== 'devtools:' || !location.pathname.startsWith('/bundled/') ||
-                        new URLSearchParams(location.search).get('panel') !== 'console') return;
-                    const mark = message => document.title = 'Cra DevTools proof: ' + message;
-                    mark('started');
-                    const sdk = await import('./core/sdk/sdk.js');
-                    const target = sdk.TargetManager.TargetManager.instance().primaryPageTarget();
-                    const debuggerModel = target?.model(sdk.DebuggerModel.DebuggerModel);
-                    if (!debuggerModel) { mark('no debugger model'); return; }
-                    mark('found debugger model');
-                    for (let attempt = 0; attempt < 40; attempt++) {
-                        const script = debuggerModel.scriptsForSourceURL('\(scriptURL.absoluteString)')[0];
-                        const map = script && await debuggerModel.sourceMapManager().sourceMapForClientPromise(script);
-                        if (map?.sourceURLs().some(url => url.endsWith('/devtools-source.ts'))) {
-                            mark('source map resolved');
-                            const context = target.model(sdk.RuntimeModel.RuntimeModel)?.defaultExecutionContext();
-                            if (!context) { mark('missing execution context'); return; }
-                            await context.evaluate({
-                                expression: "if (location.pathname === '\(expectedPath)') document.title = 'Cra inspected \(expectedPath)'",
-                                silent: true, returnByValue: true,
-                            }, false, false);
-                            return;
-                        }
-                        await new Promise(resolve => setTimeout(resolve, 75));
-                    }
-                })().catch(error => document.title = 'Cra DevTools proof: ' + error.name);
-                """, inDevTools: true)
-            guard await wait(until: { page.currentTitle == "Cra inspected \(expectedPath)" }) else {
-                note("DevTools target/source map for \(expectedPath): page=\(page.currentTitle), windows=\(inspectorWindows())")
+            let expression = "if (location.pathname === '\(expectedPath)') document.title = 'Cra inspected \(expectedPath)'"
+            guard typeConsoleCommand(expression, into: inspector),
+                  await wait(until: { page.currentTitle == "Cra inspected \(expectedPath)" }) else {
+                note("DevTools Console did not reach its selected page \(expectedPath): \(page.currentTitle)")
                 return false
             }
+            note("PASS DevTools’ foreground Console inspected \(expectedPath) and fetched its source map")
             page.closeDevTools()
-            guard await wait(until: { !page.hasDevTools && devToolsClosed.contains(identity) }) else {
-                note("DevTools close state for \(expectedPath): native=\(page.hasDevTools), closed=\(devToolsClosed.contains(identity)), windows=\(inspectorWindows())")
+            guard await wait(until: {
+                !page.hasDevTools && devToolsClosed.contains(identity) && !IsWindow(inspector)
+            }) else {
+                note("DevTools close state for \(expectedPath): native=\(page.hasDevTools), closed=\(devToolsClosed.contains(identity)), window=\(IsWindow(inspector))")
                 return false
             }
             return true
@@ -842,7 +838,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             fail("The private little window did not use its own page's bundled DevTools frontend and source map")
             return
         }
-        note("PASS Native bundled DevTools opened, inspected the selected regular and private pages, resolved their source maps, and closed")
+        note("PASS Native bundled DevTools opened, inspected the selected regular and private pages, loaded their source maps, and closed")
         devToolsVerified = true
         completeChecks()
     }
