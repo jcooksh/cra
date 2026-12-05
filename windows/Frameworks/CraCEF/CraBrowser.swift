@@ -11,7 +11,12 @@ public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didChangeCommittedLoad committed: Bool)
     func browser(_ browser: CraBrowser, didFinishLoadingURL url: String, title: String, statusCode: Int)
     func browser(_ browser: CraBrowser, didFailLoadingURL url: String, errorCode: Int)
+    func browser(_ browser: CraBrowser, didRestoreHistoryEntries count: Int, error: String?)
     func browserDidClose(_ browser: CraBrowser)
+}
+
+public extension CraBrowserDelegate {
+    func browser(_ browser: CraBrowser, didRestoreHistoryEntries count: Int, error: String?) {}
 }
 
 private struct PageEvent: Decodable {
@@ -143,6 +148,7 @@ public final class CraBrowser: NSObject {
     private var sequence = 0
     private var lastSize: ViewSize?
     private var requestedURL: String?
+    private var pendingHistory: SavedNativePageHistory?
     private var closing = false
     private var lastFinish: (url: String, status: Int)?
     private var native: (api: NativeHostedPageAPI, page: OpaquePointer, token: UInt)?
@@ -169,16 +175,18 @@ public final class CraBrowser: NSObject {
 
     public convenience init(frame: NSRect, url: String?, delegate: CraBrowserDelegate?, incognito: Bool,
                             profilePath: String?, history: [String: Any]? = nil) {
-        self.init(frame: frame, url: url, delegate: delegate, incognito: incognito, profilePath: profilePath, spare: false)
+        self.init(frame: frame, url: url, delegate: delegate, incognito: incognito,
+                  profilePath: profilePath, spare: false, history: history)
     }
 
     private init(frame: NSRect, url: String?, delegate: CraBrowserDelegate?, incognito: Bool,
-                 profilePath: String?, spare: Bool) {
+                 profilePath: String?, spare: Bool, history: [String: Any]? = nil) {
         view = WindowsPageView(frame: frame)
         self.delegate = delegate
         self.profilePath = profilePath
         self.isIncognito = incognito
         requestedURL = url
+        pendingHistory = SavedNativePageHistory(history, incognito: incognito)
         isSpare = spare
         super.init()
         if spare || url != nil {
@@ -190,13 +198,18 @@ public final class CraBrowser: NSObject {
     public func takeSpare(withURL url: String, history: [String: Any]?) {
         guard isSpare, isCreated, !isClosed else { return }
         isSpare = false
-        loadURL(url)
+        requestNavigation(url, restoring: history)
         syncViewport()
     }
 
     public func loadURL(_ url: String) {
+        requestNavigation(url, restoring: nil)
+    }
+
+    private func requestNavigation(_ url: String, restoring history: [String: Any]?) {
         guard !isClosed, !closing, !isSpare else { return }
         requestedURL = url
+        pendingHistory = SavedNativePageHistory(history, incognito: isIncognito)
         if transport == nil && native == nil && pendingProfile == nil { start() }
         if isCreated { navigate() }
     }
@@ -206,6 +219,19 @@ public final class CraBrowser: NSObject {
     public func reload() { command("reload", action: .reload) }
     public func reloadIgnoringCache() { command("reloadIgnoringCache", action: .reloadIgnoringCache) }
     public func stopLoading() { command("stop", action: .stop) }
+
+    public func sendDevToolsMethod(_ method: String, params: String,
+                                   completion: @escaping (String?, String?) -> Void) {
+        guard method == "Cra.getHistory" else {
+            completion(nil, #"{"code":-32000,"message":"method unavailable in the Windows Chromium bridge"}"#)
+            return
+        }
+        guard !isIncognito, !isSpare, !isClosed, let native, let history = native.api.history(of: native.page) else {
+            completion(nil, #"{"code":-32000,"message":"page history is unavailable"}"#)
+            return
+        }
+        completion(history, nil)
+    }
 
     private func command(_ probeKind: String, action: NativePageAction) {
         if let native { _ = native.api.navigate(native.page, action.rawValue, nil) }
@@ -286,7 +312,18 @@ public final class CraBrowser: NSObject {
     private func navigate() {
         guard let url = requestedURL else { return }
         requestedURL = nil
+        let history = pendingHistory
+        pendingHistory = nil
         if let native {
+            if let history {
+                let count = native.api.restore(history, at: url, on: native.page)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.isClosed else { return }
+                    self.delegate?.browser(self, didRestoreHistoryEntries: count,
+                                           error: count > 0 ? nil : "saved Chromium history is unavailable")
+                }
+                if count > 0 { return }
+            }
             _ = url.withCString { native.api.navigate(native.page, NativePageAction.load.rawValue, $0) }
         } else {
             send(.init(kind: "load", url: url))

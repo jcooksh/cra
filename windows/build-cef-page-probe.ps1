@@ -63,7 +63,7 @@ $fixtureObject = Join-Path $pageWork 'LoopbackFixture.obj'
 $transportObject = Join-Path $pageWork 'CraCefTransport.obj'
 & $cl /nologo /c /MD /O2 /EHsc /std:c++20 /utf-8 "/Fo$transportObject" (Join-Path $frameworks 'CraCEF/Transport/CraCefTransport.cpp')
 $bridgeObject = Join-Path $pageWork 'CraCEF.obj'
-$bridge = @('CraCEF.swift', 'CraBrowser.swift', 'NativeHostedPage.swift', 'NativeViewportLayout.swift', 'NativeProfileLoads.swift' | ForEach-Object { Join-Path $frameworks "CraCEF/$_" })
+$bridge = @('CraCEF.swift', 'CraBrowser.swift', 'NativeHostedPage.swift', 'NativeViewportLayout.swift', 'NativeProfileLoads.swift', 'SavedNativePageHistory.swift' | ForEach-Object { Join-Path $frameworks "CraCEF/$_" })
 & $swift @flags -parse-as-library -static -whole-module-optimization -emit-object -emit-module -module-name CraCEF `
     -emit-module-path (Join-Path $pageWork 'CraCEF.swiftmodule') -o $bridgeObject @bridge
 

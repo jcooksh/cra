@@ -53,10 +53,6 @@ void WatchMediaSession(content::WebContents* contents, MediaSessionChanged chang
 // controls' scrubber). False when the session has no position.
 bool MediaPositionNow(content::WebContents* contents, double* position, double* duration);
 
-// Puts a saved back and forward list (Cra.getHistory's "history", base64) into a page that hasn't navigated yet
-// and loads entry `index`, as Cra.restoreHistory does. The number of entries, or 0 with `error` set.
-int RestorePageHistory(content::WebContents* contents, const std::string& history, int index, std::string* error);
-
 // Scenarios: the page's DevTools host loses the page as Chrome does when it shows a prerendered page in the tab, and a
 // client new to that host (as Cra's pipe attaches to a page) enables the Page domain there; `done` gets its answer
 // (crash-page-enable-no-host).

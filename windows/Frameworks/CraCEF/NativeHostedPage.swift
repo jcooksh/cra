@@ -32,6 +32,9 @@ struct NativeHostedPageAPI {
     typealias Resize = @convention(c) (UnsafeMutableRawPointer?, Int32, Int32, Int32, Int32) -> Int32
     typealias Show = @convention(c) (UnsafeMutableRawPointer?, Int32) -> Int32
     typealias Detach = @convention(c) (UnsafeMutableRawPointer?) -> Int32
+    typealias HistoryReply = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void
+    typealias ReadHistory = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?, HistoryReply?) -> Int32
+    typealias RestoreHistory = @convention(c) (OpaquePointer?, UnsafePointer<CChar>?, Int32, UnsafePointer<CChar>?) -> Int32
 
     let module: HMODULE
     let root: URL
@@ -47,6 +50,8 @@ struct NativeHostedPageAPI {
     let resize: Resize
     let show: Show
     let detach: Detach
+    private let readHistory: ReadHistory
+    private let restoreHistory: RestoreHistory
 
     init?(module: HMODULE, profileRoot: String) {
         func resolve<T>(_ symbol: String, as type: T.Type) -> T? {
@@ -64,7 +69,9 @@ struct NativeHostedPageAPI {
               let attach = resolve("CraAttachWindowsViewport", as: Attach.self),
               let resize = resolve("CraResizeWindowsViewport", as: Resize.self),
               let show = resolve("CraShowWindowsViewport", as: Show.self),
-              let detach = resolve("CraDetachWindowsViewport", as: Detach.self) else { return nil }
+              let detach = resolve("CraDetachWindowsViewport", as: Detach.self),
+              let readHistory = resolve("CraReadHostedPageHistory", as: ReadHistory.self),
+              let restoreHistory = resolve("CraRestoreHostedPageHistory", as: RestoreHistory.self) else { return nil }
         self.module = module
         self.root = URL(fileURLWithPath: profileRoot, isDirectory: true).standardizedFileURL
         self.create = create
@@ -79,6 +86,8 @@ struct NativeHostedPageAPI {
         self.resize = resize
         self.show = show
         self.detach = detach
+        self.readHistory = readHistory
+        self.restoreHistory = restoreHistory
     }
 
     func createPage(profileFolder: String?, incognito: Bool) -> OpaquePointer? {
@@ -86,6 +95,26 @@ struct NativeHostedPageAPI {
         return (Array(profileFolder.utf16) + [0]).withUnsafeBufferPointer {
             create($0.baseAddress, incognito ? 1 : 0)
         }
+    }
+
+    func history(of page: OpaquePointer) -> String? {
+        var json: String?
+        let success = withUnsafeMutablePointer(to: &json) {
+            readHistory(page, UnsafeMutableRawPointer($0), Self.historyReply)
+        }
+        return success != 0 ? json : nil
+    }
+
+    func restore(_ history: SavedNativePageHistory, at url: String, on page: OpaquePointer) -> Int {
+        guard !url.utf8.contains(0) else { return 0 }
+        return history.base64.withCString { bytes in
+            url.withCString { expected in Int(restoreHistory(page, bytes, history.index, expected)) }
+        }
+    }
+
+    private static let historyReply: HistoryReply = { context, json in
+        guard let context, let json else { return }
+        context.assumingMemoryBound(to: Optional<String>.self).pointee = String(cString: json)
     }
 }
 

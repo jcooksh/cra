@@ -24,6 +24,7 @@
 #include "cra/history.h"
 #include "cra/web_apps.h"
 #include "cra/managed_extensions.h"
+#include "cra/page_history.h"
 #include "cra/page_protocol.h"
 #include "cra/permission_prompt.h"
 #include "cra/profile_prefs.h"

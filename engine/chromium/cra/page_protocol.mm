@@ -4,19 +4,16 @@
 #include "cra/page_protocol.h"
 
 #include "cra/bridge.h"
+#include "cra/page_history.h"
 
-#include <algorithm>
-#include <limits>
 #include <set>
 #include <optional>
 #include <vector>
 
-#include "base/base64.h"
 #include "base/feature_list.h"
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
-#include "base/pickle.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/supports_user_data.h"
 #include "base/task/single_thread_task_runner.h"
@@ -46,9 +43,6 @@
 #include "components/performance_manager/public/graph/graph.h"
 #include "components/performance_manager/public/graph/page_node.h"
 #include "components/performance_manager/public/performance_manager.h"
-#include "components/sessions/content/content_serialized_navigation_builder.h"
-#include "components/sessions/core/serialized_navigation_entry.h"
-#include "components/sessions/core/session_constants.h"
 #include "components/translate/core/browser/translate_download_manager.h"
 #include "components/translate/core/browser/translate_manager.h"
 #include "components/translate/core/browser/translate_prefs.h"
@@ -59,10 +53,8 @@
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "services/media_session/public/mojom/media_session.mojom.h"
 #include "content/public/browser/navigation_controller.h"
-#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
-#include "content/public/browser/restore_type.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/content_features.h"
 #include "extensions/browser/view_type_utils.h"
@@ -108,84 +100,20 @@ bool FreezingAvailable(content::WebContents* contents) {
          graph->GetRegisteredObjectAs<performance_manager::FreezingPolicy>();
 }
 
-// A tab's back and forward list across a relaunch, as Chrome's session service keeps it (GitHub #273):
-// Cra.getHistory gives the last committed entry and up to gMaxPersistNavigationCount on each side, each with
-// its page state, pickled as a session command holds them; Cra.restoreHistory puts such a list into a page
-// that hasn't navigated yet and loads entry `index`.
-constexpr size_t kMaxHistoryEntrySize = std::numeric_limits<uint16_t>::max() - 1024;
-
-void GetHistory(content::WebContents* contents, base::DictValue* result) {
-  content::NavigationController& controller = contents->GetController();
-  const int current = controller.GetLastCommittedEntryIndex();
-  content::NavigationEntry* current_entry = controller.GetLastCommittedEntry();
-  std::vector<sessions::SerializedNavigationEntry> navigations;
-  int index = 0;
-  if (current >= 0 && current_entry && !current_entry->IsInitialEntry()) {
-    const int first = std::max(current - sessions::gMaxPersistNavigationCount, 0);
-    const int last = std::min(current + sessions::gMaxPersistNavigationCount, controller.GetEntryCount() - 1);
-    for (int i = first; i <= last; ++i) {
-      content::NavigationEntry* entry = controller.GetEntryAtIndex(i);
-      if (!entry || entry->IsInitialEntry()) {
-        continue;
-      }
-      if (i == current) {
-        index = static_cast<int>(navigations.size());
-      }
-      navigations.push_back(sessions::ContentSerializedNavigationBuilder::FromNavigationEntry(i, entry));
-    }
-  }
-  std::string history;
-  if (!navigations.empty()) {
-    base::Pickle pickle;
-    pickle.WriteInt(static_cast<int>(navigations.size()));
-    for (const auto& navigation : navigations) {
-      navigation.WriteToPickle(kMaxHistoryEntrySize, &pickle);
-    }
-    history = base::Base64Encode(pickle.AsBytes());
-  }
-  result->Set("history", history);
-  result->Set("index", index);
-  result->Set("url", navigations.empty() ? std::string() : navigations[index].virtual_url().spec());
-}
-
 void RestoreHistory(content::WebContents* contents,
                     const base::DictValue* params,
                     base::DictValue* result,
                     std::string* error) {
-  const std::string* encoded = params ? params->FindString("history") : nullptr;
-  std::optional<int> index = params ? params->FindInt("index") : std::nullopt;
-  std::string bytes;
-  if (!encoded || !index || !base::Base64Decode(*encoded, &bytes)) {
+  const std::string* history = params ? params->FindString("history") : nullptr;
+  const auto index = params ? params->FindInt("index") : std::nullopt;
+  if (!history || !index) {
     *error = "needs history (base64) and index";
     return;
   }
-  base::Pickle pickle = base::Pickle::WithUnownedBuffer(base::as_byte_span(bytes));
-  base::PickleIterator iterator(pickle);
-  int count = 0;
-  if (!iterator.ReadInt(&count) || count <= 0 || count > 2 * sessions::gMaxPersistNavigationCount + 1 ||
-      *index < 0 || *index >= count) {
-    *error = "unreadable history";
-    return;
+  const int count = RestorePageHistory(contents, *history, *index, error);
+  if (count > 0) {
+    result->Set("restored", count);
   }
-  std::vector<sessions::SerializedNavigationEntry> navigations(count);
-  for (int i = 0; i < count; ++i) {
-    if (!navigations[i].ReadFromPickle(&iterator)) {
-      *error = "unreadable history";
-      return;
-    }
-    navigations[i].set_index(i);
-  }
-  content::NavigationController& controller = contents->GetController();
-  content::NavigationEntry* committed = controller.GetLastCommittedEntry();
-  if (controller.GetEntryCount() > 1 || controller.GetPendingEntry() || (committed && !committed->IsInitialEntry())) {
-    *error = "the page has navigated already";
-    return;
-  }
-  std::vector<std::unique_ptr<content::NavigationEntry>> entries =
-      sessions::ContentSerializedNavigationBuilder::ToNavigationEntries(navigations, contents->GetBrowserContext());
-  controller.Restore(*index, content::RestoreType::kRestored, &entries);
-  controller.LoadIfNecessary();
-  result->Set("restored", count);
 }
 
 // Arc's translate UI, which Cra draws (GitHub #310). Every method replies with the page's state
@@ -645,7 +573,7 @@ void HandleCraMethod(content::WebContents* contents,
                      base::DictValue* result,
                      std::string* error) {
   if (method == "Cra.getHistory") {
-    GetHistory(contents, result);
+    *result = GetPageHistory(contents);
   } else if (method == "Cra.restoreHistory") {
     RestoreHistory(contents, params, result, error);
   } else if (method == "Cra.load") {
@@ -769,15 +697,6 @@ bool MediaPositionNow(content::WebContents* contents, double* position, double* 
 
 void WatchMediaSession(content::WebContents* contents, MediaSessionChanged changed, MediaSessionCallChanged call) {
   MediaSessionWatch::CreateForWebContents(contents, changed, call);
-}
-
-int RestorePageHistory(content::WebContents* contents, const std::string& history, int index, std::string* error) {
-  base::DictValue params;
-  params.Set("history", history);
-  params.Set("index", index);
-  base::DictValue result;
-  RestoreHistory(contents, &params, &result, error);
-  return error->empty() ? result.FindInt("restored").value_or(0) : 0;
 }
 
 PageSession::PageSession(content::WebContents* contents, ProtocolEvent events)

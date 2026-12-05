@@ -1,7 +1,7 @@
 diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
-@@ -427,6 +427,19 @@
+@@ -427,6 +427,23 @@
      defines = []
 
      sources = [
@@ -9,10 +9,14 @@ diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
 +      "//cra/engine_lifecycle.h",
 +      "//cra/hosted_browser.cc",
 +      "//cra/hosted_browser.h",
++      "//cra/page_history.cc",
++      "//cra/page_history.h",
 +      "//cra/windows/engine_startup_win.cc",
 +      "//cra/windows/engine_startup_win.h",
 +      "//cra/windows/history_swipe_win.cc",
 +      "//cra/windows/history_swipe_win.h",
++      "//cra/windows/hosted_page_history.cc",
++      "//cra/windows/hosted_page_history.h",
 +      "//cra/windows/hosted_web_contents.cc",
 +      "//cra/windows/hosted_web_contents.h",
 +      "//cra/windows/page_viewport_win.cc",
@@ -21,7 +25,7 @@ diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
        "//base/win/dllmain.cc",
        "app/chrome_main.cc",
        "app/chrome_main.h",
-@@ -446,9 +459,17 @@
+@@ -446,9 +463,17 @@
        "//chrome/app/theme:chrome_unscaled_resources",
        "//chrome/browser:chrome_content_browser_client",
        "//chrome/browser:chrome_process_singleton",
@@ -39,10 +43,11 @@ diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
        "//chrome/browser/win/isolated_browser:isolated_browser_support",
        "//chrome/chrome_elf",
        "//chrome/common:buildflags",
-@@ -460,12 +481,15 @@
+@@ -460,12 +485,16 @@
 +      "//components/keep_alive_registry",
        "//components/memory_system",
        "//components/policy:generated",
++      "//components/sessions",
        "//components/webapps/isolated_web_apps:scheme",
        "//content/public/app",
 +      "//content/public/browser",

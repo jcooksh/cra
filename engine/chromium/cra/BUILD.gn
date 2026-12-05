@@ -22,6 +22,8 @@ source_set("core") {
     "engine_lifecycle.cc",
     "engine_lifecycle.h",
     "engine_main.mm",
+    "page_history.cc",
+    "page_history.h",
     "page_protocol.h",
     "page_protocol.mm",
     "permission_prompt.h",
