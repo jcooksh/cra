@@ -146,9 +146,7 @@ final class SettingsWindowController: NSWindowController {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
-        #if os(macOS)
         window.isReleasedWhenClosed = false
-        #endif
         window.backgroundColor = SettingsPalette.window
         #if os(macOS)
         // Opened from a full-screen window, Settings comes over it on that window's Space, as Arc's and Safari's

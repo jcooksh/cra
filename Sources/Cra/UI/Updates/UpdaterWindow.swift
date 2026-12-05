@@ -23,9 +23,7 @@ final class UpdaterWindowController: NSWindowController, NSWindowDelegate {
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
         w.title = "Software Update"
-        #if os(macOS)
         w.isReleasedWhenClosed = false
-        #endif
         w.standardWindowButton(.zoomButton)?.isEnabled = false
         super.init(window: w)
         w.delegate = self

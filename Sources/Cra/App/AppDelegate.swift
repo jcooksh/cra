@@ -3134,9 +3134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 host.frame = NSRect(x: 0, y: 0, width: 508, height: 440)
                 let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 508, height: 440),
                                       styleMask: .borderless, backing: .buffered, defer: false)
-                #if os(macOS)
                 window.isReleasedWhenClosed = false
-                #endif
                 window.contentView = host
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     host.layoutSubtreeIfNeeded()

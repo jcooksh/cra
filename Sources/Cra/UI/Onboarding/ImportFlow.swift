@@ -705,9 +705,7 @@ final class ImportWindowController: NSWindowController, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.title = firstRun ? "Welcome to Cra" : "Import"
         window.isMovableByWindowBackground = true
-        #if os(macOS)
         window.isReleasedWhenClosed = false
-        #endif
         for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(b)?.isHidden = true }
         var closeWindow: () -> Void = {}
         model = ImportFlowModel(store: store, favicons: favicons, firstRun: firstRun,
