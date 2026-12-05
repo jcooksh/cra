@@ -4,7 +4,7 @@ import Foundation
 import CraDrawing
 #endif
 
-/// An image backed by decoded bitmap pixels or a supported system glyph.
+/// An image backed by decoded bitmap pixels, a drawing closure, or a supported system glyph.
 public final class NSImage {
     public let sourceURL: URL?
     public let systemSymbolName: String?
@@ -14,6 +14,18 @@ public final class NSImage {
 
     #if os(Windows)
     private let pixels: Data?
+    private var drawing: ((NSRect) -> Bool)?
+    private var drawingIsFlipped = false
+
+    public init(size: NSSize, flipped: Bool, drawingHandler: @escaping (NSRect) -> Bool) {
+        self.size = size
+        self.drawing = drawingHandler
+        drawingIsFlipped = flipped
+        pixels = nil
+        sourceURL = nil
+        systemSymbolName = nil
+        accessibilityDescription = nil
+    }
 
     private init(pixels: Data, size: NSSize) {
         self.pixels = pixels
@@ -57,14 +69,57 @@ public final class NSImage {
     }
 
     @_spi(WindowsDrawing) public var windowsBitmap: CGImage? {
-        guard let pixels else { return nil }
-        return CGImage(width: Int(size.width), height: Int(size.height), alphaInfo: .premultipliedFirst,
-                       windowsBGRA: pixels)
+        if let pixels {
+            return CGImage(width: Int(size.width), height: Int(size.height), alphaInfo: .premultipliedFirst,
+                           windowsBGRA: pixels)
+        }
+        return renderBitmap(size: size, scaleX: 1, scaleY: 1)
+    }
+
+    public func cgImage(forProposedRect proposedRect: UnsafeMutablePointer<NSRect>?, context: NSGraphicsContext?,
+                        hints: [NSImageHintKey: Any]?) -> CGImage? {
+        if pixels != nil { return windowsBitmap }
+        let logicalSize = proposedRect?.pointee.size ?? size
+        let scale: (CGFloat, CGFloat)
+        if let transform = hints?[.ctm] as? AffineTransform {
+            scale = (hypot(transform.m11, transform.m12), hypot(transform.m21, transform.m22))
+        } else if let transform = context?.cgContext.ctm {
+            scale = (hypot(transform.a, transform.b), hypot(transform.c, transform.d))
+        } else {
+            scale = (1, 1)
+        }
+        return renderBitmap(size: logicalSize, scaleX: scale.0, scaleY: scale.1)
+    }
+
+    private func renderBitmap(size target: NSSize, scaleX: CGFloat, scaleY: CGFloat) -> CGImage? {
+        let width = (target.width * scaleX).rounded(.up)
+        let height = (target.height * scaleY).rounded(.up)
+        guard size.width > 0, size.height > 0,
+              (1...16_777_216).contains(width), (1...16_777_216).contains(height),
+              let context = CGContext(data: nil, width: Int(width), height: Int(height), bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue |
+                                          CGImageAlphaInfo.premultipliedFirst.rawValue) else { return nil }
+        let rendered = NSGraphicsContext.withCurrent(context) {
+            let bounds = NSRect(origin: .zero, size: size)
+            context.scaleBy(x: width / size.width, y: height / size.height)
+            if let drawing {
+                if drawingIsFlipped {
+                    context.translateBy(x: 0, y: size.height)
+                    context.scaleBy(x: 1, y: -1)
+                }
+                return drawing(bounds)
+            }
+            guard systemSymbolName != nil else { return false }
+            draw(in: bounds, tint: nil)
+            return true
+        }
+        return rendered ? context.makeImage() : nil
     }
 
     @_spi(WindowsDrawing) public func templateImage() -> NSImage? {
-        guard let pixels else { return nil }
-        let image = NSImage(pixels: pixels, size: size)
+        guard let bitmap = windowsBitmap else { return nil }
+        let image = NSImage(pixels: bitmap.windowsBGRA, size: NSSize(width: bitmap.width, height: bitmap.height))
         image.isTemplate = true
         return image
     }
@@ -84,25 +139,17 @@ public final class NSImage {
 
     func draw(in rect: NSRect, tint: NSColor?) {
         guard let context = NSGraphicsContext.current?.cgContext, !rect.isEmpty else { return }
-        if var pixels {
-            if isTemplate, let color = tint {
-                let count = pixels.count
-                pixels.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
-                    for index in stride(from: 0, to: count, by: 4) {
-                        let alpha = CGFloat(buffer[index + 3]) * color.alpha
-                        buffer[index] = UInt8((color.blue * alpha).rounded())
-                        buffer[index + 1] = UInt8((color.green * alpha).rounded())
-                        buffer[index + 2] = UInt8((color.red * alpha).rounded())
-                        buffer[index + 3] = UInt8(alpha.rounded())
-                    }
-                }
-            }
-            context.drawWindowsBGRA(pixels, width: Int(size.width), height: Int(size.height), in: rect)
+        if let image = drawing != nil ? renderBitmap(size: rect.size, scaleX: hypot(context.ctm.a, context.ctm.b),
+                                                       scaleY: hypot(context.ctm.c, context.ctm.d)) : nil {
+            drawBitmap(image.windowsBGRA, width: image.width, height: image.height, in: rect, context: context, tint: tint)
+        } else if let pixels {
+            drawBitmap(pixels, width: Int(size.width), height: Int(size.height), in: rect, context: context, tint: tint)
         } else if let systemSymbolName {
             let side = min(rect.width, rect.height)
             let arm = side * 0.29
             func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: rect.midX + x, y: rect.midY + y) }
             let path = CGMutablePath()
+            let ink = symbolInk(layer: 0, tint: tint)
             switch systemSymbolName {
             case "xmark":
                 path.move(to: point(-arm, -arm))
@@ -141,7 +188,7 @@ public final class NSImage {
                 path.addQuadCurve(to: point(0, arm * 1.2), control: point(-arm * 0.58, arm * 1.2))
                 path.addQuadCurve(to: point(arm * 0.58, arm * 0.55), control: point(arm * 0.58, arm * 1.2))
                 path.addLine(to: point(arm * 0.58, 0))
-                let color = (tint ?? .labelColor).cgColor
+                let color = ink.cgColor
                 context.saveGState()
                 defer { context.restoreGState() }
                 context.setStrokeColor(color)
@@ -161,7 +208,7 @@ public final class NSImage {
                                     width: arm * 2, height: side * 0.11))
                 context.saveGState()
                 defer { context.restoreGState() }
-                context.setFillColor((tint ?? .labelColor).cgColor)
+                context.setFillColor(ink.cgColor)
                 context.addPath(path)
                 context.fillPath(using: .evenOdd)
                 return
@@ -199,7 +246,7 @@ public final class NSImage {
                 path.closeSubpath()
                 context.saveGState()
                 defer { context.restoreGState() }
-                context.setFillColor((tint ?? .labelColor).cgColor)
+                context.setFillColor(ink.cgColor)
                 context.addPath(path)
                 context.fillPath()
                 return
@@ -246,6 +293,70 @@ public final class NSImage {
                 path.move(to: point(-arm * 0.55, -arm * 0.55))
                 path.addLine(to: point(-arm * 0.72, -arm))
                 path.addLine(to: point(0, -arm * 0.55))
+            case "star.circle.fill":
+                let disc = CGMutablePath()
+                disc.addEllipse(in: rect.insetBy(dx: side * 0.07, dy: side * 0.07))
+                context.saveGState()
+                defer { context.restoreGState() }
+                let hasMultipleColors: Bool
+                if isTemplate && tint != nil { hasMultipleColors = false }
+                else if case .palette(let colors) = symbolColors { hasMultipleColors = colors.count > 1 }
+                else { hasMultipleColors = symbolColors != nil }
+                if hasMultipleColors {
+                    context.setFillColor(symbolInk(layer: 1, tint: tint).cgColor)
+                    context.addPath(disc)
+                    context.fillPath()
+                } else {
+                    path.addPath(disc)
+                }
+                for index in 0..<10 {
+                    let angle = CGFloat.pi / 2 + CGFloat(index) * .pi / 5
+                    let radius = side * (index.isMultiple(of: 2) ? 0.29 : 0.13)
+                    let vertex = point(cos(angle) * radius, sin(angle) * radius)
+                    if index == 0 { path.move(to: vertex) } else { path.addLine(to: vertex) }
+                }
+                path.closeSubpath()
+                context.setFillColor(ink.cgColor)
+                context.addPath(path)
+                context.fillPath(using: hasMultipleColors ? .winding : .evenOdd)
+                return
+            case "circle.fill", "ellipsis":
+                let radius = side * (systemSymbolName == "circle.fill" ? 0.39 : 0.075)
+                let centers: [CGFloat] = systemSymbolName == "circle.fill" ? [0] : [-0.28, 0, 0.28]
+                for center in centers {
+                    path.addEllipse(in: NSRect(x: rect.midX + center * side - radius, y: rect.midY - radius,
+                                               width: radius * 2, height: radius * 2))
+                }
+                context.saveGState()
+                defer { context.restoreGState() }
+                context.setFillColor(ink.cgColor)
+                context.addPath(path)
+                context.fillPath()
+                return
+            case "arrow.down":
+                path.move(to: point(0, side * 0.37))
+                path.addLine(to: point(0, -side * 0.35))
+                path.move(to: point(-side * 0.24, -side * 0.08))
+                path.addLine(to: point(0, -side * 0.35))
+                path.addLine(to: point(side * 0.24, -side * 0.08))
+            case "checkmark":
+                path.move(to: point(-side * 0.34, -side * 0.015))
+                path.addLine(to: point(-side * 0.10, -side * 0.25))
+                path.addLine(to: point(side * 0.36, side * 0.27))
+            case "sidebar.left", "sidebar.right":
+                path.addRoundedRect(in: rect.insetBy(dx: side * 0.10, dy: side * 0.18),
+                                    cornerWidth: side * 0.12, cornerHeight: side * 0.12)
+                let x: CGFloat = systemSymbolName == "sidebar.left" ? -0.13 : 0.13
+                path.move(to: point(x * side, -side * 0.27))
+                path.addLine(to: point(x * side, side * 0.27))
+            case "arrow.clockwise":
+                path.move(to: point(side * 0.26, side * 0.23))
+                path.addQuadCurve(to: point(-side * 0.32, side * 0.13), control: point(-side * 0.09, side * 0.56))
+                path.addQuadCurve(to: point(-side * 0.13, -side * 0.32), control: point(-side * 0.46, -side * 0.16))
+                path.addQuadCurve(to: point(side * 0.32, -side * 0.11), control: point(side * 0.20, -side * 0.43))
+                path.move(to: point(side * 0.28, side * 0.41))
+                path.addLine(to: point(side * 0.28, side * 0.17))
+                path.addLine(to: point(side * 0.04, side * 0.17))
             case "magnifyingglass":
                 let circle = NSRect(x: rect.midX - side * 0.37, y: rect.midY - side * 0.18,
                                     width: side * 0.55, height: side * 0.55)
@@ -257,13 +368,29 @@ public final class NSImage {
             }
             context.saveGState()
             defer { context.restoreGState() }
-            context.setStrokeColor((tint ?? .labelColor).cgColor)
+            context.setStrokeColor(ink.cgColor)
             context.setLineWidth(side * symbolStroke)
             context.setLineCap(.round)
             context.setLineJoin(.round)
             context.addPath(path)
             context.strokePath()
         }
+    }
+    private func drawBitmap(_ source: Data, width: Int, height: Int, in rect: NSRect, context: CGContext, tint: NSColor?) {
+        var pixels = source
+        if isTemplate, let color = tint {
+            let count = pixels.count
+            pixels.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+                for index in stride(from: 0, to: count, by: 4) {
+                    let alpha = CGFloat(buffer[index + 3]) * color.alpha
+                    buffer[index] = UInt8((color.blue * alpha).rounded())
+                    buffer[index + 1] = UInt8((color.green * alpha).rounded())
+                    buffer[index + 2] = UInt8((color.red * alpha).rounded())
+                    buffer[index + 3] = UInt8(alpha.rounded())
+                }
+            }
+        }
+        context.drawWindowsBGRA(pixels, width: width, height: height, in: rect)
     }
     #else
     public init?(contentsOf url: URL) {
@@ -275,31 +402,64 @@ public final class NSImage {
     }
     #endif
 
+    fileprivate enum SymbolColors {
+        case palette([NSColor])
+        case hierarchy(NSColor)
+    }
+
     public struct SymbolConfiguration {
-        let pointSize: CGFloat
-        let weight: NSFont.Weight
+        fileprivate var pointSize: CGFloat?
+        fileprivate var weight: NSFont.Weight?
+        fileprivate var colors: SymbolColors?
 
         public init(pointSize: CGFloat, weight: NSFont.Weight) {
             self.pointSize = pointSize
             self.weight = weight
         }
+
+        public init(paletteColors: [NSColor]) { colors = .palette(paletteColors) }
+        public init(hierarchicalColor: NSColor) { colors = .hierarchy(hierarchicalColor) }
+
+        public func applying(_ configuration: SymbolConfiguration) -> SymbolConfiguration {
+            var merged = self
+            merged.pointSize = configuration.pointSize ?? pointSize
+            merged.weight = configuration.weight ?? weight
+            merged.colors = configuration.colors ?? colors
+            return merged
+        }
     }
 
     private var symbolStroke: CGFloat = 0.13
+    private var symbolColors: SymbolColors?
+
+    private func symbolInk(layer: Int, tint: NSColor?) -> NSColor {
+        if isTemplate, let tint { return tint }
+        switch symbolColors {
+        case .palette(let colors): return colors.isEmpty ? tint ?? .labelColor : colors[min(layer, colors.count - 1)]
+        case .hierarchy(let color): return layer == 0 ? color : color.withAlphaComponent(color.alpha * 0.6)
+        case nil: return tint ?? .labelColor
+        }
+    }
 
     public func withSymbolConfiguration(_ configuration: SymbolConfiguration) -> NSImage? {
-        guard let systemSymbolName, configuration.pointSize.isFinite && configuration.pointSize > 0 else { return nil }
-        let weight = configuration.weight.rawValue
-        let stroke: CGFloat = weight < 400 ? 0.10 : weight >= 600 ? 0.17 : 0.13
-        return NSImage(symbolName: systemSymbolName, description: accessibilityDescription,
-                       size: configuration.pointSize, stroke: stroke)
+        let pointSize = configuration.pointSize ?? size.width
+        guard let systemSymbolName, pointSize.isFinite && pointSize > 0 else { return nil }
+        var stroke = symbolStroke
+        if let weight = configuration.weight?.rawValue {
+            stroke = weight < 400 ? 0.10 : weight >= 600 ? 0.17 : 0.13
+        }
+        let image = NSImage(symbolName: systemSymbolName, description: accessibilityDescription, size: pointSize, stroke: stroke)
+        image.symbolColors = configuration.colors ?? symbolColors
+        image.isTemplate = isTemplate
+        return image
     }
 
     public convenience init?(systemSymbolName: String, accessibilityDescription: String?) {
         guard ["xmark", "chevron.up", "chevron.down", "magnifyingglass", "arrow.right", "globe", "info.circle",
                "link", "arrow.turn.down.right", "minus.circle.fill", "lock.fill", "arrow.left", "arrow.turn.down.left",
                "arrow.up.left.and.arrow.down.right", "envelope", "envelope.fill", "cursorarrow", "pin.fill",
-               "folder", "computermouse.fill", "calendar", "phone", "message"].contains(systemSymbolName) else { return nil }
+               "folder", "computermouse.fill", "calendar", "phone", "message", "star.circle.fill", "circle.fill",
+               "ellipsis", "arrow.down", "checkmark", "sidebar.left", "sidebar.right", "arrow.clockwise"].contains(systemSymbolName) else { return nil }
         self.init(symbolName: systemSymbolName, description: accessibilityDescription, size: 12, stroke: 0.13)
     }
 
@@ -316,6 +476,8 @@ public final class NSImage {
 }
 
 #if os(Windows)
+public enum NSImageHintKey: Hashable { case ctm }
+
 extension NSImage: NSPasteboardWriting {
     public convenience init?(pasteboard: NSPasteboard) {
         guard let source = pasteboard.pasteboardItems?.lazy.compactMap(\.image).first,

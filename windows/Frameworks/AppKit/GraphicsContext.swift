@@ -50,11 +50,11 @@ public final class NSGraphicsContext {
 
     private init(_ context: CGContext) { cgContext = context }
 
-    private static func withCurrent(_ context: CGContext, _ draw: () -> Void) {
+    static func withCurrent<T>(_ context: CGContext, _ draw: () -> T) -> T {
         let previous = current
         current = NSGraphicsContext(context)
         defer { current = previous }
-        draw()
+        return draw()
     }
 
     #if os(Windows)

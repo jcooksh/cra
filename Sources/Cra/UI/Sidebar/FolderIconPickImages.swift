@@ -1,4 +1,5 @@
 import AppKit
+import CraCore
 
 extension FolderIconPick {
     /// The emblem on the folder's front: Arc's glyph, or the SF Symbol drawn into the same 16 pt square as a template,
