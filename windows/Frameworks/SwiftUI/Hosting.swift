@@ -1,5 +1,5 @@
 import AppKit
-import CoreGraphics
+@_spi(WindowsDrawing) import CoreGraphics
 import Dispatch
 import Foundation
 import Observation
@@ -121,6 +121,9 @@ private func openPicker(_ picker: HostedPicker, from view: NSButton) {
 private final class HostingShapeView: NSView {
     var shape: HostedShape? { didSet { needsDisplay = true } }
 
+    private lazy var gradient = CAGradientLayer()
+    private var appliedGradient: HostedLinearGradient?
+
     override var isFlipped: Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -129,14 +132,33 @@ private final class HostingShapeView: NSView {
 
     @MainActor override func draw(_ dirtyRect: NSRect) {
         guard let shape, let context = NSGraphicsContext.current?.cgContext, !bounds.isEmpty else { return }
-        context.addPath(shape.path(bounds).native)
-        if let lineWidth = shape.lineWidth {
-            context.setLineWidth(lineWidth)
-            context.setStrokeColor(shape.color.cgColor)
-            context.strokePath()
-        } else {
-            context.setFillColor(shape.color.cgColor)
-            context.fillPath()
+        let path = shape.path(bounds).native
+        switch shape.paint {
+        case .color(let color, let lineWidth):
+            context.addPath(path)
+            if let lineWidth {
+                context.setLineWidth(lineWidth)
+                context.setStrokeColor(color.cgColor)
+                context.strokePath()
+            } else {
+                context.setFillColor(color.cgColor)
+                context.fillPath()
+            }
+        case .linearGradient(let fill):
+            let rect = path.boundingBoxOfPath
+            guard !rect.isEmpty, !rect.isInfinite else { return }
+            if fill != appliedGradient {
+                fill.configure(gradient)
+                appliedGradient = fill
+            }
+            gradient.frame = CGRect(origin: .zero, size: rect.size)
+            context.compositeInDeviceColorSpace()
+            context.saveGState()
+            defer { context.restoreGState() }
+            context.clip(to: path)
+            context.translateBy(x: rect.minX, y: rect.maxY)
+            context.scaleBy(x: 1, y: -1)
+            gradient.render(in: context)
         }
     }
 }

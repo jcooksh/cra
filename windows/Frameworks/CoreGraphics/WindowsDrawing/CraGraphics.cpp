@@ -342,10 +342,12 @@ int craGraphicsTransferBitmap(CraGraphicsCanvas *canvas, void *pixels, int strid
 
 void craGraphicsDestroy(CraGraphicsCanvas *canvas) { delete canvas; }
 
-int craGraphicsFinish(CraGraphicsCanvas *canvas) {
+int craGraphicsFinish(CraGraphicsCanvas *canvas, int inDeviceColorSpace) {
     if (!canvas || !canvas->dc || canvas->layers.size() != 1 || canvas->drawing) return 0;
     Graphics graphics(canvas->dc);
     configure(graphics);
+    if (inDeviceColorSpace &&
+        graphics.SetCompositingQuality(CompositingQualityAssumeLinear) != Ok) return 0;
     return blend(graphics, *canvas->layers.back().bitmap,
                  Rect(canvas->x, canvas->y, canvas->width, canvas->height), 1);
 }

@@ -900,6 +900,19 @@ extension Color: HostedView {
     }
 }
 
+extension LinearGradient: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        Rectangle().fill(self).hostedPresentation(at: identity.child())
+    }
+}
+
+extension LinearGradientFill: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        HostedPresentation(content: .shape(HostedShape(path: { shape.path(in: $0) },
+                                                        gradient: HostedLinearGradient(gradient))))
+    }
+}
+
 extension ShapePaint: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         HostedPresentation(content: .shape(HostedShape(path: { shape.path(in: $0.insetBy(dx: inset, dy: inset)) }, color: fill.native, lineWidth: lineWidth)))

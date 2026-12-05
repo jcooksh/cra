@@ -13,7 +13,7 @@ public enum WindowsCoreGraphics {
         context.clip(to: clip)
         context.concatenate(transform)
         draw(context)
-        return renderer.finish()
+        return renderer.finish(inDeviceColorSpace: context.compositesInDeviceColorSpace)
     }
 
     final class Canvas {
@@ -45,7 +45,7 @@ public enum WindowsCoreGraphics {
             }
         }
 
-        func finish() -> Bool {
+        func finish(inDeviceColorSpace: Bool) -> Bool {
             finished = true
             defer {
                 if let handle { craGraphicsDestroy(handle) }
@@ -53,7 +53,7 @@ public enum WindowsCoreGraphics {
             }
             if failed { return false }
             guard let handle else { return true }
-            return craGraphicsFinish(handle) != 0
+            return craGraphicsFinish(handle, inDeviceColorSpace ? 1 : 0) != 0
         }
 
         private static func beginDrawing(_ state: CGGraphicsState, on handle: OpaquePointer) -> Bool {

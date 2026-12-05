@@ -152,6 +152,20 @@ public struct RoundedRectangle: Shape {
 
 struct HostedShape {
     let path: @MainActor (CGRect) -> Path
-    let color: NSColor
-    var lineWidth: CGFloat?
+    enum Paint {
+        case color(NSColor, lineWidth: CGFloat?)
+        case linearGradient(HostedLinearGradient)
+    }
+
+    let paint: Paint
+
+    init(path: @escaping @MainActor (CGRect) -> Path, color: NSColor, lineWidth: CGFloat? = nil) {
+        self.path = path
+        paint = .color(color, lineWidth: lineWidth)
+    }
+
+    init(path: @escaping @MainActor (CGRect) -> Path, gradient: HostedLinearGradient) {
+        self.path = path
+        paint = .linearGradient(gradient)
+    }
 }

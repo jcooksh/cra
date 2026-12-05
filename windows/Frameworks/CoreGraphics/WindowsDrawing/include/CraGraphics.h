@@ -40,7 +40,7 @@ int craGraphicsTransferBitmap(CraGraphicsCanvas *canvas, void *pixels, int strid
                              CraGraphicsPixelOrder order, int intoCanvas);
 CraGraphicsCanvas *craGraphicsCreate(void *dc, double x, double y, double width, double height);
 void craGraphicsDestroy(CraGraphicsCanvas *canvas);
-int craGraphicsFinish(CraGraphicsCanvas *canvas);
+int craGraphicsFinish(CraGraphicsCanvas *canvas, int inDeviceColorSpace);
 int craGraphicsBeginLayer(CraGraphicsCanvas *canvas, double alpha, int clear);
 int craGraphicsEndLayer(CraGraphicsCanvas *canvas);
 int craGraphicsBeginPath(CraGraphicsCanvas *canvas);

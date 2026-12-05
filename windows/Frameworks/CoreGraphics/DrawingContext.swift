@@ -108,6 +108,11 @@ public final class CGContext {
 
     #if os(Windows)
     private var bitmap: WindowsBitmapContext?
+    private(set) var compositesInDeviceColorSpace = false
+
+    /// Uses the encoded device channels for the final window composite for this draw pass.
+    @_spi(WindowsDrawing)
+    public func compositeInDeviceColorSpace() { compositesInDeviceColorSpace = true }
 
     public convenience init?(data: UnsafeMutableRawPointer?, width: Int, height: Int, bitsPerComponent: Int,
                              bytesPerRow: Int, space: CGColorSpace, bitmapInfo: UInt32) {

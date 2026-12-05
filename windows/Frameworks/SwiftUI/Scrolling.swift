@@ -5,10 +5,26 @@ public enum Axis {
 }
 
 public struct UnitPoint {
-    let verticalFraction: CGFloat
-    public static let top = Self(verticalFraction: 1)
-    public static let center = Self(verticalFraction: 0.5)
-    public static let bottom = Self(verticalFraction: 0)
+    public var x: CGFloat
+    public var y: CGFloat
+
+    public init(x: CGFloat, y: CGFloat) {
+        self.x = x
+        self.y = y
+    }
+
+    var verticalFraction: CGFloat { 1 - y }
+
+    public static let zero = Self(x: 0, y: 0)
+    public static let topLeading = Self(x: 0, y: 0)
+    public static let top = Self(x: 0.5, y: 0)
+    public static let topTrailing = Self(x: 1, y: 0)
+    public static let leading = Self(x: 0, y: 0.5)
+    public static let center = Self(x: 0.5, y: 0.5)
+    public static let trailing = Self(x: 1, y: 0.5)
+    public static let bottomLeading = Self(x: 0, y: 1)
+    public static let bottom = Self(x: 0.5, y: 1)
+    public static let bottomTrailing = Self(x: 1, y: 1)
 }
 
 public enum ScrollIndicatorVisibility { case automatic, visible, hidden, never }

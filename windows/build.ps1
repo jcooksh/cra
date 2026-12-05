@@ -664,6 +664,14 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $swiftUIGroupProof $appOutput
     Write-Host "Built $swiftUIGroupProof from the original Settings search content."
 
+    $neighbourTile = Join-Path $repo 'Sources/Cra/UI/Onboarding/NeighbourTile.swift'
+    $swiftUIGradientTest = Join-Path $PSScriptRoot 'Tests/SwiftUILinearGradient/main.swift'
+    $swiftUIGradientProof = Join-Path $appOutput 'CraSwiftUILinearGradientTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraSwiftUILinearGradientTests `
+        -o $swiftUIGradientProof $neighbourTile $swiftUIGradientTest @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $swiftUIGradientProof $appOutput
+    Write-Host "Built $swiftUIGradientProof from the original onboarding tile."
+
     $menuSource = Join-Path $repo 'Sources/Cra/UI/SiteControlCenterMenu.swift'
     $generatedMenu = Join-Path $work 'SiteControlCenterMenu.windows.swift'
     & $translator $menuSource $generatedMenu
