@@ -45,6 +45,12 @@ namespace cra {
 using ExtraPartsFactory = std::unique_ptr<ChromeBrowserMainExtraParts> (*)();
 inline ExtraPartsFactory g_extra_parts_factory = nullptr;
 
+// In hosted Windows Chromium, supply startup extension folders only for the
+// requested regular profile. Chromium still applies its own install policy.
+using HostedExtensionPaths = std::vector<base::FilePath> (*)(
+    const base::FilePath& profile_path);
+inline HostedExtensionPaths g_hosted_extension_paths = nullptr;
+
 // Cra's app made NSApp, its delegate and its main menu before ChromeMain: Chrome's AppController
 // (NSApp's delegate in Chrome) and Chrome's main menu are never made (chrome_browser_main_mac.mm).
 inline bool g_embedder_owns_app = false;

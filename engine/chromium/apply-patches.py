@@ -110,6 +110,7 @@ WINDOWS_SOURCES = {
     "cra/windows/page_viewport_win.cc": "cra/windows/page_viewport_win.cc",
     "cra/windows/page_viewport_win.h": "cra/windows/page_viewport_win.h",
     "cra/windows/profile_lock_win.h": "cra/windows/profile_lock_win.h",
+    "cra/windows/extension_startup_win.h": "cra/windows/extension_startup_win.h",
 }
 
 

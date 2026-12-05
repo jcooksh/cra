@@ -6,8 +6,11 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/base_paths.h"
+#include "base/compiler_specific.h"
+#include "base/containers/span.h"
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/command_line.h"
@@ -33,6 +36,7 @@
 #include "components/keep_alive_registry/scoped_keep_alive.h"
 #include "content/public/common/content_switches.h"
 #include "cra/engine_lifecycle.h"
+#include "cra/windows/extension_startup_win.h"
 #include "cra/windows/profile_lock_win.h"
 #include "ui/base/ui_base_switches.h"
 
@@ -49,6 +53,11 @@ struct HostedStartup {
   std::wstring locale;
 };
 
+struct HostedExtension {
+  base::FilePath path;
+  cra::HostedExtensionScope scope;
+};
+
 struct Lifecycle {
   Lifecycle();
   ~Lifecycle();
@@ -62,6 +71,8 @@ struct Lifecycle {
   DWORD owner_thread = 0;
   std::optional<HostedStartup> startup;
   std::unique_ptr<ScopedKeepAlive> keep_alive;
+  std::vector<HostedExtension> extensions;
+  base::FilePath extension_profile_root;
   bool quit_active = false;
   bool quit_pending = false;
   base::RepeatingClosure quit_cancelled;
@@ -341,6 +352,23 @@ base::FilePath MatchingHostedProfile(const wchar_t* cache_path) {
   return resolved;
 }
 
+std::vector<base::FilePath> ExtensionsForHostedProfile(
+    const base::FilePath& profile) {
+  auto& lifecycle = GetLifecycle();
+  base::AutoLock lock(lifecycle.lock);
+  if (lifecycle.extension_profile_root.value() != profile.DirName().value()) {
+    return {};
+  }
+  const auto profile_name = profile.BaseName();
+  std::vector<base::FilePath> paths;
+  for (const auto& extension : lifecycle.extensions) {
+    if (cra::HostedExtensionAllowsProfile(extension.scope, profile_name.value())) {
+      paths.push_back(extension.path);
+    }
+  }
+  return paths;
+}
+
 bool MayPrepareHostedProfile(const Lifecycle& lifecycle) {
   return !lifecycle.sealed && lifecycle.ready &&
          lifecycle.owner_thread == ::GetCurrentThreadId();
@@ -386,6 +414,53 @@ extern "C" __declspec(dllexport) int __cdecl CraConfigureHostedStartup(
   }
   lifecycle.startup = HostedStartup{std::move(resolved), std::move(log_file),
                                     locale ? locale : L""};
+  return 1;
+}
+
+extern "C" __declspec(dllexport) int __cdecl CraConfigureHostedExtensions(
+    const CraHostedExtensionSpec* entries,
+    size_t count) {
+  auto& lifecycle = GetLifecycle();
+  base::AutoLock lock(lifecycle.lock);
+  if (!MayPrepareHostedProfile(lifecycle)) {
+    return 0;
+  }
+  lifecycle.extensions.clear();
+  if (count == 0) {
+    return 1;
+  }
+  if (!entries) {
+    return 0;
+  }
+
+  std::vector<HostedExtension> extensions;
+  // SAFETY: The Swift caller lends `count` contiguous input records until
+  // this call returns. Both strings in each record are borrowed C strings.
+  for (const auto& entry : UNSAFE_BUFFERS(base::span(entries, count))) {
+    if (!entry.path || !entry.scope) {
+      return 0;
+    }
+    const auto requested = base::FilePath(entry.path).NormalizePathSeparators();
+    auto scope = cra::ParseHostedExtensionScope(entry.scope);
+    base::FilePath canonical;
+    if (!scope || !requested.IsAbsolute() || requested.ReferencesParent() ||
+        !base::NormalizeFilePath(requested, &canonical) ||
+        !base::DirectoryExists(canonical)) {
+      return 0;
+    }
+    const auto manifest = canonical.AppendASCII("manifest.json");
+    if (!base::PathExists(manifest) || base::DirectoryExists(manifest)) {
+      return 0;
+    }
+    for (const auto& extension : extensions) {
+      if (base::FilePath::CompareEqualIgnoreCase(extension.path.value(),
+                                               canonical.value())) {
+        return 0;
+      }
+    }
+    extensions.push_back({std::move(canonical), std::move(*scope)});
+  }
+  lifecycle.extensions = std::move(extensions);
   return 1;
 }
 
@@ -502,6 +577,11 @@ bool PrepareWindowsEngineStartup(base::CommandLine& command_line,
   command_line.AppendSwitch(switches::kNoDefaultBrowserCheck);
   command_line.AppendSwitch(switches::kNoStartupWindow);
   command_line.AppendSwitchASCII(switches::kProfileDirectory, "Default");
+  if (!lifecycle.extensions.empty()) {
+    lifecycle.extension_profile_root =
+        command_line.GetSwitchValuePath(switches::kUserDataDir);
+    g_hosted_extension_paths = &ExtensionsForHostedProfile;
+  }
   g_extra_parts_factory = &MakeWindowsParts;
   return true;
 }

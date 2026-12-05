@@ -53,6 +53,17 @@ typedef int(__cdecl* CraConfigureHostedStartupFn)(const wchar_t* cache_path,
 // Returns the built-in version string, owned by the loaded Chromium module.
 typedef const char*(__cdecl* CraHostedChromiumVersionFn)();
 
+// Replace the extension list before ChromeMain on the registered UI thread.
+// Paths and scopes have the same ordering as Cra's shared ExtensionStore.
+// On validation failure, none of the proposed extensions is queued.
+typedef struct CraHostedExtensionSpec {
+  const wchar_t* path;
+  const wchar_t* scope;
+} CraHostedExtensionSpec;
+typedef int(__cdecl* CraConfigureHostedExtensionsFn)(
+    const CraHostedExtensionSpec* entries,
+    size_t count);
+
 // Resolve from the loaded Chrome DLL. Install quit callbacks during its ready
 // callback, then request quit on the browser UI thread. A request returns 1 when
 // queued and 0 when it cannot start. Chromium runs beforeunload; cancelled runs

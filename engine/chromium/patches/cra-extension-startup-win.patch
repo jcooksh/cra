@@ -1,0 +1,43 @@
+diff --git a/chrome/browser/extensions/extension_service.cc b/chrome/browser/extensions/extension_service.cc
+index 10fe5fd..d370b85 100644
+--- a/chrome/browser/extensions/extension_service.cc
++++ b/chrome/browser/extensions/extension_service.cc
+@@ -38,6 +38,7 @@
+ #include "build/build_config.h"
+ #include "build/chromeos_buildflags.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/cra_engine_hooks.h"  // nogncheck: Cra startup hook.
+ #include "chrome/browser/extensions/chrome_extension_registrar_delegate.h"
+ #include "chrome/browser/extensions/component_loader.h"
+ #include "chrome/browser/extensions/corrupted_extension_reinstaller.h"
+@@ -417,7 +418,9 @@ void ExtensionService::LoadExtensionsFromCommandLineFlag(
+     const char* switch_name) {
+   CHECK(switch_name == switches::kLoadExtension ||
+         switch_name == switches::kDisableExtensionsExcept);
+-  if (!command_line_->HasSwitch(switch_name)) {
++  const bool use_hosted_extensions = switch_name == switches::kLoadExtension &&
++                                     cra::g_hosted_extension_paths;
++  if (!command_line_->HasSwitch(switch_name) && !use_hosted_extensions) {
+     return;
+   }
+
+@@ -452,6 +455,19 @@ void ExtensionService::LoadExtensionsFromCommandLineFlag(
+     return;
+   }
+
++  // Cra's startup list is supplied in process, after the same policy checks
++  // as ordinary command-line extensions. It is never forwarded to child argv.
++  if (use_hosted_extensions) {
++    if (profile_->IsRegularProfile() && !profile_->IsOffTheRecord()) {
++      for (const auto& path : cra::g_hosted_extension_paths(profile_->GetPath())) {
++        std::string extension_id;
++        UnpackedInstaller::Create(profile_)->LoadFromCommandLine(
++            path, &extension_id, /*only_allow_apps=*/false);
++      }
++    }
++    return;
++  }
++
+   base::CommandLine::StringType path_list =
+       command_line_->GetSwitchValueNative(switch_name);
+   base::StringTokenizerT<base::CommandLine::StringType,

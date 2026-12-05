@@ -6,3 +6,4 @@ cra-engine-quit-win.patch
 cra-history-swipe-win.patch
 cra-browser-entry-win.patch
 cra-page-viewport-win.patch
+cra-extension-startup-win.patch
