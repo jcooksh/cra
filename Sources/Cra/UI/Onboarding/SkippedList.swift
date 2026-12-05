@@ -6,6 +6,7 @@ import SwiftUI
 struct SkippedList: View {
     let report: ImportReport
     let c: ImportColors
+    var pasteboard: NSPasteboard = .general
     @State private var copyHover = false
     @State private var rowsHeight: CGFloat = 0
 
@@ -15,8 +16,8 @@ struct SkippedList: View {
                 Text("\(report.skipped.count) not imported").font(.system(size: 14, weight: .medium)).foregroundStyle(c.title)
                 Spacer(minLength: 8)
                 Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(report.plainText, forType: .string)
+                    pasteboard.clearContents()
+                    pasteboard.setString(report.plainText, forType: .string)
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "doc.on.doc").font(.system(size: 11, weight: .semibold))

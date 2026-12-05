@@ -16,18 +16,6 @@ enum ImportStep: Int, Comparable {
     static func < (a: ImportStep, b: ImportStep) -> Bool { a.rawValue < b.rawValue }
 }
 
-/// One tile on the progress step (Dia's CategoryItemView).
-struct ImportCategory: Identifiable {
-    enum State { case waiting, working, done, failed }
-    let id: String
-    let title: String
-    let symbol: String
-    var detail: String
-    var state: State = .waiting
-    /// The tile's count of what came over; its skipped items open from the tile.
-    var report: ImportReport?
-}
-
 extension ImportPlan {
     var isEmpty: Bool { spaces.isEmpty && favorites.isEmpty && archive.isEmpty }
 }

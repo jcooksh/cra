@@ -804,6 +804,18 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $progressProof $appOutput
     Write-Host "Built $progressProof from the original import and updater progress views."
 
+    if ($FullCore) {
+        $reportSources = @('App/CraCoreExports', 'UI/Onboarding/ImportColors', 'UI/Onboarding/ImportControls',
+            'UI/Onboarding/CategoryTile', 'UI/Onboarding/SkippedList' |
+            ForEach-Object { Join-Path $repo "Sources/Cra/$_.swift" })
+        $reportSource = Join-Path $PSScriptRoot 'Tests/OnboardingPopover/main.swift'
+        $reportProof = Join-Path $appOutput 'CraOnboardingPopoverTests.exe'
+        & $swift @common -whole-module-optimization -emit-executable -module-name CraOnboardingPopoverTests `
+            -o $reportProof $reportSource @reportSources @coreArguments @objects @frameworkObjects @system
+        Copy-CraSwiftRuntime $swift $reportProof $appOutput
+        Write-Host "Built $reportProof from the original onboarding report popover."
+    }
+
     $settingsSearchContent = Join-Path $repo 'Sources/Cra/UI/Settings/SettingsSearchContent.swift'
     $swiftUIGroupTest = Join-Path $PSScriptRoot 'Tests/SwiftUIGroup/main.swift'
     $swiftUIGroupProof = Join-Path $appOutput 'CraSwiftUIGroupTests.exe'
