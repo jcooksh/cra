@@ -74,9 +74,18 @@ final class WindowsCaptionButton: NSButton {
         set { if newValue != frame { reportUnsupportedLayout() } }
     }
 
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        if newOrigin != frame.origin { reportUnsupportedLayout() }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize != frame.size { reportUnsupportedLayout() }
+    }
+
     func refreshFrame() {
         let physicalFrame = frame
-        if super.frame != physicalFrame { super.frame = physicalFrame }
+        super.setFrameOrigin(physicalFrame.origin)
+        super.setFrameSize(physicalFrame.size)
     }
 
     override func performClick(_ sender: Any?) {

@@ -1033,12 +1033,28 @@ final class WindowsPageView: NSView {
         didSet { if oldValue != isHidden { updateViewportNow() } }
     }
 
-    override var frame: NSRect {
-        didSet { if oldValue != frame { updateViewportNow() } }
+    override func setFrameOrigin(_ origin: NSPoint) {
+        let old = frame.origin
+        super.setFrameOrigin(origin)
+        if frame.origin != old { updateViewportNow() }
     }
 
-    override var bounds: NSRect {
-        didSet { if oldValue != bounds { updateViewportNow() } }
+    override func setFrameSize(_ size: NSSize) {
+        let old = frame.size
+        super.setFrameSize(size)
+        if frame.size != old { updateViewportNow() }
+    }
+
+    override func setBoundsOrigin(_ origin: NSPoint) {
+        let old = bounds.origin
+        super.setBoundsOrigin(origin)
+        if bounds.origin != old { updateViewportNow() }
+    }
+
+    override func setBoundsSize(_ size: NSSize) {
+        let old = bounds
+        super.setBoundsSize(size)
+        if bounds != old { updateViewportNow() }
     }
 
     override func viewDidMoveToSuperview() {

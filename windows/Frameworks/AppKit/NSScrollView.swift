@@ -70,15 +70,19 @@ open class NSClipView: NSView {
         return NSRect(x: x, y: y, width: proposed.width, height: proposed.height)
     }
 
-    open override var bounds: NSRect {
-        get { super.bounds }
-        set {
-            let constrained = constrainBoundsRect(newValue)
-            if super.bounds.origin != constrained.origin || super.bounds.size != constrained.size {
-                super.bounds = constrained
-                scrollOwner?.reflectScrolledClipView(self)
-            }
-        }
+    open override func setBoundsOrigin(_ newOrigin: NSPoint) {
+        let old = bounds.origin
+        let proposed = NSRect(origin: newOrigin, size: bounds.size)
+        super.setBoundsOrigin(constrainBoundsRect(proposed).origin)
+        if bounds.origin != old { scrollOwner?.reflectScrolledClipView(self) }
+    }
+
+    open override func setBoundsSize(_ newSize: NSSize) {
+        let old = bounds
+        super.setBoundsSize(newSize)
+        let constrained = constrainBoundsRect(bounds)
+        if constrained.origin != bounds.origin { super.setBoundsOrigin(constrained.origin) }
+        if bounds != old { scrollOwner?.reflectScrolledClipView(self) }
     }
 
     open func scroll(to origin: NSPoint) { setBoundsOrigin(origin) }

@@ -20,6 +20,8 @@ open class NSView: NSResponder {
     public var postsFrameChangedNotifications = false
     public var postsBoundsChangedNotifications = false
 
+    private var settingFrame = false
+    private var settingBounds = false
     private var frameRect: NSRect
     private var boundsRect: NSRect
     private weak var attachedWindow: NSWindow?
@@ -202,51 +204,94 @@ open class NSView: NSResponder {
     open var frame: NSRect {
         get { frameRect }
         set {
-            guard newValue != frameRect else { return }
-            let oldFrame = frameRect
-            let oldBounds = boundsRect
-            let oldArea = convert(boundsRect, to: nil)
-            frameRect = newValue
-            if oldFrame.size != newValue.size {
-                boundsRect.size = NSSize(
-                    width: oldFrame.width == 0 ? newValue.width : oldBounds.width * newValue.width / oldFrame.width,
-                    height: oldFrame.height == 0 ? newValue.height : oldBounds.height * newValue.height / oldFrame.height)
-                if autoresizesSubviews { resizeSubviews(withOldSize: oldBounds.size) }
-                needsLayout = true
-            }
-            layer?.frame = bounds
-            geometryChanged(oldArea: oldArea)
-            if postsBoundsChangedNotifications && boundsRect != oldBounds {
-                NotificationCenter.default.post(name: Self.boundsDidChangeNotification, object: self)
-            }
-            if postsFrameChangedNotifications {
-                NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self)
-            }
-            (superview as? NSClipView)?.documentFrameChanged(self)
+            let old = frameRect
+            let nested = settingFrame
+            settingFrame = true
+            // Cocoa sends both messages, even for an unchanged frame. Cra's
+            // pane cards and sidebar rows override these to track their shadows.
+            setFrameOrigin(newValue.origin)
+            setFrameSize(newValue.size)
+            settingFrame = nested
+            if old != frameRect { frameChanged() }
         }
+    }
+
+    open func setFrameOrigin(_ newOrigin: NSPoint) {
+        guard frameRect.origin != newOrigin else { return }
+        let oldArea = convert(boundsRect, to: nil)
+        frameRect.origin = newOrigin
+        geometryChanged(oldArea: oldArea)
+        frameChanged()
+    }
+
+    open func setFrameSize(_ newSize: NSSize) {
+        let oldSize = frameRect.size
+        guard oldSize != newSize else { return }
+        let oldBounds = boundsRect
+        let oldArea = convert(oldBounds, to: nil)
+        frameRect.size = newSize
+        boundsRect.size = NSSize(
+            width: oldSize.width == 0 ? newSize.width : oldBounds.width * newSize.width / oldSize.width,
+            height: oldSize.height == 0 ? newSize.height : oldBounds.height * newSize.height / oldSize.height)
+        if autoresizesSubviews { resizeSubviews(withOldSize: oldBounds.size) }
+        needsLayout = true
+        layer?.frame = bounds
+        geometryChanged(oldArea: oldArea)
+        frameChanged()
+    }
+
+    private func frameChanged() {
+        guard !settingFrame else { return }
+        if postsFrameChangedNotifications {
+            NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self)
+        }
+        (superview as? NSClipView)?.documentFrameChanged(self)
     }
 
     open var bounds: NSRect {
         get { boundsRect }
         set {
-            guard newValue != boundsRect else { return }
             let old = boundsRect
-            let oldArea = convert(old, to: nil)
-            boundsRect = newValue
-            if old.size != newValue.size && autoresizesSubviews { resizeSubviews(withOldSize: old.size) }
-            needsLayout = true
-            layer?.frame = bounds
-            geometryChanged(oldArea: oldArea)
-            if postsBoundsChangedNotifications {
-                NotificationCenter.default.post(name: Self.boundsDidChangeNotification, object: self)
-            }
+            let nested = settingBounds
+            settingBounds = true
+            setBoundsSize(newValue.size)
+            setBoundsOrigin(newValue.origin)
+            settingBounds = nested
+            if old != boundsRect { boundsChanged() }
         }
     }
 
-    public func setFrameOrigin(_ newOrigin: NSPoint) { frame = NSRect(origin: newOrigin, size: frame.size) }
-    public func setFrameSize(_ newSize: NSSize) { frame = NSRect(origin: frame.origin, size: newSize) }
-    public func setBoundsOrigin(_ newOrigin: NSPoint) { bounds = NSRect(origin: newOrigin, size: bounds.size) }
-    public func setBoundsSize(_ newSize: NSSize) { bounds = NSRect(origin: bounds.origin, size: newSize) }
+    open func setBoundsOrigin(_ newOrigin: NSPoint) {
+        applyBounds(NSRect(origin: newOrigin, size: boundsRect.size))
+    }
+
+    open func setBoundsSize(_ newSize: NSSize) {
+        let old = boundsRect
+        let size = NSSize(width: newSize.width == 0 ? frameRect.width : newSize.width,
+                          height: newSize.height == 0 ? frameRect.height : newSize.height)
+        guard size != old.size else { return }
+        let origin = NSPoint(x: old.width == 0 ? old.origin.x : old.origin.x * size.width / old.width,
+                             y: old.height == 0 ? old.origin.y : old.origin.y * size.height / old.height)
+        applyBounds(NSRect(origin: origin, size: size))
+    }
+
+    private func applyBounds(_ value: NSRect) {
+        let old = boundsRect
+        guard old != value else { return }
+        let oldArea = convert(old, to: nil)
+        boundsRect = value
+        if old.size != value.size && autoresizesSubviews { resizeSubviews(withOldSize: old.size) }
+        needsLayout = true
+        layer?.frame = bounds
+        geometryChanged(oldArea: oldArea)
+        boundsChanged()
+    }
+
+    private func boundsChanged() {
+        if !settingBounds && postsBoundsChangedNotifications {
+            NotificationCenter.default.post(name: Self.boundsDidChangeNotification, object: self)
+        }
+    }
 
     @discardableResult
     public func scrollToVisible(_ rect: NSRect) -> Bool {
