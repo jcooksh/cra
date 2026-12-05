@@ -27,6 +27,11 @@ __declspec(dllexport) CraHostedProfileLoad* __cdecl CraEnsureHostedProfileLoaded
 __declspec(dllexport) void __cdecl CraReleaseHostedProfileLoad(
     CraHostedProfileLoad* load);
 
+// 0 absent, 1 loading, 2 ready. Querying does not create a profile.
+__declspec(dllexport) int __cdecl CraHostedProfileLoadState(const wchar_t* folder);
+typedef void(__cdecl* CraHostedProfileAdded)(const wchar_t* path);
+__declspec(dllexport) void __cdecl CraObserveHostedProfiles(CraHostedProfileAdded observer);
+
 // Read and update a loaded regular profile from the browser UI thread. JSON
 // is UTF-8 and is borrowed only during the synchronous visit.
 typedef void(__cdecl* CraHostedPreferenceVisit)(void*, const char*, size_t);

@@ -1,4 +1,5 @@
 #if os(Windows)
+import Dispatch
 import Foundation
 import WinSDK
 
@@ -13,6 +14,36 @@ extension CraCEFRuntime {
         guard let path else { return perform(api.module, nil) }
         guard let leaf = NativeProfileFolder.leaf(for: path, under: api.root) else { return fallback }
         return (Array(leaf.utf16) + [0]).withUnsafeBufferPointer { perform(api.module, $0.baseAddress) }
+    }
+
+    public static func loadState(ofProfile path: String?) -> Int {
+        typealias LoadState = @convention(c) (UnsafePointer<UInt16>?) -> Int32
+        return withPreferenceProfile(path, fallback: 0) { module, folder in
+            guard let address = GetProcAddress(module, "CraHostedProfileLoadState") else { return 0 }
+            return Int(unsafeBitCast(address, to: LoadState.self)(folder))
+        }
+    }
+
+    private typealias ProfileAdded = @convention(c) (UnsafePointer<UInt16>?) -> Void
+    private typealias ObserveProfiles = @convention(c) (ProfileAdded?) -> Void
+    private static var profileLoaded: ((String) -> Void)?
+    private static let profileAdded: ProfileAdded = { path in
+        guard let path else { return }
+        let pathString = String(decodingCString: path, as: UTF16.self)
+        DispatchQueue.main.async {
+            if !NativeHostedPages.stopping { profileLoaded?(pathString) }
+        }
+    }
+
+    public static func setProfileLoadedHandler(_ handler: ((String) -> Void)?) {
+        profileLoaded = handler
+        guard let module = NativeHostedPages.api?.module,
+              let address = GetProcAddress(module, "CraObserveHostedProfiles") else { return }
+        unsafeBitCast(address, to: ObserveProfiles.self)(handler == nil ? nil : profileAdded)
+    }
+
+    static func startProfileNotificationsIfRequested() {
+        if let profileLoaded { setProfileLoadedHandler(profileLoaded) }
     }
 
     public static func preference(_ name: String, forProfile path: String?) -> String? {

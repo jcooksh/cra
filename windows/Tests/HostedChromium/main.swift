@@ -42,6 +42,10 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     var browser: CraBrowser?
     var phase = Phase.first
     var successfulURLs: Set<String> = []
+    private var profileRequest: OpaquePointer?
+    private var receivedProfile = false
+    private var profileLoadCompleted = false
+    private var checkNamedProfile: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_PROFILE_LOAD_CHECK"] == "1" }
     var deadline = Date().addingTimeInterval(60)
     var transcript: [String] = []
     var ready = false
@@ -84,6 +88,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 return
             }
             note("PASS Chromium \(version) entered through the production launcher and sandbox-broker startup")
+            if checkNamedProfile && !startProfileLoadCheck(engine: engine) { return }
             window.contentView = outer
             outer.addSubview(frame)
             let page = CraBrowser(frame: frame.bounds, url: first.absoluteString, delegate: self)
@@ -136,6 +141,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 write("ready", to: "sandbox.request")
             }
         case .sandbox:
+            if checkNamedProfile && !(receivedProfile && profileLoadCompleted) { break }
             if (try? String(contentsOf: root.appendingPathComponent("sandbox.pass"), encoding: .utf8)) == "verified" {
                 note("PASS The owned renderer had a restricted or AppContainer low-integrity token")
                 phase = .quitting
@@ -144,6 +150,57 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         case .screenshot, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
+    }
+
+    private func startProfileLoadCheck(engine: HMODULE) -> Bool {
+        typealias Reply = @convention(c) (UnsafeMutableRawPointer?, Int32) -> Void
+        typealias Ensure = @convention(c) (UnsafePointer<UInt16>?, UnsafeMutableRawPointer?, Reply?) -> OpaquePointer?
+        typealias Release = @convention(c) (OpaquePointer?) -> Void
+        let folder = "Profile 1"
+        let path = DataFolderPath.craChromiumDirectory.appendingPathComponent(folder, isDirectory: true).path
+        guard CraCEFRuntime.loadState(ofProfile: nil) == 2, CraCEFRuntime.loadState(ofProfile: path) == 0,
+              let startSymbol = GetProcAddress(engine, "CraEnsureHostedProfileLoaded"),
+              let releaseSymbol = GetProcAddress(engine, "CraReleaseHostedProfileLoad") else {
+            fail("The default and unopened named profile did not report the expected initial state")
+            return false
+        }
+        CraCEFRuntime.setProfileLoadedHandler { [weak self] added in
+            guard let self, URL(fileURLWithPath: added).standardizedFileURL == URL(fileURLWithPath: path).standardizedFileURL else { return }
+            guard CraCEFRuntime.loadState(ofProfile: path) == 2 else {
+                self.fail("Profile observer ran before preferences became available")
+                return
+            }
+            self.receivedProfile = true
+            CraCEFRuntime.setProfileLoadedHandler(nil)
+            self.note("PASS Chromium announced the loaded named profile on the Swift UI queue")
+        }
+        let start = unsafeBitCast(startSymbol, to: Ensure.self)
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        profileRequest = start(Array(folder.utf16) + [0], context) { context, loaded in
+            guard let context else { return }
+            let test = Unmanaged<HostedChromiumTest>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated {
+                guard loaded == 1 else { test.fail("Chromium refused the registered named profile"); return }
+                test.profileLoadCompleted = true
+                DispatchQueue.main.async {
+                    guard let module = CraWindowsBrowserHost.chromeModule,
+                          let addr = GetProcAddress(module, "CraReleaseHostedProfileLoad") else { return }
+                    unsafeBitCast(addr, to: Release.self)(test.profileRequest)
+                    test.profileRequest = nil
+                }
+            }
+        }
+        guard profileRequest != nil, let second = start(Array(folder.utf16) + [0], nil, { _, _ in }) else {
+            fail("Two requests could not share the existing named profile")
+            return false
+        }
+        unsafeBitCast(releaseSymbol, to: Release.self)(second)
+        guard CraCEFRuntime.loadState(ofProfile: path) == 1 else {
+            fail("Closing one request lost the remaining profile load")
+            return false
+        }
+        note("PASS Pending profile reads stay observable after a concurrent requester closes")
+        return true
     }
 
     #if CRA_VERIFY_HOSTED_PREFERENCES

@@ -9,8 +9,11 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
+#include "base/scoped_observation.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
@@ -21,6 +24,7 @@
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/profiles/profile_manager_observer.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
@@ -284,6 +288,46 @@ Profile* LoadedHostedProfile(const wchar_t* folder) {
   return profile && profile->IsRegularProfile() ? profile : nullptr;
 }
 
+std::multiset<base::FilePath>& PendingHostedProfiles() {
+  static base::NoDestructor<std::multiset<base::FilePath>> paths;
+  return *paths;
+}
+
+class HostedProfileObserver : public ProfileManagerObserver {
+ public:
+  void Set(CraHostedProfileAdded observer) {
+    observation_.Reset();
+    callback_ = nullptr;
+    auto* manager = HostedProfileManager();
+    if (observer && manager) {
+      callback_ = observer;
+      observation_.Observe(manager);
+    }
+  }
+
+  void OnProfileAdded(Profile* profile) override {
+    auto* manager = HostedProfileManager();
+    if (!manager || !profile->IsRegularProfile()) {
+      return;
+    }
+    const auto& path = profile->GetPath();
+    if (path != manager->user_data_dir().Append(L"Default") &&
+        !IsAvailableNamedProfile(*manager, path)) {
+      return;
+    }
+    callback_(path.value().c_str());
+  }
+
+  void OnProfileManagerDestroying() override {
+    observation_.Reset();
+    callback_ = nullptr;
+  }
+
+ private:
+  CraHostedProfileAdded callback_ = nullptr;
+  base::ScopedObservation<ProfileManager, ProfileManagerObserver> observation_{this};
+};
+
 bool HasExistingProfileFiles(const base::FilePath& path) {
   const auto preferences = path.Append(chrome::kPreferencesFilename);
   base::FilePath canonical;
@@ -329,6 +373,7 @@ struct CraHostedProfileLoad {
   const base::FilePath path_;
   raw_ptr<void> context_;
   CraHostedProfileLoaded callback_;
+  base::ScopedClosureRunner pending_;
   base::WeakPtrFactory<CraHostedProfileLoad> weak_factory_{this};
 };
 
@@ -340,6 +385,11 @@ CraHostedProfileLoad::CraHostedProfileLoad(base::FilePath path,
 CraHostedProfileLoad::~CraHostedProfileLoad() = default;
 
 bool CraHostedProfileLoad::Start() {
+  auto entry = PendingHostedProfiles().insert(path_);
+  pending_ = base::ScopedClosureRunner(base::BindOnce(
+      [](std::multiset<base::FilePath>::iterator entry) {
+        PendingHostedProfiles().erase(entry);
+      }, entry));
   return base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock()},
       base::BindOnce(&HasExistingProfileFiles, path_),
@@ -354,9 +404,16 @@ void CraHostedProfileLoad::AfterDiskCheck(bool exists) {
     return;
   }
 
-  manager->CreateProfileAsync(
-      path_, base::BindOnce(&CraHostedProfileLoad::ProfileInitialized,
-                            weak_factory_.GetWeakPtr()));
+  // Once Chromium starts reading Preferences it may finish even if every
+  // requesting tab closes. Keep this operation visible until that callback.
+  manager->CreateProfileAsync(path_, base::BindOnce(
+      [](base::ScopedClosureRunner pending, base::WeakPtr<CraHostedProfileLoad> request,
+         Profile* profile) {
+        pending.RunAndReset();
+        if (request) {
+          request->ProfileInitialized(profile);
+        }
+      }, std::move(pending_), weak_factory_.GetWeakPtr()));
 }
 
 void CraHostedProfileLoad::ProfileInitialized(Profile* profile) {
@@ -368,6 +425,7 @@ void CraHostedProfileLoad::ProfileInitialized(Profile* profile) {
 }
 
 void CraHostedProfileLoad::Complete(bool ready) {
+  pending_.RunAndReset();
   auto callback = std::exchange(callback_, nullptr);
   void* context = context_.get();
   context_ = nullptr;
@@ -401,6 +459,26 @@ void __cdecl CraReleaseHostedProfileLoad(CraHostedProfileLoad* load) {
   }
   CHECK_CURRENTLY_ON(content::BrowserThread::UI);
   delete load;
+}
+
+int __cdecl CraHostedProfileLoadState(const wchar_t* folder) {
+  auto* manager = HostedProfileManager();
+  if (!manager) {
+    return 0;
+  }
+  if (LoadedHostedProfile(folder)) {
+    return 2;
+  }
+  auto path = ProfilePath(*manager, folder);
+  return path && PendingHostedProfiles().contains(*path) ? 1 : 0;
+}
+
+void __cdecl CraObserveHostedProfiles(CraHostedProfileAdded observer) {
+  if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)) {
+    return;
+  }
+  static base::NoDestructor<HostedProfileObserver> observation;
+  observation->Set(observer);
 }
 
 int __cdecl CraVisitHostedProfilePreference(const wchar_t* folder,

@@ -221,6 +221,7 @@ extension CraCEFRuntime {
         } else {
             guard let api = NativeHostedPageAPI(module: chromeModule, profileRoot: profileRoot) else { return false }
             NativeHostedPages.api = api
+            startProfileNotificationsIfRequested()
             api.downloads.registerDestinationPolicy()
         }
         if let historyBinding { NativeHostedPages.historyBinding = historyBinding }
@@ -229,6 +230,7 @@ extension CraCEFRuntime {
 
     public static func stopNativePages() {
         NativeHostedPages.stopping = true
+        setProfileLoadedHandler(nil)
         NativeHostedPages.api?.downloads.stop()
         NativeHostedDownloads.withoutPage = nil
         NativeHostedDownloads.destinationPolicy = nil
