@@ -1,5 +1,10 @@
 import AppKit
+#if os(macOS)
 import ObjectiveC
+#elseif os(Windows)
+import CraCEF
+import WinSDK
+#endif
 
 /// PageFirstClick's AppKit side (the rule is CraCore's): Chromium's page view (RenderWidgetHostViewCocoa) gets
 /// `acceptsFirstMouse:` replaced once, so the click that brings Cra forward from behind another app only does that, as
@@ -9,7 +14,9 @@ enum PageFirstClickPatch {
     private static var installed = false
     /// When Cra last became active, on the uptime clock NSEvent.timestamp uses.
     nonisolated(unsafe) private static var activatedAt: Double?
+    #if os(macOS)
     private typealias FirstMouseIMP = @convention(c) (AnyObject, Selector, NSEvent?) -> Bool
+    #endif
 
     /// Whether `event`, a click a view of Cra's was handed, is the one that brought Cra forward from behind another app
     /// (PageFirstClick, #1015). A view that doesn't take the first mouse only gets that click once macOS has made Cra
@@ -34,6 +41,7 @@ enum PageFirstClickPatch {
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in
             activatedAt = ProcessInfo.processInfo.systemUptime
         }
+        #if os(macOS)
         let sel = #selector(NSView.acceptsFirstMouse(for:))
         guard let cls = NSClassFromString("RenderWidgetHostViewCocoa"), let method = class_getInstanceMethod(cls, sel),
               let types = method_getTypeEncoding(method) else {
@@ -54,5 +62,25 @@ enum PageFirstClickPatch {
         }
         // Replaces the class's own, or adds one over the inherited (whose code `chromium` holds).
         class_replaceMethod(cls, sel, imp_implementationWithBlock(block), types)
+        #elseif os(Windows)
+        // WM_MOUSEACTIVATE arrives before Windows activates the top-level window.
+        // Within Cra, including a click across its windows, keep Chromium's answer.
+        typealias FirstMouse = @convention(c) () -> Int32
+        typealias Configure = @convention(c) (FirstMouse?) -> Int32
+        guard let module = CraWindowsBrowserHost.chromeModule,
+              let address = GetProcAddress(module, "CraConfigureHostedFirstMouse") else {
+            return CraLog.note("page first click: missing Windows viewport hook")
+        }
+        let configure = unsafeBitCast(address, to: Configure.self)
+        guard configure({
+            MainActor.assumeIsolated {
+                PageFirstClick.reachesPage(craIsActive: NSApp.isActive, clickedAt: nil,
+                                           activatedAt: nil, chromiumAnswer: true) ? 1 : 0
+            }
+        }) != 0 else {
+            return CraLog.note("page first click: could not register Windows viewport hook")
+        }
+        CraWindowsBrowserHost.whenStopping { _ = configure(nil) }
+        #endif
     }
 }

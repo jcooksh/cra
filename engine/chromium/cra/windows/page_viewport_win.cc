@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "base/supports_user_data.h"
+#include "cra/windows/viewport_first_mouse_win.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/gfx/geometry/rect.h"
@@ -20,6 +21,7 @@
 namespace {
 
 const int kViewportKey = 0;
+CraHostedFirstMouseFn first_mouse = nullptr;
 
 bool IsCurrentUiWindow(HWND window) {
   DWORD process_id = 0;
@@ -128,6 +130,15 @@ void Viewport::Attach(content::WebContents& page) {
 
 }  // namespace
 
+extern "C" __declspec(dllexport) int __cdecl CraConfigureHostedFirstMouse(
+    CraHostedFirstMouseFn callback) {
+  if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)) {
+    return 0;
+  }
+  first_mouse = callback;
+  return 1;
+}
+
 extern "C" __declspec(dllexport) int __cdecl CraAttachWindowsViewport(
     void* web_contents,
     void* parent_hwnd,
@@ -154,6 +165,7 @@ extern "C" __declspec(dllexport) int __cdecl CraAttachWindowsViewport(
   auto viewport = std::make_unique<Viewport>(parent);
   const HWND child = viewport->Window();
   if (!child || ::GetParent(child) != parent ||
+      !cra::InstallViewportFirstMouse(child, &first_mouse) ||
       !viewport->Resize(x, y, width, height)) {
     return 0;
   }

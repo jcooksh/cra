@@ -12,6 +12,11 @@
 // Bounds are positive-sized rectangles in the parent's client pixels. A
 // repeated attach to that HWND resizes the existing viewport. Detach before
 // moving a page to another HWND. Page destruction also destroys its viewport.
+// Asked synchronously, before activation, only for left clicks in the hosted
+// page. A zero reply consumes the activating press. Null removes the callback.
+typedef int(__cdecl* CraHostedFirstMouseFn)();
+typedef int(__cdecl* CraConfigureHostedFirstMouseFn)(CraHostedFirstMouseFn);
+
 typedef int(__cdecl* CraAttachWindowsViewportFn)(void* web_contents,
                                                  void* parent_hwnd,
                                                  int32_t x,
