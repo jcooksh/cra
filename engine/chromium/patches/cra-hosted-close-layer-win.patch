@@ -1,0 +1,17 @@
+diff --git a/chrome/browser/ui/views/frame/contents_web_view.cc b/chrome/browser/ui/views/frame/contents_web_view.cc
+--- a/chrome/browser/ui/views/frame/contents_web_view.cc
++++ b/chrome/browser/ui/views/frame/contents_web_view.cc
+@@ -260,6 +260,13 @@
+   if (!web_contents()) {
+     return;
+   }
++#if BUILDFLAG(IS_WIN)
++  // The hidden BrowserWidget does not own the native layer of a Cra page.
++  // Its close animation cannot clone layers from the separate Cra viewport.
++  if (web_contents()->GetUserData(views::CraHostedPageKey())) {
++    return;
++  }
++#endif
+
+   views::Widget* widget = GetWidget();
+   if (!widget || !widget->GetNativeWindow()) {
