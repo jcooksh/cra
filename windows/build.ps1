@@ -428,6 +428,18 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $environmentProof $appOutput
     Write-Host "Built $environmentProof with the original Air Traffic Control route field."
 
+    if ($FullCore) {
+        $airTrafficSources = @('App/CraCoreExports', 'UI/SpaceMenuTitle',
+            'UI/Settings/AirTrafficControlView', 'UI/Settings/AirTrafficControlRouteField' |
+            ForEach-Object { Join-Path $repo "Sources/Cra/$_.swift" })
+        $airTrafficSources += Join-Path $PSScriptRoot 'Tests/AirTrafficControl/main.swift'
+        $airTrafficProof = Join-Path $appOutput 'CraAirTrafficControlTests.exe'
+        & $swift @common -I $menuSupport -whole-module-optimization -emit-executable -module-name CraAirTrafficControlTests `
+            -o $airTrafficProof @airTrafficSources @coreArguments @objects @frameworkObjects $menuSupportObject @system
+        Copy-CraSwiftRuntime $swift $airTrafficProof $appOutput
+        Write-Host "Built $airTrafficProof from the original Links control and Air Traffic Control sheet."
+    }
+
     $libraryViews = @('LibraryGlyphView', 'LibraryRailIconView' | ForEach-Object {
         $view = Join-Path $repo "Sources/Cra/UI/Sidebar/$_.swift"
         $generatedView = Join-Path $work "$_.windows.swift"

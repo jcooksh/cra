@@ -158,6 +158,11 @@ private final class HostedMount {
         return (view as? HostingStackView)?.expands(horizontal: horizontal) == true
     }
 
+    func baselineOffset(for height: CGFloat) -> CGFloat {
+        let font = (view as? NSTextField)?.font ?? (view as? NSButton)?.font
+        return max(0, height / 2 - (font?.pointSize ?? 13) * 0.35)
+    }
+
     func view(withID id: AnyHashable) -> NSView? {
         if description?.id == id { return view }
         if let overlay = view as? HostingOverlayView { return overlay.view(withID: id) }
@@ -196,6 +201,7 @@ private final class HostedMount {
         case .image(let image):
             let view = self.view as? HostingImageView ?? HostingImageView()
             view.image = image.image
+            view.contentTintColor = image.foreground == .secondary ? .secondaryLabelColor : nil
             view.imageScaling = image.stretches ? .scaleAxesIndependently : .scaleProportionallyDown
             switch image.sampling {
             case .none: view.interpolation = .none
@@ -210,6 +216,7 @@ private final class HostedMount {
             view.font = text.nativeFont
             view.textColor = text.foreground == .secondary ? .secondaryLabelColor : nil
             view.wraps = text.wraps
+            view.alignment = text.alignment
             mount(view, in: parent)
         case .textField(let field, let value):
             let view = self.view as? HostingTextField ?? HostingTextField(frame: .zero)
@@ -224,6 +231,12 @@ private final class HostedMount {
         case .picker(let picker):
             let view = self.view as? HostingButton ?? HostingButton()
             view.title = picker.title
+            view.image = nil
+            view.imagePosition = .noImage
+            view.contentTintColor = nil
+            view.font = nil
+            view.controlSize = description?.controlSize ?? .regular
+            view.isBordered = true
             view.isEnabled = !isDisabled && picker.rows.contains { $0.select != nil }
             view.setButtonType(.momentaryPushIn)
             view.shortcut = description?.shortcut
@@ -249,9 +262,24 @@ private final class HostedMount {
             let header = HostedChild(position: .ordinal(0), description: HostedPresentation(content: .text(Text(title))))
             let content = HostedChild(position: .ordinal(1), description: child)
             renderStack(.vertical(.leading, 8), children: [header, content], parent: parent, disabled: isDisabled)
-        case .button(let title, let checked, let action):
+        case .button(let label, let checked, let action):
             let view = self.view as? HostingButton ?? HostingButton()
-            view.title = title
+            switch label {
+            case .text(let text):
+                view.title = text.string
+                view.image = nil
+                view.imagePosition = .noImage
+                view.font = text.nativeFont
+                view.contentTintColor = text.foreground == .secondary ? .secondaryLabelColor : nil
+            case .image(let image):
+                view.title = description?.label ?? image.image?.accessibilityDescription ?? ""
+                view.image = image.image
+                view.imagePosition = .imageOnly
+                view.font = nil
+                view.contentTintColor = image.foreground == .secondary ? .secondaryLabelColor : nil
+            }
+            view.controlSize = description?.controlSize ?? .regular
+            view.isBordered = description?.borderless != true
             view.isEnabled = !isDisabled
             view.setButtonType(checked == nil ? .momentaryPushIn : .switch)
             view.state = checked == true ? .on : .off
@@ -447,27 +475,42 @@ private final class HostingStackView: NSView {
                 if child.expands(horizontal: true) { size.width += flexLength }
                 if child.expands(horizontal: false) { size.height = bounds.height }
                 size.height = min(size.height, bounds.height)
-                child.place(in: NSRect(x: cursor, y: crossOrigin(for: size), width: size.width, height: size.height))
+                child.place(in: NSRect(x: cursor, y: crossOrigin(for: size, child: child), width: size.width, height: size.height))
                 cursor += size.width + stack.spacing
             } else {
                 if child.expands(horizontal: false) { size.height += flexLength }
                 if child.expands(horizontal: true) { size.width = bounds.width }
                 size.width = min(size.width, bounds.width)
-                child.place(in: NSRect(x: crossOrigin(for: size), y: cursor - size.height, width: size.width, height: size.height))
+                child.place(in: NSRect(x: crossOrigin(for: size, child: child), y: cursor - size.height, width: size.width, height: size.height))
                 cursor -= size.height + stack.spacing
             }
         }
     }
 
-    private func crossOrigin(for size: NSSize) -> CGFloat {
+    private func crossOrigin(for size: NSSize, child: HostedMount) -> CGFloat {
         switch stack {
         case .horizontal(.top, _): return bounds.maxY - size.height
         case .horizontal(.center, _): return bounds.midY - size.height / 2
         case .horizontal(.bottom, _): return bounds.minY
+        case .horizontal(.firstTextBaseline, _): return bounds.midY - 13 * 0.35 - child.baselineOffset(for: size.height)
         case .vertical(.leading, _): return bounds.minX
         case .vertical(.center, _): return bounds.midX - size.width / 2
         case .vertical(.trailing, _): return bounds.maxX - size.width
         }
+    }
+}
+
+private final class HostingSheetPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+private final class PresentedHostingSheet {
+    let panel: NSPanel
+    var request: HostedSheetRequest
+
+    init(panel: NSPanel, request: HostedSheetRequest) {
+        self.panel = panel
+        self.request = request
     }
 }
 
@@ -476,6 +519,8 @@ open class NSHostingView<Content: View>: NSView {
     private let mounted = HostedMount()
     private let state = HostingStateContext()
     private var renderGeneration = 0
+    private var updateSheetsPending = false
+    private var presentedSheets: [[HostedPosition]: PresentedHostingSheet] = [:]
 
     public init(rootView: Content) {
         self.rootView = rootView
@@ -501,6 +546,54 @@ open class NSHostingView<Content: View>: NSView {
     @MainActor open override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         state.updateVisibility(window != nil)
+        if window == nil { updateSheets() }
+        else { scheduleSheetUpdate() }
+    }
+
+    private func scheduleSheetUpdate() {
+        guard !updateSheetsPending, !state.sheets.isEmpty || !presentedSheets.isEmpty else { return }
+        updateSheetsPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.updateSheetsPending = false
+            self.updateSheets()
+        }
+    }
+
+    @MainActor private func updateSheets() {
+        let parent = window
+        let requests = state.sheets.filter { $0.isPresented.wrappedValue }
+        let wanted = Set(requests.map(\.id))
+        for (key, presented) in presentedSheets {
+            if parent == nil || presented.panel.sheetParent !== parent || !wanted.contains(key) {
+                if let owner = presented.panel.sheetParent { owner.endSheet(presented.panel) }
+                else { presentedSheets.removeValue(forKey: key) }
+            }
+        }
+        guard let parent else { return }
+        for request in requests where request.isPresented.wrappedValue {
+            if let presented = presentedSheets[request.id],
+               let controller = presented.panel.contentViewController {
+                presented.request = request
+                request.updateController(controller)
+                continue
+            }
+
+            let controller = request.makeController()
+            let size = controller.preferredContentSize
+            let rect = NSRect(x: 0, y: 0, width: max(1, size.width), height: max(1, size.height))
+            let panel = HostingSheetPanel(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: true)
+            panel.contentViewController = controller
+            let presented = PresentedHostingSheet(panel: panel, request: request)
+            presentedSheets[request.id] = presented
+            parent.beginSheet(panel) { [weak self, weak presented] _ in
+                guard let self, let presented, self.presentedSheets[presented.request.id] === presented else { return }
+                self.presentedSheets.removeValue(forKey: presented.request.id)
+                let dismissed = presented.request
+                if dismissed.isPresented.wrappedValue { dismissed.isPresented.wrappedValue = false }
+                dismissed.onDismiss?()
+            }
+        }
     }
 
     private func render() {
@@ -528,6 +621,7 @@ open class NSHostingView<Content: View>: NSView {
         needsDisplay = true
         state.updateVisibility(window != nil)
         state.reportChanges()
+        scheduleSheetUpdate()
     }
 }
 

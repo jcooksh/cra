@@ -1,5 +1,17 @@
 import SwiftUI
 
+struct AirTrafficControlLinkButton: View {
+    @Environment(SidebarStore.self) private var store
+    @State private var showsAirTrafficControl = false
+
+    var body: some View {
+        Button("Air Traffic Control…") { showsAirTrafficControl = true }
+            .sheet(isPresented: $showsAirTrafficControl) {
+                AirTrafficControlView().environment(store)
+            }
+    }
+}
+
 /// Arc's Air Traffic Control sheet (Settings ▸ Links, Arc 1.170), measured from window
 /// captures and the accessibility tree: title and "New Route" over a hairline, one
 /// two-line route per entry ("🔗 URL [Contains ⌃⌄] [text] ⊖" / "↳ Open in [Space ⌃⌄]",
@@ -18,13 +30,21 @@ struct AirTrafficControlView: View {
                 Spacer(minLength: 8)
                 Button { addRoute() } label: { Text("New Route").frame(width: 94) }
                     .controlSize(.large)
+                    #if !os(Windows)
                     .buttonBorderShape(.roundedRectangle(radius: 6))
+                    #endif
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 15, weight: .light)).frame(width: 32, height: 32).contentShape(Rectangle())
+                    Image(systemName: "xmark").font(.system(size: 15, weight: .light)).frame(width: 32, height: 32)
+                        #if !os(Windows)
+                        .contentShape(Rectangle())
+                        #endif
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
+                #if !os(Windows)
                 .help("Close")
+                #endif
+                .accessibilityLabel("Close")
                 .keyboardShortcut(.cancelAction)
                 .padding(.leading, 24)
             }
@@ -96,8 +116,12 @@ struct AirTrafficControlView: View {
                 AirTrafficControlRouteField(id: id, text: binding(id, \.text), focus: $focusedRoute)
                 Button { removeRoute(id) } label: {
                     Image(systemName: "minus.circle.fill").font(.system(size: 13))
+                        #if os(Windows)
+                        .foregroundStyle(.secondary)
+                        #else
                         .symbolRenderingMode(.palette)
                         .foregroundStyle(.background, .secondary)
+                        #endif
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Remove")
@@ -161,7 +185,9 @@ struct AirTrafficControlView: View {
                 }
                 .labelsHidden()
                 .frame(width: 165)
+                #if !os(Windows)
                 .help("The space the Little Window opens in: the page loads with its sign-ins, and ⌘O moves it there")
+                #endif
             }
         }
     }

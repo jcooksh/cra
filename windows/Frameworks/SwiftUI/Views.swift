@@ -77,11 +77,25 @@ public struct Image: View {
         case none, low, medium, high
     }
 
-    let image: NSImage
+    var image: NSImage?
+    var foreground: HierarchicalShapeStyle?
     var stretches = false
     var sampling = Interpolation.medium
 
     public init(nsImage: NSImage) { image = nsImage }
+
+    public init(systemName: String) {
+        image = NSImage(systemSymbolName: systemName, accessibilityDescription: nil)
+    }
+
+    public func font(_ font: Font?) -> Image {
+        guard let font, let symbol = image?.withSymbolConfiguration(.init(pointSize: font.pointSize, weight: font.weight))
+        else { return self }
+        var copy = self
+        copy.image = symbol
+        return copy
+    }
+
     public var body: Never { fatalError("Image is rendered by the host") }
 
     public func resizable() -> Image {
@@ -109,6 +123,9 @@ public struct ModifiedView<Content: View>: View {
         case environment(ObjectIdentifier, AnyObject)
         case focused(HostedFocus)
         case tag(AnyHashable)
+        case foreground(HierarchicalShapeStyle)
+        case controlSize(NSControl.ControlSize)
+        case plainButton
         case id(AnyHashable)
         case flexibleFrame(minWidth: CGFloat?, maxWidth: CGFloat?, minHeight: CGFloat?, maxHeight: CGFloat?, alignment: Alignment)
     }
@@ -147,6 +164,18 @@ public extension View {
         ModifiedView(content: self, modifier: .keyboardShortcut(shortcut))
     }
 
+    func foregroundStyle(_ style: HierarchicalShapeStyle) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .foreground(style))
+    }
+
+    func controlSize(_ size: NSControl.ControlSize) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .controlSize(size))
+    }
+
+    func buttonStyle(_ style: PlainButtonStyle) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .plainButton)
+    }
+
     func tag<Value: Hashable>(_ value: Value) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .tag(AnyHashable(value)))
     }
@@ -180,7 +209,7 @@ public enum Edge {
 
 public enum Alignment { case center, leading, top, topLeading }
 public enum HorizontalAlignment { case leading, center, trailing }
-public enum VerticalAlignment { case top, center, bottom }
+public enum VerticalAlignment { case top, center, bottom, firstTextBaseline }
 
 public struct HStack<Content: View>: View {
     let alignment: VerticalAlignment
@@ -221,14 +250,17 @@ public struct Font {
     var weight: NSFont.Weight = .regular
 
     public static let headline = Font(pointSize: 13, weight: .semibold)
-    public static func system(size: CGFloat) -> Font { Font(pointSize: size) }
+    public static func system(size: CGFloat, weight: NSFont.Weight = .regular) -> Font {
+        Font(pointSize: size, weight: weight)
+    }
 }
 
 public struct Text: View {
     let string: String
     var nativeFont: NSFont?
-    var foreground: HierarchicalShapeStyle = .primary
+    var foreground: HierarchicalShapeStyle?
     var wraps = false
+    var alignment = NSTextAlignment.left
 
     public init(_ string: String) { self.string = string }
 
@@ -240,11 +272,34 @@ public struct Text: View {
         return result
     }
 
+    public func multilineTextAlignment(_ alignment: TextAlignment) -> Text {
+        var copy = self
+        copy.wraps = true
+        copy.alignment = alignment.native
+        return copy
+    }
+
     public func font(_ font: Font?) -> Text {
         var result = self
         result.nativeFont = font.map { NSFont.systemFont(ofSize: $0.pointSize, weight: $0.weight) }
         return result
     }
+}
+
+public enum TextAlignment {
+    case leading, center, trailing
+
+    var native: NSTextAlignment {
+        switch self {
+        case .leading: return .left
+        case .center: return .center
+        case .trailing: return .right
+        }
+    }
+}
+
+public struct PlainButtonStyle {
+    public static var plain: Self { Self() }
 }
 
 public struct TextField: View {
@@ -342,6 +397,12 @@ public extension ForEach where Data.Element: Identifiable, ID == Data.Element.ID
 public struct Button<Label: View>: View {
     let label: Label
     let action: () -> Void
+
+    public init(role: ButtonRole? = nil, action: @escaping () -> Void, @ViewBuilder label: () -> Label) {
+        self.label = label()
+        self.action = action
+    }
+
     public var body: Never { fatalError("Button is rendered by its host") }
 }
 
@@ -368,6 +429,9 @@ final class HostingStateContext {
     private var visibleAppearances: Set<[HostedPosition]> = []
     private var appearances: [([HostedPosition], () -> Void)] = []
     private var changes: [() -> Void] = []
+    private(set) var sheets: [HostedSheetRequest] = []
+
+    func present(_ sheet: HostedSheetRequest) { sheets.append(sheet) }
 
     func afterUpdate(_ action: @escaping () -> Void) { changes.append(action) }
 
@@ -388,7 +452,10 @@ final class HostingStateContext {
         for (_, action) in appearing { action() }
     }
 
-    func beginUpdate() { appearances.removeAll(keepingCapacity: true) }
+    func beginUpdate() {
+        appearances.removeAll(keepingCapacity: true)
+        sheets.removeAll(keepingCapacity: true)
+    }
 
     func retain<Value>(_ slot: Value, at key: Key) -> Value {
         let retained = previous[key] as? Value ?? slot
@@ -412,6 +479,7 @@ struct HostedIdentity {
     var path: [HostedPosition] = []
     var environment = EnvironmentValues()
     var scrollCoordinator: HostedScrollCoordinator?
+    var foreground: HierarchicalShapeStyle?
 
     func child(_ position: HostedPosition = .ordinal(0)) -> Self {
         var copy = self
@@ -482,7 +550,7 @@ struct HostedPresentation {
         case divider
         case scroll(HostedPresentation?, HostedScrollCoordinator?)
         case overlay(HostedPresentation?, HostedPresentation?)
-        case button(String, checked: Bool?, action: () -> Void)
+        case button(HostedButtonLabel, checked: Bool?, action: () -> Void)
     }
     var content: Content
     var width: CGFloat?
@@ -495,6 +563,8 @@ struct HostedPresentation {
     var tag: AnyHashable?
     var id: AnyHashable?
     var alignment = Alignment.center
+    var controlSize: NSControl.ControlSize?
+    var borderless = false
     var minWidth: CGFloat?
     var maxWidth: CGFloat?
     var minHeight: CGFloat?
@@ -506,6 +576,11 @@ struct HostedPresentation {
         var bottom: CGFloat = 0
         var right: CGFloat = 0
     }
+}
+
+enum HostedButtonLabel {
+    case image(Image)
+    case text(Text)
 }
 
 enum HostedStack {
@@ -580,11 +655,49 @@ extension ConditionalView: HostedView {
 }
 
 extension Image: HostedView {
-    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? { HostedPresentation(content: .image(self)) }
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        guard image != nil else { return nil }
+        var copy = self
+        copy.foreground = foreground ?? identity.foreground
+        return HostedPresentation(content: .image(copy))
+    }
 }
 
 extension Text: HostedView {
-    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? { HostedPresentation(content: .text(self)) }
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        var copy = self
+        copy.foreground = foreground ?? identity.foreground
+        return HostedPresentation(content: .text(copy))
+    }
+}
+
+extension SheetView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        if isPresented.wrappedValue, let state = identity.state {
+            let objects = identity.environment.objects
+            let request = HostedSheetRequest(
+                id: identity.path,
+                isPresented: isPresented,
+                onDismiss: onDismiss,
+                makeController: {
+                    NSHostingController(rootView: InheritedSheetEnvironment(content: presentation(), objects: objects))
+                },
+                updateController: { controller in
+                    let controller = controller as? NSHostingController<InheritedSheetEnvironment<Presentation>>
+                    controller?.rootView = InheritedSheetEnvironment(content: presentation(), objects: objects)
+                })
+            state.present(request)
+        }
+        return content.hostedPresentation(at: identity.child())
+    }
+}
+
+extension InheritedSheetEnvironment: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        var child = identity.child()
+        child.environment.objects = objects
+        return content.hostedPresentation(at: child)
+    }
 }
 
 extension OverlayView: HostedView {
@@ -645,15 +758,22 @@ extension TextField: HostedView {
 
 extension Button: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
-        guard let label = label as? Text else { return nil }
-        return HostedPresentation(content: .button(label.string, checked: nil, action: action))
+        guard var presentation = label.hostedPresentation(at: identity.child()) else { return nil }
+        let rendered: HostedButtonLabel
+        switch presentation.content {
+        case .text(let text): rendered = .text(text)
+        case .image(let image): rendered = .image(image)
+        default: return nil
+        }
+        presentation.content = .button(rendered, checked: nil, action: action)
+        return presentation
     }
 }
 
 extension Toggle: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         guard let label = label as? Text else { return nil }
-        return HostedPresentation(content: .button(label.string, checked: isOn.wrappedValue,
+        return HostedPresentation(content: .button(.text(label), checked: isOn.wrappedValue,
                                                    action: { isOn.wrappedValue.toggle() }))
     }
 }
@@ -678,6 +798,8 @@ extension ModifiedView: HostedView {
             child.environment.objects[type] = object
         case .id(let id):
             child = identity.child(.key(id))
+        case .foreground(let foreground):
+            child.foreground = foreground
         default:
             break
         }
@@ -712,6 +834,12 @@ extension ModifiedView: HostedView {
             presentation.focus = focus
         case .tag(let tag):
             presentation.tag = tag
+        case .foreground:
+            break
+        case .controlSize(let size):
+            presentation.controlSize = size
+        case .plainButton:
+            presentation.borderless = true
         case .id(let id):
             presentation.id = id
         case .flexibleFrame(let minWidth, let maxWidth, let minHeight, let maxHeight, let alignment):
@@ -755,7 +883,7 @@ public enum WindowsSwiftUI {
             guard result.isFinite, result >= 0, result <= Double(Int32.max) else { return nil }
             return Int32(result)
         }
-        guard let url = image.image.sourceURL,
+        guard let url = image.image?.sourceURL,
               let width = pixels(presentation.width), let height = pixels(presentation.height) else { return false }
         return url.withUnsafeFileSystemRepresentation { path in
             guard let path else { return false }

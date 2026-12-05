@@ -7,7 +7,6 @@ import SwiftUI
 /// a picture of what it does, as the Tabs section's do (Victor, 30 Nov 2026; Pictures/LinksPictures.swift).
 struct LinksPane: View {
     @Environment(SidebarStore.self) private var store
-    @State private var showsAirTrafficControl = false
     @State private var showsLinkHandlers = false
     @State private var showsApps = false
 
@@ -23,7 +22,7 @@ struct LinksPane: View {
                             Text("Choose where links open inside Cra.").font(.system(size: 13))
                                 .help(routesDetail)
                         } trailing: {
-                            Button("Air Traffic Control…") { showsAirTrafficControl = true }
+                            AirTrafficControlLinkButton()
                         }
                         SettingsCardDivider()
                         // Not in Arc (GitHub #1103): the sites a profile let open email and other links.
@@ -160,9 +159,6 @@ struct LinksPane: View {
             }
         }
         .scrollIndicators(.automatic)
-        .sheet(isPresented: $showsAirTrafficControl) {
-            AirTrafficControlView().environment(store)
-        }
         .sheet(isPresented: $showsLinkHandlers) {
             LinkHandlersView().environment(store)
         }

@@ -32,7 +32,9 @@ enum SpaceMenuTitle {
 
     static func apply(_ value: Value, to item: NSMenuItem) {
         item.title = value.title
+        #if !os(Windows)
         item.toolTip = value.toolTip
+        #endif
     }
 
     private static func clipped(_ name: String) -> String {
@@ -49,6 +51,10 @@ enum SpaceMenuTitle {
     }
 
     private static func width(_ title: String) -> CGFloat {
+        #if os(Windows)
+        NSTextField(labelWithString: title).fittingSize.width
+        #else
         (title as NSString).size(withAttributes: [.font: NSFont.menuFont(ofSize: 0)]).width
+        #endif
     }
 }

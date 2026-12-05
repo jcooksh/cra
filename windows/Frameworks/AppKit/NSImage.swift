@@ -121,6 +121,35 @@ public final class NSImage {
                 path.addLine(to: point(0, side * 0.025))
                 path.move(to: point(0, side * 0.16))
                 path.addLine(to: point(0, side * 0.17))
+            case "arrow.turn.down.right":
+                path.move(to: point(-arm, arm))
+                path.addLine(to: point(-arm, -arm / 2))
+                path.addLine(to: point(arm, -arm / 2))
+                path.move(to: point(arm / 3, arm / 6))
+                path.addLine(to: point(arm, -arm / 2))
+                path.addLine(to: point(arm / 3, -arm))
+            case "minus.circle.fill":
+                path.addEllipse(in: NSRect(x: rect.midX - side * 0.43, y: rect.midY - side * 0.43,
+                                           width: side * 0.86, height: side * 0.86))
+                path.addRect(NSRect(x: rect.midX - arm, y: rect.midY - side * 0.055,
+                                    width: arm * 2, height: side * 0.11))
+                context.saveGState()
+                defer { context.restoreGState() }
+                context.setFillColor((tint ?? .labelColor).cgColor)
+                context.addPath(path)
+                context.fillPath(using: .evenOdd)
+                return
+            case "link":
+                path.move(to: point(-arm * 0.2, -arm * 0.9))
+                path.addLine(to: point(-arm * 0.75, -arm * 1.4))
+                path.addQuadCurve(to: point(-arm * 1.4, -arm * 0.75), control: point(-arm * 1.6, -arm * 1.6))
+                path.addLine(to: point(-arm * 0.25, arm * 0.4))
+                path.addQuadCurve(to: point(arm * 0.4, arm * 0.25), control: point(arm * 0.15, arm * 0.8))
+                path.move(to: point(arm * 0.2, arm * 0.9))
+                path.addLine(to: point(arm * 0.75, arm * 1.4))
+                path.addQuadCurve(to: point(arm * 1.4, arm * 0.75), control: point(arm * 1.6, arm * 1.6))
+                path.addLine(to: point(arm * 0.25, -arm * 0.4))
+                path.addQuadCurve(to: point(-arm * 0.4, -arm * 0.25), control: point(-arm * 0.15, -arm * 0.8))
             case "globe":
                 path.addEllipse(in: rect.insetBy(dx: side * 0.12, dy: side * 0.12))
                 path.addEllipse(in: rect.insetBy(dx: side * 0.3, dy: side * 0.12))
@@ -138,7 +167,7 @@ public final class NSImage {
             context.saveGState()
             defer { context.restoreGState() }
             context.setStrokeColor((tint ?? .labelColor).cgColor)
-            context.setLineWidth(side * (boldSymbol ? 0.17 : 0.13))
+            context.setLineWidth(side * symbolStroke)
             context.setLineCap(.round)
             context.setLineJoin(.round)
             context.addPath(path)
@@ -165,25 +194,28 @@ public final class NSImage {
         }
     }
 
-    private var boldSymbol = false
+    private var symbolStroke: CGFloat = 0.13
 
     public func withSymbolConfiguration(_ configuration: SymbolConfiguration) -> NSImage? {
         guard let systemSymbolName, configuration.pointSize.isFinite && configuration.pointSize > 0 else { return nil }
+        let weight = configuration.weight.rawValue
+        let stroke: CGFloat = weight < 400 ? 0.10 : weight >= 600 ? 0.17 : 0.13
         return NSImage(symbolName: systemSymbolName, description: accessibilityDescription,
-                       size: configuration.pointSize, bold: configuration.weight == .semibold)
+                       size: configuration.pointSize, stroke: stroke)
     }
 
     public convenience init?(systemSymbolName: String, accessibilityDescription: String?) {
-        guard ["xmark", "chevron.up", "chevron.down", "magnifyingglass", "arrow.right", "globe", "info.circle"].contains(systemSymbolName) else { return nil }
-        self.init(symbolName: systemSymbolName, description: accessibilityDescription, size: 12, bold: false)
+        guard ["xmark", "chevron.up", "chevron.down", "magnifyingglass", "arrow.right", "globe", "info.circle",
+               "link", "arrow.turn.down.right", "minus.circle.fill"].contains(systemSymbolName) else { return nil }
+        self.init(symbolName: systemSymbolName, description: accessibilityDescription, size: 12, stroke: 0.13)
     }
 
-    private init(symbolName: String, description: String?, size: CGFloat, bold: Bool) {
+    private init(symbolName: String, description: String?, size: CGFloat, stroke: CGFloat) {
         sourceURL = nil
         systemSymbolName = symbolName
         accessibilityDescription = description
         self.size = NSSize(width: size, height: size)
-        boldSymbol = bold
+        symbolStroke = stroke
         #if os(Windows)
         pixels = nil
         #endif

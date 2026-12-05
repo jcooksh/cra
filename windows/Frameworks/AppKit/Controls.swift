@@ -58,7 +58,7 @@ public struct Selector: Equatable {
 }
 
 public struct NSFont: Equatable {
-    public enum Weight: Int32 { case regular = 400, medium = 500, semibold = 600, bold = 700 }
+    public enum Weight: Int32 { case light = 300, regular = 400, medium = 500, semibold = 600, bold = 700 }
     public static func systemFontSize(for size: NSControl.ControlSize) -> CGFloat {
         switch size {
         case .mini: return 9
