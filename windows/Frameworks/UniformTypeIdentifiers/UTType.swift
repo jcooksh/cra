@@ -13,6 +13,13 @@ public struct UTType: Hashable, Sendable {
     public var preferredFilenameExtension: String? { extensions.first }
     public var preferredMIMEType: String? { mimeTypes.first }
 
+    /// Filename extensions exposed to native file pickers, including known subtypes.
+    public var filenameExtensions: [String] {
+        guard self != .data else { return [] }
+        let known = Self.types.filter { $0 != self && $0.conforms(to: self) }.flatMap(\.extensions)
+        return extensions + known
+    }
+
     private init(_ identifier: String, _ parent: UTType? = nil,
                  extensions: [String] = [], mimeTypes: [String] = []) {
         self.identifier = identifier

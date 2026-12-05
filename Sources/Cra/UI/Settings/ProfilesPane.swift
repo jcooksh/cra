@@ -205,7 +205,9 @@ struct ProfilesPane: View {
                     let panel = NSOpenPanel()
                     panel.canChooseDirectories = true
                     panel.canChooseFiles = false
+                    #if !os(Windows)
                     panel.canCreateDirectories = true
+                    #endif
                     panel.directoryURL = folder
                     panel.prompt = "Select"
                     panel.message = "Choose where \(name) saves downloaded files."

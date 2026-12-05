@@ -102,6 +102,21 @@ int32_t craTrackPopupMenu(void *menu, void *owner, int32_t x, int32_t y) {
     return TrackPopupMenuEx((HMENU)menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, (HWND)owner, NULL);
 }
 
+void *craSaveDialogOwner(void *requested) {
+    HWND active = GetActiveWindow();
+    for (CraWindow *window = windows; window; window = window->next) {
+        if (window->hwnd == requested && IsWindowVisible(window->hwnd)) return window->hwnd;
+    }
+    if (requested) return NULL;
+    for (CraWindow *window = windows; window; window = window->next) {
+        if (window->hwnd == active && IsWindowVisible(window->hwnd)) return window->hwnd;
+    }
+    for (CraWindow *window = windows; window; window = window->next) {
+        if (IsWindowVisible(window->hwnd)) return window->hwnd;
+    }
+    return NULL;
+}
+
 static CraHostEvent eventFor(HWND hwnd, enum CraEvent kind) {
     CraHostEvent e = {0};
     RECT client;
@@ -153,6 +168,13 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ACTIVATE: {
         CraHostEvent e = eventFor(hwnd, msg == WM_ACTIVATE ? CraActive : CraGeometry);
         if (msg == WM_ACTIVATE) e.active = e.visible && LOWORD(wp) != WA_INACTIVE;
+        w->callback(w, &e, w->context);
+        break;
+    }
+    case WM_SETTINGCHANGE:
+    case WM_SYSCOLORCHANGE:
+    case WM_THEMECHANGED: {
+        CraHostEvent e = eventFor(hwnd, CraAppearanceChanged);
         w->callback(w, &e, w->context);
         break;
     }

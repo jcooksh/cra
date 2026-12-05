@@ -1,4 +1,6 @@
 import AppKit
+
+#if os(macOS)
 import ObjectiveC
 
 /// AppKit's own answer to "does this window draw its active look", read from a zero-size material that
@@ -45,3 +47,41 @@ final class ActiveAppearanceProbe: NSVisualEffectView {
         onChange?()
     }
 }
+#elseif os(Windows)
+/// The sidebar follows the Win32 host's key-window and visibility state.
+final class ActiveAppearanceProbe: NSView {
+    var onChange: (() -> Void)?
+    private var activationObservers: [NSObjectProtocol] = []
+
+    init() {
+        super.init(frame: .zero)
+        observeActivation()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        observeActivation()
+    }
+
+    private func observeActivation() {
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            let observer = NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] notification in
+                guard let self, let window = self.window, notification.object as? NSWindow === window else { return }
+                self.onChange?()
+            }
+            activationObservers.append(observer)
+        }
+    }
+
+    deinit {
+        for observer in activationObservers { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    @MainActor override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onChange?()
+    }
+
+    var isActive: Bool? { window.map { $0.isVisible && $0.isKeyWindow } }
+}
+#endif

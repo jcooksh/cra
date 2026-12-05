@@ -56,6 +56,9 @@ public final class PlatformWindow {
             craWindowSetContentFrame(host, CraRect(x: Double(contentFrame.origin.x), y: Double(contentFrame.origin.y),
                                                   width: Double(contentFrame.width), height: Double(contentFrame.height)))
         }
+        #if os(Windows)
+        MainActor.assumeIsolated { NSApplication.shared.scheduleSystemAppearanceRefresh() }
+        #endif
         show(host)
         return true
     }
@@ -110,6 +113,10 @@ public final class PlatformWindow {
                                           backingScaleFactor: scale)
             window.updatePlatformState(isVisible: e.visible != 0, isKeyWindow: e.active != 0)
             if resized { didResize?(size) }
+        #if os(Windows)
+        case CraAppearanceChanged:
+            MainActor.assumeIsolated { NSApplication.shared.scheduleSystemAppearanceRefresh() }
+        #endif
         case CraPaint:
             guard let dc = e.dc else { break }
             window.renderLayers(in: dc, windowHeight: size.height, scale: scale) { layer in

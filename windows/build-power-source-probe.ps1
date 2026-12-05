@@ -44,7 +44,7 @@ $object = Join-Path $work 'PowerSource.obj'
 
 $common = @('-target', 'x86_64-unknown-windows-msvc', '-swift-version', '5', '-I', $work, '-I', $native,
     '-I', [IO.Path]::GetFullPath($FrameworkDirectory), '-module-cache-path', (Join-Path $work 'module-cache'))
-foreach ($path in 'WinHost', 'CoreGraphics/WindowsDrawing/include', 'AppKit/Drawing/include') {
+foreach ($path in 'WinHost', 'CoreGraphics/WindowsDrawing/include', 'AppKit/Drawing/include', 'UniformTypeIdentifiers/Native') {
     $common += '-I', (Join-Path $frameworks $path)
 }
 $power = Join-Path $work 'IOKitPowerSources.obj'

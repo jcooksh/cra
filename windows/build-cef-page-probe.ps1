@@ -53,9 +53,11 @@ $cl = (Get-Command cl.exe).Source
 $flags = @('-target', 'x86_64-unknown-windows-msvc', '-swift-version', '5',
     '-I', $pageWork, '-I', $frameworkWork, '-I', $fixture, '-I', $testSupport,
     '-I', (Join-Path $frameworks 'WinHost'), '-I', (Join-Path $frameworks 'AppKit/Drawing/include'),
+    '-I', (Join-Path $frameworks 'SwiftUI/Drawing/include'), '-I', (Join-Path $frameworks 'UniformTypeIdentifiers/Native'),
     '-I', (Join-Path $frameworks 'Darwin/SocketSupport'),
     '-I', (Join-Path $frameworks 'CraCEF/Transport/include'),
     '-I', (Join-Path $frameworks 'CoreGraphics/WindowsDrawing/include'),
+    '-I', (Join-Path $frameworks 'SwiftUI/Drawing/include'),
     '-module-cache-path', (Join-Path $pageWork 'module-cache'))
 
 $fixtureObject = Join-Path $pageWork 'LoopbackFixture.obj'
@@ -63,7 +65,7 @@ $fixtureObject = Join-Path $pageWork 'LoopbackFixture.obj'
 $transportObject = Join-Path $pageWork 'CraCefTransport.obj'
 & $cl /nologo /c /MD /O2 /EHsc /std:c++20 /utf-8 "/Fo$transportObject" (Join-Path $frameworks 'CraCEF/Transport/CraCefTransport.cpp')
 $bridgeObject = Join-Path $pageWork 'CraCEF.obj'
-$bridge = @('CraCEF.swift', 'CraBrowser.swift', 'NativeHostedPage.swift', 'NativeViewportLayout.swift', 'NativeProfileLoads.swift', 'SavedNativePageHistory.swift' | ForEach-Object { Join-Path $frameworks "CraCEF/$_" })
+$bridge = @('CraCEF.swift', 'CraBrowser.swift', 'NativeHostedDownload.swift', 'NativeHostedPage.swift', 'NativeViewportLayout.swift', 'NativeProfileLoads.swift', 'SavedNativePageHistory.swift' | ForEach-Object { Join-Path $frameworks "CraCEF/$_" })
 & $swift @flags -parse-as-library -static -whole-module-optimization -emit-object -emit-module -module-name CraCEF `
     -emit-module-path (Join-Path $pageWork 'CraCEF.swiftmodule') -o $bridgeObject @bridge
 
@@ -72,10 +74,10 @@ $sources = @(Get-Content -LiteralPath (Join-Path $test 'sources.txt') |
 $sources += @('Exports.swift', 'Cookies.swift' |
     ForEach-Object { Join-Path $frameworks "FoundationSupport/$_" })
 $sources += Join-Path $test 'main.swift'
-$objects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'AppKit', 'WinHost', 'WinDisplayLink', 'WinPaint',
-    'CraGraphics', 'ControlDrawing', 'SocketSupport', 'Files', 'TestSupport' |
+$objects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'AppKit', 'WinHost', 'WinSaveDialog', 'WinDisplayLink', 'WinAppearance', 'WinPaint',
+    'CraGraphics', 'CraDrawing', 'ControlDrawing', 'SocketSupport', 'Files', 'TestSupport', 'UniformTypeIdentifiers', 'FileAssociations' |
     ForEach-Object { Join-Path $frameworkWork "$_.obj" })
-$link = @('user32', 'gdi32', 'gdiplus', 'msimg32', 'ole32', 'uuid', 'ws2_32', 'ntdll', 'advapi32' |
+$link = @('user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ws2_32', 'ntdll', 'advapi32', 'runtimeobject' |
     ForEach-Object { '-Xlinker'; "$_.lib" })
 $executable = Join-Path $app 'CraCefBrowserLifecycleTests.exe'
 & $swift @flags -parse-as-library -whole-module-optimization -emit-executable -module-name CraCefBrowserLifecycleTests `

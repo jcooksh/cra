@@ -36,6 +36,39 @@ public final class NSApplication: NSObject {
     public weak var delegate: (any NSApplicationDelegate)?
 
     #if os(Windows)
+    public nonisolated static let appearanceDidChangeNotification = Notification.Name("NSApplicationAppearanceDidChange")
+
+    public var appearance: NSAppearance? {
+        didSet {
+            if appearance != oldValue { notifyAppearanceChange() }
+        }
+    }
+    public private(set) var systemAppearance = NSAppearance.light
+    public var effectiveAppearance: NSAppearance { appearance ?? systemAppearance }
+    private var appearanceRefreshQueued = false
+
+    public func refreshSystemAppearance() {
+        let dark = craReadSystemDarkAppearance()
+        guard dark >= 0 else { return }
+        let next = dark == 0 ? NSAppearance.light : NSAppearance.dark
+        guard next != systemAppearance else { return }
+        systemAppearance = next
+        notifyAppearanceChange()
+    }
+
+    func scheduleSystemAppearanceRefresh() {
+        guard !appearanceRefreshQueued else { return }
+        appearanceRefreshQueued = true
+        DispatchQueue.main.async { [self] in
+            appearanceRefreshQueued = false
+            refreshSystemAppearance()
+        }
+    }
+
+    private func notifyAppearanceChange() {
+        NotificationCenter.default.post(name: Self.appearanceDidChangeNotification, object: self)
+    }
+
     /// Sets the icon on existing and future HWNDs owned by the application thread.
     public var applicationIconImage: NSImage? {
         get { selectedIcon }

@@ -49,7 +49,7 @@ $objects = foreach ($file in (Join-Path $native 'CarbonKeyboard.c'), (Join-Path 
 
 $common = @('-target', 'x86_64-unknown-windows-msvc', '-swift-version', '5', '-I', $work, '-I', $native,
     '-I', [IO.Path]::GetFullPath($FrameworkDirectory), '-module-cache-path', (Join-Path $work 'module-cache'))
-foreach ($path in 'WinHost', 'CoreGraphics/WindowsDrawing/include', 'AppKit/Drawing/include') {
+foreach ($path in 'WinHost', 'CoreGraphics/WindowsDrawing/include', 'AppKit/Drawing/include', 'UniformTypeIdentifiers/Native') {
     $common += '-I', (Join-Path $frameworks $path)
 }
 $carbon = Join-Path $work 'Carbon.obj'

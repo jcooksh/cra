@@ -12,7 +12,7 @@ typedef struct { double x, y, width, height; } CraRect;
 enum CraEvent {
     CraGeometry, CraActive, CraPaint, CraPointerMove, CraPointerDown,
     CraPointerUp, CraPointerDouble, CraPointerLeave, CraPointerCancel,
-    CraWheel, CraTimer, CraClosed, CraQueryCursor, CraCloseRequested, CraWillClose
+    CraWheel, CraTimer, CraClosed, CraQueryCursor, CraCloseRequested, CraWillClose, CraAppearanceChanged
 };
 
 typedef struct {
@@ -27,6 +27,8 @@ typedef struct {
 
 enum CraCursor { CraArrow, CraHorizontalResize, CraVerticalResize };
 typedef int (*CraWindowCallback)(CraWindow *, const CraHostEvent *, void *);
+/* -1 when the system appearance could not be read. */
+int32_t craReadSystemDarkAppearance(void);
 CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, void *context);
 void craWindowShow(CraWindow *window, int maximized);
 void craWindowOrderFront(CraWindow *window, int activate);
@@ -51,6 +53,17 @@ void craWindowClose(CraWindow *window);
 void craWindowInvalidate(CraWindow *window);
 void *craWindowHandle(CraWindow *window);
 int32_t craTrackPopupMenu(void *menu, void *owner, int32_t x, int32_t y);
+enum CraFileDialogMode { CraSaveFile, CraOpenFiles, CraOpenFolders, CraOpenFilesOrFolders };
+typedef struct {
+    void *owner;
+    const uint16_t *folder, *name, *title, *message, *prompt, *patterns, *extension;
+    enum CraFileDialogMode mode;
+    int multiple;
+} CraFileDialog;
+/* Each path is borrowed for the callback. Discard the collected paths on failure. */
+typedef void (*CraFileDialogPath)(void *context, const uint16_t *path, int directory);
+int craRunFileDialog(const CraFileDialog *config, CraFileDialogPath report, void *context);
+void *craSaveDialogOwner(void *requested);
 void craWindowSetTimer(CraWindow *window, unsigned milliseconds);
 void craWindowStopTimer(CraWindow *window);
 typedef struct CraDisplayLink CraDisplayLink;

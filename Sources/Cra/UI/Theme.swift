@@ -217,24 +217,48 @@ final class SystemAppearance: @unchecked Sendable {
     /// takes it, as Arc's one appearance setting does (#700).
     private(set) var forcedDark: Bool?
 
-    /// macOS's own Light or Dark, also while View ▸ Appearance forces the app's: what Arc's material follows when
-    /// its window is inactive (#876). macOS writes AppleInterfaceStyle "Dark" in Dark and none in Light.
+    /// The system color mode, even when View ▸ Appearance forces the app’s mode.
+    /// The inactive sidebar material follows the system (#876).
     var macOSDark: Bool {
-        forcedDark == nil ? isDark : UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+        #if os(Windows)
+        return windowsSystemDark
+        #else
+        return forcedDark == nil ? isDark : UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+        #endif
     }
 
     /// View ▸ Appearance changed (WebsiteAppearance.forcesDark).
     @MainActor func setForced(_ dark: Bool?) { if dark != forcedDark { forcedDark = dark } }
+    #if os(Windows)
+    private var windowsSystemDark = false
+    @ObservationIgnored private var observation: NSObjectProtocol?
+    #else
     @ObservationIgnored private var observation: NSKeyValueObservation?
+    #endif
 
     @MainActor func start() {
+        #if os(Windows)
+        if observation == nil {
+            observation = NotificationCenter.default.addObserver(forName: NSApplication.appearanceDidChangeNotification,
+                                                                  object: NSApp, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { self?.update() }
+            }
+        }
+        NSApp.refreshSystemAppearance()
+        update()
+        #else
         update()
         observation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.update() }
         }
+        #endif
     }
 
     @MainActor private func update() {
+        #if os(Windows)
+        let nativeDark = NSApp.systemAppearance.name == .darkAqua
+        if nativeDark != windowsSystemDark { windowsSystemDark = nativeDark }
+        #endif
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         if dark != isDark { isDark = dark }
     }

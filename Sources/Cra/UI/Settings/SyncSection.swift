@@ -120,7 +120,9 @@ struct SyncSection: View {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
+        #if !os(Windows)
         panel.canCreateDirectories = true
+        #endif
         panel.allowsMultipleSelection = false
         panel.prompt = prompt
         panel.message = message

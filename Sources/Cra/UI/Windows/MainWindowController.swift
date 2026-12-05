@@ -698,6 +698,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             _ = TidyTabsService.shared.modelAvailable
             _ = store.spaces
             _ = SystemAppearance.shared.isDark
+            #if os(Windows)
+            _ = SystemAppearance.shared.macOSDark
+            #endif
             _ = TidyTabsService.shared.modelAvailable
             _ = PowerSource.shared.onBattery
         } onChange: { [weak self] in

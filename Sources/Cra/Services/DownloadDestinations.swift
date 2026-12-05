@@ -13,10 +13,6 @@ enum DownloadDestinations {
         self.store = store
         #if os(Windows)
         CraCEFRuntime.setHostedDownloadDestinationPolicy { profilePath, name, completion in
-            if location(profileID: profileID(profilePath: profilePath)).askWhereToSave {
-                completion(.chromiumPicker)
-                return
-            }
             destination(profilePath: profilePath, suggestedName: name) { file in
                 completion(file.map(CraCEFRuntime.HostedDownloadDestination.file) ?? .cancel)
             }
@@ -92,7 +88,9 @@ enum DownloadDestinations {
             let panel = NSSavePanel()
             panel.directoryURL = start
             panel.nameFieldStringValue = DownloadFileName.sanitized(suggestedName)
+            #if !os(Windows)
             panel.canCreateDirectories = true
+            #endif
             let finish: (NSApplication.ModalResponse) -> Void = { response in
                 MainActor.assumeIsolated {
                     answer(response == .OK ? panel.url : nil)
@@ -100,6 +98,9 @@ enum DownloadDestinations {
                     DispatchQueue.main.async { done() }
                 }
             }
+            #if os(Windows)
+            panel.begin(completionHandler: finish)
+            #else
             // On the window the download came from: a page's Chrome-style window is a child of
             // it. Cra in the background has no key or main window: the frontmost of its own.
             var window = NSApp.keyWindow ?? NSApp.mainWindow
@@ -110,6 +111,7 @@ enum DownloadDestinations {
             } else {
                 panel.begin(completionHandler: finish)
             }
+            #endif
         }
         if asks.count == 1 { asks[0](next) }
     }
