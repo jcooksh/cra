@@ -4,6 +4,7 @@
 #define STRICT_TYPED_ITEMIDS
 #include <windows.h>
 #include <shellapi.h>
+#include <commctrl.h>
 #include <commoncontrols.h>
 #include <wrl/client.h>
 #include <shlobj.h>
