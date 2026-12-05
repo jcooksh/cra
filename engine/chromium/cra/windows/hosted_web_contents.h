@@ -77,6 +77,8 @@ enum CraPageEvent {
   CraPageLoadFailed = 7,
   CraPageClosed = 8,
   CraPageVideoPictureInPictureChanged = 9,
+  CraPageAudibleChanged = 10,
+  CraPageSoundPlayingChanged = 11,
 };
 
 enum CraPageVideoPictureInPictureState {
@@ -86,7 +88,7 @@ enum CraPageVideoPictureInPictureState {
 };
 
 // Strings are nullable and valid only during the callback. Status is the HTTP
-// status, Chromium net error, or video Picture in Picture state for the event.
+// status, Chromium net error, video Picture in Picture state, or audio flag.
 typedef void(__cdecl* CraPageObserver)(void* context,
                                      int event,
                                      const char* url_utf8,

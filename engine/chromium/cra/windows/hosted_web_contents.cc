@@ -3,6 +3,7 @@
 #include "cra/windows/hosted_document_start_win.h"
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -29,6 +30,7 @@
 #include "chrome/common/chrome_constants.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/cra_approved_link_drop.h"
+#include "content/public/browser/media_player_id.h"
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
@@ -60,6 +62,7 @@ struct CraWindowsPage final : public content::WebContentsObserver {
   void DidFinishLoad(content::RenderFrameHost* frame, const GURL& url) override;
   void TitleWasSet(content::NavigationEntry* entry) override;
   void MediaPictureInPictureChanged(bool is_picture_in_picture) override;
+  void OnAudioStateChanged(bool audible) override;
   void MediaStartedPlaying(const MediaPlayerInfo& info,
                            const content::MediaPlayerId& id) override;
   void MediaStoppedPlaying(const MediaPlayerInfo& info,
@@ -83,6 +86,7 @@ struct CraWindowsPage final : public content::WebContentsObserver {
   void Deliver(Event event);
   void NotifyVideoPictureInPicture();
 
+  std::set<content::MediaPlayerId> sounding_;
   CraPageVideoPictureInPictureState picture_in_picture_ =
       CraVideoPictureInPictureClosed;
   raw_ptr<void> context_ = nullptr;
@@ -106,6 +110,12 @@ void CraWindowsPage::SetObserver(void* context, CraPageObserver callback) {
   picture_in_picture_ = CraVideoPictureInPictureClosed;
   if (observer_) {
     NotifyVideoPictureInPicture();
+    if (contents && contents->IsCurrentlyAudible()) {
+      Notify(CraPageAudibleChanged, nullptr, 1);
+    }
+    if (!sounding_.empty()) {
+      Notify(CraPageSoundPlayingChanged, nullptr, 1);
+    }
   }
 }
 
@@ -152,15 +162,25 @@ void CraWindowsPage::MediaPictureInPictureChanged(bool) {
   NotifyVideoPictureInPicture();
 }
 
-void CraWindowsPage::MediaStartedPlaying(const MediaPlayerInfo&,
-                                         const content::MediaPlayerId&) {
+void CraWindowsPage::OnAudioStateChanged(bool audible) {
+  Notify(CraPageAudibleChanged, nullptr, audible);
+}
+
+void CraWindowsPage::MediaStartedPlaying(const MediaPlayerInfo& info,
+                                         const content::MediaPlayerId& id) {
   NotifyVideoPictureInPicture();
+  if (info.has_audio && sounding_.insert(id).second && sounding_.size() == 1) {
+    Notify(CraPageSoundPlayingChanged, nullptr, 1);
+  }
 }
 
 void CraWindowsPage::MediaStoppedPlaying(const MediaPlayerInfo&,
-                                         const content::MediaPlayerId&,
+                                         const content::MediaPlayerId& id,
                                          MediaStoppedReason) {
   NotifyVideoPictureInPicture();
+  if (sounding_.erase(id) && sounding_.empty()) {
+    Notify(CraPageSoundPlayingChanged, nullptr, 0);
+  }
 }
 
 void CraWindowsPage::NotifyVideoPictureInPicture() {

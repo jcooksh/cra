@@ -10,7 +10,7 @@ enum NativePageAction: Int32 {
 struct NativeHostedPageEvent: Sendable {
     enum Kind: Int32, Sendable {
         case beganNavigation = 1, beganLoading, committed, changedTitle, stoppedLoading, finished, failed, closed
-        case videoPictureInPictureChanged
+        case videoPictureInPictureChanged, audibleChanged, soundPlayingChanged
     }
 
     let kind: Kind
@@ -38,6 +38,8 @@ struct NativeHostedPageAPI {
     typealias Detach = @convention(c) (UnsafeMutableRawPointer?) -> Int32
     typealias HistoryReply = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void
     typealias ReadHistory = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?, HistoryReply?) -> Int32
+    typealias SetAudioMuted = @convention(c) (OpaquePointer?, Int32) -> Int32
+    typealias AudioStatus = @convention(c) (OpaquePointer?) -> Int32
     typealias RestoreHistory = @convention(c) (OpaquePointer?, UnsafePointer<CChar>?, Int32, UnsafePointer<CChar>?) -> Int32
     typealias CertificateReply = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void
     typealias ReadSSLStatus = @convention(c) (OpaquePointer?, UnsafeMutablePointer<Int32>?, UnsafeMutablePointer<UInt32>?,
@@ -53,6 +55,9 @@ struct NativeHostedPageAPI {
     let navigate: Navigate
     let close: Close
     let closeVideoPictureInPicture: CloseVideoPictureInPicture?
+    let setAudioMuted: SetAudioMuted?
+    let audioMuted: AudioStatus?
+    let soundUncontrollable: AudioStatus?
     let screenshots: NativeHostedScreenshots.API?
     let evaluation: NativeHostedEvaluation.API?
     let release: Close
@@ -98,6 +103,9 @@ struct NativeHostedPageAPI {
         self.navigate = navigate
         self.close = close
         closeVideoPictureInPicture = resolve("CraCloseHostedVideoPictureInPicture", as: CloseVideoPictureInPicture.self)
+        setAudioMuted = resolve("CraSetHostedAudioMuted", as: SetAudioMuted.self)
+        audioMuted = resolve("CraHostedAudioMuted", as: AudioStatus.self)
+        soundUncontrollable = resolve("CraHostedSoundUncontrollable", as: AudioStatus.self)
         if let capture = resolve("CraCaptureHostedScreenshot", as: NativeHostedScreenshots.Capture.self),
            let release = resolve("CraReleaseHostedScreenshot", as: NativeHostedScreenshots.Release.self) {
             screenshots = NativeHostedScreenshots.API(capture: capture, release: release)

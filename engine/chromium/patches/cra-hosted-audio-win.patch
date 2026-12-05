@@ -1,0 +1,21 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+index 29365be..747f3dc 100644
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -440,6 +440,8 @@ if (is_win) {
+       "//cra/windows/extension_startup_win.h",
+       "//cra/windows/history_swipe_win.cc",
+       "//cra/windows/history_swipe_win.h",
++      "//cra/windows/hosted_audio_win.cc",
++      "//cra/windows/hosted_audio_win.h",
+       "//cra/windows/hosted_document_start_win.cc",
+       "//cra/windows/hosted_document_start_win.h",
+       "//cra/windows/hosted_downloads.cc",
+@@ -486,6 +488,7 @@ if (is_win) {
+       "//chrome/browser/ui/browser_window",
+       "//chrome/browser/ui/browser_window:create_browser_window",
+       "//chrome/browser/ui/tabs:tab_strip",
++      "//chrome/browser/ui/tabs:utils",
+       "//chrome/browser/win:chrome_process_finder",
+       "//chrome/browser/win/isolated_browser:isolated_browser_support",
+       "//chrome/chrome_elf",

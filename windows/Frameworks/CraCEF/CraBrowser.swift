@@ -14,12 +14,16 @@ public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didRestoreHistoryEntries count: Int, error: String?)
     func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo)
     func browserDidClose(_ browser: CraBrowser)
+    func browser(_ browser: CraBrowser, didChangeAudible audible: Bool)
+    func browser(_ browser: CraBrowser, didChangeSoundPlaying playing: Bool)
     func browser(_ browser: CraBrowser, didChangePictureInPicture active: Bool)
     func browser(_ browser: CraBrowser, didChangePictureInPicturePlayback playing: Bool)
     func browser(_ browser: CraBrowser, acceptsDroppedLink url: String, title: String, at point: NSPoint) -> Bool
 }
 
 public extension CraBrowserDelegate {
+    func browser(_ browser: CraBrowser, didChangeAudible audible: Bool) {}
+    func browser(_ browser: CraBrowser, didChangeSoundPlaying playing: Bool) {}
     func browser(_ browser: CraBrowser, didChangePictureInPicture active: Bool) {}
     func browser(_ browser: CraBrowser, didChangePictureInPicturePlayback playing: Bool) {}
     func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo) {}
@@ -162,6 +166,14 @@ public final class CraBrowser: NSObject {
     public private(set) var canGoBack = false
     public private(set) var canGoForward = false
     public private(set) var isCreated = false
+    public private(set) var isAudible = false
+    /// Media-session control events are independent of native tab audibility.
+    public var reportsMediaSession: Bool { false }
+
+    public var hasUncontrollableSound: Bool {
+        guard let native else { return true }
+        return native.api.soundUncontrollable?(native.page) != 0
+    }
     public var isInPictureInPicture: Bool { videoPictureInPicture != .closed }
     public var isPictureInPicturePlaying: Bool { videoPictureInPicture == .playing }
     private var videoPictureInPicture = NativeVideoPictureInPictureState.closed
@@ -184,6 +196,7 @@ public final class CraBrowser: NSObject {
     private var native: (api: NativeHostedPageAPI, page: OpaquePointer, token: UInt)?
     private var pendingProfile: UInt?
     private var pendingScreenshot: UInt?
+    private var audioMuteChoice: Bool?
     private var pendingEvaluations: Set<UInt> = []
     private var releaseHistoryBinding: ((Bool) -> Void)?
     private var viewportParent: UnsafeMutableRawPointer?
@@ -259,6 +272,17 @@ public final class CraBrowser: NSObject {
         _ = native.api.focus(contents, focused ? 1 : 0)
     }
 
+
+    public func setAudioMuted(_ muted: Bool) {
+        guard !isClosed, !closing else { return }
+        audioMuteChoice = muted
+        if let native { _ = native.api.setAudioMuted?(native.page, muted ? 1 : 0) }
+    }
+
+    public func isAudioMuted() -> Bool {
+        guard let native else { return false }
+        return native.api.audioMuted?(native.page) == 1
+    }
 
     public func sslStatus() -> CraSSLStatus? {
         guard !isClosed, let native else { return nil }
@@ -498,6 +522,7 @@ public final class CraBrowser: NSObject {
             return
         }
         isCreated = true
+        if let audioMuteChoice { _ = api.setAudioMuted?(page, audioMuteChoice ? 1 : 0) }
         if !isSpare { api.downloads.watch(page, token: token) }
         _ = api.setLinkDrop?(page, UnsafeMutableRawPointer(bitPattern: token), NativeHostedPages.linkDrop)
         releaseHistoryBinding = NativeHostedPages.historyBinding?(view, contents, api.module)
@@ -507,6 +532,7 @@ public final class CraBrowser: NSObject {
     func stopNativePage() {
         guard let native else { return }
         self.native = nil
+        isAudible = false
         cancelScreenshot()
         cancelEvaluations()
         NativeHostedPages.running.removeValue(forKey: native.token)
@@ -563,6 +589,14 @@ public final class CraBrowser: NSObject {
         case .finished: emit("finish", value: event.url, status: Int(event.status))
         case .failed: emit("error", value: event.url, status: Int(event.status))
         case .closed: stopNativePage()
+        case .audibleChanged:
+            let audible = event.status != 0
+            if isAudible != audible {
+                isAudible = audible
+                delegate?.browser(self, didChangeAudible: audible)
+            }
+        case .soundPlayingChanged:
+            delegate?.browser(self, didChangeSoundPlaying: event.status != 0)
         case .videoPictureInPictureChanged:
             if let state = NativeVideoPictureInPictureState(rawValue: event.status) {
                 updateVideoPictureInPicture(state)
