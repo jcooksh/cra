@@ -26,6 +26,12 @@ for core in ('InstalledBundle', 'UpdateChannel', 'UpdateNotice', 'UpdatedCardRow
     path = repo / f'Packages/CraCore/Sources/CraCore/{core}.swift'
     extra = 'import FoundationXML\n' if core == 'UpdateChannel' else ''
     (out / path.name).write_text(extra + path.read_text(encoding="utf-8"), encoding="utf-8")
+# Compile the real state models and their source dependencies into the
+# component. The production app instead gets the entire CraCore module.
+models = (Path(__file__).parent / "core-state-sources.txt").read_text(encoding="utf-8").splitlines()
+for name in models:
+    path = repo / "Packages/CraCore/Sources/CraCore" / name
+    (out / path.name).write_text("import FoundationNetworking\nimport CoreFoundation\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
 app = (repo / 'Sources/Cra/App/AppDelegate.swift').read_text(encoding="utf-8")
 first = app.index('    func prepareForUpdateRelaunch() {')
 last = app.index('    /// Arc 1.172', first)

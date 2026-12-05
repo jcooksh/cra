@@ -105,7 +105,7 @@ try {
     while (!(Test-Path -LiteralPath $urlFile) -and (Get-Date) -lt $startup -and !$dom.HasExited -and !$tls.HasExited) { Start-Sleep -Milliseconds 100 }
     $base=Get-Content -LiteralPath $urlFile -Raw
     if ($base -cnotmatch '^http://127\.0\.0\.1:\d{1,5}$' -or $tls.HasExited) { throw 'Both loopback fixture services must be running.' }
-    @{ versionA='0.0.101'; versionB='0.0.102'; url="$base/first" } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $result 'upgrade-plan.json')
+    @{ versionA='0.0.101'; versionB='0.0.102'; url="$base/first"; fullProduct=(Test-Path -LiteralPath (Join-Path $root 'full-product')) } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $result 'upgrade-plan.json')
     $creds=[PSCredential]::new("$env:COMPUTERNAME\$name",$password)
     $clientPath=Join-Path $root 'client/account-client.ps1'
     $args='-NoProfile -File "{0}" -RunRoot "{1}" -ExpectedSID {2} -TlsPort {3}' -f $clientPath,$root,$id,$TlsPort

@@ -34,7 +34,6 @@ final class AppDelegate {
     func showWindow(_ sender: Any?) { preconditionFailure("The updater fixture does not open sidebar links") }
 }
 
-public struct AppSettings { var askedToStar = false }
 @MainActor final class DownloadHistory {
     static let shared = DownloadHistory()
     var hasRunningDownloads: Bool { false }

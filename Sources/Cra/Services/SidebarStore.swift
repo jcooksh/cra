@@ -35,7 +35,7 @@ final class SidebarStore {
     @ObservationIgnored private var archiveChanged = false
     var prefs = WindowPrefs() {
         didSet {
-            prefsStore.save(prefs.withoutIncognito)
+            profileFiles.saveWindows(prefs)
             notifyItemReaders(of: oldValue)
         }
     }
@@ -45,7 +45,7 @@ final class SidebarStore {
             if oldValue.askOnPage && !settings.askOnPage {
                 NotificationCenter.default.post(name: AskOnPage.disabledNotification, object: self)
             }
-            settingsStore.save(settings)
+            profileFiles.settings.save(settings)
             changedHere()
             if settings.tidyDownloads != oldValue.tidyDownloads { tidyDownloadsChanged(settings.tidyDownloads) }
             if settings.tidyTabs != oldValue.tidyTabs { tidyTabsChanged(settings.tidyTabs) }
@@ -115,10 +115,8 @@ final class SidebarStore {
 
     // MARK: Persistence
 
-    private let sidebarFile = JSONStore<SidebarDocument>("sidebar.json")
+    private let profileFiles = SidebarProfileFiles()
     private let archiveFile = JSONStore<[ArchivedItem]>("archive.json")
-    private let prefsStore = JSONStore<WindowPrefs>("windows.json")
-    private let settingsStore = JSONStore<AppSettings>("settings.json")
     private let historyFile = JSONStore<[HistoryEntry]>("history.json")
     private let rankingFile = JSONStore<RankingData>("commandbar.json")
     /// Every date the store stamps or compares (AppComposition passes the app's clock).
@@ -126,7 +124,7 @@ final class SidebarStore {
 
     init(clock: Scheduler? = nil) {
         self.clock = clock ?? LiveScheduler.shared
-        let doc = sidebarFile.load(or: SidebarDocument.fresh)
+        let doc = profileFiles.sidebar.load(or: SidebarDocument.fresh)
         for var s in doc.spaces {
             // An Auto theme saved before #677 gets today's dark half: its colours as Arc keeps them, not darkened.
             if let theme = SpaceThemeVariants.upgradedDarkHalf(s.theme) { s.theme = theme }
@@ -142,8 +140,8 @@ final class SidebarStore {
         for it in doc.items { items[it.id] = it }
         archive = archiveFile.load(or: { [] })
         archiveChanged = false
-        prefs = prefsStore.load(or: { WindowPrefs() })
-        var loaded = settingsStore.load(or: { AppSettings() })
+        prefs = profileFiles.windows.load(or: { WindowPrefs() })
+        var loaded = profileFiles.settings.load(or: { AppSettings() })
         loaded.migrateToolbarDefault(arcShowsToolbar: ArcImporter.showsToolbar)
         settings = loaded
         for h in historyFile.load(or: { [] }) { history[h.url] = h }
@@ -264,7 +262,7 @@ final class SidebarStore {
     }
 
     func save() {
-        sidebarFile.save(document)
+        profileFiles.sidebar.save(document)
         if archiveChanged {
             archiveChanged = false
             archiveFile.save(archive)
@@ -272,10 +270,10 @@ final class SidebarStore {
     }
 
     func saveAll() {
-        sidebarFile.saveNow(document)
+        profileFiles.sidebar.saveNow(document)
         archiveFile.saveNow(archive)
-        prefsStore.saveNow(prefs.withoutIncognito)
-        settingsStore.saveNow(settings)
+        profileFiles.saveWindows(prefs, immediately: true)
+        profileFiles.settings.saveNow(settings)
         historyFile.saveNow(Array(history.values))
         rankingFile.saveNow(ranking)
     }
@@ -933,7 +931,7 @@ final class SidebarStore {
         // empty pane; the rows and the toolbar observe the tab themselves.
         if it.isEmptyTab != wasEmpty { revision &+= 1 }
         // The document leaves incognito windows' tabs out.
-        sidebarFile.save(document, delay: 2)
+        profileFiles.sidebar.save(document, delay: 2)
     }
 
     /// The tab's page loaded its own icon, cached under `key` (#211).
@@ -943,7 +941,7 @@ final class SidebarStore {
         it.data = .tab(t)
         items[id] = it
         // Rows and the toolbar observe the tab; the window's layout doesn't change.
-        sidebarFile.save(document, delay: 2)
+        profileFiles.sidebar.save(document, delay: 2)
     }
 
     /// Only saved: nothing on screen reads it back until the tab's page is made again. Incognito
@@ -953,7 +951,7 @@ final class SidebarStore {
         t.themeColor = hex
         it.data = .tab(t)
         items[id] = it
-        sidebarFile.save(document, delay: 2)
+        profileFiles.sidebar.save(document, delay: 2)
     }
 
     func markUnread(_ id: UUID, _ unread: Bool = true) {

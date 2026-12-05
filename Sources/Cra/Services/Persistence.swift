@@ -36,6 +36,19 @@ enum AppPaths {
     static func file(_ name: String) -> URL { supportDir.appendingPathComponent(name) }
 }
 
+/// The profile files holding a window's original tabs, spaces and preferences.
+struct SidebarProfileFiles {
+    let sidebar = JSONStore<SidebarDocument>("sidebar.json")
+    let windows = JSONStore<WindowPrefs>("windows.json")
+    let settings = JSONStore<AppSettings>("settings.json")
+
+    func saveWindows(_ prefs: WindowPrefs, immediately: Bool = false) {
+        let persistent = prefs.withoutIncognito
+        if immediately { windows.saveNow(persistent) }
+        else { windows.save(persistent) }
+    }
+}
+
 /// Where every JSONStore encodes and writes, one file at a time and in call order. Off the
 /// main thread, which is also Chromium's UI thread: encoding a 2000-entry archive.json
 /// took ~30 ms there, two to four dropped frames after every tab switch.

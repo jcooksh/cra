@@ -15,4 +15,11 @@ The build prints a new `CraDisposableRelease-*` directory. Pass that directory a
 ./windows/Tests/InstalledUpgrade/run.ps1 -RunRoot $runRoot -ReceiptDirectory $evidence
 ```
 
-The runner validates HTTPS with a disposable loopback CA in the account's own root store, checks the signed full update, and observes the original automatic restart. Both versions exercise live DOM and compositor pixels, history, renderer tokens and clean shutdown. The replacement must observe the original profile and updater restart state. The runner keeps receipts and removes the temporary account, profile, test CA, processes and run directory.
+The runner validates HTTPS with a disposable loopback CA in the account's own root store, checks the signed full update, and observes the original automatic restart. Both versions exercise live DOM and compositor pixels, history, renderer tokens and clean shutdown. The replacement must restore the Chromium preference and updater restart state. The component also writes and reopens tabs, spaces, window selections and settings through the production CraCore models and JSON stores. It checks that the incognito window stays out of the saved profile. The runner keeps receipts and removes the temporary account, profile, test CA, processes and run directory.
+
+
+## Full application acceptance
+
+Add `-FullProduct` to the build command to build the original Windows Cra application against the same disposable signed feed. It requires a checkout that passes the full Windows application build.
+
+Run the same foreground runner. It opens tabs, creates a space, and changes settings through Cra's existing command-file input and SidebarStore. After the automatic installed update, it checks matching space, tab, window and selection identities on disk, then confirms the live window displays the restored tab order, selection and sidebar side. A hosted component cannot pass this mode.

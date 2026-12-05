@@ -10,6 +10,9 @@ import ucrt
 // the original startup and pointer registration visible through Foundation.
 enum CraLog {
     static func note(_ message: String) { NSLog("Cra component: %@", message) }
+    #if CRA_INSTALLED_UPGRADE
+    static func fault(_ message: String) { note("fault: \(message)") }
+    #endif
 }
 
 // This entry point is only compiled into the component DLL. Cra's original

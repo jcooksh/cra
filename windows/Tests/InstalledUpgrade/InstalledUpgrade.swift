@@ -16,6 +16,7 @@ final class InstalledUpgrade {
     let url: URL
     let isReplacement: Bool
     private var app: AppDelegate?
+    private let retainedState = RetainedState()
 
     init?(shared: URL, urls: [URL], arguments: [String]) {
         guard let data = try? Data(contentsOf: shared.appendingPathComponent("upgrade-plan.json")),
@@ -55,10 +56,22 @@ final class InstalledUpgrade {
                 return fail("The original version could not seed the isolated Chromium preference")
             }
         }
-        let app = AppDelegate {
-            note("PASS The original AppDelegate saved state before authenticated update relaunch")
+        if isReplacement {
+            guard retainedState.verify(startURL: url) else {
+                return fail("The automatically replaced version did not restore Cra's saved spaces, tabs, window or settings")
+            }
+            note("PASS Replacement restored Cra tabs, ordered spaces, window and selection IDs, settings, and incognito exclusion")
+        }
+        let app = AppDelegate { [weak self] in
+            guard let self, !self.isReplacement, let settings = self.app?.store.settings else { return }
+            self.retainedState.save(startURL: self.url, settings: settings)
+            guard self.retainedState.verify(startURL: self.url) else {
+                return fail("The original AppDelegate could not persist the test profile before update relaunch")
+            }
+            note("PASS Original AppDelegate persisted Cra tabs, spaces, window and settings before signed update")
         }
         self.app = app
+        if !isReplacement { app.store.settings = RetainedState.settings }
         let updater = SoftwareUpdater.shared
         if isReplacement {
             let automatic = UserDefaults.standard.bool(forKey: "automaticUpdateWillRelaunchApp")

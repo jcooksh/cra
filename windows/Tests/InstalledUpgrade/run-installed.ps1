@@ -20,6 +20,7 @@ if (Test-Path -LiteralPath $profile) { throw 'This test requires a fresh profile
 $env:CRA_DATA_DIR=$profile
 $env:CRA_HOSTED_COMPONENT_ROOT=$result
 $env:CRA_UPDATE_IDLE_SECONDS='1'
+if ($plan.fullProduct) { . (Join-Path $PSScriptRoot 'product-retention.ps1') }
 foreach ($phase in 'initial','replacement') { $null=New-Item -ItemType Directory -Path (Join-Path $result $phase) }
 $installLog=Join-Path $result 'installer.log'
 $installer=Start-Process -FilePath $setup -ArgumentList ('--silent --installto "{0}" --log "{1}"' -f $install,$installLog) -Wait -PassThru
@@ -39,7 +40,7 @@ Add-Content (Join-Path $result 'supervisor.log') "PASS Velopack setup installed 
 function Wait-ForBrowser([string] $phase, [int] $priorPID) {
     $evidence=Join-Path $result $phase
     $deadline=(Get-Date).AddSeconds(250)
-    $browser=$null; $focused=$false; $verified=$false
+    $browser=$null; $focused=$false; $verified=$false; $productVerified=$false
     while ((Get-Date) -lt $deadline) {
         if (!$browser) {
             $entry=Get-CimInstance Win32_Process -Filter "Name = 'CraHost.exe'" |
@@ -48,9 +49,11 @@ function Wait-ForBrowser([string] $phase, [int] $priorPID) {
             if ($entry) { $browser=[Diagnostics.Process]::GetProcessById($entry.ProcessId); $null=$browser.Handle }
         } elseif ($browser.HasExited) { break }
         elseif (!$focused) { $focused=[CraRendererSandbox]::Focus([uint32]$browser.Id) }
-        elseif (!$verified -and (Test-Path -LiteralPath (Join-Path $evidence 'sandbox.request'))) {
-            $reported=[int](Get-Content -LiteralPath (Join-Path $evidence 'browser.pid') -Raw)
-            if ($browser.Id -ne $reported) { throw 'The component receipt is from a different process.' }
+        elseif (!$verified -and ($plan.fullProduct -or (Test-Path -LiteralPath (Join-Path $evidence 'sandbox.request')))) {
+            if (!$plan.fullProduct) {
+                $reported=[int](Get-Content -LiteralPath (Join-Path $evidence 'browser.pid') -Raw)
+                if ($browser.Id -ne $reported) { throw 'The component receipt is from a different process.' }
+            }
             $renderers=@(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($browser.Id) AND Name = 'CraHost.exe'" |
                 Where-Object { $_.ExecutablePath -ieq $browserPath -and $_.CommandLine -match '(?:^|\s|\")--type=renderer(?:\s|\"|$)' })
             if ($renderers.Count) {
@@ -61,23 +64,32 @@ function Wait-ForBrowser([string] $phase, [int] $priorPID) {
                 })
                 if ($tokens.Count -eq $renderers.Count) {
                     $tokens | ForEach-Object { Add-Content (Join-Path $result 'supervisor.log') "PASS $phase renderer $_" }
-                    Set-Content -LiteralPath (Join-Path $evidence 'sandbox.pass') -Value verified -NoNewline -Encoding ascii
+                    if (!$plan.fullProduct) {
+                        Set-Content -LiteralPath (Join-Path $evidence 'sandbox.pass') -Value verified -NoNewline -Encoding ascii
+                    }
                     $verified=$true
                 }
             }
+        }
+        if ($plan.fullProduct -and $browser -and $focused -and !$productVerified) {
+            $productVerified=Update-CraProductRetention $phase $browser.Id $verified
         }
         Start-Sleep -Milliseconds 250
     }
     if (!$browser -or !$browser.HasExited -or $browser.ExitCode -ne 0 -or !$verified) { throw "Disposable phase $phase did not complete with sandbox proof and a normal native exit." }
     $transcript=Join-Path $evidence 'component.log'
-    if (!(Select-String -LiteralPath $transcript -Pattern '^PASS framework integration finished$' -Quiet)) { throw "Incomplete browser receipt for $phase." }
+    if ($plan.fullProduct) {
+        if (!$productVerified) { throw "Original application did not complete its live retention check for $phase." }
+    } elseif (!(Select-String -LiteralPath $transcript -Pattern '^PASS framework integration finished$' -Quiet)) {
+        throw "Incomplete browser receipt for $phase."
+    }
     Get-Content -LiteralPath $transcript | Out-Host
     $id=$browser.Id; $browser.Dispose()
     $id
 }
 $launcher=Start-Process -FilePath (Join-Path $build 'Cra.exe') -WorkingDirectory $build -ArgumentList $plan.url -PassThru
 $prior=Wait-ForBrowser initial 0
-if (!(Test-Path -LiteralPath (Join-Path $result 'initial/VeloQueueAccepted'))) { throw 'The original automatic update did not queue through Velopack.' }
+if (!$plan.fullProduct -and !(Test-Path -LiteralPath (Join-Path $result 'initial/VeloQueueAccepted'))) { throw 'The original automatic update did not queue through Velopack.' }
 # Only Velopack's actual restart can provide this replacement receipt.
 $null=Wait-ForBrowser replacement $prior
 Assert-Version $plan.versionB
