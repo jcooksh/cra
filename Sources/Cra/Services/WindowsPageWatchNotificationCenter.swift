@@ -38,7 +38,10 @@ final class SystemPageWatchNotificationCenter: PageWatchNotificationCenter {
     }
 
     func permission() async -> PageWatchNotificationPermission {
-        CraNotificationsSetting() == 0 ? .allowed : .denied
+        let setting = CraNotificationsSetting()
+        // Before the first genuine notification Windows may have no setting for this app ID.
+        if UInt32(bitPattern: setting) == 0x80070490 { return .notAsked } // HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
+        return setting == 0 ? .allowed : .denied
     }
 
     func requestPermission() async -> PageWatchNotificationPermission {
