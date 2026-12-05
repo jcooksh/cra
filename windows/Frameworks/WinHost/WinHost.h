@@ -2,6 +2,7 @@
 #define CRA_WIN_HOST_H
 
 #include <stdint.h>
+#include "WinNotifications.h"
 
 #ifdef __cplusplus
 extern "C" {
