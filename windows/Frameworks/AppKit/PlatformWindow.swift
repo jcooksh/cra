@@ -340,12 +340,19 @@ public final class PlatformWindow {
             #else
             let contentFrame = fallback
             #endif
+            let previousFrame = window.frame
             let resized = contentFrame.size != size
             size = contentFrame.size
             window.updatePlatformGeometry(contentFrameInScreen: contentFrame, backingScaleFactor: scale)
             window.updatePlatformState(isVisible: e.visible != 0, isKeyWindow: e.active != 0)
             invalidateAccessibility()
             if resized { didResize?(size) }
+            #if os(Windows)
+            // Ignore initial HWND construction and frames superseded in a callback.
+            if handle != nil, window.frame == contentFrame {
+                MainActor.assumeIsolated { window.notifyFrameChange(from: previousFrame) }
+            }
+            #endif
         #if os(Windows)
         case CraAppearanceChanged:
             MainActor.assumeIsolated { NSApplication.shared.scheduleSystemAppearanceRefresh() }

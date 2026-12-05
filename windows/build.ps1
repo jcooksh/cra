@@ -454,6 +454,14 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $shadowProof $appOutput
     Write-Host "Built $shadowProof for native window shadows and input haptics."
 
+    $geometryTest = Join-Path $PSScriptRoot 'Tests/WindowGeometry/main.swift'
+    $pageHostStrip = Join-Path $repo 'Packages/CraCore/Sources/CraCore/ScreenshotPick.swift'
+    $geometryProof = Join-Path $appOutput 'CraWindowGeometryTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraWindowGeometryTests `
+        -o $geometryProof $geometryTest $pageHostStrip @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $geometryProof $appOutput
+    Write-Host "Built $geometryProof with native window geometry and original PageHostStrip rules."
+
     $notificationFolder = Join-Path $work 'NotificationSelectors'
     $null = New-Item -ItemType Directory -Path $notificationFolder -Force
     $notificationTest = Join-Path $notificationFolder 'main.swift'

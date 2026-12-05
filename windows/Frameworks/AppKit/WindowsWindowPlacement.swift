@@ -63,7 +63,9 @@ public extension NSWindow {
         guard let hwnd = placementHandle else {
             guard nativeWindowHandle == nil else { return }
             savedPlacementScreen = screen
+            let previousFrame = self.frame
             updatePlatformGeometry(contentFrameInScreen: frame, backingScaleFactor: screen?.backingScaleFactor ?? 1)
+            if self.frame == frame { notifyFrameChange(from: previousFrame) }
             return
         }
         guard let screen, applyWindowsContentFrame(frame, using: screen, to: hwnd) else { return }

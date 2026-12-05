@@ -6,6 +6,8 @@ import CoreGraphics
 #endif
 
 open class NSWindow: NSResponder {
+    public static let didMoveNotification = Notification.Name("NSWindowDidMoveNotification")
+    public static let didResizeNotification = Notification.Name("NSWindowDidResizeNotification")
     public static let willCloseNotification = Notification.Name("NSWindowWillCloseNotification")
     public static let didBecomeMainNotification = Notification.Name("NSWindowDidBecomeMainNotification")
     public static let didResignMainNotification = Notification.Name("NSWindowDidResignMainNotification")
@@ -483,6 +485,18 @@ open class NSWindow: NSResponder {
         if oldSize != frame.size || oldScale != self.backingScaleFactor {
             invalidateContents(NSRect(origin: .zero, size: frame.size))
         }
+    }
+
+    @MainActor
+    func notifyFrameChange(from previous: NSRect) {
+        guard frame != previous else { return }
+        // AppKit reports a resize alone when size and origin both change.
+        let resized = frame.size != previous.size
+        let notification = Notification(name: resized ? Self.didResizeNotification : Self.didMoveNotification,
+                                        object: self)
+        if resized { delegate?.windowDidResize(notification) }
+        else { delegate?.windowDidMove(notification) }
+        NotificationCenter.default.post(notification)
     }
 
     public func updatePlatformState(isVisible: Bool, isKeyWindow: Bool) {
