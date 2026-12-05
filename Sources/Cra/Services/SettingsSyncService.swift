@@ -1,6 +1,8 @@
 import CryptoKit
 import Foundation
+#if os(macOS)
 import IOKit
+#endif
 import Observation
 
 /// Settings ▸ General ▸ Sync: the sidebar, the settings, the shortcut overrides and the easels kept
@@ -72,6 +74,7 @@ final class SettingsSyncService {
     /// The bundle a Use That Sidebar could not apply: not asked about again, so its error shows until a new one comes.
     private var failedChoice: SyncManifest?
 
+    private static let noDeviceIdentity = "Cra couldn’t identify this device and user for Settings Sync."
     static let newerCraError = "Your other Mac syncs with a newer version of Cra. Update Cra on this Mac to keep syncing."
 
     /// Reads keybindings.json again after a bundle wrote it (KeyBindingRegistry.reloadOverrides).
@@ -91,9 +94,8 @@ final class SettingsSyncService {
 
     /// This Mac's computer name, which the question on another Mac shows.
     let device: String
-    /// This Mac in a manifest (`SyncManifest.deviceID`): a hash of its hardware UUID and the macOS user
-    /// (`SettingsSync.deviceSeed`), which is the same after a reinstall, differs on a Mac Migration Assistant set
-    /// up from this one, and differs between two users of one Mac, who each sync their own Cra.
+    /// The writer in a manifest (`SyncManifest.deviceID`): a hash of the native system and account identity.
+    /// Two accounts on the same machine each sync their own Cra.
     let deviceID: String
     /// What an older Cra named this Mac, the hardware alone: its last bundle in the folder is still this Mac's own.
     let legacyDeviceID: String?
@@ -159,9 +161,17 @@ final class SettingsSyncService {
         waitsForFolderOffMain = clock is LiveScheduler
         // CRA_SYNC_DEVICE names a test instance (two on one Mac share a computer name and hardware).
         let testDevice = ProcessInfo.processInfo.environment["CRA_SYNC_DEVICE"]
+        #if os(Windows)
+        self.device = device ?? testDevice ?? ProcessInfo.processInfo.hostName
+        let machine = hardware
+        let nativeSeed = (deviceID ?? testDevice) == nil && hardware == nil ? SettingsSyncWindowsIdentity.seed() : nil
+        #else
         self.device = device ?? testDevice ?? Host.current().localizedName ?? "Mac"
         let machine = hardware ?? (deviceID ?? testDevice == nil ? (Self.hardwareUUID(), getuid()) : nil)
-        self.deviceID = deviceID ?? testDevice ?? machine.map { Self.deviceID(seed: SettingsSync.deviceSeed(hardwareUUID: $0.uuid, user: $0.user)) } ?? ""
+        let nativeSeed: String? = nil
+        #endif
+        let seed = machine.map { SettingsSync.deviceSeed(hardwareUUID: $0.uuid, user: $0.user) } ?? nativeSeed
+        self.deviceID = deviceID ?? testDevice ?? seed.map { Self.deviceID(seed: $0) } ?? ""
         legacyDeviceID = machine.map { Self.deviceID(seed: SettingsSync.legacyDeviceSeed(hardwareUUID: $0.uuid)) }
         state = stateFile.load(or: { State() })
         location = state.location
@@ -207,7 +217,7 @@ final class SettingsSyncService {
 
     /// Sync is on and past the first question. A later bundle that iCloud is still downloading
     /// does not turn it off.
-    var isEnabled: Bool { location != nil && pendingChoice == nil && (hasSynced || !awaitingDownload) }
+    var isEnabled: Bool { !deviceID.isEmpty && location != nil && pendingChoice == nil && (hasSynced || !awaitingDownload) }
 
     /// This Mac wrote or applied a bundle since sync was turned on: the question about the first
     /// bundle has its answer. Saved, so a relaunch before the answer still asks.
@@ -215,6 +225,10 @@ final class SettingsSyncService {
 
     /// Picks up where the last run left off, and finds out whether iCloud is there.
     func start() {
+        guard !deviceID.isEmpty else {
+            if location != nil { error = Self.noDeviceIdentity }
+            return
+        }
         resolveICloud()
         identityObserver = NotificationCenter.default.addObserver(forName: .NSUbiquityIdentityDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.resolveICloud() }
@@ -255,11 +269,12 @@ final class SettingsSyncService {
         error = "Sign in to iCloud in System Settings to keep syncing."
     }
 
-    /// A hash of what names the Mac (`SettingsSync.deviceSeed`), so the sync folder never holds the hardware UUID itself.
+    /// Hashes the device and account seed before it reaches the sync folder.
     static func deviceID(seed: String) -> String {
         SHA256.hash(data: Data(seed.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
+    #if os(macOS)
     private static func hardwareUUID() -> String {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
         defer { IOObjectRelease(service) }
@@ -267,6 +282,7 @@ final class SettingsSyncService {
             .takeRetainedValue() as? String
         return uuid ?? Host.current().localizedName ?? "Mac"
     }
+    #endif
 
     /// Whether a manifest in the folder is this Mac's own write (SettingsSync.isOwn).
     private func isOwn(_ manifest: SyncManifest) -> Bool {
@@ -291,6 +307,7 @@ final class SettingsSyncService {
     /// When another Mac's bundle is already there, the user is asked which sidebar to keep
     /// before anything is written; when iCloud has not downloaded it yet, the question waits.
     private func enable(_ newLocation: Location, at target: URL) -> Outcome {
+        guard !deviceID.isEmpty else { return .failed(Self.noDeviceIdentity) }
         do { try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true) } catch {
             return .failed("The folder could not be made: \(error.localizedDescription)")
         }
@@ -409,7 +426,7 @@ final class SettingsSyncService {
     /// Mac's; a newer Cra's bundle is never written over.
     func poll(then done: (@MainActor () -> Void)? = nil) {
         // A picture task running looks again when it is done: never a second one.
-        guard let folder, pendingChoice == nil, picturesRunning == nil else { done?(); return }
+        guard !deviceID.isEmpty, let folder, pendingChoice == nil, picturesRunning == nil else { done?(); return }
         guard waitsForFolderOffMain else { pollNow(folder); done?(); return }
         if let done { afterFolderWait.append(done) }
         guard waitingForFolder == nil else { return }
@@ -872,7 +889,7 @@ final class SettingsSyncService {
     /// Pictures first, on a picture task when the folder lacks any or holds one damaged; then, on the main thread,
     /// the easel JSONs, the three files and the manifest last.
     private func writeBundle() {
-        guard let folder else { return }
+        guard !deviceID.isEmpty, let folder else { return }
         do {
             let made = try localFiles()
             let bundle = made.bundle

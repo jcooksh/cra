@@ -27,6 +27,8 @@ $compression = Join-Path $frameworks 'FoundationSupport/Compression'
 $localeSupport = Join-Path $frameworks 'FoundationSupport/LocaleSupport'
 $commonCrypto = Join-Path $frameworks 'CommonCrypto'
 $sqlite = Join-Path $frameworks 'SQLite3'
+$rawLZ4 = Join-Path $frameworks 'Compression'
+$syncIdentity = Join-Path $frameworks 'AppSupport/SyncIdentityNative'
 $support = Join-Path $test 'Support'
 if ($CheckApplication -and $IncludeTranslatedControls) {
     throw 'The complete original-source audit and translated-control harness are separate builds.'
@@ -51,7 +53,7 @@ $swift = Find-CraSwiftCompiler
 
 $target = 'x86_64-unknown-windows-msvc'
 $common = @('-target', $target, '-swift-version', '5', '-module-cache-path', (Join-Path $work 'module-cache'),
-    '-I', $work, '-I', $native, '-I', $sockets, '-I', $compression, '-I', $localeSupport, '-I', $fileAssociations, '-I', $thumbnails, '-I', $commonCrypto, '-I', $sqlite,
+    '-I', $work, '-I', $native, '-I', $sockets, '-I', $compression, '-I', $localeSupport, '-I', $fileAssociations, '-I', $thumbnails, '-I', $commonCrypto, '-I', $sqlite, '-I', $rawLZ4, '-I', $syncIdentity,
     '-I', (Join-Path $drawing 'include'), '-I', (Join-Path $graphicsDrawing 'include'), '-I', (Join-Path $controls 'include'))
 $cl = (Get-Command cl.exe).Source
 & $swift --version
@@ -190,6 +192,9 @@ if (!(Test-Path -LiteralPath (Join-Path $zlib 'LICENSE'))) {
     tar.exe -xzf $zlibArchive -C $work
 }
 
+. (Join-Path $PSScriptRoot 'LZ4.ps1')
+$lz4 = Get-CraLZ4Source -IntermediateDirectory $work
+
 $nativeSources = @(
     @{ Directory = $native; File = 'WinHost.c'; Standard = '/std:c17' }
     @{ Directory = $native; File = 'WinDisplayLink.c'; Standard = '/std:c17' }
@@ -202,8 +207,11 @@ $nativeSources = @(
     @{ Directory = $sockets; File = 'Files.c'; Standard = '/std:c17' }
     @{ Directory = $fileAssociations; File = 'FileAssociations.c'; Standard = '/std:c17' }
     @{ Directory = $compression; File = 'RawDeflate.c'; Standard = '/std:c17' }
+    @{ Directory = $rawLZ4; File = 'Compression.c'; Standard = '/std:c17' }
+    @{ Directory = $lz4; File = 'lz4.c'; Standard = '/std:c17' }
     @{ Directory = $localeSupport; File = 'LocaleSupport.cpp'; Standard = '/std:c++17' }
     @{ Directory = $commonCrypto; File = 'CommonCrypto.c'; Standard = '/std:c17' }
+    @{ Directory = $syncIdentity; File = 'SyncIdentity.cpp'; Standard = '/std:c++17' }
     @{ Directory = $support; File = 'TestSupport.c'; Standard = '/std:c17' }
 )
 $nativeSources += @('adler32.c', 'crc32.c', 'deflate.c', 'inffast.c', 'inflate.c', 'inftrees.c', 'trees.c', 'zutil.c' |
@@ -213,7 +221,7 @@ $objects = $nativeSources | ForEach-Object {
     $object = Join-Path $work ([IO.Path]::GetFileNameWithoutExtension($_.File) + '.obj')
     $flags = @('/nologo', '/c', '/MD', '/O2', '/utf-8', $_.Standard)
     if ($_.Standard -eq '/std:c++17') { $flags += '/EHsc' }
-    & $cl @flags "/I$native" "/I$drawing/include" "/I$zlib" "/Fo$object" $source | Out-Host
+    & $cl @flags "/I$native" "/I$drawing/include" "/I$zlib" "/I$lz4" "/Fo$object" $source | Out-Host
     $object
 }
 
@@ -253,7 +261,7 @@ $sources += Join-Path $test 'CompressionChecks.swift'
 $sources += Join-Path $test 'LibraryDrawingChecks.swift'
 $sources += Join-Path $test 'main.swift'
 $frameworkObjects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'AppKit', 'QuartzCore', 'SwiftUI', 'UniformTypeIdentifiers', 'QuickLookThumbnailing', 'ImageIO' | ForEach-Object { Join-Path $work "$_.obj" })
-$system = @('user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32', 'icu', 'shell32', 'bcrypt' |
+$system = @('user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32', 'icu', 'shell32', 'bcrypt', 'runtimeobject', 'advapi32' |
     ForEach-Object { '-Xlinker'; "$_.lib" })
 
 $appOutput = Join-Path $output 'app'
@@ -275,6 +283,7 @@ if ($FullCore) {
     Copy-Item -Path (Join-Path $repo 'resources/app-icons/*.png') -Destination $icons -Force
 }
 Copy-Item -LiteralPath (Join-Path $zlib 'LICENSE') -Destination (Join-Path $appOutput 'ZLIB-LICENSE.txt') -Force
+Copy-Item -LiteralPath (Join-Path $lz4 'LICENSE') -Destination (Join-Path $appOutput 'LZ4-LICENSE.txt') -Force
 Copy-CraSwiftRuntime $swift $executable $appOutput
 Write-Host "Built $executable from $($sourcePaths.Count) original Cra Swift files."
 

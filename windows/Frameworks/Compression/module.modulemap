@@ -1,0 +1,4 @@
+module Compression {
+    header "Compression.h"
+    export *
+}

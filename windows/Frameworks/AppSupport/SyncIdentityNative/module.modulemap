@@ -1,0 +1,6 @@
+module CraSyncIdentity {
+    header "SyncIdentity.h"
+    link "runtimeobject"
+    link "advapi32"
+    export *
+}

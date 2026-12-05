@@ -1,6 +1,8 @@
 import AppKit
 import Observation
+#if os(macOS)
 import ServiceManagement
+#endif
 
 /// Default browser, Dock tile and login item: what Dia's onboarding step
 /// (NewDefaultBrowserController: DefaultBrowserClient, DockClient,
@@ -16,6 +18,9 @@ final class SystemIntegration {
     private(set) var defaultBrowserURL: URL?
     private(set) var isInDock = false
     private(set) var launchesAtLogin = false
+    #if os(Windows)
+    private let launchAtLogin = WindowsLaunchAtLogin.installed
+    #endif
     /// The system's "change your default web browser" dialog is up.
     private(set) var isPromptingDefault = false
 
@@ -39,7 +44,15 @@ final class SystemIntegration {
         if defaultBrowserURL != other { defaultBrowserURL = other }
         let docked = Dock.contains(bundleID: Bundle.main.bundleIdentifier ?? "", in: Dock.persistentApps())
         if isInDock != docked { isInDock = docked }
+        refreshLaunchAtLogin()
+    }
+
+    private func refreshLaunchAtLogin() {
+        #if os(Windows)
+        let login = launchAtLogin.isEnabled
+        #else
         let login = SMAppService.mainApp.status == .enabled
+        #endif
         if launchesAtLogin != login { launchesAtLogin = login }
     }
 
@@ -80,15 +93,19 @@ final class SystemIntegration {
         return true
     }
 
-    /// Returns an error message when macOS refused the change.
+    /// Returns an error message when the system refuses the change.
     @discardableResult
     func setLaunchAtLogin(_ on: Bool) -> String? {
         defer { refresh() }
         do {
+            #if os(Windows)
+            try launchAtLogin.setEnabled(on)
+            #else
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             if on && SMAppService.mainApp.status == .requiresApproval {
                 return "Allow Cra in System Settings ▸ General ▸ Login Items."
             }
+            #endif
             return nil
         } catch {
             return error.localizedDescription
