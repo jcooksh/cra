@@ -870,6 +870,8 @@ open class NSWindow: NSResponder {
                         _ draw: @escaping (NSView, NSRect, NSRect, CGFloat) -> Void) {
         render({ _ in }, controls: draw, pushMask: { view, mask in
             NSGraphicsContext.pushMask(mask, of: view, in: dc, windowHeight: windowHeight, scale: scale, composited: false)
+        }, pushBounds: { view in
+            NSGraphicsContext.pushBoundsClip(view, in: dc, windowHeight: windowHeight, scale: scale, composited: false)
         }, popMask: { NSGraphicsContext.popMask($0, in: dc) })
     }
 

@@ -23,6 +23,7 @@ open class CALayer {
     public var borderWidth: CGFloat = 0 { didSet { invalidate() } }
     public var cornerRadius: CGFloat = 0 { didSet { invalidate() } }
     public var cornerCurve: CornerCurve = .circular { didSet { invalidate() } }
+    public var maskedCorners: CACornerMask = .all { didSet { if maskedCorners != oldValue { invalidate() } } }
     public var masksToBounds = false { didSet { invalidate() } }
     private var modelBounds: CGRect = .zero
     private var modelPosition: CGPoint = .zero

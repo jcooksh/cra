@@ -1,3 +1,4 @@
+@_spi(WindowsDrawing) import CoreGraphics
 import AppKit
 import Dispatch
 import Foundation
@@ -24,6 +25,57 @@ final class LayerTransactionChecks: NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(550)) { self.reveal() }
     }
 
+    private func checkCorners() {
+        guard let layer = page.layer else { return }
+        layer.cornerRadius = 20
+        layer.cornerCurve = .continuous
+        layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        let selected = !red(at: 1, y: 1) && !red(at: 258, y: 1) && red(at: 1, y: 83) && red(at: 258, y: 83)
+        let bottomCorners = layer.maskedCorners
+        layer.maskedCorners = []
+        let square = red(at: 1, y: 1) && red(at: 258, y: 1)
+        layer.maskedCorners = bottomCorners
+        check(selected && square, "Page backing fill rounds only selected corners and can return to a square edge")
+        let content = NSView(frame: page.bounds)
+        content.wantsLayer = true
+        content.layer?.backgroundColor = layer.backgroundColor
+        page.addSubview(content)
+        layer.masksToBounds = true
+        let clipped = !red(at: 1, y: 1) && red(at: 1, y: 83)
+        layer.masksToBounds = false
+        check(clipped && red(at: 1, y: 1), "Only masksToBounds clips child content to the selected corners")
+        content.removeFromSuperview()
+    }
+
+    private func checkCornerRaster() {
+        let layer = CALayer()
+        layer.frame = CGRect(x: 0, y: 0, width: 100, height: 80)
+        layer.backgroundColor = NSColor.white.cgColor
+        layer.cornerRadius = 20
+        layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMaxYCorner]
+        func render() -> CGImage? {
+            guard let context = CGContext(data: nil, width: 400, height: 320, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            context.scaleBy(x: 4, y: 4)
+            layer.render(in: context)
+            return context.makeImage()
+        }
+        func alpha(_ image: CGImage, x: Int, y: Int) -> UInt8 {
+            image.windowsBGRA[((image.height - 1 - y) * image.width + x) * 4 + 3]
+        }
+        guard let circular = render() else { return }
+        layer.cornerCurve = .continuous
+        guard let continuous = render() else { return }
+        let circleEdge = (0..<160).first { alpha(circular, x: $0, y: 0) > 128 } ?? 0
+        let continuousEdge = (0..<160).first { alpha(continuous, x: $0, y: 0) > 128 } ?? 0
+        // At 4x the native Quartz profiles cross 50% around x=71 and x=85 respectively.
+        check(abs(circleEdge - 71) < 9 && abs(continuousEdge - 85) < 9 && continuousEdge > circleEdge + 6 &&
+              alpha(continuous, x: 4, y: 4) < 8 && alpha(continuous, x: 395, y: 315) < 8 &&
+              alpha(continuous, x: 4, y: 315) > 247 && alpha(continuous, x: 395, y: 4) > 247,
+              "Selective curves follow Quartz profiles while keeping the other corners square (\(circleEdge), \(continuousEdge))")
+    }
+
     private func reveal() {
         guard let hwnd = window.nativeWindowHandle?.assumingMemoryBound(to: HWND__.self),
               GetForegroundWindow() == hwnd, IsZoomed(hwnd), MonitorFromWindow(hwnd, DWORD(MONITOR_DEFAULTTOPRIMARY)) ==
@@ -32,6 +84,8 @@ final class LayerTransactionChecks: NSApplicationDelegate {
             finish()
             return
         }
+        checkCorners()
+        checkCornerRaster()
         let start = NSRect(x: 0, y: 0, width: 60, height: 85)
         let end = page.bounds
         CATransaction.begin()
@@ -42,6 +96,9 @@ final class LayerTransactionChecks: NSApplicationDelegate {
         check(completions.isEmpty && page.layer?.mask != nil, "nested reveal stays attached until the enclosing transaction commits")
         CATransaction.commit()
         check(red(at: 25) && !red(at: 130), "original reveal clips pixels to the source edge")
+        check(page.layer?.mask?.maskedCorners == page.layer?.maskedCorners &&
+              !red(at: 1, y: 1) && red(at: 1, y: 83),
+              "Original reveal carries the page’s selected corners during motion")
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(210)) {
             self.check(self.red(at: 130) && !self.red(at: 235) && self.completions.isEmpty,
                        "the native rounded-mask path exposes intermediate page pixels")
@@ -142,12 +199,12 @@ final class LayerTransactionChecks: NSApplicationDelegate {
         }
     }
 
-    private func red(at x: CGFloat) -> Bool {
+    private func red(at x: CGFloat, y: CGFloat = 30) -> Bool {
         guard let hwnd = window.nativeWindowHandle?.assumingMemoryBound(to: HWND__.self) else { return false }
         _ = UpdateWindow(hwnd)
         guard let dc = GetDC(hwnd) else { return false }
         defer { _ = ReleaseDC(hwnd, dc) }
-        let point = page.convert(NSPoint(x: x, y: 30), to: nil)
+        let point = page.convert(NSPoint(x: x, y: y), to: nil)
         let scale = window.backingScaleFactor
         let color = GetPixel(dc, Int32((point.x * scale).rounded()), Int32(((window.frame.height - point.y) * scale).rounded()))
         return color & 255 > 200 && (color >> 8) & 255 < 100
@@ -156,7 +213,7 @@ final class LayerTransactionChecks: NSApplicationDelegate {
     private func check(_ passed: Bool, _ label: String) { results.append((passed ? "PASS " : "FAIL ") + label) }
 
     private func finish() {
-        let success = results.count == 13 && results.allSatisfy { $0.hasPrefix("PASS ") }
+        let success = results.count == 17 && results.allSatisfy { $0.hasPrefix("PASS ") }
         if success { results.append("PASS framework integration finished") }
         let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
         try? (results.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)

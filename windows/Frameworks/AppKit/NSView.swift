@@ -641,7 +641,9 @@ open class NSView: NSResponder {
             return clip.intersection(visualRect(rect))
         }
         var boundsClip: Int32?
-        if visualTransform != nil, clipsToBounds || layer?.masksToBounds == true, let pushBoundsClip {
+        let clipsRoundedCorners = layer?.masksToBounds == true && layer?.roundsCorners == true
+        if clipsRoundedCorners || (visualTransform != nil && (clipsToBounds || layer?.masksToBounds == true)),
+           let pushBoundsClip {
             guard let state = pushBoundsClip(self) else { return false }
             boundsClip = state
         }
@@ -656,7 +658,7 @@ open class NSView: NSResponder {
         if !intersection.isEmpty, opacity > 0 {
             drawMaterial?(self, rect, intersection, opacity)
             if let layer, layer.backgroundColor != nil || layer.borderColor != nil {
-                if visualTransform != nil, let drawBacking {
+                if visualTransform != nil || layer.usesCustomCornerPath, let drawBacking {
                     drawBacking(self, intersection, opacity)
                 } else {
                     drawLayer(NSViewLayerSnapshot(rect: rect, clip: clip, fill: layer.backgroundColor.map(NSColor.init(cgColor:)),

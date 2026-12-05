@@ -17,9 +17,7 @@ enum PageRevealMotion {
         // The moving edge is the card's edge, rounded like it.
         mask.cornerRadius = layer.cornerRadius
         mask.cornerCurve = .continuous
-        #if !os(Windows)
         mask.maskedCorners = layer.maskedCorners
-        #endif
         mask.frame = end
         layer.mask = mask
         CATransaction.setCompletionBlock { [weak layer, weak mask] in

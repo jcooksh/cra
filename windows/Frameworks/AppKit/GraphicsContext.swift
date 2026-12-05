@@ -93,23 +93,14 @@ public final class NSGraphicsContext {
             context.setAlpha(opacity)
             if let color = layer.backgroundColor {
                 context.setFillColor(color)
-                if let path = roundedBounds(view.bounds, layer: layer) {
+                if let path = layer.cornerPath(in: view.bounds) {
                     context.addPath(path)
                     context.fillPath()
                 } else {
                     context.fill(view.bounds)
                 }
             }
-            let width = layer.borderWidth
-            let inset = view.bounds.insetBy(dx: width / 2, dy: width / 2)
-            if let border = layer.borderColor, width.isFinite, width > 0, !inset.isEmpty {
-                let radius = max(0, min(layer.cornerRadius, min(view.bounds.width, view.bounds.height) / 2) - width / 2)
-                let path = CGPath(roundedRect: inset, cornerWidth: radius, cornerHeight: radius, transform: nil)
-                context.setStrokeColor(border)
-                context.setLineWidth(width)
-                context.addPath(path)
-                context.strokePath()
-            }
+            paintBorder(layer, bounds: view.bounds, context: context)
         }
     }
 
@@ -119,7 +110,7 @@ public final class NSGraphicsContext {
         guard let transform = deviceTransform(of: view, windowHeight: windowHeight, scale: scale) else { return }
         WindowsCoreGraphics.draw(in: dc, clip: clip, transform: transform) { context in
             if let owner = view.layer, owner.masksToBounds {
-                if let rounded = roundedBounds(view.bounds, layer: owner) { context.clip(to: rounded) }
+                if let rounded = owner.cornerPath(in: view.bounds) { context.clip(to: rounded) }
                 else { context.clip(to: view.bounds) }
             }
             if let owner = view.layer {
@@ -159,7 +150,7 @@ public final class NSGraphicsContext {
 
     private static func paintLayerBody(_ layer: CALayer, bounds: CGRect, opacity: CGFloat, flipped: Bool, context: CGContext) {
         context.setAlpha(opacity)
-        let rounded = roundedBounds(bounds, layer: layer)
+        let rounded = layer.cornerPath(in: bounds)
         if layer.masksToBounds {
             if let rounded { context.clip(to: rounded) }
             else { context.clip(to: bounds) }
@@ -173,6 +164,7 @@ public final class NSGraphicsContext {
         }
         paintGradient(layer, in: bounds, flipped: flipped, opacity: opacity, context: context)
         paintBitmap(layer, in: bounds, flipped: flipped, opacity: opacity, context: context)
+        context.saveGState()
         context.translateBy(x: -layer.bounds.minX, y: -layer.bounds.minY)
         if let shape = layer as? CAShapeLayer, let path = shape.path {
             if let fill = shape.fillColor {
@@ -188,9 +180,12 @@ public final class NSGraphicsContext {
                 context.strokePath()
             }
         }
-        guard let sublayers = layer.sublayerPlacement(in: bounds.size, transform: layer.presentationSublayerTransform) else { return }
-        context.concatenate(sublayers)
-        for child in layer.orderedSublayers { paintLayers(child, in: context, opacity: opacity, flipped: flipped) }
+        if let sublayers = layer.sublayerPlacement(in: bounds.size, transform: layer.presentationSublayerTransform) {
+            context.concatenate(sublayers)
+            for child in layer.orderedSublayers { paintLayers(child, in: context, opacity: opacity, flipped: flipped) }
+        }
+        context.restoreGState()
+        paintBorder(layer, bounds: bounds, context: context)
     }
 
     private static func paintMaskedLayer(_ layer: CALayer, mask: CALayer, bounds: CGRect, opacity: CGFloat,
@@ -230,7 +225,7 @@ public final class NSGraphicsContext {
               let raster = gradient.raster(in: bounds, transform: context.ctm, flipped: flipped) else { return }
         context.saveGState()
         defer { context.restoreGState() }
-        if let rounded = roundedBounds(bounds, layer: layer) { context.clip(to: rounded) }
+        if let rounded = layer.cornerPath(in: bounds) { context.clip(to: rounded) }
         drawLayerPixels(raster.pixels, size: raster.size, bounds: bounds, flipped: flipped, opacity: opacity, context: context)
     }
 
@@ -250,9 +245,17 @@ public final class NSGraphicsContext {
         }
     }
 
-    private static func roundedBounds(_ bounds: CGRect, layer: CALayer) -> CGPath? {
-        let radius = min(layer.cornerRadius, min(bounds.width, bounds.height) / 2)
-        return radius > 0 ? CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil) : nil
+    private static func paintBorder(_ layer: CALayer, bounds: CGRect, context: CGContext) {
+        let width = layer.borderWidth
+        guard let border = layer.borderColor, width.isFinite, width > 0 else { return }
+        let inset = width / 2
+        let rect = bounds.insetBy(dx: inset, dy: inset)
+        guard !rect.isEmpty else { return }
+        let path = layer.cornerPath(in: bounds, inset: inset) ?? CGPath(rect: rect, transform: nil)
+        context.setStrokeColor(border)
+        context.setLineWidth(width)
+        context.addPath(path)
+        context.strokePath()
     }
 
     private static func paintBitmap(_ layer: CALayer, in bounds: CGRect, flipped: Bool, opacity: CGFloat, context: CGContext) {
@@ -260,7 +263,7 @@ public final class NSGraphicsContext {
         context.saveGState()
         defer { context.restoreGState() }
         if layer.masksToBounds {
-            if let rounded = roundedBounds(bounds, layer: layer) { context.clip(to: rounded) }
+            if let rounded = layer.cornerPath(in: bounds) { context.clip(to: rounded) }
             else { context.clip(to: bounds) }
         }
         orientBitmap(in: context, bounds: bounds, flipped: flipped)
@@ -282,7 +285,7 @@ public final class NSGraphicsContext {
         } else {
             let bounds = CGRect(origin: .zero, size: frame.size)
             path = (mask.backgroundColor?.alpha ?? 0) > 0 && !bounds.isEmpty
-                ? CGPath(roundedRect: bounds, cornerWidth: mask.cornerRadius, cornerHeight: mask.cornerRadius, transform: nil) : nil
+                ? mask.cornerPath(in: bounds) ?? CGPath(rect: bounds, transform: nil) : nil
             fillRule = .winding
         }
         return graphicsRegion(!mask.isHidden && mask.presentationOpacity > 0 ? path : nil,
@@ -312,10 +315,11 @@ public final class NSGraphicsContext {
         return pushRegion(region, in: dc)
     }
 
-    static func pushBoundsClip(_ view: NSView, in dc: UnsafeMutableRawPointer, windowHeight: CGFloat, scale: CGFloat) -> Int32? {
-        guard let transform = deviceTransform(of: view, windowHeight: windowHeight, scale: scale) else { return nil }
-        let radius = view.layer?.masksToBounds == true ? view.layer?.cornerRadius ?? 0 : 0
-        let path = CGPath(roundedRect: view.bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    static func pushBoundsClip(_ view: NSView, in dc: UnsafeMutableRawPointer, windowHeight: CGFloat, scale: CGFloat,
+                               composited: Bool = true) -> Int32? {
+        guard let transform = deviceTransform(of: view, windowHeight: windowHeight, scale: scale, composited: composited) else { return nil }
+        let rounded = view.layer.flatMap { $0.masksToBounds ? $0.cornerPath(in: view.bounds) : nil }
+        let path = rounded ?? CGPath(rect: view.bounds, transform: nil)
         guard let region = graphicsRegion(path, transform: transform, fillRule: .winding) else { return nil }
         return pushRegion(region, in: dc)
     }
