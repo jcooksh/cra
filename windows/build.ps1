@@ -462,6 +462,16 @@ if ($IncludeTranslatedControls) {
         Copy-CraSwiftRuntime $swift $dragDestinationProof $appOutput
         Write-Host "Built $dragDestinationProof with the original sidebar drop parser and a native OLE source."
 
+        $dragSessionSources = @(
+            (Join-Path $PSScriptRoot 'Tests/DragSource/main.swift')
+            (Join-Path $repo 'Sources/Cra/UI/Sidebar/SidebarDropPasteboard.swift')
+        )
+        $dragSessionProof = Join-Path $appOutput 'CraDragSourceTests.exe'
+        & $swift @common -whole-module-optimization -emit-executable -module-name CraDragSourceTests `
+            -o $dragSessionProof @dragSessionSources @coreArguments @objects @frameworkObjects @system
+        Copy-CraSwiftRuntime $swift $dragSessionProof $appOutput
+        Write-Host "Built $dragSessionProof with the original sidebar drag payload and reorder policies."
+
         $airTrafficSources = @('App/CraCoreExports', 'UI/SpaceMenuTitle',
             'UI/Settings/AirTrafficControlView', 'UI/Settings/AirTrafficControlRouteField' |
             ForEach-Object { Join-Path $repo "Sources/Cra/$_.swift" })

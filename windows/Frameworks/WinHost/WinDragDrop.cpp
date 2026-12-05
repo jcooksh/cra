@@ -161,7 +161,7 @@ public:
         lastEffect_ = effect & kDropEffects;
         NotifyMove(cursor);
         if (lastEffect_ && !(lastEffect_ & EffectsFor(lastTarget_))) {
-            SetCursor(LoadCursorW(nullptr, IDC_NO));
+            SetCursor(LoadCursor(nullptr, IDC_NO));
             return S_OK;
         }
         return DRAGDROP_S_USEDEFAULTCURSORS;

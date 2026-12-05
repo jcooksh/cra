@@ -300,6 +300,120 @@ int Drive(DWORD process, HWND requested, const std::wstring &file) {
     return success ? 0 : 1;
 }
 
+class ExternalAudit final : public OleObject<IDropTarget> {
+public:
+    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject *data, DWORD, POINTL, DWORD *effect) override {
+        ++entered;
+        FORMATETC sidebar{Registered(L"Cra.dk.kildahl.cra.sidebar-item"), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        STGMEDIUM medium{};
+        if (data && SUCCEEDED(data->GetData(&sidebar, &medium))) {
+            privatePayload = true;
+            ReleaseStgMedium(&medium);
+        }
+        *effect &= DROPEFFECT_COPY;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL, DWORD *effect) override {
+        *effect &= DROPEFFECT_COPY;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DragLeave() override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE Drop(IDataObject *, DWORD, POINTL, DWORD *effect) override {
+        dropped = true;
+        *effect &= DROPEFFECT_COPY;
+        return S_OK;
+    }
+
+    int entered = 0;
+    bool privatePayload = false;
+    bool dropped = false;
+};
+
+int DriveLocal(DWORD process, HWND target) {
+    DWORD owner = 0;
+    GetWindowThreadProcessId(target, &owner);
+    wchar_t title[80]{};
+    GetWindowTextW(target, title, ARRAYSIZE(title));
+    if (owner != process || GetForegroundWindow() != target || wcscmp(title, L"Cra AppKit drag source fixture")) return 2;
+
+    RECT bounds{};
+    if (!GetClientRect(target, &bounds) || bounds.right < 300 || bounds.bottom < 200) return 2;
+    const auto point = [&](int x, int y) {
+        POINT result{bounds.right * x / 100, bounds.bottom * y / 100};
+        ClientToScreen(target, &result);
+        return result;
+    };
+    const auto outside = point(94, 48);
+    WNDCLASSW auditClass{};
+    auditClass.lpfnWndProc = DefWindowProcW;
+    auditClass.hInstance = GetModuleHandleW(nullptr);
+    auditClass.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    auditClass.lpszClassName = L"CraExternalDropAudit";
+    if (!RegisterClassW(&auditClass)) return 2;
+    const auto external = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                                         auditClass.lpszClassName, L"External drop audit", WS_POPUP,
+                                         outside.x - 28, outside.y - 28, 56, 56,
+                                         nullptr, nullptr, auditClass.hInstance, nullptr);
+    if (!external) return 2;
+    ComPtr<ExternalAudit> audit;
+    audit.Attach(new ExternalAudit());
+    if (FAILED(RegisterDragDrop(external, audit.Get()))) {
+        DestroyWindow(external);
+        return 2;
+    }
+    ShowWindow(external, SW_SHOWNA);
+
+    POINT pointer{};
+    GetCursorPos(&pointer);
+    const Fixture fixture{target, target, {}, {}, {}};
+    std::atomic<bool> finished = false;
+    bool success = true;
+    std::thread worker([&] {
+        const auto drag = [&](POINT start, POINT next, POINT end, HWND endWindow, bool copy, bool cancel) {
+            if (!MoveWithin(fixture, start, target) || !Mouse(MOUSEEVENTF_LEFTDOWN)) return false;
+            Sleep(100);
+            if (copy) Key(VK_CONTROL, false);
+            bool moved = MoveWithin(fixture, next, target);
+            Sleep(150);
+            moved = moved && MoveWithin(fixture, end, endWindow);
+            Sleep(170);
+            if (cancel && OwnsForeground(fixture)) {
+                Key(VK_ESCAPE, false);
+                Sleep(65);
+                Key(VK_ESCAPE, true);
+                Sleep(80);
+            }
+            Mouse(MOUSEEVENTF_LEFTUP);
+            Sleep(90);
+            if (copy) Key(VK_CONTROL, true);
+            Sleep(120);
+            return moved;
+        };
+        success &= drag(point(12, 24), point(16, 24), point(50, 24), target, false, false);
+        success &= drag(point(12, 72), point(16, 72), point(50, 72), target, false, false);
+        success &= drag(point(12, 24), point(16, 24), point(50, 24), target, true, false);
+        success &= drag(point(12, 24), point(16, 24), point(50, 24), target, false, true);
+        success &= drag(point(12, 24), point(16, 24), outside, external, false, false);
+        finished = true;
+    });
+    while (!finished) {
+        MSG message;
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        Sleep(5);
+    }
+    worker.join();
+    RevokeDragDrop(external);
+    DestroyWindow(external);
+    if (GetForegroundWindow() == target) SetCursorPos(pointer.x, pointer.y);
+    printf("%s physical input reached each original AppKit drag fixture\n", success ? "PASS" : "FAIL");
+    const bool guardPassed = audit->entered > 0 && !audit->privatePayload && !audit->dropped;
+    printf("%s external native OLE target cannot read or take a private sidebar row\n", guardPassed ? "PASS" : "FAIL");
+    return success && guardPassed ? 0 : 1;
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t **argv) {
@@ -313,8 +427,9 @@ int wmain(int argc, wchar_t **argv) {
         printf("FAIL OLE source initialization HRESULT=0x%08lx\n", static_cast<unsigned long>(apartment));
         return 2;
     }
-    const int result = Drive(wcstoul(argv[1], nullptr, 10),
-                             reinterpret_cast<HWND>(wcstoull(argv[2], nullptr, 10)), argv[3]);
+    const DWORD process = wcstoul(argv[1], nullptr, 10);
+    const HWND target = reinterpret_cast<HWND>(wcstoull(argv[2], nullptr, 10));
+    const int result = wcscmp(argv[3], L"--source") == 0 ? DriveLocal(process, target) : Drive(process, target, argv[3]);
     OleUninitialize();
     return result;
 }
