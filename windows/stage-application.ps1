@@ -11,6 +11,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 . (Join-Path $PSScriptRoot 'SwiftToolchain.ps1')
+. (Join-Path $PSScriptRoot 'ChromiumRuntime.ps1')
 
 $engine = (Get-Item -LiteralPath $EngineDirectory).FullName
 $launcher = (Get-Item -LiteralPath $LauncherDirectory).FullName
@@ -18,8 +19,8 @@ $application = (Get-Item -LiteralPath $ApplicationDirectory).FullName
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 if (Test-Path -LiteralPath $destination) { throw 'Use a new staging directory for each application build.' }
 
-# Use Chromium's flat layout. Its module loader checks a Chromium-version
-# subdirectory first, then falls back to DLLs alongside the executable.
+# Windows resolves the host's private chrome_elf assembly before its entry point.
+$manifest = Get-CraChromiumAssemblyManifest (Join-Path $engine 'chrome.exe')
 $requiredEngineFiles = @('chrome.exe', 'chrome.dll', 'chrome_elf.dll', 'icudtl.dat',
     'chrome_100_percent.pak', 'resources.pak', 'locales/en-US.pak')
 foreach ($file in $requiredEngineFiles) {
@@ -49,6 +50,7 @@ try {
     Get-ChildItem -LiteralPath $launcher -File | Copy-Item -Destination $stage
     Copy-Item -LiteralPath $appDLL -Destination $stage
     Copy-Item -LiteralPath (Join-Path $engine 'chrome.exe') -Destination (Join-Path $stage 'CraHost.exe')
+    Copy-Item -LiteralPath $manifest -Destination $stage
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination (Join-Path $stage 'Cra-LICENSE.txt')
 
     # Native runtime resources from Chromium's chrome.release. Different GN

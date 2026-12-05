@@ -15,6 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 . (Join-Path $PSScriptRoot 'ReleaseFeed.ps1')
+. (Join-Path $PSScriptRoot 'ChromiumRuntime.ps1')
 
 $app = (Get-Item -LiteralPath $AppDirectory).FullName
 foreach ($file in @('Cra.exe', 'CraHost.exe', 'CraApp.dll', 'chrome.dll', 'chrome_elf.dll', 'velopack_libc.dll')) {
@@ -22,6 +23,7 @@ foreach ($file in @('Cra.exe', 'CraHost.exe', 'CraApp.dll', 'chrome.dll', 'chrom
         throw "The staged Windows browser is missing $file."
     }
 }
+$null = Get-CraChromiumAssemblyManifest (Join-Path $app 'CraHost.exe')
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 if (Test-Path -LiteralPath $destination) { throw 'Use a new output directory for each release.' }
 if (!$env:CRA_WINDOWS_FEED_PRIVATE_KEY) { throw 'The release requires a signed update feed.' }
