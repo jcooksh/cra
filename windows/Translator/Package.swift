@@ -14,8 +14,8 @@ let package = Package(
                 .product(name: "SwiftSyntax", package: "swift-syntax")
             ],
             path: ".",
-            exclude: ["Package.swift"],
-            sources: ["main.swift", "DisplayLink.swift"]
+            exclude: ["Package.swift", "Tests"],
+            sources: ["main.swift", "DisplayLink.swift", "ApplicationActions.swift"]
         )
     ],
     swiftLanguageModes: [.v5]

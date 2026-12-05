@@ -156,28 +156,35 @@ if ($application) {
     $appInputs = @($app)
     if ($FullCore) {
         $appInputs = @(foreach ($file in $app) {
-            $adaptation = if (Select-String -LiteralPath $file -Pattern '^\s*import\s+Carbon\.HIToolbox\s*$' -Quiet) {
-                '--adapt-carbon-import'
-            } elseif (Select-String -LiteralPath $file -Pattern '^\s*import\s+IOKit\.ps\s*$' -Quiet) {
-                '--adapt-power-source-import'
-            } elseif ($file -eq (Join-Path $repo 'Sources/Cra/App/NewestCopy.swift')) {
-                '--adapt-newest-copy-signing'
-            } elseif ($file -eq (Join-Path $repo 'Sources/Cra/UI/SiteControlCenterMenu.swift')) {
-                '--translate-selectors'
+            if ($file -eq $loopSource) {
+                $loopObserver
+            } else {
+                $adaptation = if ($file -eq (Join-Path $repo 'Sources/Cra/App/NewestCopy.swift')) {
+                    '--adapt-newest-copy-signing'
+                } elseif (Select-String -LiteralPath $file -Pattern '#\s*selector\b|^\s*import\s+(Carbon\.HIToolbox|IOKit\.ps)\s*$' -Quiet) {
+                    '--prepare-application'
+                }
+                if ($adaptation) {
+                    $relative = [IO.Path]::GetRelativePath($repo, $file)
+                    $translated = Join-Path $audit "generated/$relative"
+                    $null = New-Item -ItemType Directory -Force -Path (Split-Path $translated)
+                    if ($adaptation -eq '--prepare-application') {
+                        & $TranslatorExecutable $adaptation $file $translated
+                    } else {
+                        & $TranslatorExecutable $adaptation $file $translated | Out-Host
+                        $translated
+                    }
+                } else { $file }
             }
-            if ($adaptation) {
-                $relative = [IO.Path]::GetRelativePath($repo, $file)
-                $translated = Join-Path $audit "generated/$relative"
-                $null = New-Item -ItemType Directory -Force -Path (Split-Path $translated)
-                & $TranslatorExecutable $adaptation $file $translated | Out-Host
-                $translated
-            } elseif ($file -eq $loopSource) { $loopObserver } else { $file }
         })
         $appInputs += Get-SwiftSources (Join-Path $frameworks 'AppSupport')
     }
     $appInputs += Join-Path $frameworks 'FoundationSupport/RectangleIntersection.swift'
-    $appInputs | ForEach-Object { '"{0}"' -f ($_.Replace('\', '/')) } |
-        Set-Content -LiteralPath $appList -Encoding utf8
+    $appResponse = ($appInputs | ForEach-Object { '"{0}"' -f ($_.Replace('\', '/')) }) -join [Environment]::NewLine
+    $appResponse += [Environment]::NewLine
+    if (!(Test-Path -LiteralPath $appList) -or [IO.File]::ReadAllText($appList) -cne $appResponse) {
+        [IO.File]::WriteAllText($appList, $appResponse)
+    }
 }
 
 if ($application) {

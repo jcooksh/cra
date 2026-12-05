@@ -82,9 +82,11 @@ private final class CompatibilityEdits: SyntaxVisitor {
     private var usedAttributes: Set<Int> = []
     private var edits: [Edit] = []
     private let fileName: String
+    private let prepareApplication: Bool
     private let locations: SourceLocationConverter
 
-    init(tree: SourceFileSyntax, file: String) {
+    init(tree: SourceFileSyntax, file: String, prepareApplication: Bool = false) {
+        self.prepareApplication = prepareApplication
         locations = SourceLocationConverter(fileName: file, tree: tree)
         fileName = URL(fileURLWithPath: file).lastPathComponent
         super.init(viewMode: .sourceAccurate)
@@ -95,52 +97,58 @@ private final class CompatibilityEdits: SyntaxVisitor {
         errors.append("\(location.file):\(location.line):\(location.column): \(message)")
     }
 
+    override func visit(_ node: ImportDeclSyntax) -> SyntaxVisitorContinueKind {
+        guard prepareApplication, node.importKindSpecifier == nil else { return .visitChildren }
+        switch node.path.trimmedDescription {
+        case "Carbon.HIToolbox": edits.append(Edit(node.path, "Carbon"))
+        case "IOKit.ps": edits.append(Edit(node.path, "IOKitPowerSources"))
+        default: break
+        }
+        return .skipChildren
+    }
+
+    override func visit(_ node: IfConfigDeclSyntax) -> SyntaxVisitorContinueKind {
+        guard prepareApplication else { return .visitChildren }
+        for clause in node.clauses {
+            switch clause.condition?.trimmedDescription {
+            case "os(macOS)", "!os(Windows)", "canImport(ObjectiveC)":
+                continue
+            case "os(Windows)", "!os(macOS)", "!canImport(ObjectiveC)", nil:
+                if let elements = clause.elements { walk(elements) }
+            default:
+                break
+            }
+            break
+        }
+        return .skipChildren
+    }
+
     override func visit(_ node: AttributeSyntax) -> SyntaxVisitorContinueKind {
         let name = node.attributeName.trimmedDescription
         if name == "objc" {
             attributes[node.positionAfterSkippingLeadingTrivia.utf8Offset] = node
         } else if ["objcMembers", "IBAction", "IBOutlet", "IBInspectable"].contains(name) {
-            report(node, "Unsupported Objective-C attribute @\(name)")
+            if !prepareApplication { report(node, "Unsupported Objective-C attribute @\(name)") }
         }
         return .visitChildren
     }
 
     override func visit(_ node: MacroExpansionExprSyntax) -> SyntaxVisitorContinueKind {
         guard node.macroName.text == "selector" else { return .visitChildren }
-        guard node.arguments.count == 1, let argument = node.arguments.first, argument.label == nil,
-              let method = argument.expression.as(DeclReferenceExprSyntax.self), method.argumentNames == nil else {
-            report(node, "Expected an unqualified Swift instance method for the selector")
-            return .skipChildren
-        }
-        if let display = matchDisplayLinkSelector(node, method: method.baseName.text) {
+        if let match = matchApplicationAction(node), prepareApplication || match.attribute != nil {
+            if let attribute = match.attribute {
+                usedAttributes.insert(attribute.positionAfterSkippingLeadingTrivia.utf8Offset)
+            }
+            edits.append(Edit(node, match.replacement))
+        } else if node.arguments.count == 1, let argument = node.arguments.first, argument.label == nil,
+                  let method = argument.expression.as(DeclReferenceExprSyntax.self),
+                  method.argumentNames == nil || method.argumentNames?.arguments.map({ $0.name.text }) == ["_"],
+                  let display = matchDisplayLinkSelector(node, method: method.baseName.text) {
             usedAttributes.insert(display.attribute.positionAfterSkippingLeadingTrivia.utf8Offset)
             edits.append(Edit(node, display.replacement))
-            return .skipChildren
+        } else if !prepareApplication {
+            report(node, "Unsupported selector. Expected a typed NSButton or NSMenuItem action, or an NSView display link")
         }
-
-        if let menu = matchMenuItemSelector(node, method: method.baseName.text) {
-            usedAttributes.insert(menu.attribute.positionAfterSkippingLeadingTrivia.utf8Offset)
-            edits.append(Edit(node, "AppKit.Selector(\(menu.owner).self) { target in target.\(method.baseName.trimmedDescription)() }"))
-            return .skipChildren
-        }
-
-        guard let sequence = node.parent?.parent?.as(SequenceExprSyntax.self),
-              let (targetName, _) = assignment(sequence), targetName == "action",
-              sequence.elements.last?.id == node.id,
-              let initializer = ancestor(InitializerDeclSyntax.self, from: Syntax(sequence)),
-              let owner = ancestor(ClassDeclSyntax.self, from: Syntax(initializer)),
-              owner.modifiers.contains(where: { $0.name.text == "final" }),
-              owner.inheritanceClause?.inheritedTypes.first?.type.as(IdentifierTypeSyntax.self)?.name.text == "NSButton",
-              hasSelfTarget(before: sequence, in: initializer),
-              let attribute = actionAttribute(named: method.baseName.text, in: owner) else {
-            report(node, "Unsupported selector. Expected a self-targeted NSButton or NSMenuItem action, or an NSView display link")
-            return .skipChildren
-        }
-
-        usedAttributes.insert(attribute.positionAfterSkippingLeadingTrivia.utf8Offset)
-        let methodName = method.baseName.trimmedDescription
-        let typeName = owner.name.trimmedDescription
-        edits.append(Edit(node, "AppKit.Selector(\(typeName).self) { target in target.\(methodName)() }"))
         return .skipChildren
     }
 
@@ -206,25 +214,6 @@ private final class CompatibilityEdits: SyntaxVisitor {
         return .visitChildren
     }
 
-    private func matchMenuItemSelector(_ selector: MacroExpansionExprSyntax, method: String)
-        -> (owner: String, attribute: AttributeSyntax)? {
-        guard let argument = selector.parent?.as(LabeledExprSyntax.self), argument.label?.text == "action",
-              let call = selector.parent?.parent?.parent?.as(FunctionCallExprSyntax.self),
-              call.calledExpression.trimmedDescription == "super.init",
-              call.arguments.map({ $0.label?.text }) == ["title", "action", "keyEquivalent"],
-              let initializer = ancestor(InitializerDeclSyntax.self, from: Syntax(call)),
-              let owner = ancestor(ClassDeclSyntax.self, from: Syntax(initializer)),
-              owner.modifiers.contains(where: { $0.name.text == "final" }),
-              owner.inheritanceClause?.inheritedTypes.first?.type.as(IdentifierTypeSyntax.self)?.name.text == "NSMenuItem",
-              let statements = initializer.body?.statements, statements.count >= 2,
-              statements.dropLast().last?.item.as(FunctionCallExprSyntax.self)?.id == call.id,
-              let target = statements.last?.item.as(SequenceExprSyntax.self),
-              let (name, value) = assignment(target), name == "target",
-              value.as(DeclReferenceExprSyntax.self)?.baseName.text == "self",
-              let attribute = actionAttribute(named: method, in: owner) else { return nil }
-        return (owner.name.trimmedDescription, attribute)
-    }
-
     private func anyObjectOperand(_ expression: ExprSyntax) -> String? {
         guard let sequence = expression.as(SequenceExprSyntax.self) else { return nil }
         let parts = Array(sequence.elements)
@@ -243,44 +232,21 @@ private final class CompatibilityEdits: SyntaxVisitor {
         return nil
     }
 
-    private func assignment(_ expression: SequenceExprSyntax) -> (name: String, value: ExprSyntax)? {
-        let elements = Array(expression.elements)
-        guard elements.count == 3, let ref = elements[0].as(DeclReferenceExprSyntax.self),
-              elements[1].is(AssignmentExprSyntax.self) else { return nil }
-        return (ref.baseName.text, elements[2])
-    }
-
-    /// Match the adjacent target/action statements that end the initializer.
-    /// A conditional target or further mutations require another translation rule.
-    private func hasSelfTarget(before action: SequenceExprSyntax, in initializer: InitializerDeclSyntax) -> Bool {
-        guard let body = initializer.body else { return false }
-        let statements = Array(body.statements)
-        guard statements.count >= 2, statements.last?.item.as(SequenceExprSyntax.self)?.id == action.id,
-              let target = statements[statements.count - 2].item.as(SequenceExprSyntax.self),
-              let (name, value) = assignment(target), name == "target" else { return false }
-        return value.as(DeclReferenceExprSyntax.self)?.baseName.text == "self"
-    }
-
-    private func actionAttribute(named name: String, in owner: ClassDeclSyntax) -> AttributeSyntax? {
-        let matching = owner.memberBlock.members.compactMap { $0.decl.as(FunctionDeclSyntax.self) }.filter { $0.name.text == name }
-        guard matching.count == 1, let method = matching.first, method.body != nil,
-              method.signature.parameterClause.parameters.isEmpty, method.signature.effectSpecifiers == nil,
-              method.signature.returnClause == nil, method.genericParameterClause == nil,
-              !method.modifiers.contains(where: { ["class", "static"].contains($0.name.text) }) else { return nil }
-        return method.attributes.compactMap { $0.as(AttributeSyntax.self) }.first {
-            $0.attributeName.trimmedDescription == "objc" && $0.arguments == nil
-        }
-    }
-
     func translate(_ source: String, file: String) throws -> String {
-        for (offset, attribute) in attributes where !usedAttributes.contains(offset) {
+        for (offset, attribute) in attributes.sorted(by: { $0.key < $1.key })
+        where !prepareApplication && !usedAttributes.contains(offset) {
             report(attribute, "Unsupported @objc declaration without a translated selector")
         }
         guard errors.isEmpty else { throw TranslationError(message: errors.joined(separator: "\n")) }
         let replacements = edits + usedAttributes.compactMap { attributes[$0].map { Edit($0, "") } }
+        if prepareApplication, replacements.isEmpty { return source }
         var bytes = Array(source.utf8)
         for edit in replacements.sorted(by: { $0.range.lowerBound > $1.range.lowerBound }) {
-            bytes.replaceSubrange(edit.range, with: edit.replacement.utf8)
+            let removed = bytes[edit.range]
+            let newlines = prepareApplication ? removed.count(where: { $0 == 10 }) : 0
+            let ending = removed.contains(13) ? "\r\n" : "\n"
+            let replacement = edit.replacement + String(repeating: ending, count: newlines)
+            bytes.replaceSubrange(edit.range, with: replacement.utf8)
         }
         return "#sourceLocation(file: \(String(reflecting: file)), line: 1)\n"
             + String(decoding: bytes, as: UTF8.self) + "\n#sourceLocation()\n"
@@ -325,7 +291,8 @@ do {
     let extractSigning = args.first == "--extract-newest-copy-signing"
     let adaptLoopObserver = args.first == "--adapt-main-loop-observer"
     let translateSelectors = args.first == "--translate-selectors"
-    if extractSiteKey || adaptCarbon || adaptPower || adaptSigning || extractSigning || adaptLoopObserver || translateSelectors { args.removeFirst() }
+    let prepareApplication = args.first == "--prepare-application"
+    if extractSiteKey || adaptCarbon || adaptPower || adaptSigning || extractSigning || adaptLoopObserver || translateSelectors || prepareApplication { args.removeFirst() }
     guard args.count == 2 else {
         throw TranslationError(message: "Usage: translate-button-actions [mode] source.swift generated.swift")
     }
@@ -355,11 +322,18 @@ do {
         generated = "import CoreFoundation\n#sourceLocation(file: \(String(reflecting: input.path)), line: 1)\n"
             + source + "\n#sourceLocation()\n"
     } else {
-        let compatibility = CompatibilityEdits(tree: tree, file: input.path)
+        let compatibility = CompatibilityEdits(tree: tree, file: input.path, prepareApplication: prepareApplication)
         compatibility.walk(tree)
         generated = try compatibility.translate(source, file: input.path)
     }
-    try generated.write(to: output, atomically: true, encoding: .utf8)
+    if prepareApplication, generated == source {
+        print(input.path)
+    } else {
+        if (try? String(contentsOf: output, encoding: .utf8)) != generated {
+            try generated.write(to: output, atomically: true, encoding: .utf8)
+        }
+        if prepareApplication { print(output.path) }
+    }
 } catch {
     FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
     exit(1)
