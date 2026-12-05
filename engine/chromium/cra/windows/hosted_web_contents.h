@@ -36,6 +36,35 @@ __declspec(dllexport) int __cdecl CraNavigateHostedWebContents(
     enum CraPageNavigation action,
     const char* utf8_url);
 
+enum CraPageEvent {
+  CraPageNavigationStarted = 1,
+  CraPageLoadingStarted = 2,
+  CraPageCommitted = 3,
+  CraPageTitleChanged = 4,
+  CraPageLoadingStopped = 5,
+  CraPageLoadFinished = 6,
+  CraPageLoadFailed = 7,
+  CraPageClosed = 8,
+};
+
+// Strings are nullable and valid only during the callback. Status is the
+// HTTP status (load finished), the Chromium net error (load failed), or zero.
+typedef void(__cdecl* CraPageObserver)(void* context,
+                                     int event,
+                                     const char* url_utf8,
+                                     const char* title_utf8,
+                                     int can_back,
+                                     int can_forward,
+                                     int status);
+
+// Installs or clears an observer on Chromium's UI thread. A replacement or
+// release drops queued notifications for the old observer. The caller owns
+// context and keeps it live until it clears the observer or releases the page.
+__declspec(dllexport) int __cdecl CraObserveHostedWebContents(
+    CraWindowsPage* page,
+    void* context,
+    CraPageObserver callback);
+
 // Requests a normal Chromium tab close, including any beforeunload prompt.
 __declspec(dllexport) void __cdecl CraCloseHostedWebContents(CraWindowsPage* page);
 

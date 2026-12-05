@@ -1,10 +1,15 @@
 #include "cra/windows/hosted_web_contents.h"
 
 #include <memory>
+#include <string>
 #include <utility>
 
 #include "base/files/file_path.h"
+#include "base/functional/bind.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/cra_engine_hooks.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
@@ -17,19 +22,137 @@
 #include "chrome/browser/ui/unload_controller.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/reload_type.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "cra/hosted_browser.h"
+#include "net/base/net_errors.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/views/controls/webview/cra_hosted_page.h"
 #include "url/gurl.h"
 
-struct CraWindowsPage {
-  explicit CraWindowsPage(base::WeakPtr<content::WebContents> page)
-      : contents(std::move(page)) {}
+struct CraWindowsPage final : public content::WebContentsObserver {
+  explicit CraWindowsPage(content::WebContents* page);
+  ~CraWindowsPage() override;
+
+  void SetObserver(void* context, CraPageObserver callback);
+  void DidStartNavigation(content::NavigationHandle* handle) override;
+  void DidFinishNavigation(content::NavigationHandle* handle) override;
+  void DidStartLoading() override;
+  void DidStopLoading() override;
+  void DidFinishLoad(content::RenderFrameHost* frame, const GURL& url) override;
+  void TitleWasSet(content::NavigationEntry* entry) override;
+  void WebContentsDestroyed() override;
 
   base::WeakPtr<content::WebContents> contents;
+
+ private:
+  struct Event {
+    int kind;
+    std::string url;
+    std::string title;
+    bool can_back;
+    bool can_forward;
+    int status;
+  };
+
+  void Notify(CraPageEvent kind, const GURL* target = nullptr, int status = 0);
+  void Deliver(Event event);
+
+  raw_ptr<void> context_ = nullptr;
+  CraPageObserver observer_ = nullptr;
+  base::WeakPtrFactory<CraWindowsPage> weak_factory_{this};
 };
+
+CraWindowsPage::CraWindowsPage(content::WebContents* page)
+    : content::WebContentsObserver(page), contents(page->GetWeakPtr()) {}
+
+CraWindowsPage::~CraWindowsPage() = default;
+
+void CraWindowsPage::SetObserver(void* context, CraPageObserver callback) {
+  weak_factory_.InvalidateWeakPtrs();
+  context_ = callback ? context : nullptr;
+  observer_ = callback;
+}
+
+void CraWindowsPage::DidStartNavigation(content::NavigationHandle* handle) {
+  if (handle->IsInPrimaryMainFrame() && !handle->IsSameDocument()) {
+    Notify(CraPageNavigationStarted, &handle->GetURL());
+  }
+}
+
+void CraWindowsPage::DidFinishNavigation(content::NavigationHandle* handle) {
+  if (!handle->IsInPrimaryMainFrame()) {
+    return;
+  }
+  if (handle->HasCommitted()) {
+    Notify(CraPageCommitted);
+  }
+  const int error = handle->GetNetErrorCode();
+  if (error != net::OK && error != net::ERR_ABORTED) {
+    Notify(CraPageLoadFailed, &handle->GetURL(), error);
+  }
+}
+
+void CraWindowsPage::DidStartLoading() {
+  Notify(CraPageLoadingStarted);
+}
+
+void CraWindowsPage::DidStopLoading() {
+  Notify(CraPageLoadingStopped);
+}
+
+void CraWindowsPage::DidFinishLoad(content::RenderFrameHost* frame,
+                                   const GURL& url) {
+  if (frame->IsInPrimaryMainFrame() && contents && !contents->IsBeingDestroyed()) {
+    auto* entry = contents->GetController().GetLastCommittedEntry();
+    Notify(CraPageLoadFinished, nullptr, entry ? entry->GetHttpStatusCode() : 0);
+  }
+}
+
+void CraWindowsPage::TitleWasSet(content::NavigationEntry* entry) {
+  Notify(CraPageTitleChanged);
+}
+
+void CraWindowsPage::WebContentsDestroyed() {
+  contents.reset();
+  Notify(CraPageClosed);
+}
+
+void CraWindowsPage::Notify(CraPageEvent kind,
+                             const GURL* target,
+                             int status) {
+  if (!observer_ || !base::SequencedTaskRunner::HasCurrentDefault()) {
+    return;
+  }
+  Event event{kind, {}, {}, false, false, status};
+  if (kind != CraPageClosed) {
+    if (!contents || contents->IsBeingDestroyed()) {
+      return;
+    }
+    event.url = (target ? *target : contents->GetVisibleURL()).spec();
+    event.title = base::UTF16ToUTF8(contents->GetTitle());
+    auto& navigation = contents->GetController();
+    event.can_back = navigation.CanGoBack();
+    event.can_forward = navigation.CanGoForward();
+  }
+  // App callbacks can release a page. Deliver after Chromium leaves its
+  // observer stack. Replacing the observer cancels older notifications.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&CraWindowsPage::Deliver,
+                                weak_factory_.GetWeakPtr(), std::move(event)));
+}
+
+void CraWindowsPage::Deliver(Event event) {
+  if (observer_ && (contents || event.kind == CraPageClosed)) {
+    observer_(context_.get(), event.kind, event.url.empty() ? nullptr : event.url.c_str(),
+              event.title.empty() ? nullptr : event.title.c_str(), event.can_back,
+              event.can_forward, event.status);
+  }
+}
 
 namespace {
 
@@ -86,7 +209,7 @@ CraWindowsPage* __cdecl CraCreateHostedWebContents(const wchar_t* profile_folder
   params.initially_hidden = true;
   auto page = content::WebContents::Create(params);
   page->SetUserData(views::CraHostedPageKey(), std::make_unique<base::SupportsUserData::Data>());
-  auto handle = std::make_unique<CraWindowsPage>(page->GetWeakPtr());
+  auto handle = std::make_unique<CraWindowsPage>(page.get());
   host->GetTabStripModel()->AppendWebContents(std::move(page), /*foreground=*/false);
   return handle->contents ? handle.release() : nullptr;
 }
@@ -138,6 +261,17 @@ int __cdecl CraNavigateHostedWebContents(CraWindowsPage* page,
       return 1;
   }
   return 0;
+}
+
+int __cdecl CraObserveHostedWebContents(CraWindowsPage* page,
+                                         void* context,
+                                         CraPageObserver callback) {
+  if (!page || !content::BrowserThread::CurrentlyOn(content::BrowserThread::UI) ||
+      (callback && !page->contents)) {
+    return 0;
+  }
+  page->SetObserver(context, callback);
+  return 1;
 }
 
 void __cdecl CraCloseHostedWebContents(CraWindowsPage* page) {
