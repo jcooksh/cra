@@ -18,6 +18,7 @@ param(
     [switch] $PluginFetch,
     [switch] $Fullscreen,
     [switch] $LinkMenu,
+    [switch] $TabMenu,
     [switch] $Appearance,
     [switch] $Editing,
     [switch] $Translation,
@@ -52,6 +53,7 @@ if (!$OnDesktop) {
     if ($LinkMenu) { $args += ' -LinkMenu' }
     if ($Appearance) { $args += ' -Appearance' }
     if ($Editing) { $args += ' -Editing' }
+    if ($TabMenu) { $args += ' -TabMenu' }
     if ($Translation) { $args += ' -Translation' }
     if ($ProfileLoads -and !$Privacy) { $args += ' -ProfileLoads' }
     $action = New-ScheduledTaskAction -Execute $pwsh -Argument $args -WorkingDirectory $app
@@ -217,6 +219,7 @@ try {
     if ($LinkMenu) { $env:CRA_HOSTED_LINK_MENU_CHECK = '1' }
     if ($Appearance) { $env:CRA_HOSTED_APPEARANCE_CHECK = '1' }
     if ($Editing) { $env:CRA_HOSTED_EDIT_CHECK = '1' }
+    if ($TabMenu) { $env:CRA_HOSTED_TAB_MENU_CHECK = '1' }
     if ($Translation) {
         $env:CRA_HOSTED_TRANSLATION_CHECK = '1'
         # Chromium suppresses the menu without a configured key. This fixture
@@ -233,6 +236,7 @@ try {
     $sandboxVerified = $false
     $focused = $false
     $linkMenuInvoked = $false
+    $tabMenuInvocations = 0
     $translationMenuInvoked = $false
     while ((Get-Date) -lt $deadline) {
         if (!$browser) {
@@ -282,6 +286,15 @@ try {
                 -BrowserPid $browser.Id *> (Join-Path $result 'menu-automation.log')
             $linkMenuInvoked = $true
         }
+        if ($TabMenu -and $browser -and !$browser.HasExited -and $tabMenuInvocations -lt 2) {
+            $request = Join-Path $result "tab-menu-$tabMenuInvocations.request"
+            if (Test-Path -LiteralPath $request) {
+                $title = (Get-Content -LiteralPath $request -Raw).Trim()
+                & powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -File (Join-Path $PSScriptRoot 'invoke-link-menu.ps1') `
+                    -BrowserPid $browser.Id -ItemName $title *> (Join-Path $result "tab-menu-$tabMenuInvocations.log")
+                $tabMenuInvocations++
+            }
+        }
         if ($Translation -and !$translationMenuInvoked -and $browser -and !$browser.HasExited -and
                 (Test-Path -LiteralPath (Join-Path $result 'translation-menu.request'))) {
             & powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -File (Join-Path $PSScriptRoot 'invoke-link-menu.ps1') `
@@ -304,6 +317,9 @@ try {
     }
     if ($Fullscreen -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Original tab-leave exitFullscreen restored' -Quiet)) {
         throw 'The browser did not report an actual HTML fullscreen entry and native tab-leave exit.'
+    }
+    if ($TabMenu -and ($tabMenuInvocations -ne 2 -or !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Original LinkMenu received' -Quiet))) {
+        throw 'Both foreground and background choices must reach the original tab delegate.'
     }
     if ($LinkMenu -and (!$linkMenuInvoked -or !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Native Chromium Little Window context action' -Quiet))) {
         throw 'The owned Chromium menu selection did not reach the original delegate.'

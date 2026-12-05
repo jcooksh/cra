@@ -47,7 +47,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, translation, appearance, editing, relaunch, updating, quitting }
+    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, translation, appearance, editing, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -85,6 +85,8 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var fullscreenVerified = false
     private var linkMenuStarted = false
     private var linkMenuVerified = false
+    private var tabMenuCount = 0
+    private var tabMenuShowing = false
     private var editingVerified = false
     private var appearanceVerified = false
     private var changedAppearance: [Int] = []
@@ -300,6 +302,10 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             verifyFullscreen(browser)
         case .linkMenu:
             showLinkMenu(browser)
+        case .tabMenu:
+            #if !CRA_INSTALLED_UPGRADE
+            showTabMenu()
+            #endif
         case .translation:
             #if CRA_INSTALLED_UPGRADE
             break
@@ -343,6 +349,10 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         phase = .updating
         upgrade?.activate(note: note, quit: finishUpgrade, fail: fail)
         #else
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_TAB_MENU_CHECK"] == "1", tabMenuCount < 2 {
+            phase = .tabMenu
+            return
+        }
         if ProcessInfo.processInfo.environment["CRA_HOSTED_TRANSLATION_CHECK"] == "1", !translationVerified {
             phase = .translation
             browser?.loadURL(translationURL.absoluteString)
@@ -538,6 +548,24 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     }
 
     #if !CRA_INSTALLED_UPGRADE
+    private func showTabMenu() {
+        guard !tabMenuShowing else { return }
+        guard let newTab = CraCEFRuntime.chromiumString(.openLinkInNewTab),
+              let lens = CraCEFRuntime.chromiumString(.searchLensForImage),
+              let web = CraCEFRuntime.chromiumString(.searchWebForImage),
+              let image = PageMenuLabels.imageSearch(lensLabel: lens.replacingOccurrences(of: "$1", with: "Google"),
+                                                     lensTemplate: lens, webTemplate: web),
+              PageMenuLabels.withoutMnemonics(image) == "Search Google for Image" else {
+            fail("Original image menu model could not read Chromium's installed English strings")
+            return
+        }
+        let item = LinkMenu.item(switchesToTab: tabMenuCount == 1, newTabTitle: newTab)
+        CraCEFRuntime.setLinkMenuTitle(item.title, opensInBackground: item.opensInBackground)
+        guard clickFixture(x: 0.85, y: 0.225, right: true) else { return }
+        tabMenuShowing = true
+        write(PageMenuLabels.withoutMnemonics(item.title), to: "tab-menu-\(tabMenuCount).request")
+    }
+
     private func translationCommand(_ browser: CraBrowser, _ method: String,
                                     parameters: String = "{}") -> PageTranslation? {
         var result: PageTranslation?
@@ -600,6 +628,20 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         completeChecks()
     }
     #endif
+
+    func browser(_ browser: CraBrowser, requestsNewTabWithURL url: String, inBackground background: Bool) {
+        guard phase == .tabMenu, browser === self.browser, tabMenuShowing else { return }
+        guard url == second.absoluteString, background == (tabMenuCount == 0) else {
+            fail("Native tab command returned incorrect URL or foreground setting")
+            return
+        }
+        tabMenuShowing = false
+        tabMenuCount += 1
+        if tabMenuCount == 2 {
+            note("PASS Original LinkMenu received foreground and background actions from the localized Chromium menu")
+            completeChecks()
+        }
+    }
 
     func browser(_ browser: CraBrowser, requestsWindowWithURL url: String, kind: CraLinkWindow) {
         guard phase == .linkMenu, browser === self.browser else { return }
