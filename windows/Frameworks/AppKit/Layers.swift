@@ -128,8 +128,9 @@ public struct NSViewLayerSnapshot {
 public final class NSAnimationContext {
     private static let threadKey = "Cra.AppKit.animation"
     public var duration: TimeInterval = 0.25
+    public var timingFunction: CAMediaTimingFunction?
 
-    fileprivate static var active: NSAnimationContext? {
+    static var active: NSAnimationContext? {
         Thread.current.threadDictionary[threadKey] as? NSAnimationContext
     }
 
@@ -151,6 +152,9 @@ public final class NSViewAnimator {
 
     public var alphaValue: CGFloat {
         get { view?.alphaValue ?? 0 }
-        set { view?.setAlpha(newValue, duration: NSAnimationContext.active?.duration ?? 0) }
+        set {
+            let context = NSAnimationContext.active
+            view?.setAlpha(newValue, duration: context?.duration ?? 0, timing: context?.timingFunction)
+        }
     }
 }

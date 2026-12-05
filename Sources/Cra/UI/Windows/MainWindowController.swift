@@ -7103,12 +7103,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let frame = findPanelFrame(page: page)
         guard find.parent === window, find.frame != frame else { return }
         guard followingToolbar else { find.setFrame(frame, display: true); return }
-        let out = shell.floatingToolbarCover > 0
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = out ? ToolbarAutoHide.revealDuration : ToolbarAutoHide.hideDuration
-            ctx.timingFunction = CAMediaTimingFunction(name: out ? .easeOut : .easeIn)
-            find.animator().setFrame(frame, display: true)
-        }
+        FindPanelMotion.move(find, to: frame, revealingToolbar: shell.floatingToolbarCover > 0)
     }
 
     /// For `cra://debug?findBar=<label>`: whether the find bar shows, and how far its panel is

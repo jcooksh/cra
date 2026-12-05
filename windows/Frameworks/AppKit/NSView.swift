@@ -83,6 +83,7 @@ open class NSView: NSResponder {
         let from: CGFloat
         let began: TimeInterval
         let duration: TimeInterval
+        let timing: CAMediaTimingFunction?
     }
 
     private var alpha: CGFloat = 1
@@ -465,13 +466,13 @@ open class NSView: NSResponder {
 
     public func animator() -> NSViewAnimator { NSViewAnimator(self) }
 
-    func setAlpha(_ value: CGFloat, duration: TimeInterval) {
+    func setAlpha(_ value: CGFloat, duration: TimeInterval, timing: CAMediaTimingFunction? = nil) {
         let next = value.isFinite ? min(1, max(0, value)) : 0
         guard next != alpha || (duration <= 0 && fade != nil) else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let from = presentationAlpha(at: now)
         alpha = next
-        fade = duration.isFinite && duration > 0 && from != next ? Fade(from: from, began: now, duration: duration) : nil
+        fade = duration.isFinite && duration > 0 && from != next ? Fade(from: from, began: now, duration: duration, timing: timing) : nil
         setNeedsDisplay(bounds)
     }
 
@@ -482,7 +483,7 @@ open class NSView: NSResponder {
             self.fade = nil
             return alpha
         }
-        return fade.from + (alpha - fade.from) * CGFloat(progress)
+        return fade.from + (alpha - fade.from) * CGFloat(fade.timing?.progress(at: progress) ?? progress)
     }
 
     func render(at now: TimeInterval, clip: NSRect, opacity: CGFloat,

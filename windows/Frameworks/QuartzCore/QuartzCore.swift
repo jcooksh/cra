@@ -2,3 +2,6 @@
 @_exported import class AppKit.CALayer
 @_exported import class AppKit.CADisplayLink
 @_exported import func AppKit.CACurrentMediaTime
+@_exported import class AppKit.CAMediaTimingFunction
+@_exported import struct AppKit.CAMediaTimingFunctionName
+@_exported import typealias AppKit.CFTimeInterval

@@ -114,6 +114,8 @@ open class NSWindow: NSResponder {
     }
 
     func platformWindowClosed() {
+        frameAnimation = nil
+        opacityAnimation = nil
         closingAttachment = true
         MainActor.assumeIsolated { endWindowModality() }
         closeWindowAttachments()
@@ -122,15 +124,23 @@ open class NSWindow: NSResponder {
 
     public private(set) var frame: NSRect
     public private(set) var backingScaleFactor: CGFloat = 1
+    var frameAnimation: WindowAnimation?
+    var opacityAnimation: WindowAnimation?
     private var opacity: CGFloat = 1
     open var alphaValue: CGFloat {
         get { opacity }
         set {
-            guard newValue.isFinite else { return }
-            opacity = min(1, max(0, newValue))
-            platformHost?.applyOpacity(opacity)
+            opacityAnimation = nil
+            applyAnimatedOpacity(newValue)
         }
     }
+
+    func applyAnimatedOpacity(_ value: CGFloat) {
+        guard value.isFinite else { return }
+        opacity = min(1, max(0, value))
+        platformHost?.applyOpacity(opacity)
+    }
+
     public private(set) var isVisible = false
     public private(set) var isKeyWindow = false
     #if os(Windows)

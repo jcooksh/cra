@@ -28,6 +28,11 @@ public extension NSWindow {
 
     /// Explicit display for screen selectors such as CRA_TEST_SCREEN.
     @MainActor func setFrame(_ frame: NSRect, display: Bool, on preferredScreen: NSScreen?) {
+        frameAnimation = nil
+        applyAnimatedFrame(frame, display: display, on: preferredScreen)
+    }
+
+    @MainActor internal func applyAnimatedFrame(_ frame: NSRect, display: Bool, on preferredScreen: NSScreen? = nil) {
         guard frame.minX.isFinite, frame.minY.isFinite, frame.width.isFinite, frame.height.isFinite,
               frame.width > 0, frame.height > 0 else { return }
         let connected = preferredScreen.flatMap { preferred in NSScreen.screens.first { $0 == preferred } }
