@@ -17,7 +17,7 @@ public extension NSEvent {
         default:
             return nil
         }
-        let window = UnsafeMutableRawPointer(bitPattern: windowNumber).flatMap { NSApplication.shared.hostedWindows[$0] }
+        let window = NSApplication.shared.window(withWindowNumber: windowNumber)
         guard windowNumber == 0 || window != nil else { return nil }
         return NSEvent(type: type, window: window, at: location, clickCount: clickCount,
                        modifiers: modifierFlags, timestamp: timestamp, eventNumber: eventNumber, pressure: pressure)

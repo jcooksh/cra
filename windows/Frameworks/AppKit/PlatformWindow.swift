@@ -44,7 +44,7 @@ public final class PlatformWindow {
                 guard let host, let event, let context else { return 0 }
                 let owner = Unmanaged<PlatformWindow>.fromOpaque(context)
                 let view = owner.takeUnretainedValue()
-                let result = view.receive(host, event.pointee)
+                let result = MainActor.assumeIsolated { view.receive(host, event.pointee) }
                 if event.pointee.kind == CraClosed { owner.release() }
                 return result
             }, owner.toOpaque())
@@ -156,29 +156,35 @@ public final class PlatformWindow {
         }
     }
 
-    private func receive(_ native: OpaquePointer, _ e: CraHostEvent) -> Int32 {
+    @MainActor func performMenuEquivalent(_ event: NSEvent, nativeKey: String? = nil) -> Bool {
+        guard let key = nativeKey ?? event.charactersIgnoringModifiers else { return false }
+        let modifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        return applicationMenu?.performKeyEquivalent(key, modifiers: modifiers) == true
+    }
+
+    @MainActor func dispatchScroll(_ incoming: NSEvent) {
+        guard let event = NSEvent.filterLocal(incoming), event.window === window, event.type == .scrollWheel else { return }
+        NSApplication.shared.withCurrentEvent(event) { didScroll?(event) }
+    }
+
+    @MainActor private func receive(_ native: OpaquePointer, _ e: CraHostEvent) -> Int32 {
         let point = NSPoint(x: e.x, y: e.y)
-        let modifiers: NSEvent.ModifierFlags = e.shift == 0 ? [] : [.shift]
+        let modifiers = NSEvent.ModifierFlags(rawValue: UInt(e.keyModifiers))
         var cursor: NSCursor?
         switch e.kind {
         case CraPanelKeyRequest:
             return MainActor.assumeIsolated { window.panelNeedsKey(at: point) ? 1 : 0 }
         case CraKeyDown, CraKeyUp, CraFlagsChanged:
             let type: NSEvent.EventType = e.kind == CraKeyDown ? .keyDown : e.kind == CraKeyUp ? .keyUp : .flagsChanged
-            let event = NSEvent(type: type, window: window, at: .zero,
-                                modifiers: .init(rawValue: UInt(e.keyModifiers)), keyCode: e.keyCode,
+            let event = NSEvent(type: type, window: window, at: point, clickCount: 0,
+                                modifiers: modifiers, keyCode: e.keyCode,
                                 characters: e.keyCharacters.map { String(decodingCString: $0, as: UTF16.self) },
                                 charactersIgnoringModifiers: e.keyUnmodified.map { String(decodingCString: $0, as: UTF16.self) },
-                                isARepeat: e.keyRepeat != 0)
-            return MainActor.assumeIsolated {
-                window.dispatchKeyboard(event) { routed in
-                    guard e.menuKey != 0, let base = UnicodeScalar(e.menuKey) else { return false }
-                    let key = routed === event ? String(base) : routed.charactersIgnoringModifiers
-                    guard let key else { return false }
-                    let modifiers = routed.modifierFlags.intersection([.shift, .control, .option, .command])
-                    return applicationMenu?.performKeyEquivalent(key, modifiers: modifiers) == true
-                } ? 1 : 0
-            }
+                                isARepeat: e.keyRepeat != 0, timestamp: eventTimestamp(e))
+            return window.dispatchKeyboard(event) { routed in
+                guard e.menuKey != 0, let base = UnicodeScalar(e.menuKey) else { return false }
+                return performMenuEquivalent(routed, nativeKey: routed === event ? String(base) : nil)
+            } ? 1 : 0
         case CraMenuPopup, CraMenuCommand:
             guard let menu = e.menu else { return 0 }
             let nativeMenu = menu.assumingMemoryBound(to: HMENU__.self)
@@ -236,22 +242,26 @@ public final class PlatformWindow {
         case CraPointerDown, CraPointerDouble:
             CGEventSource.recordPrimaryButtonDown()
             pressed = true
-            cursor = window.dispatchPointer(.leftMouseDown, at: point, clickCount: e.kind == CraPointerDouble ? 2 : 1, modifiers: modifiers)
+            cursor = window.dispatchPointer(.leftMouseDown, at: point, clickCount: e.kind == CraPointerDouble ? 2 : 1,
+                                            modifiers: modifiers, timestamp: eventTimestamp(e))
         case CraPointerUp:
             pressed = false
-            cursor = window.dispatchPointer(.leftMouseUp, at: point, modifiers: modifiers)
+            cursor = window.dispatchPointer(.leftMouseUp, at: point, modifiers: modifiers, timestamp: eventTimestamp(e))
         case CraPointerMove:
-            cursor = window.dispatchPointer(pressed ? .leftMouseDragged : .mouseMoved, at: point, modifiers: modifiers)
+            cursor = window.dispatchPointer(pressed ? .leftMouseDragged : .mouseMoved, at: point, modifiers: modifiers, timestamp: eventTimestamp(e))
         case CraPointerLeave:
-            if !pressed { window.resetPointer() }
+            if !pressed {
+                _ = window.dispatchPointer(.mouseExited, at: point, modifiers: modifiers, timestamp: eventTimestamp(e))
+            }
         case CraPointerCancel:
             if pressed { window.resetPointer(); pressed = false }
         case CraQueryCursor:
             cursor = window.cursor(at: point)
         case CraWheel:
-            let incoming = NSEvent(scrollAt: point, deltaX: CGFloat(e.wheelX), deltaY: CGFloat(e.wheelY),
-                                   modifiers: modifiers, window: window)
-            if let event = NSEvent.filterLocal(incoming) { didScroll?(event) }
+            let incoming = NSEvent(type: .scrollWheel, window: window, at: point,
+                                   delta: .init(x: e.wheelX, y: e.wheelY), clickCount: 0,
+                                   modifiers: modifiers, timestamp: eventTimestamp(e))
+            dispatchScroll(incoming)
         case CraTimer:
             didTick?()
         case CraCloseRequested:
@@ -288,4 +298,8 @@ public final class PlatformWindow {
         default: return Int32(CraArrow.rawValue)
         }
     }
+    private func eventTimestamp(_ event: CraHostEvent) -> TimeInterval {
+        max(0, ProcessInfo.processInfo.systemUptime - event.eventAge)
+    }
+
 }

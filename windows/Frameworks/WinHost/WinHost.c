@@ -270,6 +270,24 @@ int craSetApplicationWindowMenu(void *requested, void *menu) {
     return 1;
 }
 
+static BOOL keyPressed(UINT key) { return (GetKeyState(key) & 0x8000) != 0; }
+
+static uint32_t appModifierFlags(void) {
+    uint32_t flags = 0;
+    const BOOL control = keyPressed(VK_CONTROL), alt = keyPressed(VK_MENU);
+    const BOOL altGr = control && keyPressed(VK_RMENU);
+    if (GetKeyState(VK_CAPITAL) & 1) flags |= 1u << 16;
+    if (keyPressed(VK_SHIFT)) flags |= 1u << 17;
+    if (alt && !altGr) flags |= 1u << 19;
+    if (control && !altGr) flags |= 1u << 20;
+    return flags;
+}
+
+static void addInputMetadata(CraHostEvent *event) {
+    event->eventAge = (GetTickCount() - (DWORD)GetMessageTime()) / 1000.0;
+    event->keyModifiers = appModifierFlags();
+}
+
 static CraHostEvent eventFor(HWND hwnd, enum CraEvent kind) {
     CraHostEvent e = {0};
     RECT client;
@@ -285,7 +303,7 @@ static CraHostEvent eventFor(HWND hwnd, enum CraEvent kind) {
     e.height = client.bottom / e.scale;
     e.screenX = bottomLeft.x / e.scale;
     e.screenY = (GetSystemMetrics(SM_CYSCREEN) - bottomLeft.y) / e.scale;
-    e.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    e.shift = keyPressed(VK_SHIFT);
     e.visible = IsWindowVisible(hwnd) && !IsIconic(hwnd);
     e.active = e.visible && GetForegroundWindow() == hwnd;
     return e;
@@ -293,6 +311,7 @@ static CraHostEvent eventFor(HWND hwnd, enum CraEvent kind) {
 
 static int emitAt(CraWindow *w, enum CraEvent kind, POINT p, double dx, double dy) {
     CraHostEvent e = eventFor(w->hwnd, kind);
+    addInputMetadata(&e);
     e.x = p.x / e.scale;
     e.y = e.height - p.y / e.scale;
     e.wheelX = dx;
@@ -305,8 +324,6 @@ static void setCursorKind(int kind) {
                     kind == CraVerticalResize ? IDC_SIZENS : IDC_ARROW;
     SetCursor(LoadCursorW(NULL, shape));
 }
-
-static BOOL keyPressed(UINT key) { return (GetKeyState(key) & 0x8000) != 0; }
 
 static uint16_t appKeyCode(UINT key, LPARAM details, HKL layout) {
     UINT scan = ((uint32_t)details >> 16) & 0xff;
@@ -359,14 +376,23 @@ static int routeWindowKey(CraWindow *window, UINT message, UINT key, LPARAM deta
     const BOOL repeated = down && ((uint32_t)details & (1u << 30));
     if (modifier && repeated) return 0;
     const HKL layout = GetKeyboardLayout(0);
-    CraHostEvent event = {0};
-    event.kind = modifier ? CraFlagsChanged : down ? CraKeyDown : CraKeyUp;
+    CraHostEvent event = eventFor(hwnd, modifier ? CraFlagsChanged : down ? CraKeyDown : CraKeyUp);
+    addInputMetadata(&event);
     event.keyCode = appKeyCode(key, details, layout);
     event.keyRepeat = repeated;
-    if (GetKeyState(VK_CAPITAL) & 1) event.keyModifiers |= 1u << 16;
-    if (keyPressed(VK_SHIFT)) event.keyModifiers |= 1u << 17;
-    if (alt && !altGr) event.keyModifiers |= 1u << 19;
-    if (control && !altGr) event.keyModifiers |= 1u << 20;
+    const BOOL extended = ((uint32_t)details & (1u << 24)) != 0;
+    if ((key >= VK_LEFT && key <= VK_DOWN) || (key >= VK_NUMPAD0 && key <= VK_DIVIDE) ||
+        key == VK_CLEAR || (key == VK_RETURN && extended) ||
+        (!extended && (key == VK_INSERT || key == VK_DELETE || (key >= VK_PRIOR && key <= VK_HOME)))) {
+        event.keyModifiers |= 1u << 21;
+    }
+    // Ordinary Win32 messages do not report the hardware Fn modifier.
+    const DWORD messagePos = GetMessagePos();
+    POINT cursor = { GET_X_LPARAM(messagePos), GET_Y_LPARAM(messagePos) };
+    if (ScreenToClient(hwnd, &cursor)) {
+        event.x = cursor.x / event.scale;
+        event.y = event.height - cursor.y / event.scale;
+    }
 
     WCHAR text[8] = {0}, unmodified[8] = {0};
     BYTE state[256] = {0};
@@ -565,6 +591,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CAPTURECHANGED:
     case WM_CANCELMODE: {
         CraHostEvent e = eventFor(hwnd, msg == WM_MOUSELEAVE ? CraPointerLeave : CraPointerCancel);
+        addInputMetadata(&e);
         if (msg == WM_MOUSELEAVE) w->tracking = FALSE;
         w->callback(w, &e, w->context);
         break;

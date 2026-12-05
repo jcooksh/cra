@@ -23,6 +23,7 @@ typedef struct {
     double width, height;
     double screenX, screenY;    /* Global bottom-left in primary-monitor coordinates. */
     double scale, wheelX, wheelY;
+    double eventAge;            /* Seconds since the queued Windows input message. */
     int shift, active, visible;
     void *dc;                   /* Borrowed, valid only for CraPaint. */
     void *menu;                 /* Borrowed HMENU for CraMenuPopup and CraMenuCommand. */

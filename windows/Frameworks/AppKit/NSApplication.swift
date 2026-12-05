@@ -42,6 +42,9 @@ public final class NSApplication: NSObject {
     public nonisolated static let willTerminateNotification = Notification.Name("NSApplicationWillTerminateNotification")
     public static let shared = NSApplication()
     public weak var delegate: (any NSApplicationDelegate)?
+    public private(set) var currentEvent: NSEvent?
+    private var postedEvents: [NSEvent] = []
+    private var postedEventPending = false
 
     #if os(Windows)
     public nonisolated static let appearanceDidChangeNotification = Notification.Name("NSApplicationAppearanceDidChange")
@@ -141,6 +144,56 @@ public final class NSApplication: NSObject {
 
 
     private override init() { super.init() }
+
+    func withCurrentEvent<Result>(_ event: NSEvent, perform: () -> Result) -> Result {
+        let previous = currentEvent
+        currentEvent = event
+        defer { currentEvent = previous }
+        return perform()
+    }
+
+    /// Dispatch inside the app's foreground loop. A numberless keyboard event
+    /// goes to the current key window; a closed addressed window stays closed.
+    public func sendEvent(_ event: NSEvent) {
+        let previous = event.window
+        let target: NSWindow?
+        switch event.type {
+        case .keyDown, .keyUp, .flagsChanged:
+            target = previous ?? (event.windowNumber == 0 ? keyWindow : nil)
+        default:
+            target = previous
+        }
+        guard let target, target.isVisible,
+              event.windowNumber == 0 || event.windowNumber == target.windowNumber,
+              window(withWindowNumber: target.windowNumber) === target else { return }
+        event.window = target
+        defer { event.window = previous }
+        switch event.type {
+        case .keyDown, .keyUp, .flagsChanged:
+            _ = target.dispatchKeyboard(event) { target.platformHost?.performMenuEquivalent($0) == true }
+        case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .mouseMoved, .mouseExited, .cursorUpdate:
+            _ = target.dispatchPointer(event)
+        case .scrollWheel:
+            target.platformHost?.dispatchScroll(event)
+        case .mouseEntered:
+            break
+        }
+    }
+
+    public func postEvent(_ event: NSEvent, atStart: Bool) {
+        if atStart { postedEvents.insert(event, at: 0) } else { postedEvents.append(event) }
+        schedulePostedEvent()
+    }
+
+    private func schedulePostedEvent() {
+        guard !postedEventPending, !postedEvents.isEmpty else { return }
+        postedEventPending = true
+        DispatchQueue.main.async { [self] in
+            sendEvent(postedEvents.removeFirst())
+            postedEventPending = false
+            schedulePostedEvent()
+        }
+    }
 
     public func finishLaunching() {
         guard !launched else { return }

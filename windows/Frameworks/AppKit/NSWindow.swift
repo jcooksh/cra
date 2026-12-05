@@ -338,15 +338,17 @@ open class NSWindow: NSResponder {
     @MainActor func dispatchKeyboard(_ incoming: NSEvent, menuEquivalent: (NSEvent) -> Bool) -> Bool {
         guard let event = NSEvent.filterLocal(incoming) else { return true }
         guard event.window === self else { return false }
-        switch event.type {
-        case .keyDown:
-            if performKeyEquivalent(with: event) || menuEquivalent(event) { return true }
-            (firstResponder ?? self).keyDown(with: event)
-        case .keyUp: (firstResponder ?? self).keyUp(with: event)
-        case .flagsChanged: (firstResponder ?? self).flagsChanged(with: event)
-        default: break
+        return NSApplication.shared.withCurrentEvent(event) {
+            switch event.type {
+            case .keyDown:
+                if performKeyEquivalent(with: event) || menuEquivalent(event) { return true }
+                (firstResponder ?? self).keyDown(with: event)
+            case .keyUp: (firstResponder ?? self).keyUp(with: event)
+            case .flagsChanged: (firstResponder ?? self).flagsChanged(with: event)
+            default: break
+            }
+            return false
         }
-        return false
     }
 
     @MainActor open override func keyDown(with event: NSEvent) {
@@ -396,30 +398,41 @@ open class NSWindow: NSResponder {
         return false
     }
 
-    @discardableResult
+    @MainActor @discardableResult
     public func dispatchPointer(_ type: NSEvent.EventType, at pointInWindow: NSPoint, clickCount: Int = 1,
-                                modifiers: NSEvent.ModifierFlags = []) -> NSCursor {
+                                modifiers: NSEvent.ModifierFlags = [],
+                                timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime) -> NSCursor {
         let previous = lastPoint ?? pointInWindow
         let delta = NSPoint(x: pointInWindow.x - previous.x, y: pointInWindow.y - previous.y)
-        if type == .mouseExited {
-            resetPointer()
-            return .arrow
+        let incoming = NSEvent(type: type, window: self, at: pointInWindow, delta: delta,
+                               clickCount: clickCount, modifiers: modifiers, timestamp: timestamp)
+        return dispatchPointer(incoming)
+    }
+
+    @MainActor func dispatchPointer(_ incoming: NSEvent) -> NSCursor {
+        let pointInWindow = incoming.locationInWindow
+        if incoming.type == .mouseExited {
+            return NSApplication.shared.withCurrentEvent(incoming) {
+                resetPointer()
+                return .arrow
+            }
         }
         lastPoint = pointInWindow
-        let incoming = NSEvent(type: type, window: self, at: pointInWindow, delta: delta,
-                               clickCount: clickCount, modifiers: modifiers)
-        let event = NSEvent.filterLocal(incoming)
-        if type == .leftMouseUp && event?.type != .leftMouseUp {
+        let event = NSEvent.filterLocal(incoming).flatMap { $0.window === self ? $0 : nil }
+        if incoming.type == .leftMouseUp && event?.type != .leftMouseUp {
             pressedView?.cancelPointerTracking()
             pressedView = nil
             heldCursor = nil
         }
         guard let event else { return heldCursor ?? cursor(at: pointInWindow) }
+        return NSApplication.shared.withCurrentEvent(event) { routePointer(event) }
+    }
+
+    @MainActor private func routePointer(_ event: NSEvent) -> NSCursor {
         let point = event.locationInWindow
         content?.layoutSubtreeIfNeeded()
         let hit = content?.hitTest(point)
         let cursor = cursor(at: point)
-
         (heldCursor ?? cursor).set()
         refreshTracking(at: point, modifiers: event.modifierFlags, dragging: event.type == .leftMouseDragged)
         switch event.type {
@@ -427,10 +440,8 @@ open class NSWindow: NSResponder {
             if let hit, isKeyWindow || self is NSPanel || hit.acceptsFirstMouse(for: event) {
                 pressedView = hit
                 heldCursor = cursor
-                MainActor.assumeIsolated {
-                    if (isKeyWindow || !(self is NSPanel)) && hit.acceptsFirstResponder {
-                        _ = makeFirstResponder(hit)
-                    }
+                if (isKeyWindow || !(self is NSPanel)) && hit.acceptsFirstResponder {
+                    _ = makeFirstResponder(hit)
                 }
                 hit.mouseDown(with: event)
             }

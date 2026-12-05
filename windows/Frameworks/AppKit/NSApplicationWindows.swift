@@ -12,6 +12,10 @@ public extension NSApplication {
 
     var isActive: Bool { keyWindow != nil }
 
+    func window(withWindowNumber number: Int) -> NSWindow? {
+        UnsafeMutableRawPointer(bitPattern: number).flatMap { hostedWindows[$0] }
+    }
+
     var keyWindow: NSWindow? {
         guard let handle = craForegroundApplicationWindow() else { return nil }
         return hostedWindows[handle]

@@ -1560,7 +1560,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard let typed = q("chars"), let window = main.window else { break }
             let arrow = arrows[typed]
             let chars = arrow?.chars ?? typed
+            #if os(Windows)
+            var flags: NSEvent.ModifierFlags = arrow == nil ? [] : [.numericPad]
+            #else
             var flags: NSEvent.ModifierFlags = arrow == nil ? [] : [.function, .numericPad]
+            #endif
             if q("cmd") == "1" { flags.insert(.command) }
             if q("shift") == "1" { flags.insert(.shift) }
             if q("opt") == "1" { flags.insert(.option) }

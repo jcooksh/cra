@@ -76,14 +76,15 @@ public final class NSEvent {
         localMonitors.lock.withLock { localMonitors.entries.removeAll { $0 === entry } }
     }
 
-    static func filterLocal(_ event: NSEvent) -> NSEvent? {
+    @MainActor static func filterLocal(_ event: NSEvent) -> NSEvent? {
         let entries = localMonitors.lock.withLock { localMonitors.entries }
         var event = event
         for entry in entries where entry.mask.contains(EventTypeMask(event.type)) {
             // A callback may remove another monitor, including one in this dispatch.
             let active = localMonitors.lock.withLock { localMonitors.entries.contains { $0 === entry } }
             guard active else { continue }
-            guard let next = entry.handle(event) else { return nil }
+            let incoming = event
+            guard let next = NSApplication.shared.withCurrentEvent(incoming, perform: { entry.handle(incoming) }) else { return nil }
             event = next
         }
         return event
@@ -97,6 +98,8 @@ public final class NSEvent {
         public static let control = Self(rawValue: 1 << 18)
         public static let option = Self(rawValue: 1 << 19)
         public static let command = Self(rawValue: 1 << 20)
+        public static let numericPad = Self(rawValue: 1 << 21)
+        public static let function = Self(rawValue: 1 << 23)
         public static let deviceIndependentFlagsMask = Self(rawValue: 0xffff_0000)
     }
 
@@ -113,6 +116,8 @@ public final class NSEvent {
 
     public let type: EventType
     public weak var window: NSWindow?
+    private let addressedWindowNumber: Int
+    public var windowNumber: Int { addressedWindowNumber != 0 ? addressedWindowNumber : window?.windowNumber ?? 0 }
     public let locationInWindow: NSPoint
     public let deltaX: CGFloat
     public let deltaY: CGFloat
@@ -138,6 +143,7 @@ public final class NSEvent {
          timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime, eventNumber: Int = 0, pressure: Float = 0) {
         self.type = type
         self.window = window
+        addressedWindowNumber = window?.windowNumber ?? 0
         locationInWindow = point
         deltaX = delta.x
         deltaY = delta.y
@@ -153,6 +159,18 @@ public final class NSEvent {
         hasPreciseScrollingDeltas = precise
         self.phase = phase
         self.momentumPhase = momentumPhase
+    }
+
+    @MainActor public static func keyEvent(with type: EventType, location: NSPoint, modifierFlags: ModifierFlags,
+                                          timestamp: TimeInterval, windowNumber: Int, context: NSGraphicsContext?,
+                                          characters: String, charactersIgnoringModifiers: String, isARepeat: Bool,
+                                          keyCode: UInt16) -> NSEvent? {
+        guard type == .keyDown || type == .keyUp || type == .flagsChanged else { return nil }
+        let window = NSApplication.shared.window(withWindowNumber: windowNumber)
+        guard windowNumber == 0 || window != nil else { return nil }
+        return NSEvent(type: type, window: window, at: location, clickCount: 0, modifiers: modifierFlags,
+                       keyCode: keyCode, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers,
+                       isARepeat: isARepeat, timestamp: timestamp)
     }
 
     public convenience init(scrollAt point: NSPoint, deltaX: CGFloat, deltaY: CGFloat,
