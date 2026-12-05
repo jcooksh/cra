@@ -44,10 +44,41 @@ open class CALayer {
     public var cornerRadius: CGFloat = 0 { didSet { invalidate() } }
     public var cornerCurve: CornerCurve = .circular { didSet { invalidate() } }
     public var masksToBounds = false { didSet { invalidate() } }
-    public var frame: CGRect = .zero { didSet { if frame != oldValue { invalidate() } } }
+    public var frame: CGRect = .zero {
+        didSet {
+            guard frame != oldValue else { return }
+            let from = frameTransition?.value ?? oldValue
+            frameTransition = CATransaction.animate(from: from, to: frame,
+                                                    interpolate: Self.move, redraw: { [weak self] in self?.invalidate() })
+            invalidate()
+        }
+    }
+    private var frameTransition: LayerTransition<CGRect>?
+    var presentationFrame: CGRect { frameTransition?.value ?? frame }
+
+    private static func move(_ from: CGRect, _ to: CGRect, _ progress: CGFloat) -> CGRect {
+        CGRect(x: from.minX + (to.minX - from.minX) * progress, y: from.minY + (to.minY - from.minY) * progress,
+               width: from.width + (to.width - from.width) * progress, height: from.height + (to.height - from.height) * progress)
+    }
     public var bounds: CGRect { CGRect(origin: .zero, size: frame.size) }
     public var zPosition: CGFloat = 0 { didSet { invalidate() } }
-    public var opacity: Float = 1 { didSet { invalidate() } }
+    public var opacity: Float = 1 {
+        didSet {
+            guard opacity != oldValue else { return }
+            let from = opacityTransition?.value ?? oldValue
+            opacityTransition = CATransaction.animate(from: from, to: opacity,
+                interpolate: { $0 + ($1 - $0) * Float($2) }, redraw: { [weak self] in self?.invalidate() })
+            invalidate()
+        }
+    }
+    private var opacityTransition: LayerTransition<Float>?
+    var presentationOpacity: Float { opacityTransition?.value ?? opacity }
+
+    public func removeAllAnimations() {
+        frameTransition = nil
+        opacityTransition = nil
+        invalidate()
+    }
     public var isHidden = false { didSet { invalidate() } }
     public private(set) weak var superlayer: CALayer?
     public private(set) var sublayers: [CALayer] = []

@@ -162,6 +162,10 @@ public final class PlatformWindow {
         else { _ = create(title: title, contentFrame: contentFrame) { craWindowOrderBack($0) } }
     }
 
+    func displayPendingPaint() {
+        if let hwnd = window.nativeWindowHandle { _ = UpdateWindow(hwnd.assumingMemoryBound(to: HWND__.self)) }
+    }
+
     func applyOpacity(_ value: CGFloat) {
         if let host { craWindowSetOpacity(host, UInt8((value * 255).rounded())) }
     }

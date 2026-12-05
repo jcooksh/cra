@@ -492,15 +492,15 @@ open class NSView: NSResponder {
                 drawView: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                 drawMaterial: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
                 drawSublayer: ((NSView, CALayer, NSRect, CGFloat) -> Void)? = nil,
-                pushLayerMask: ((NSView, CAShapeLayer) -> Int32?)? = nil,
+                pushLayerMask: ((NSView, CALayer) -> Int32?)? = nil,
                 popLayerMask: ((Int32) -> Void)? = nil) -> Bool {
         guard !isHidden, !clip.isEmpty else { return false }
-        let opacity = opacity * presentationAlpha(at: now)
+        let opacity = opacity * presentationAlpha(at: now) * CGFloat(layer?.presentationOpacity ?? 1)
         let rect = convert(bounds, to: nil)
         let intersection = rect.intersection(clip)
         let layer = self.layer
         var maskState: Int32?
-        if let mask = layer?.mask as? CAShapeLayer, let pushLayerMask {
+        if let mask = layer?.mask, let pushLayerMask {
             guard let state = pushLayerMask(self, mask) else { return false }
             maskState = state
         }

@@ -5,3 +5,4 @@
 @_exported import class AppKit.CAMediaTimingFunction
 @_exported import struct AppKit.CAMediaTimingFunctionName
 @_exported import typealias AppKit.CFTimeInterval
+@_exported import class AppKit.CATransaction

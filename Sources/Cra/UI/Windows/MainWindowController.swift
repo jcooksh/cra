@@ -2425,7 +2425,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             }
             updatePageCorners(w, page: page, body: body)
             if w.isVisible, !EmbeddedPages.isHost(w), let cv = w.contentView {
-                revealPage(cv, from: from, to: target, duration: duration, timing: timing)
+                PageRevealMotion.reveal(cv, from: from, to: target, duration: duration, timing: timing)
             }
             CATransaction.commit()
         }
@@ -2439,42 +2439,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             overlayPanel?.animator().setFrame(overlayPanelFrame(page: window.convertToScreen(focusPage)), display: true)
             findPanel?.animator().setFrame(findPanelFrame(page: window.convertToScreen(focusPage)), display: true)
         }
-    }
-
-    /// Masks a page that just grew from `from` to `to` (screen rects) down to the part it
-    /// covered before, then opens the mask to the full page over the card's animation.
-    private func revealPage(_ view: NSView, from: NSRect, to: NSRect, duration: TimeInterval, timing: CAMediaTimingFunction) {
-        guard duration > 0, let layer = view.layer else { return }
-        let shown = from.intersection(to)
-        guard !shown.isEmpty, shown.width < to.width - 0.5 || shown.height < to.height - 0.5 else { return }
-        let start = NSRect(x: shown.minX - to.minX, y: view.isFlipped ? to.maxY - shown.maxY : shown.minY - to.minY,
-                           width: shown.width, height: shown.height)
-        let end = view.bounds
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let mask = CALayer()
-        mask.backgroundColor = NSColor.black.cgColor
-        // The moving edge is the card's edge, rounded like it.
-        mask.cornerRadius = layer.cornerRadius
-        mask.cornerCurve = .continuous
-        mask.maskedCorners = layer.maskedCorners
-        mask.frame = end
-        layer.mask = mask
-        CATransaction.setCompletionBlock { [weak layer, weak mask] in
-            if let layer, let mask, layer.mask === mask { layer.mask = nil }
-        }
-        let bounds = CABasicAnimation(keyPath: "bounds")
-        bounds.fromValue = NSValue(rect: NSRect(origin: .zero, size: start.size))
-        bounds.toValue = NSValue(rect: NSRect(origin: .zero, size: end.size))
-        let position = CABasicAnimation(keyPath: "position")
-        position.fromValue = NSValue(point: NSPoint(x: start.midX, y: start.midY))
-        position.toValue = NSValue(point: NSPoint(x: end.midX, y: end.midY))
-        let group = CAAnimationGroup()
-        group.animations = [bounds, position]
-        group.duration = duration
-        group.timingFunction = timing
-        mask.add(group, forKey: "reveal")
-        CATransaction.commit()
     }
 
     /// Where a page goes inside its pane body: the whole body, or, with Chrome's docked

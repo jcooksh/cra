@@ -754,7 +754,7 @@ open class NSWindow: NSResponder {
                         views: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                         materials: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
                         sublayers: ((NSView, CALayer, NSRect, CGFloat) -> Void)? = nil,
-                        pushMask: ((NSView, CAShapeLayer) -> Int32?)? = nil,
+                        pushMask: ((NSView, CALayer) -> Int32?)? = nil,
                         popMask: ((Int32) -> Void)? = nil) {
         guard let content else { return }
         content.layoutSubtreeIfNeeded()

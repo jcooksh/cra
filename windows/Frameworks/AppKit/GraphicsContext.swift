@@ -89,17 +89,19 @@ public final class NSGraphicsContext {
     }
 
     private static func paintLayers(_ layer: CALayer, in context: CGContext, opacity: CGFloat) {
-        guard !layer.isHidden, layer.opacity.isFinite, opacity > 0 else { return }
-        let opacity = opacity * CGFloat(max(0, min(1, layer.opacity)))
+        guard !layer.isHidden, layer.presentationOpacity.isFinite, opacity > 0 else { return }
+        let opacity = opacity * CGFloat(max(0, min(1, layer.presentationOpacity)))
         guard opacity > 0 else { return }
         context.saveGState()
         defer { context.restoreGState() }
-        context.translateBy(x: layer.frame.minX, y: layer.frame.minY)
+        let frame = layer.presentationFrame
+        let bounds = CGRect(origin: .zero, size: frame.size)
+        context.translateBy(x: frame.minX, y: frame.minY)
         context.setAlpha(opacity)
-        if layer.masksToBounds { context.clip(to: layer.bounds) }
+        if layer.masksToBounds { context.clip(to: bounds) }
         if let fill = layer.backgroundColor {
             context.setFillColor(fill)
-            context.fill(layer.bounds)
+            context.fill(bounds)
         }
         if let shape = layer as? CAShapeLayer, let path = shape.path {
             if let fill = shape.fillColor {
@@ -117,11 +119,23 @@ public final class NSGraphicsContext {
         for child in layer.orderedSublayers { paintLayers(child, in: context, opacity: opacity) }
     }
 
-    static func maskRegion(_ mask: CAShapeLayer, of view: NSView, windowHeight: CGFloat, scale: CGFloat) -> HRGN? {
-        let transform = CGAffineTransform(translationX: mask.frame.minX, y: mask.frame.minY)
+    static func maskRegion(_ mask: CALayer, of view: NSView, windowHeight: CGFloat, scale: CGFloat) -> HRGN? {
+        let frame = mask.presentationFrame
+        let transform = CGAffineTransform(translationX: frame.minX, y: frame.minY)
             .concatenating(deviceTransform(of: view, windowHeight: windowHeight, scale: scale))
+        let path: CGPath?
+        let fillRule: CGPathFillRule
+        if let shape = mask as? CAShapeLayer {
+            path = (shape.fillColor?.alpha ?? 0) > 0 ? shape.path : nil
+            fillRule = shape.fillRule
+        } else {
+            let bounds = CGRect(origin: .zero, size: frame.size)
+            path = (mask.backgroundColor?.alpha ?? 0) > 0 && !bounds.isEmpty
+                ? CGPath(roundedRect: bounds, cornerWidth: mask.cornerRadius, cornerHeight: mask.cornerRadius, transform: nil) : nil
+            fillRule = .winding
+        }
         let outlines: [[CGPoint]]
-        if let path = mask.path, !mask.isHidden, mask.opacity > 0, (mask.fillColor?.alpha ?? 0) > 0 {
+        if let path, !mask.isHidden, mask.presentationOpacity > 0 {
             outlines = path.flattened(tolerance: 0.2, transform: transform).filter { $0.count >= 3 }
         } else {
             outlines = []
@@ -137,10 +151,10 @@ public final class NSGraphicsContext {
         }
         guard let count = Int32(exactly: sizes.count) else { return nil }
         return points.isEmpty ? CreateRectRgn(0, 0, 0, 0) :
-            CreatePolyPolygonRgn(&points, &sizes, count, mask.fillRule == .evenOdd ? ALTERNATE : WINDING)
+            CreatePolyPolygonRgn(&points, &sizes, count, fillRule == .evenOdd ? ALTERNATE : WINDING)
     }
 
-    static func pushMask(_ mask: CAShapeLayer, of view: NSView, in dc: UnsafeMutableRawPointer,
+    static func pushMask(_ mask: CALayer, of view: NSView, in dc: UnsafeMutableRawPointer,
                          windowHeight: CGFloat, scale: CGFloat) -> Int32? {
         guard let region = maskRegion(mask, of: view, windowHeight: windowHeight, scale: scale) else { return nil }
         defer { _ = DeleteObject(region) }
