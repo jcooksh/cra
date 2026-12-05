@@ -1,5 +1,7 @@
 #include "cra/windows/hosted_web_contents.h"
 
+#include <algorithm>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -84,6 +86,12 @@
 #include "cra/windows/hosted_tab_adoption_win.h"
 #include "cra/windows/hosted_windowless_page.h"
 #include "cra/windows/hosted_translate_win.h"
+#include "extensions/browser/disable_reason.h"
+#include "extensions/browser/extension_prefs.h"
+#include "extensions/browser/extension_registrar.h"
+#include "extensions/browser/extension_registry.h"
+#include "extensions/browser/extension_system.h"
+#include "extensions/browser/management_policy.h"
 #include "net/base/net_errors.h"
 #include "net/cert/x509_util.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -974,6 +982,77 @@ class HostedProfileObserver : public ProfileManagerObserver {
   base::ScopedObservation<ProfileManager, ProfileManagerObserver> observation_{this};
 };
 
+constexpr char kHostedExtensionSettings[] = "extensions.settings";
+
+class HostedExtensionSettingsObserver : public ProfileManagerObserver,
+                                        public ProfileObserver {
+ public:
+  void Set(CraHostedExtensionSettingsChanged callback) {
+    weak_.InvalidateWeakPtrs();
+    callback_ = callback;
+    pending_ = false;
+    if (!callback_) {
+      profiles_.RemoveAllObservations();
+      registrars_.clear();
+      manager_.Reset();
+      return;
+    }
+    if (auto* manager = HostedProfileManager(); manager && !manager_.IsObserving()) {
+      manager_.Observe(manager);
+      for (auto* profile : manager->GetLoadedProfiles()) {
+        OnProfileAdded(profile);
+      }
+    }
+  }
+
+ private:
+  void OnProfileAdded(Profile* profile) override {
+    if (!profile->IsRegularProfile() || registrars_.contains(profile) ||
+        !profile->GetPrefs()->FindPreference(kHostedExtensionSettings)) {
+      return;
+    }
+    auto registrar = std::make_unique<PrefChangeRegistrar>();
+    registrar->Init(profile->GetPrefs());
+    registrar->Add(kHostedExtensionSettings,
+                   base::BindRepeating(&HostedExtensionSettingsObserver::Schedule,
+                                       base::Unretained(this)));
+    registrars_.emplace(profile, std::move(registrar));
+    profiles_.AddObservation(profile);
+  }
+
+  void OnProfileWillBeDestroyed(Profile* profile) override {
+    registrars_.erase(profile);
+    profiles_.RemoveObservation(profile);
+  }
+
+  void OnProfileManagerDestroying() override { Set(nullptr); }
+
+  void Schedule() {
+    if (pending_) {
+      return;
+    }
+    // One original ExtensionStore reload after synchronous pref writes finish.
+    pending_ = true;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&HostedExtensionSettingsObserver::Deliver,
+                                  weak_.GetWeakPtr()));
+  }
+
+  void Deliver() {
+    pending_ = false;
+    if (callback_ && HostedProfileManager()) {
+      callback_();
+    }
+  }
+
+  CraHostedExtensionSettingsChanged callback_ = nullptr;
+  bool pending_ = false;
+  base::ScopedObservation<ProfileManager, ProfileManagerObserver> manager_{this};
+  base::ScopedMultiSourceObservation<Profile, ProfileObserver> profiles_{this};
+  std::map<Profile*, std::unique_ptr<PrefChangeRegistrar>> registrars_;
+  base::WeakPtrFactory<HostedExtensionSettingsObserver> weak_{this};
+};
+
 bool HasExistingProfileFiles(const base::FilePath& path) {
   const auto preferences = path.Append(chrome::kPreferencesFilename);
   base::FilePath canonical;
@@ -1127,6 +1206,63 @@ void __cdecl CraObserveHostedProfiles(CraHostedProfileAdded observer) {
   }
   static base::NoDestructor<HostedProfileObserver> observation;
   observation->Set(observer);
+}
+
+void __cdecl CraObserveHostedExtensionSettings(
+    CraHostedExtensionSettingsChanged callback) {
+  if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)) {
+    return;
+  }
+  static base::NoDestructor<HostedExtensionSettingsObserver> observation;
+  observation->Set(callback);
+}
+
+int __cdecl CraSetHostedExtensionEnabled(const wchar_t* folder,
+                                         const char* extension_id,
+                                         size_t length, int enabled) {
+  if (!extension_id || length != 32 || enabled < 0 || enabled > 1) {
+    return 0;
+  }
+  std::string id(extension_id, length);
+  if (!std::ranges::all_of(id, [](char ch) { return ch >= 'a' && ch <= 'p'; })) {
+    return 0;
+  }
+  Profile* profile = LoadedHostedProfile(folder);
+  if (!profile || !profile->IsRegularProfile()) {
+    return 0;
+  }
+  auto* system = extensions::ExtensionSystem::Get(profile);
+  auto* policy = system ? system->management_policy() : nullptr;
+  auto* registry = extensions::ExtensionRegistry::Get(profile);
+  auto* registrar = extensions::ExtensionRegistrar::Get(profile);
+  const auto* extension = registry ? registry->GetInstalledExtension(id) : nullptr;
+  if (!extension || !registrar || !policy ||
+      !policy->UserMayModifySettings(extension, nullptr)) {
+    return 0;
+  }
+
+  const bool want_enabled = enabled != 0;
+  if (registry->enabled_extensions().Contains(id) == want_enabled) {
+    return 1;
+  }
+  if (want_enabled) {
+    auto* prefs = extensions::ExtensionPrefs::Get(profile);
+    // A switch may undo a user disable. Permission escalation, policy and
+    // other Chromium disable reasons require their own normal UI flows.
+    if (!prefs || policy->MustRemainDisabled(extension, nullptr) ||
+        prefs->DidExtensionEscalatePermissions(id) ||
+        prefs->GetDisableReasons(id) !=
+            extensions::DisableReasonSet{extensions::disable_reason::DISABLE_USER_ACTION}) {
+      return 0;
+    }
+    registrar->EnableExtension(id);
+  } else {
+    if (policy->MustRemainEnabled(extension, nullptr)) {
+      return 0;
+    }
+    registrar->DisableExtension(id, {extensions::disable_reason::DISABLE_USER_ACTION});
+  }
+  return registry->enabled_extensions().Contains(id) == want_enabled;
 }
 
 int __cdecl CraSetHostedPrivacySettings(int https_first, int fingerprinting) {

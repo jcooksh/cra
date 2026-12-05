@@ -27,6 +27,7 @@ param(
     [switch] $PageBackground,
     [switch] $BlockedPopups,
     [switch] $VideoPictureInPicture,
+    [switch] $ExtensionSettings,
     [switch] $Editing,
     [switch] $Commands,
     [switch] $PageScript,
@@ -73,6 +74,7 @@ if (!$OnDesktop) {
     if ($PageBackground) { $args += ' -PageBackground' }
     if ($BlockedPopups) { $args += ' -BlockedPopups' }
     if ($VideoPictureInPicture) { $args += ' -VideoPictureInPicture' }
+    if ($ExtensionSettings) { $args += ' -ExtensionSettings' }
     if ($Editing) { $args += ' -Editing' }
     if ($Commands) { $args += ' -Commands' }
     if ($PageScript) { $args += ' -PageScript' }
@@ -280,7 +282,7 @@ try {
     }
     $profile = Join-Path $result 'profile'
     if (Test-Path -LiteralPath $profile) { throw 'The component requires a fresh isolated profile.' }
-    if ($ProfileLoads -or $Privacy -or $PluginFetch -or $Appearance -or $Translation -or $History -or $WebsiteRules -or $InstalledWebApps -or $Adoption) {
+    if ($ProfileLoads -or $Privacy -or $PluginFetch -or $Appearance -or $Translation -or $History -or $WebsiteRules -or $InstalledWebApps -or $Adoption -or $ExtensionSettings) {
         $cache = Join-Path $profile 'Chromium'
         $named = Join-Path $cache 'Profile 1'
         $null = New-Item -ItemType Directory -Path $named -Force
@@ -307,6 +309,7 @@ try {
     if ($PageBackground) { $env:CRA_HOSTED_PAGE_BACKGROUND_CHECK = '1' }
     if ($BlockedPopups) { $env:CRA_HOSTED_BLOCKED_POPUPS_CHECK = '1' }
     if ($VideoPictureInPicture) { $env:CRA_HOSTED_VIDEO_PIP_CHECK = '1' }
+    if ($ExtensionSettings) { $env:CRA_HOSTED_EXTENSION_SETTINGS_CHECK = '1' }
     if ($Editing) { $env:CRA_HOSTED_EDIT_CHECK = '1' }
     if ($Commands) { $env:CRA_HOSTED_COMMAND_CHECK = '1' }
     if ($PageScript) { $env:CRA_HOSTED_PAGE_SCRIPT_CHECK = '1' }
@@ -505,6 +508,9 @@ try {
     }
     if ($Translation -and (!$translationMenuInvoked -or !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Native Chromium Translate context command' -Quiet))) {
         throw 'The owned Chromium translation menu selection did not reach the original delegate.'
+    }
+    if ($ExtensionSettings -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS The original extension settings API' -Quiet)) {
+        throw 'The live extension settings check did not pass.'
     }
     if ($VideoPictureInPicture -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS The original video Picture in Picture action' -Quiet)) {
         throw 'The live video Picture in Picture check did not pass.'

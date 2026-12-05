@@ -125,6 +125,44 @@ extension CraCEFRuntime {
         if let profileLoaded { setProfileLoadedHandler(profileLoaded) }
     }
 
+    private typealias ExtensionSettingsChanged = @convention(c) () -> Void
+    private typealias ObserveExtensionSettings = @convention(c) (ExtensionSettingsChanged?) -> Void
+    private static var extensionSettingsChanged: (() -> Void)?
+
+    public static func extensionSettings(forProfile path: String?) -> String? {
+        preference("extensions.settings", forProfile: path)
+    }
+
+    public static func setExtensionSettingsChangeHandler(_ handler: (() -> Void)?) {
+        extensionSettingsChanged = handler
+        observeHostedExtensionSettings()
+    }
+
+    static func observeHostedExtensionSettings() {
+        guard let module = NativeHostedPages.api?.module,
+              let address = GetProcAddress(module, "CraObserveHostedExtensionSettings") else { return }
+        unsafeBitCast(address, to: ObserveExtensionSettings.self)(
+            extensionSettingsChanged == nil ? nil : extensionSettingsDidChange)
+    }
+
+    private static let extensionSettingsDidChange: ExtensionSettingsChanged = {
+        MainActor.assumeIsolated {
+            guard !NativeHostedPages.stopping else { return }
+            extensionSettingsChanged?()
+        }
+    }
+
+    public static func setExtensionEnabled(_ id: String, enabled: Bool, profilePath path: String?) -> Bool {
+        guard id.utf8.count == 32, id.utf8.allSatisfy({ (97...112).contains($0) }) else { return false }
+        typealias SetEnabled = @convention(c) (UnsafePointer<UInt16>?, UnsafePointer<CChar>, Int, Int32) -> Int32
+        return withPreferenceProfile(path, fallback: false) { module, folder in
+            guard let address = GetProcAddress(module, "CraSetHostedExtensionEnabled") else { return false }
+            return id.withCString {
+                unsafeBitCast(address, to: SetEnabled.self)(folder, $0, id.utf8.count, enabled ? 1 : 0) == 1
+            }
+        }
+    }
+
     private static var httpsFirst: Bool?
     private static var fingerprinting: Bool?
 

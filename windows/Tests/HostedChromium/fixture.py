@@ -24,6 +24,9 @@ def app_icon(size):
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path.startswith("/extension-settings-probe?"):
+            self.reply_html(b"<!doctype html><title>Cra extension settings fixture</title><h1>Extension settings</h1>")
+            return
         if self.path in ("/video-pip", "/video-pip?optout"):
             query = "?optout" if self.path.endswith("?optout") else ""
             self.reply_html(f"""<!doctype html><title>Video loading</title>

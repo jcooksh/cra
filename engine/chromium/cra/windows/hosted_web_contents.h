@@ -50,6 +50,16 @@ __declspec(dllexport) int __cdecl CraHostedProfileLoadState(const wchar_t* folde
 typedef void(__cdecl* CraHostedProfileAdded)(const wchar_t* path);
 __declspec(dllexport) void __cdecl CraObserveHostedProfiles(CraHostedProfileAdded observer);
 
+// Observe the live extension preference of loaded regular profiles. Call on
+// Chromium's UI sequence; a null callback unregisters.
+typedef void(__cdecl* CraHostedExtensionSettingsChanged)(void);
+__declspec(dllexport) void __cdecl CraObserveHostedExtensionSettings(
+    CraHostedExtensionSettingsChanged callback);
+
+// Applies a user-controlled extension switch in an already loaded profile.
+__declspec(dllexport) int __cdecl CraSetHostedExtensionEnabled(
+    const wchar_t* folder, const char* extension_id, size_t length, int enabled);
+
 // -1 leaves a choice unchanged. Choices apply to current and future profiles,
 // including their off-the-record instances. Call on Chromium's UI thread.
 __declspec(dllexport) int __cdecl CraSetHostedPrivacySettings(int https_first,

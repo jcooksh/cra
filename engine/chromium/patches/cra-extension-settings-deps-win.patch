@@ -1,0 +1,11 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -550,6 +550,7 @@
+       "//content/public/app",
+       "//content/public/browser",
+       "//crypto",
++      "//extensions/browser",
+       "//net",
+       "//net:net_resources",
+       "//sandbox/win:sandbox",

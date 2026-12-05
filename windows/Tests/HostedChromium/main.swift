@@ -50,7 +50,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
-    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, pageBackground, blockedPopups, videoPictureInPicture, editing, commands, pageScript, zoom, printing, devTools, browserDiagnostics, mediaSession, windowlessWatch, adoption, relaunch, updating, quitting }
+    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, pageBackground, blockedPopups, videoPictureInPicture, extensionSettings, editing, commands, pageScript, zoom, printing, devTools, browserDiagnostics, mediaSession, windowlessWatch, adoption, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -130,6 +130,8 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
     private var changedAppearance: [Int] = []
     private var checkAppearance: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_APPEARANCE_CHECK"] == "1" }
     #if !CRA_INSTALLED_UPGRADE
+    private var extensionSettingsProof: HostedExtensionSettingsProof?
+    private var extensionSettingsVerified = false
     private var adoptionProof: HostedAdoptionProof?
     private var adoptionVerified = false
     private var translationStateVerified = false
@@ -175,6 +177,12 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
         upgrade.initialize(quit: { [weak self] in self?.finishUpgrade() }, fail: { [weak self] in self?.fail($0) })
         #endif
         #if !CRA_INSTALLED_UPGRADE
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_EXTENSION_SETTINGS_CHECK"] == "1" {
+            let proof = HostedExtensionSettingsProof()
+            do { try proof.prepare(in: root) }
+            catch { note("FAIL Could not stage the isolated extension settings fixture: \(error)"); exit(2) }
+            extensionSettingsProof = proof
+        }
         if ProcessInfo.processInfo.environment["CRA_HOSTED_ADOPTION_CHECK"] == "1" {
             let proof = HostedAdoptionProof(first: first)
             do { try proof.prepareExtension(in: root) }
@@ -405,7 +413,7 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
                 phase = .quitting
                 quit()
             }
-        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .pageBackground, .blockedPopups, .videoPictureInPicture, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .printing, .devTools, .browserDiagnostics, .mediaSession, .windowlessWatch, .adoption, .updating, .quitting: break
+        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .pageBackground, .blockedPopups, .videoPictureInPicture, .extensionSettings, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .printing, .devTools, .browserDiagnostics, .mediaSession, .windowlessWatch, .adoption, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
@@ -552,6 +560,18 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
         if ProcessInfo.processInfo.environment["CRA_HOSTED_WEB_APPS_CHECK"] == "1", !installedWebAppsVerified {
             phase = .installedWebApps
             Task { await verifyInstalledWebApps() }
+            return
+        }
+        if let extensionSettingsProof, !extensionSettingsVerified, let browser {
+            phase = .extensionSettings
+            Task {
+                if let failure = await extensionSettingsProof.run(defaultPage: browser, first: first, note: note) {
+                    fail(failure)
+                    return
+                }
+                extensionSettingsVerified = true
+                completeChecks()
+            }
             return
         }
         if let adoptionProof, !adoptionVerified {
