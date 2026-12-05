@@ -115,6 +115,7 @@ WINDOWS_SOURCES = {
     "cra/web_app_registry.cc": "cra/web_app_registry.cc",
     "cra/web_app_registry.h": "cra/web_app_registry.h",
     "content/public/browser/cra_viewport_input_win.h": "hooks/cra_viewport_input_win.h",
+    "content/public/browser/cra_windowless_page.h": "hooks/cra_windowless_page.h",
     "content/browser/renderer_host/cra_viewport_input_impl_win.h": "hooks/cra_viewport_input_impl_win.h",
 }
 

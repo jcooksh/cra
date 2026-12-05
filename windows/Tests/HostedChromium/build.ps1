@@ -13,7 +13,8 @@ param(
     [string] $VelopackArchive,
     [ValidatePattern('^[0-9a-f]{40}$')][string] $SourceCommit,
     [string] $TranslatorExecutable,
-    [switch] $CheckPreferences
+    [switch] $CheckPreferences,
+    [switch] $CheckWindowlessPageWatch
 )
 
 $ErrorActionPreference = 'Stop'
@@ -87,6 +88,29 @@ if ($CheckPreferences) {
     $flags += '-D', 'CRA_VERIFY_HOSTED_PREFERENCES'
     $inputs += 'Packages/CraCore/Sources/CraCore/SpellCheck.swift', 'Packages/CraCore/Sources/CraCore/SecureDNS.swift',
         'Sources/Cra/Services/SecureDNSSetting.swift' | ForEach-Object { Join-Path $source $_ }
+}
+if ($CheckWindowlessPageWatch) {
+    $flags += '-D', 'CRA_VERIFY_WINDOWLESS_PAGE_WATCH'
+    $inputs += Join-Path $PSScriptRoot 'WindowlessPageWatchProof.swift'
+    $core = Join-Path $source 'Packages/CraCore/Sources/CraCore'
+    $inputs += 'AskOnPage', 'AskOnPageContent', 'AskOnPagePrompt', 'DateComparison', 'LinkSummary', 'LinkSummaryCard',
+        'PageWatch', 'PageWatchAmount', 'PageWatchCondition', 'PageWatchContent', 'PageWatchDiff', 'PageWatchJudging',
+        'PageWatchPolicy', 'PageWatchPrompt', 'PageWatchStructured', 'PageWatches', 'TidyTabs' |
+        ForEach-Object { Join-Path $core "$_.swift" }
+    $inputs += 'Scheduler.swift', 'PageWatchPage.swift' | ForEach-Object { Join-Path $source "Sources/Cra/Services/$_" }
+    # Compile the original declarations needed outside their large app files.
+    $extract = Join-Path $work 'PageWatchDependencies.swift'
+    $linked = foreach ($entry in @{Path='LinkRouting.swift'; Name='SiteKey'}, @{Path='SpaceTheme.swift'; Name='HexColor'}) {
+        $sourceText = Get-Content -LiteralPath (Join-Path $core $entry.Path) -Raw
+        $declaration = [regex]::Match($sourceText, "(?ms)^public enum $($entry.Name) \{.*?^\}").Value
+        if (!$declaration) { throw "Missing original PageWatch dependency $($entry.Name)." }
+        $declaration
+    }
+    $limit = Select-String -LiteralPath (Join-Path $source 'Sources/Cra/Services/LiveCalendarClient.swift') -Pattern '^    static let runWhileLoadingAfter: TimeInterval = [0-9.]+$'
+    if ($limit.Count -ne 1) { throw 'Missing the original HiddenPage load limit.' }
+    @('import Foundation', $linked, 'enum HiddenPage {', $limit.Line, '}') |
+        Set-Content -LiteralPath $extract -Encoding utf8NoBOM
+    $inputs += $extract
 }
 $libs = 'user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32', 'shell32',
     'icu', 'bcrypt', 'runtimeobject', 'advapi32', 'comctl32' | ForEach-Object { '-Xlinker'; "$_.lib" }

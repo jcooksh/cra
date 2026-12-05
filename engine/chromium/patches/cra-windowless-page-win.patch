@@ -1,0 +1,97 @@
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -397,6 +397,7 @@
+ #include "content/public/browser/url_loader_request_interceptor.h"
+ #include "content/public/browser/weak_document_ptr.h"
+ #include "content/public/browser/web_contents.h"
++#include "content/public/browser/cra_windowless_page.h"
+ #include "content/public/browser/web_contents_delegate.h"
+ #include "content/public/browser/web_contents_view_delegate.h"
+ #include "content/public/browser/web_ui_url_loader_factory.h"
+@@ -7665,6 +7666,10 @@
+     mojo::PendingRemote<network::mojom::URLLoaderFactory>* out_factory) {
+   CHECK(content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
+ 
++  if (content::IsCraWindowlessPage(web_contents_getter.Run())) {
++    return false;
++  }
++
+   // Direct launch schemes (google-chrome:, chromium:) are not supported on
+   // Android.
+ #if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || \
+diff --git a/chrome/browser/download/chrome_download_manager_delegate.cc b/chrome/browser/download/chrome_download_manager_delegate.cc
+--- a/chrome/browser/download/chrome_download_manager_delegate.cc
++++ b/chrome/browser/download/chrome_download_manager_delegate.cc
+@@ -90,6 +90,7 @@
+ #include "content/public/browser/browser_thread.h"
+ #include "content/public/browser/download_item_utils.h"
+ #include "content/public/browser/download_manager.h"
++#include "content/public/browser/cra_windowless_page.h"
+ #include "content/public/browser/page_navigator.h"
+ #include "content/public/browser/service_process_host.h"
+ #include "content/public/common/buildflags.h"
+@@ -2554,6 +2555,11 @@
+     return;
+   }
+ 
++  if (content::IsCraWindowlessPage(web_contents)) {
++    OnCheckDownloadAllowedFailed(std::move(check_download_allowed_cb));
++    return;
++  }
++
+   // Check whether download is restricted for saved tab groups.
+   if (tab_groups::RestrictDownloadOnSyncedTabs() &&
+       TabGroupSyncTabState::FromWebContents(web_contents)) {
+diff --git a/components/permissions/permission_manager.cc b/components/permissions/permission_manager.cc
+--- a/components/permissions/permission_manager.cc
++++ b/components/permissions/permission_manager.cc
+@@ -34,6 +34,7 @@
+ #include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/render_process_host.h"
+ #include "content/public/browser/web_contents.h"
++#include "content/public/browser/cra_windowless_page.h"
+ #include "third_party/blink/public/common/permissions/permission_utils.h"
+ #include "third_party/blink/public/mojom/permissions/permission_status.mojom.h"
+ #include "url/origin.h"
+@@ -251,6 +252,14 @@
+     const content::PermissionRequestDescription& request_description,
+     base::OnceCallback<void(const std::vector<content::PermissionResult>&)>
+         permission_status_callback) {
++  if (content::IsCraWindowlessPage(
++          content::WebContents::FromRenderFrameHost(render_frame_host))) {
++    std::move(permission_status_callback)
++        .Run(std::vector<content::PermissionResult>(
++            request_description.permissions.size(),
++            content::PermissionResult(PermissionStatus::DENIED)));
++    return;
++  }
+   std::vector<blink::mojom::PermissionDescriptorPtr> permissions;
+   permissions.reserve(request_description.permissions.size());
+   for (const auto& permission : request_description.permissions) {
+@@ -485,6 +494,11 @@
+     content::RenderFrameHost* render_frame_host,
+     bool should_include_device_status) {
+   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++
++  if (content::IsCraWindowlessPage(
++          content::WebContents::FromRenderFrameHost(render_frame_host))) {
++    return content::PermissionResult(PermissionStatus::DENIED);
++  }
+ 
+   const GURL requesting_origin =
+       PermissionUtil::GetLastCommittedOriginAsURL(render_frame_host);
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -468,6 +468,10 @@
+       "//cra/windows/hosted_web_apps.h",
+       "//cra/windows/hosted_web_contents.cc",
+       "//cra/windows/hosted_web_contents.h",
++      "//cra/windows/hosted_windowless_page.cc",
++      "//cra/windows/hosted_windowless_page.h",
++      "//cra/windows/windowless_page_protocol.cc",
++      "//cra/windows/windowless_page_protocol.h",
+       "//cra/windows/hosted_tab_adoption_win.cc",
+       "//cra/windows/hosted_tab_adoption_win.h",
+       "//cra/windows/hosted_website_appearance.cc",

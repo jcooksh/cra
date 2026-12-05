@@ -245,6 +245,11 @@ public final class CraBrowser: NSObject {
     public var userInfo: Any?
 
     private let view: WindowsPageView
+    private let isWindowless: Bool
+    public private(set) var closedByPage = false
+    public var devToolsEventHandler: ((String, String) -> Void)?
+    private var nextWindowlessCommand: Int32 = 0
+    private var windowlessCommands: [Int32: (String?, String?) -> Void] = [:]
     private var transport: PageTransport?
     private var directory: URL?
     private var sequence = 0
@@ -279,6 +284,11 @@ public final class CraBrowser: NSObject {
         self.init(frame: frame, url: nil, delegate: nil, incognito: false, profilePath: profilePath, spare: true)
     }
 
+    public convenience init(agentURL: String, profilePath: String?) {
+        self.init(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), url: agentURL,
+                  delegate: nil, incognito: false, profilePath: profilePath, spare: false, windowless: true)
+    }
+
     public convenience init(frame: NSRect, url: String?, delegate: CraBrowserDelegate?) {
         self.init(frame: frame, url: url, delegate: delegate, incognito: false, profilePath: nil, spare: false)
     }
@@ -290,8 +300,9 @@ public final class CraBrowser: NSObject {
     }
 
     private init(frame: NSRect, url: String?, delegate: CraBrowserDelegate?, incognito: Bool,
-                 profilePath: String?, spare: Bool, history: [String: Any]? = nil) {
+                 profilePath: String?, spare: Bool, history: [String: Any]? = nil, windowless: Bool = false) {
         view = WindowsPageView(frame: frame)
+        isWindowless = windowless
         self.delegate = delegate
         self.profilePath = profilePath
         self.isIncognito = incognito
@@ -452,6 +463,7 @@ public final class CraBrowser: NSObject {
 
 
     public func setAudioMuted(_ muted: Bool) {
+        guard !isWindowless else { return }
         guard !isClosed, !closing else { return }
         audioMuteChoice = muted
         if let native { _ = native.api.setAudioMuted?(native.page, muted ? 1 : 0) }
@@ -474,6 +486,10 @@ public final class CraBrowser: NSObject {
 
     public func sendDevToolsMethod(_ method: String, params: String,
                                    completion: @escaping (String?, String?) -> Void) {
+        if isWindowless {
+            sendWindowlessProtocol(method, params: params, completion: completion)
+            return
+        }
         if method == "Emulation.setPageScaleFactor" {
             struct PageScale: Decodable { let pageScaleFactor: Double }
             guard let value = try? JSONDecoder().decode(PageScale.self, from: Data(params.utf8)) else {
@@ -511,6 +527,44 @@ public final class CraBrowser: NSObject {
             return
         }
         completion(history, nil)
+    }
+
+    private func sendWindowlessProtocol(_ method: String, params: String,
+                                        completion: @escaping (String?, String?) -> Void) {
+        guard !isClosed, !closing, let native, let send = native.api.sendWindowless,
+              !method.utf8.contains(0), windowlessCommands.count < 256,
+              nextWindowlessCommand < Int32.max else {
+            completion(nil, "Windowless Chromium session is unavailable")
+            return
+        }
+        nextWindowlessCommand += 1
+        let id = nextWindowlessCommand
+        let arguments = params.isEmpty ? "{}" : params
+        let accepted = method.withCString { name in
+            arguments.withCString { send(native.page, id, name, $0, arguments.utf8.count) }
+        }
+        guard accepted != 0 else {
+            completion(nil, "Unsupported or unavailable windowless Chromium method")
+            return
+        }
+        windowlessCommands[id] = completion
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+            self?.windowlessCommands.removeValue(forKey: id)?(nil, "Windowless Chromium method timed out")
+        }
+    }
+
+    func receiveWindowlessProtocol(_ json: String) {
+        guard let message = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return }
+        func serialized(_ object: Any?) -> String? {
+            guard let object = object as? [String: Any],
+                  let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
+            return String(decoding: data, as: UTF8.self)
+        }
+        if let id = message["id"] as? Int32, let reply = windowlessCommands.removeValue(forKey: id) {
+            reply(serialized(message["result"]), serialized(message["error"]))
+        } else if let event = message["method"] as? String, let params = serialized(message["params"]) {
+            devToolsEventHandler?(event, params)
+        }
     }
 
     private func captureScreenshot(params: String, completion: @escaping (String?, String?) -> Void) {
@@ -626,6 +680,7 @@ public final class CraBrowser: NSObject {
         }
         if let native {
             // Chromium may cancel the request through beforeunload.
+            if isWindowless { closing = true }
             native.api.close(native.page)
             return
         }
@@ -662,7 +717,7 @@ public final class CraBrowser: NSObject {
             }
             return
         }
-        guard let config = PageProbe.configuration, config.owns(profilePath) else { finishClose(); return }
+        guard !isWindowless, let config = PageProbe.configuration, config.owns(profilePath) else { finishClose(); return }
         let folder = config.root.appendingPathComponent("Page-\(UUID().uuidString)", isDirectory: true)
         let files = FileManager.default
         directory = folder
@@ -714,7 +769,10 @@ public final class CraBrowser: NSObject {
     }
 
     private func startNative(_ api: NativeHostedPageAPI, profileFolder: String?) {
-        guard let page = api.createPage(profileFolder: profileFolder, incognito: isIncognito) else {
+        let handle = isWindowless
+            ? api.createWindowlessPage(profileFolder: profileFolder)
+            : api.createPage(profileFolder: profileFolder, incognito: isIncognito)
+        guard let page = handle else {
             finishClose()
             return
         }
@@ -731,7 +789,7 @@ public final class CraBrowser: NSObject {
         let folder: String?
         if let profilePath { folder = NativeProfileFolder.leaf(for: profilePath, under: api.root) }
         else { folder = "Default" }
-        guard native == nil, transport == nil, pendingProfile == nil, !isSpare, !isClosed, !closing,
+        guard !isWindowless, native == nil, transport == nil, pendingProfile == nil, !isSpare, !isClosed, !closing,
               requestedURL == nil, isIncognito == incognito, folder == originalFolder else { return false }
         return bindNativePage(page, api: api)
     }
@@ -748,6 +806,17 @@ public final class CraBrowser: NSObject {
             return false
         }
         isCreated = true
+        if isWindowless {
+            guard api.observeWindowless?(page, UnsafeMutableRawPointer(bitPattern: token),
+                                        NativeHostedPages.windowlessMessage) == 1 else {
+                _ = api.observe(page, nil, nil)
+                NativeHostedPages.running.removeValue(forKey: token)
+                native = nil
+                isCreated = false
+                return false
+            }
+            return true
+        }
         if let audioMuteChoice { _ = api.setAudioMuted?(page, audioMuteChoice ? 1 : 0) }
         if !isSpare {
             api.downloads.watch(page, token: token)
@@ -771,6 +840,15 @@ public final class CraBrowser: NSObject {
         cancelScreenshot()
         cancelEvaluations()
         NativeHostedPages.running.removeValue(forKey: native.token)
+        if isWindowless {
+            _ = native.api.observe(native.page, nil, nil)
+            native.api.release(native.page)
+            let commands = windowlessCommands
+            windowlessCommands.removeAll()
+            for reply in commands.values { reply(nil, "Windowless Chromium page closed") }
+            reportClose()
+            return
+        }
         native.api.downloads.unwatch(native.token)
         let contents = native.api.contents(native.page)
         if let contents {
@@ -831,7 +909,9 @@ public final class CraBrowser: NSObject {
         case .stoppedLoading: emit("loading", loading: false)
         case .finished: emit("finish", value: event.url, status: Int(event.status))
         case .failed: emit("error", value: event.url, status: Int(event.status))
-        case .closed: stopNativePage()
+        case .closed:
+            closedByPage = event.status != 0
+            stopNativePage()
         case .fullscreenChanged:
             delegate?.browser(self, didChangeFullscreen: event.status != 0)
         case .exclusiveAccessChanged:

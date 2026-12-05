@@ -44,3 +44,4 @@ cra-hosted-zoom-keys-win.patch
 cra-hosted-print-win.patch
 cra-hosted-devtools-win.patch
 cra-browser-diagnostics-win.patch
+cra-windowless-page-win.patch

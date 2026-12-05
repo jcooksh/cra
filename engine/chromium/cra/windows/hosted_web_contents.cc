@@ -74,6 +74,7 @@
 #include "cra/windows/hosted_document_start_win.h"
 #include "cra/windows/hosted_page_zoom_win.h"
 #include "cra/windows/hosted_tab_adoption_win.h"
+#include "cra/windows/hosted_windowless_page.h"
 #include "cra/windows/hosted_translate_win.h"
 #include "net/base/net_errors.h"
 #include "net/cert/x509_util.h"
@@ -88,6 +89,7 @@ struct CraWindowsPage final : public content::WebContentsObserver,
                               public find_in_page::FindResultObserver,
                               public MediaStreamCaptureIndicator::Observer {
   explicit CraWindowsPage(content::WebContents* page);
+  explicit CraWindowsPage(std::unique_ptr<cra::HostedWindowlessPage> agent);
   ~CraWindowsPage() override;
 
   void SetObserver(void* context, CraPageObserver callback);
@@ -126,6 +128,7 @@ struct CraWindowsPage final : public content::WebContentsObserver,
   bool IsCapturingUserMedia() const;
 
   base::WeakPtr<content::WebContents> contents;
+  std::unique_ptr<cra::HostedWindowlessPage> agent;
 
  private:
   struct Event {
@@ -306,6 +309,11 @@ CraWindowsPage::CraWindowsPage(content::WebContents* page)
   page->SetUserData(HostedPageHandleKey(), std::make_unique<HostedPageHandle>(this));
 }
 
+CraWindowsPage::CraWindowsPage(std::unique_ptr<cra::HostedWindowlessPage> page)
+    : CraWindowsPage(page->contents()) {
+  agent = std::move(page);
+}
+
 void CraWindowsPage::DidOpenRequestedURL(content::WebContents* opened,
                                              content::RenderFrameHost*,
                                              const GURL& target,
@@ -401,6 +409,10 @@ CraWindowsPage::~CraWindowsPage() {
   if (contents) {
     contents->RemoveUserData(HostedPageHandleKey());
     content::SetCraApprovedLinkDropHandler(contents.get(), {});
+  }
+  if (agent) {
+    Observe(nullptr);
+    agent.reset();
   }
 }
 
@@ -542,7 +554,7 @@ void CraWindowsPage::WebContentsDestroyed() {
   media_capture_.Reset();
   web_contents()->RemoveUserData(HostedPageHandleKey());
   contents.reset();
-  Notify(CraPageClosed);
+  Notify(CraPageClosed, nullptr, agent && agent->closed_by_page() ? 1 : 0);
 }
 
 void CraWindowsPage::Notify(CraPageEvent kind,
@@ -1145,6 +1157,26 @@ CraWindowsPage* __cdecl CraCreateHostedWebContents(const wchar_t* profile_folder
   return handle->contents ? handle.release() : nullptr;
 }
 
+CraWindowsPage* __cdecl CraCreateHostedWindowlessPage(const wchar_t* profile_folder) {
+  auto* profile = LoadedHostedProfile(profile_folder);
+  if (!profile) {
+    return nullptr;
+  }
+  return new CraWindowsPage(std::make_unique<cra::HostedWindowlessPage>(*profile));
+}
+
+int __cdecl CraObserveHostedWindowlessPageProtocol(
+    CraWindowsPage* page, void* context, CraHostedWindowlessMessage callback) {
+  return CraGetHostedWebContents(page) && page->agent &&
+         page->agent->ObserveProtocol(context, callback);
+}
+
+int __cdecl CraSendHostedWindowlessPageProtocol(
+    CraWindowsPage* page, int id, const char* method, const char* params, size_t size) {
+  return CraGetHostedWebContents(page) && page->agent &&
+         page->agent->SendProtocol(id, method, params, size);
+}
+
 void* __cdecl CraGetHostedWebContents(CraWindowsPage* page) {
   return page && content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)
              ? page->contents.get()
@@ -1154,7 +1186,7 @@ void* __cdecl CraGetHostedWebContents(CraWindowsPage* page) {
 int __cdecl CraRunHostedDevTools(CraWindowsPage* page, int operation,
                                 const char* action) {
   auto* contents = static_cast<content::WebContents*>(CraGetHostedWebContents(page));
-  if (!contents || contents->IsBeingDestroyed()) {
+  if (!contents || contents->IsBeingDestroyed() || page->agent) {
     return 0;
   }
   auto* tools = DevToolsWindow::GetInstanceForInspectedWebContents(contents);
@@ -1284,7 +1316,8 @@ int __cdecl CraNavigateHostedWebContents(CraWindowsPage* page,
   switch (action) {
     case CraPageLoad: {
       GURL target(utf8_url ? utf8_url : "");
-      if (!target.is_valid()) {
+      if (!target.is_valid() ||
+          (page->agent && !target.SchemeIsHTTPOrHTTPS() && !target.IsAboutBlank())) {
         return 0;
       }
       content::NavigationController::LoadURLParams params(target);
@@ -1359,6 +1392,10 @@ void __cdecl CraEndHostedIncognitoSession() {
 void __cdecl CraCloseHostedWebContents(CraWindowsPage* page) {
   auto* contents = static_cast<content::WebContents*>(CraGetHostedWebContents(page));
   if (!contents) {
+    return;
+  }
+  if (page->agent) {
+    page->agent->RequestClose();
     return;
   }
   if (auto* host = GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents)) {

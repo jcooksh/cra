@@ -103,6 +103,22 @@ __declspec(dllexport) CraWindowsPage* __cdecl CraCreateHostedWebContents(
     const wchar_t* profile_folder,
     int off_the_record);
 
+// Owns a read-only WebContents outside the Browser tab strip in the loaded
+// regular profile. It has no viewport and rejects unsolicited UI and downloads.
+__declspec(dllexport) CraWindowsPage* __cdecl CraCreateHostedWindowlessPage(
+    const wchar_t* profile_folder);
+typedef void(__cdecl* CraHostedWindowlessMessage)(void* context, const char* json);
+__declspec(dllexport) int __cdecl CraObserveHostedWindowlessPageProtocol(
+    CraWindowsPage* page,
+    void* context,
+    CraHostedWindowlessMessage callback);
+__declspec(dllexport) int __cdecl CraSendHostedWindowlessPageProtocol(
+    CraWindowsPage* page,
+    int id,
+    const char* method,
+    const char* params,
+    size_t size);
+
 __declspec(dllexport) void __cdecl CraEndHostedIncognitoSession(void);
 
 // A borrowed WebContents for immediate UI-thread use. The tab strip owns the

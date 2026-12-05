@@ -1,6 +1,7 @@
 #include "cra/windows/hosted_audio_win.h"
 
 #include "chrome/browser/ui/tabs/tab_muted_utils.h"
+#include "content/public/browser/cra_windowless_page.h"
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/web_contents.h"
 #include "cra/windows/hosted_web_contents.h"
@@ -12,7 +13,8 @@ content::WebContents* LiveHostedPage(CraWindowsPage* page) {
   auto* contents =
       static_cast<content::WebContents*>(CraGetHostedWebContents(page));
   return contents && !contents->IsBeingDestroyed() &&
-                 contents->GetUserData(views::CraHostedPageKey())
+                 (contents->GetUserData(views::CraHostedPageKey()) ||
+                  content::IsCraWindowlessPage(contents))
              ? contents
              : nullptr;
 }
@@ -23,6 +25,9 @@ int __cdecl CraSetHostedAudioMuted(CraWindowsPage* page, int muted) {
   auto* contents = LiveHostedPage(page);
   if (!contents || (muted != 0 && muted != 1)) {
     return 0;
+  }
+  if (content::IsCraWindowlessPage(contents)) {
+    return muted == 1;
   }
   // This is Chrome's tab speaker action, including its mute reason. Setting
   // WebContents directly loses the user's override when a site navigates.

@@ -50,7 +50,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, editing, commands, pageScript, zoom, printing, devTools, browserDiagnostics, adoption, relaunch, updating, quitting }
+    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, editing, commands, pageScript, zoom, printing, devTools, browserDiagnostics, windowlessWatch, adoption, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -99,6 +99,9 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var printingVerified = false
     private var devToolsVerified = false
     private var browserDiagnosticsVerified = false
+    #if CRA_VERIFY_WINDOWLESS_PAGE_WATCH
+    private var windowlessWatchVerified = false
+    #endif
     private var devToolsOpened: Set<ObjectIdentifier> = []
     private var devToolsClosed: Set<ObjectIdentifier> = []
     private var zoomLabels: [String] = []
@@ -379,7 +382,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 phase = .quitting
                 quit()
             }
-        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .printing, .devTools, .browserDiagnostics, .adoption, .updating, .quitting: break
+        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .printing, .devTools, .browserDiagnostics, .windowlessWatch, .adoption, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
@@ -390,6 +393,20 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             Task { await verifyBrowserDiagnostics() }
             return
         }
+        #if CRA_VERIFY_WINDOWLESS_PAGE_WATCH
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_WINDOWLESS_WATCH_CHECK"] == "1", !windowlessWatchVerified, let browser {
+            phase = .windowlessWatch
+            Task {
+                if let error = await WindowlessPageWatchProof.run(regular: browser, root: root, first: first, note: note) {
+                    fail(error)
+                    return
+                }
+                windowlessWatchVerified = true
+                completeChecks()
+            }
+            return
+        }
+        #endif
         if ProcessInfo.processInfo.environment["CRA_HOSTED_DEVTOOLS_CHECK"] == "1", !devToolsVerified, let browser {
             phase = .devTools
             Task { await verifyDevTools(browser) }

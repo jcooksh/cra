@@ -24,6 +24,10 @@ struct NativeHostedPageEvent: Sendable {
 @MainActor
 struct NativeHostedPageAPI {
     typealias Create = @convention(c) (UnsafePointer<UInt16>?, Int32) -> OpaquePointer?
+    typealias CreateWindowless = @convention(c) (UnsafePointer<UInt16>?) -> OpaquePointer?
+    typealias WindowlessMessage = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void
+    typealias ObserveWindowless = @convention(c) (OpaquePointer, UnsafeMutableRawPointer?, WindowlessMessage) -> Int32
+    typealias SendWindowless = @convention(c) (OpaquePointer, Int32, UnsafePointer<CChar>, UnsafePointer<CChar>, Int) -> Int32
     typealias FindReply = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Int32, Int32, Int32, Int32, Int32) -> Void
     typealias Find = @convention(c) (OpaquePointer?, UnsafePointer<UInt16>?, Int, Int32, Int32, UnsafePointer<CChar>?, Int32, UnsafeMutableRawPointer?, FindReply?) -> Int32
     typealias StopFind = @convention(c) (OpaquePointer?, Int32) -> Void
@@ -59,6 +63,9 @@ struct NativeHostedPageAPI {
     let root: URL
     let downloads: NativeHostedDownloads
     let create: Create
+    let createWindowless: CreateWindowless?
+    let observeWindowless: ObserveWindowless?
+    let sendWindowless: SendWindowless?
     let endIncognitoSession: (@convention(c) () -> Void)?
     let ensureProfile: NativeProfileLoads.Ensure
     let releaseProfile: NativeProfileLoads.Release
@@ -122,6 +129,9 @@ struct NativeHostedPageAPI {
         self.downloads = downloads
         self.root = URL(fileURLWithPath: profileRoot, isDirectory: true).standardizedFileURL
         self.create = create
+        createWindowless = resolve("CraCreateHostedWindowlessPage", as: CreateWindowless.self)
+        observeWindowless = resolve("CraObserveHostedWindowlessPageProtocol", as: ObserveWindowless.self)
+        sendWindowless = resolve("CraSendHostedWindowlessPageProtocol", as: SendWindowless.self)
         endIncognitoSession = resolve("CraEndHostedIncognitoSession", as: (@convention(c) () -> Void).self)
         self.ensureProfile = ensureProfile
         self.releaseProfile = releaseProfile
@@ -179,6 +189,14 @@ struct NativeHostedPageAPI {
         }
     }
 
+    func createWindowlessPage(profileFolder: String?) -> OpaquePointer? {
+        guard let createWindowless else { return nil }
+        guard let profileFolder else { return createWindowless(nil) }
+        return (Array(profileFolder.utf16) + [0]).withUnsafeBufferPointer {
+            createWindowless($0.baseAddress)
+        }
+    }
+
     func history(of page: OpaquePointer) -> String? {
         var json: String?
         let success = withUnsafeMutablePointer(to: &json) {
@@ -226,6 +244,13 @@ enum NativeHostedPages {
     static var nextToken: UInt = 0
     static var historyBinding: CraCEFRuntime.NativeHistoryBinding?
     static var stopping = false
+
+    static let windowlessMessage: NativeHostedPageAPI.WindowlessMessage = { cookie, json in
+        guard let cookie, let json else { return }
+        let token = UInt(bitPattern: cookie)
+        let message = String(cString: json)
+        DispatchQueue.main.async { running[token]?.receiveWindowlessProtocol(message) }
+    }
 
     static let linkDrop: NativeHostedPageAPI.LinkDrop = { cookie, url, title, x, y in
         guard let cookie, let url else { return 0 }

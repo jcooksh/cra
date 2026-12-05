@@ -21,6 +21,29 @@ def app_icon(size):
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/page-watch-cookie":
+            body = b"<!doctype html><title>Cra test signed in</title>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Set-Cookie", "cra_watch_fixture=selected; Path=/; HttpOnly; SameSite=Lax")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == "/page-watch-read":
+            if "cra_watch_fixture=selected" not in self.headers.get("Cookie", ""):
+                self.send_error(401)
+                return
+            self.reply_html(b"""<!doctype html><title>Isolated Windows PageWatch</title>
+<main><h1>Fixture configuration update</h1>
+<p>The native browser can read authenticated documents while it has no window.
+This synthetic change describes a controlled release, with details a watcher
+would use to distinguish the updated content from its last snapshot.</p></main>""")
+            return
+        if self.path == "/page-watch-forbidden":
+            (Path(sys.argv[1]).parent / "page-watch-forbidden.requested").touch()
+            self.send_error(500)
+            return
         if self.path in ("/devtools-target-first.js", "/devtools-target-second.js"):
             script = "document.title = 'Cra mapped script ready';\n//# sourceMappingURL=" + self.path + ".map\n"
             self.reply(200, script.encode(), "text/javascript")

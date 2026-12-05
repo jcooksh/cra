@@ -1,0 +1,91 @@
+#if CRA_VERIFY_WINDOWLESS_PAGE_WATCH
+import CraCEF
+@_exported import Dispatch
+import Foundation
+
+@MainActor
+enum WindowlessPageWatchProof {
+    static func run(regular: CraBrowser, root: URL, first: URL, note: (String) -> Void) async -> String? {
+        func wait(_ ready: () -> Bool) async -> Bool {
+            let deadline = Date().addingTimeInterval(7)
+            while Date() < deadline {
+                if ready() { return true }
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+            return false
+        }
+        func evaluate(_ expression: String, on page: CraBrowser) async -> String? {
+            guard let params = try? JSONSerialization.data(withJSONObject: [
+                "expression": expression, "returnByValue": true
+            ]) else { return nil }
+            return await withCheckedContinuation { done in
+                page.sendDevToolsMethod("Runtime.evaluate", params: String(decoding: params, as: UTF8.self)) { result, error in
+                    guard error == nil, let result,
+                          let json = (try? JSONSerialization.jsonObject(with: Data(result.utf8))) as? [String: Any] else {
+                        done.resume(returning: nil)
+                        return
+                    }
+                    done.resume(returning: (json["result"] as? [String: Any])?["value"] as? String)
+                }
+            }
+        }
+        let base = first.deletingLastPathComponent()
+        regular.loadURL(base.appendingPathComponent("page-watch-cookie").absoluteString)
+        guard await wait({ regular.currentTitle == "Cra test signed in" }) else {
+            return "Could not seed the selected profile with a loopback HttpOnly cookie"
+        }
+
+        let readURL = base.appendingPathComponent("page-watch-read").absoluteString
+        let page = CraBrowser(agentURL: readURL, profilePath: regular.profilePath)
+        defer { page.close() }
+        guard await wait({ page.isCreated && page.currentTitle == "Isolated Windows PageWatch" }),
+              page.containerView.window == nil, page.isAudioMuted() else {
+            return "The windowless Chromium page did not use the selected profile and mute policy"
+        }
+        let answer = await evaluate(PageWatchContent.script, on: page)
+        guard let snapshot = PageWatchContent.page(answer), snapshot.status == 200, snapshot.url == readURL,
+              snapshot.text.contains("Fixture configuration update") else {
+            return "The original PageWatch extraction did not read the authenticated document and status"
+        }
+        let canOpen = await evaluate("window.open('/page-watch-forbidden', '_blank') === null ? 'blocked' : 'opened'", on: page)
+        guard canOpen == "blocked" else { return "A windowless page opened a popup" }
+        let permission = await evaluate("""
+            navigator.permissions.query({ name: 'geolocation' }).then(value => { document.title = value.state; });
+            'started'
+            """, on: page)
+        guard permission == "started", await wait({ page.currentTitle == "denied" }) else {
+            return "The windowless page did not receive a native permission denial"
+        }
+        _ = await evaluate("window.close(); 'closing'", on: page)
+        guard await wait({ page.isClosed }), page.closedByPage else {
+            return "The renderer closed the windowless page without the original closedByPage event"
+        }
+        note("PASS Original PageWatch read an authenticated HTTP 200 without a window, suppressed a popup and permission, and observed script close")
+
+        let forbidden = base.appendingPathComponent("page-watch-forbidden").absoluteString
+        let blocked = await PageWatchPage.load(url: forbidden, profilePath: regular.profilePath)
+        let request = root.appendingPathComponent("page-watch-forbidden.requested").path
+        guard blocked?.url == forbidden, blocked?.text.isEmpty == true,
+              !FileManager.default.fileExists(atPath: request) else {
+            return "The original PageWatch request guard allowed the loopback document or failed to report the blocked URL"
+        }
+        note("PASS Original PageWatch intercepted and refused a loopback document before the server saw it")
+
+        let live = CraCEFRuntime.liveBrowserCount()
+        let watch = Task { await PageWatchPage.load(url: forbidden, profilePath: regular.profilePath) }
+        guard await wait({ CraCEFRuntime.liveBrowserCount() > live }) else {
+            watch.cancel()
+            _ = await watch.value
+            return "The original PageWatch did not create a page to cancel"
+        }
+        watch.cancel()
+        let cancelled = await watch.value
+        guard cancelled == nil, await wait({ CraCEFRuntime.liveBrowserCount() == live }),
+              !FileManager.default.fileExists(atPath: request) else {
+            return "The original PageWatch cancellation left a live page or sent the refused request"
+        }
+        note("PASS Original PageWatch cancellation closed its live windowless Chromium page")
+        return nil
+    }
+}
+#endif
