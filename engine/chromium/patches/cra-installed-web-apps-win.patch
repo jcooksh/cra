@@ -1,10 +1,10 @@
 diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
-@@ -457,5 +457,9 @@
-       "//cra/windows/hosted_plugin_fetch.h",
-       "//cra/windows/hosted_translate_win.cc",
+@@ -459,5 +459,9 @@
        "//cra/windows/hosted_translate_win.h",
+       "//cra/windows/hosted_page_zoom_win.cc",
+       "//cra/windows/hosted_page_zoom_win.h",
 +      "//cra/web_app_registry.cc",
 +      "//cra/web_app_registry.h",
 +      "//cra/windows/hosted_web_apps.cc",
@@ -23,7 +23,7 @@ diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -5846,6 +5846,9 @@
+@@ -5846,4 +5846,7 @@
  void ChromeContentBrowserClient::CreateThrottlesForNavigation(
      content::NavigationThrottleRegistry& registry) {
    CreateAndAddChromeThrottlesForNavigation(registry);
@@ -31,5 +31,3 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
 +    cra::g_navigation_throttles(registry);
 +  }
  }
- 
- void ChromeContentBrowserClient::CreateThrottlesForCommitWithoutUrlLoader(
