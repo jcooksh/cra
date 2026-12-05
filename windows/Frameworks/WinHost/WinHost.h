@@ -46,6 +46,28 @@ int craInputHapticsStatus(void);
 int craPerformInputHaptic(CraHapticPattern pattern);
 void craWindowSetShadow(CraWindow *window, int enabled);
 
+/* A snapshot of the window's Swift accessibility tree. Strings are copied while visiting. */
+typedef enum {
+    CraAXGroup, CraAXButton, CraAXCheckBox, CraAXPopUpButton, CraAXStaticText,
+    CraAXTextField, CraAXImage, CraAXLink, CraAXRow, CraAXScrollArea, CraAXToolbar
+} CraAXRole;
+enum {
+    CraAXDisabled = 1, CraAXChecked = 2, CraAXFocusable = 4, CraAXFocused = 8,
+    CraAXOffscreen = 16, CraAXReadOnly = 32, CraAXPressable = 64
+};
+typedef struct {
+    int32_t id, parent;
+    CraAXRole role;
+    uint32_t flags;
+    int32_t left, top, width, height; /* Client pixels, top-left origin. */
+    const uint16_t *label, *value, *help;
+} CraAXElement;
+typedef void (*CraAXVisit)(void *writer, const CraAXElement *element);
+typedef void (*CraAXSnapshot)(void *context, void *writer, CraAXVisit visit);
+typedef int (*CraAXAction)(void *context, int32_t element, int focus);
+int craInstallAccessibility(void *hwnd, void *context, CraAXSnapshot snapshot, CraAXAction action);
+void craInvalidateAccessibility(void *hwnd);
+
 CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, void *context);
 void craWindowShow(CraWindow *window, int maximized);
 void craWindowOrderFront(CraWindow *window, int activate);

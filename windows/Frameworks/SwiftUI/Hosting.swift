@@ -376,6 +376,10 @@ private final class HostedMount {
             mount(nil, in: parent)
         }
         view?.toolTip = description?.help
+        view?.setAccessibilityLabel(description?.label)
+        view?.accessibilityHiddenFromTree = description?.accessibilityHidden == true
+        if case .picker = description?.content { view?.setAccessibilityRole(.popUpButton) }
+        else { view?.setAccessibilityRole(nil) }
         view?.alphaValue = description?.opacity ?? 1
     }
 

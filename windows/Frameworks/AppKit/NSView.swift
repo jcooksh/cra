@@ -50,6 +50,61 @@ open class NSView: NSResponder {
     #endif
     public var toolTip: String?
 
+    private var accessibilityElementOverride: Bool?
+    private var accessibilityRoleOverride: NSAccessibility.Role?
+    private var accessibilityLabelOverride: String?
+    private var accessibilityHelpOverride: String?
+    private var accessibilityValueOverride: Any?
+    private var accessibilityEnabledOverride: Bool?
+    public var accessibilityHiddenFromTree = false {
+        didSet { if accessibilityHiddenFromTree != oldValue { invalidateAccessibility() } }
+    }
+
+    open func isAccessibilityElement() -> Bool {
+        accessibilityElementOverride ?? (accessibilityRole() != nil)
+    }
+
+    open func accessibilityRole() -> NSAccessibility.Role? {
+        if let accessibilityRoleOverride { return accessibilityRoleOverride }
+        if let button = self as? NSButton { return button.buttonType == .switch ? .checkBox : .button }
+        if let field = self as? NSTextField { return field.isEditable || field.isSelectable ? .textField : .staticText }
+        if self is NSScrollView { return .scrollArea }
+        if self is NSImageView { return accessibilityLabel() == nil ? nil : .image }
+        return accessibilityLabelOverride == nil ? nil : .group
+    }
+
+    open func accessibilityLabel() -> String? {
+        if let accessibilityLabelOverride { return accessibilityLabelOverride }
+        if let button = self as? NSButton { return button.title }
+        if let field = self as? NSTextField {
+            return field.isEditable || field.isSelectable ? field.placeholderString : field.stringValue
+        }
+        return (self as? NSImageView)?.image?.accessibilityDescription
+    }
+
+    open func accessibilityHelp() -> String? { accessibilityHelpOverride ?? toolTip }
+    open func accessibilityValue() -> Any? {
+        if let accessibilityValueOverride { return accessibilityValueOverride }
+        if let field = self as? NSTextField, field.isEditable || field.isSelectable { return field.stringValue }
+        return nil
+    }
+    open func isAccessibilityEnabled() -> Bool { accessibilityEnabledOverride ?? ((self as? NSButton)?.isEnabled ?? true) }
+
+    open func setAccessibilityElement(_ value: Bool) { accessibilityElementOverride = value; invalidateAccessibility() }
+    open func setAccessibilityRole(_ role: NSAccessibility.Role?) { accessibilityRoleOverride = role; invalidateAccessibility() }
+    open func setAccessibilityLabel(_ label: String?) { accessibilityLabelOverride = label; invalidateAccessibility() }
+    open func setAccessibilityHelp(_ help: String?) { accessibilityHelpOverride = help; invalidateAccessibility() }
+    open func setAccessibilityValue(_ value: Any?) { accessibilityValueOverride = value; invalidateAccessibility() }
+    open func setAccessibilityEnabled(_ enabled: Bool) { accessibilityEnabledOverride = enabled; invalidateAccessibility() }
+
+    @MainActor open func accessibilityPerformPress() -> Bool {
+        guard let button = self as? NSButton, button.isEnabled else { return false }
+        button.performClick(nil)
+        return true
+    }
+
+    private func invalidateAccessibility() { window?.platformHost?.invalidateAccessibility() }
+
     func helpView(at point: NSPoint) -> NSView? {
         guard !isHidden, visibleRect.contains(convert(point, from: nil)) else { return nil }
         for child in subviews.reversed() {

@@ -19,6 +19,7 @@ public final class PlatformWindow {
     private var pressed = false
     private var pressedSecondary: Set<Int> = []
     private var applicationMenu: WindowsApplicationMenu?
+    @MainActor private lazy var accessibility = WindowsAccessibility(window: window)
     private struct WindowMask {
         let path: CGPath
         let frame: NSRect
@@ -71,6 +72,7 @@ public final class PlatformWindow {
             MainActor.assumeIsolated {
                 let app = NSApplication.shared
                 app.hostedWindows[handle] = window
+                accessibility.install(on: handle)
                 if let panel = window as? NSPanel { configure(panel: panel) }
                 updateCaption()
                 updateShadow()
@@ -221,7 +223,14 @@ public final class PlatformWindow {
     }
 
     public func close() { if let host { craWindowClose(host) } }
-    public func invalidate() { if let host { craWindowInvalidate(host) } }
+    public func invalidate() {
+        if let host { craWindowInvalidate(host) }
+        invalidateAccessibility()
+    }
+
+    func invalidateAccessibility() {
+        if let handle { craInvalidateAccessibility(handle) }
+    }
 
     public func setTimer(milliseconds: UInt32) {
         guard let host else { return }

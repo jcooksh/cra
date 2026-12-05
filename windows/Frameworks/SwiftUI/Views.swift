@@ -182,6 +182,7 @@ public struct ModifiedView<Content: View>: View {
     enum Modifier {
         case frame(width: CGFloat?, height: CGFloat?, alignment: Alignment)
         case accessibilityLabel(String)
+        case accessibilityHidden(Bool)
         case disabled(Bool)
         case padding(Edge.Set, CGFloat)
         case fixedSize(horizontal: Bool, vertical: Bool)
@@ -231,6 +232,10 @@ public extension View {
 
     func scrollIndicators(_ visibility: ScrollIndicatorVisibility) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .scrollIndicators(visibility))
+    }
+
+    func accessibilityHidden(_ hidden: Bool) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .accessibilityHidden(hidden))
     }
 
     func accessibilityLabel(_ label: String) -> ModifiedView<Self> {
@@ -719,6 +724,7 @@ struct HostedPresentation {
     var width: CGFloat?
     var height: CGFloat?
     var label: String?
+    var accessibilityHidden = false
     var disabled = false
     var padding = Padding()
     var shortcut: KeyboardShortcut?
@@ -1060,6 +1066,8 @@ extension ModifiedView: HostedView {
             presentation.alignment = alignment
         case .accessibilityLabel(let label):
             presentation.label = label
+        case .accessibilityHidden(let hidden):
+            presentation.accessibilityHidden = hidden
         case .disabled(let disabled):
             presentation.disabled = presentation.disabled || disabled
         case .padding(let edges, let length):

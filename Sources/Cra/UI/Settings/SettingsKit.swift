@@ -187,9 +187,7 @@ struct SettingsPictureFrame<Content: View>: View {
             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             .padding(3)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white))
-            #if !os(Windows)
             .accessibilityHidden(true)
-            #endif
     }
 }
 
