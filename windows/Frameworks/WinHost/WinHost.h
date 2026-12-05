@@ -28,6 +28,10 @@ enum CraCursor { CraArrow, CraHorizontalResize, CraVerticalResize };
 typedef int (*CraWindowCallback)(CraWindow *, const CraHostEvent *, void *);
 CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, void *context);
 void craWindowShow(CraWindow *window, int maximized);
+typedef void (*CraLastWindowClosedCallback)(void);
+/* On the current UI thread, NULL restores the close-last-window quit used by raw hosts. */
+void craSetLastWindowClosedCallback(CraLastWindowClosedCallback callback);
+void craQuitEventLoop(void);
 typedef uint32_t (*CraRunLoopDeadline)(void);
 typedef void (*CraRunLoopWaitObserver)(int waking);
 int craRunEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitObserver observeWait);

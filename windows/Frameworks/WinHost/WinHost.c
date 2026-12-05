@@ -14,7 +14,9 @@ struct CraWindow {
     BOOL creating;
 };
 
-static unsigned windowCount;
+// Window lifetime and WM_QUIT belong to the thread that owns the HWNDs.
+static __declspec(thread) unsigned windowCount;
+static __declspec(thread) CraLastWindowClosedCallback lastWindowClosed;
 static const wchar_t className[] = L"CraFrameworkWindow";
 static const UINT_PTR timerID = 1;
 
@@ -163,7 +165,10 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         CraHostEvent e = eventFor(hwnd, CraClosed);
         if (!w->creating) {
             w->callback(w, &e, w->context);
-            if (--windowCount == 0) PostQuitMessage(0);
+            if (--windowCount == 0) {
+                if (lastWindowClosed) lastWindowClosed();
+                else PostQuitMessage(0);
+            }
         }
         return 0;
     }
@@ -214,6 +219,9 @@ void craWindowStopTimer(CraWindow *w) { KillTimer(w->hwnd, timerID); }
 // Windows to wait for main-queue work alongside Win32 messages.
 __declspec(dllimport) HANDLE _dispatch_get_main_queue_handle_4CF(void);
 __declspec(dllimport) void _dispatch_main_queue_callback_4CF(void *);
+
+void craSetLastWindowClosedCallback(CraLastWindowClosedCallback callback) { lastWindowClosed = callback; }
+void craQuitEventLoop(void) { PostQuitMessage(0); }
 
 int craRunEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitObserver observeWait) {
     HANDLE mainQueue = _dispatch_get_main_queue_handle_4CF();
