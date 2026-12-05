@@ -12,6 +12,10 @@ public enum CraLinkWindow: Int { case new = 0, incognito, little }
 
 public enum CraFindAction: Int { case show, next, previous }
 
+public enum CraMediaSessionState: Int {
+    case inactive = 0, active, ducking, suspended
+}
+
 @MainActor
 public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didChangeTitle title: String)
@@ -34,6 +38,8 @@ public protocol CraBrowserDelegate: AnyObject {
     func browserDidClose(_ browser: CraBrowser)
     func browser(_ browser: CraBrowser, didChangeAudible audible: Bool)
     func browser(_ browser: CraBrowser, didChangeSoundPlaying playing: Bool)
+    func browser(_ browser: CraBrowser, didChangeMediaSessionState state: CraMediaSessionState, controllable: Bool)
+    func browserDidChangeMediaSessionCall(_ browser: CraBrowser)
     func browser(_ browser: CraBrowser, didChangeMediaCapture capturing: Bool)
     func browserDidOpenUndockedDevTools(_ browser: CraBrowser)
     func browserDidCloseDevTools(_ browser: CraBrowser)
@@ -60,6 +66,8 @@ public extension CraBrowserDelegate {
     func browser(_ browser: CraBrowser, didFindMatches count: Int, activeMatch: Int, generation: UUID, quote: Bool, identifier: Int, finalUpdate: Bool) {}
     func browser(_ browser: CraBrowser, didChangeAudible audible: Bool) {}
     func browser(_ browser: CraBrowser, didChangeSoundPlaying playing: Bool) {}
+    func browser(_ browser: CraBrowser, didChangeMediaSessionState state: CraMediaSessionState, controllable: Bool) {}
+    func browserDidChangeMediaSessionCall(_ browser: CraBrowser) {}
     func browser(_ browser: CraBrowser, didChangeMediaCapture capturing: Bool) {}
     func browserDidOpenUndockedDevTools(_ browser: CraBrowser) {}
     func browserDidCloseDevTools(_ browser: CraBrowser) {}
@@ -212,7 +220,7 @@ public final class CraBrowser: NSObject {
     public private(set) var isCreated = false
     public private(set) var isAudible = false
     /// Media-session control events are independent of native tab audibility.
-    public var reportsMediaSession: Bool { false }
+    public private(set) var reportsMediaSession = false
 
     public var devToolsAction: String?
     public var hasDevTools: Bool {
@@ -521,6 +529,16 @@ public final class CraBrowser: NSObject {
                 return
             }
             completion("{}", nil)
+            return
+        }
+        if method == "Cra.mediaSession" {
+            guard !closing, !isClosed, !isSpare, !NativeHostedPages.stopping,
+                  let native, let mediaSession = native.api.mediaSession else {
+                completion(nil, "page media session is unavailable")
+                return
+            }
+            let reply = mediaSession.send(params, on: native.page)
+            completion(reply.result, reply.error)
             return
         }
         if method == "Page.captureScreenshot" {
@@ -838,6 +856,7 @@ public final class CraBrowser: NSObject {
         }
         probeBackgroundColor()
         if let audioMuteChoice { _ = api.setAudioMuted?(page, audioMuteChoice ? 1 : 0) }
+        reportsMediaSession = api.mediaSession?.watch(page, token: token) == true
         if !isSpare {
             api.downloads.watch(page, token: token)
             api.translation?.watch(page, token: token)
@@ -872,6 +891,7 @@ public final class CraBrowser: NSObject {
         native.api.downloads.unwatch(native.token)
         let contents = native.api.contents(native.page)
         if let contents {
+            if reportsMediaSession { native.api.mediaSession?.unwatch(native.page) }
             _ = native.api.observe(native.page, nil, nil)
             native.api.translation?.unwatch(native.page)
             _ = native.api.setLinkDrop?(native.page, nil, nil)
@@ -880,6 +900,7 @@ public final class CraBrowser: NSObject {
         } else {
             releaseHistoryBinding?(false)
         }
+        reportsMediaSession = false
         releaseHistoryBinding = nil
         view.stopViewportUpdates()
         view.runFocusedEdit = nil
@@ -897,6 +918,15 @@ public final class CraBrowser: NSObject {
                             y: view.isFlipped ? bounds.minY + CGFloat(y) : bounds.maxY - CGFloat(y))
         guard bounds.contains(point) else { return false }
         return delegate?.browser(self, acceptsDroppedLink: url, title: title, at: view.convert(point, to: nil)) ?? false
+    }
+
+    func receiveNativeMediaSession(state: Int32, controllable: Bool) {
+        guard reportsMediaSession, !isSpare, !closing, !isClosed, !NativeHostedPages.stopping else { return }
+        if state == -1 {
+            delegate?.browserDidChangeMediaSessionCall(self)
+        } else if let state = CraMediaSessionState(rawValue: Int(state)) {
+            delegate?.browser(self, didChangeMediaSessionState: state, controllable: controllable)
+        }
     }
 
     func receiveNativeTranslation(address: String, state: String?) {

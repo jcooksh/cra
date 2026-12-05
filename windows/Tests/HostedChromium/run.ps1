@@ -33,6 +33,7 @@ param(
     [switch] $DevTools,
     [switch] $BrowserDiagnostics,
     [switch] $WindowlessPageWatch,
+    [switch] $MediaSession,
     [switch] $IncognitoSession,
     [switch] $Translation,
     [switch] $Adoption,
@@ -76,6 +77,7 @@ if (!$OnDesktop) {
     if ($DevTools) { $args += ' -DevTools' }
     if ($BrowserDiagnostics) { $args += ' -BrowserDiagnostics' }
     if ($WindowlessPageWatch) { $args += ' -WindowlessPageWatch' }
+    if ($MediaSession) { $args += ' -MediaSession' }
     if ($IncognitoSession) { $args += ' -IncognitoSession' }
     if ($TabMenu) { $args += ' -TabMenu' }
     if ($History) { $args += ' -History' }
@@ -307,6 +309,7 @@ try {
     if ($DevTools) { $env:CRA_HOSTED_DEVTOOLS_CHECK = '1' }
     if ($BrowserDiagnostics) { $env:CRA_HOSTED_BROWSER_DIAGNOSTICS_CHECK = '1' }
     if ($WindowlessPageWatch) { $env:CRA_HOSTED_WINDOWLESS_WATCH_CHECK = '1' }
+    if ($MediaSession) { $env:CRA_HOSTED_MEDIA_SESSION_CHECK = '1' }
     if ($IncognitoSession) { $env:CRA_HOSTED_INCOGNITO_SESSION_CHECK = '1' }
     if ($TabMenu) { $env:CRA_HOSTED_TAB_MENU_CHECK = '1' }
     if ($History) { $env:CRA_HOSTED_HISTORY_CHECK = '1' }
@@ -502,6 +505,9 @@ try {
     }
     if ($Appearance -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Website appearance changed Blink' -Quiet)) {
         throw 'The native website appearance media query and profile round trip did not pass.'
+    }
+    if ($MediaSession -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Chromium media session drove original' -Quiet)) {
+        throw 'The requested hosted media session probe did not complete. Build the component with -CheckMediaSession.'
     }
     Set-Content -LiteralPath (Join-Path $result 'success') -Value 'browser exited normally'
 } catch {

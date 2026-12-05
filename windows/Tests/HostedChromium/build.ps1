@@ -15,7 +15,8 @@ param(
     [string] $TranslatorExecutable,
     [switch] $CheckPreferences,
     [switch] $CheckWindowlessPageWatch,
-    [switch] $CheckPageBackground
+    [switch] $CheckPageBackground,
+    [switch] $CheckMediaSession
 )
 
 $ErrorActionPreference = 'Stop'
@@ -98,6 +99,11 @@ if ($CheckPageBackground) {
     $inputs += 'Sources/Cra/Services/ToolbarSampler.swift',
         'Packages/CraCore/Sources/CraCore/ToolbarColor.swift',
         'Packages/CraCore/Sources/CraCore/SpaceTheme.swift' | ForEach-Object { Join-Path $source $_ }
+}
+if ($CheckMediaSession) {
+    $flags += '-D', 'CRA_VERIFY_MEDIA_SESSION'
+    $inputs += (Join-Path $PSScriptRoot 'MediaSessionProof.swift'),
+        (Join-Path $source 'Packages/CraCore/Sources/CraCore/PlayerCardSession.swift')
 }
 if ($CheckWindowlessPageWatch) {
     $flags += '-D', 'CRA_VERIFY_WINDOWLESS_PAGE_WATCH'

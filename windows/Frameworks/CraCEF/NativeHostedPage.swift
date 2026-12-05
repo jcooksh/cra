@@ -87,6 +87,7 @@ struct NativeHostedPageAPI {
     let executeJavaScript: ExecuteJavaScript?
     let devTools: DevTools?
     let soundUncontrollable: AudioStatus?
+    let mediaSession: NativeHostedMediaSession?
     let screenshots: NativeHostedScreenshots.API?
     let evaluation: NativeHostedEvaluation.API?
     let translation: NativeHostedTranslation?
@@ -157,6 +158,7 @@ struct NativeHostedPageAPI {
         executeJavaScript = resolve("CraExecuteHostedPageJavaScript", as: ExecuteJavaScript.self)
         devTools = resolve("CraRunHostedDevTools", as: DevTools.self)
         soundUncontrollable = resolve("CraHostedSoundUncontrollable", as: AudioStatus.self)
+        mediaSession = NativeHostedMediaSession(module: module)
         if let capture = resolve("CraCaptureHostedScreenshot", as: NativeHostedScreenshots.Capture.self),
            let release = resolve("CraReleaseHostedScreenshot", as: NativeHostedScreenshots.Release.self) {
             screenshots = NativeHostedScreenshots.API(capture: capture, release: release)

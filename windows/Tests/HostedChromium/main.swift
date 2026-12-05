@@ -50,7 +50,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
-    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, pageBackground, editing, commands, pageScript, zoom, printing, devTools, browserDiagnostics, windowlessWatch, adoption, relaunch, updating, quitting }
+    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, pageBackground, editing, commands, pageScript, zoom, printing, devTools, browserDiagnostics, mediaSession, windowlessWatch, adoption, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -102,6 +102,9 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
     private var printingVerified = false
     private var devToolsVerified = false
     private var browserDiagnosticsVerified = false
+    #if CRA_VERIFY_MEDIA_SESSION
+    private var mediaSessionVerified = false
+    #endif
     #if CRA_VERIFY_WINDOWLESS_PAGE_WATCH
     private var windowlessWatchVerified = false
     #endif
@@ -395,7 +398,7 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
                 phase = .quitting
                 quit()
             }
-        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .pageBackground, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .printing, .devTools, .browserDiagnostics, .windowlessWatch, .adoption, .updating, .quitting: break
+        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .pageBackground, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .printing, .devTools, .browserDiagnostics, .mediaSession, .windowlessWatch, .adoption, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
@@ -406,6 +409,22 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
             Task { await verifyBrowserDiagnostics() }
             return
         }
+        #if CRA_VERIFY_MEDIA_SESSION
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_MEDIA_SESSION_CHECK"] == "1", !mediaSessionVerified, let browser {
+            phase = .mediaSession
+            Task {
+                if let failure = await HostedMediaSessionProof().run(
+                    page: browser, first: first,
+                    click: { self.clickFixture(x: 0.5, y: 0.5, right: false) }, note: note) {
+                    fail(failure)
+                    return
+                }
+                mediaSessionVerified = true
+                completeChecks()
+            }
+            return
+        }
+        #endif
         #if CRA_VERIFY_WINDOWLESS_PAGE_WATCH
         if ProcessInfo.processInfo.environment["CRA_HOSTED_WINDOWLESS_WATCH_CHECK"] == "1", !windowlessWatchVerified, let browser {
             phase = .windowlessWatch

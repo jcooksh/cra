@@ -2,11 +2,14 @@
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import io
 import json
+import math
 import ssl
 import struct
 import sys
 import threading
+import wave
 import time
 import zlib
 
@@ -79,6 +82,35 @@ would use to distinguish the updated content from its last snapshot.</p></main>"
                           "sourcesContent": ["document.title = 'Cra mapped script ready';"]}
             self.reply(200, json.dumps(source_map).encode(), "application/json")
             (Path(sys.argv[1]).parent / f"devtools-map-{key}.requested").touch()
+            return
+        if self.path == "/media-session-tone.wav":
+            track = io.BytesIO()
+            sample_rate = 8000
+            # A quiet 20-second tone qualifies as a normal controllable media element.
+            sample = b"".join(struct.pack("<h", round(48 * math.sin(2 * math.pi * x / 40))) for x in range(40))
+            with wave.open(track, "wb") as audio:
+                audio.setparams((1, 2, sample_rate, 0, "NONE", "not compressed"))
+                audio.writeframes(sample * (sample_rate * 20 // 40))
+            self.reply(200, track.getvalue(), "audio/wav")
+            return
+        if self.path == "/media-session":
+            self.reply_html(b"""<!doctype html><title>Cra Media Session Ready</title>
+<style>button{position:fixed;left:40%;top:40%;width:20%;height:20%}</style>
+<button>Play owned media</button><audio src="/media-session-tone.wav"></audio>
+<script>
+const player = document.querySelector('audio');
+navigator.mediaSession.setActionHandler('play', () => {
+  player.play().then(() => document.title = 'Cra Media Session Playing');
+});
+navigator.mediaSession.setActionHandler('pause', () => {
+  player.pause();
+  document.title = 'Cra Media Session Paused';
+});
+navigator.mediaSession.setActionHandler('nexttrack', () => {
+  document.title = 'Cra Media Session Next';
+});
+document.querySelector('button').onclick = () => player.play();
+</script>""")
             return
         if self.path == "/pwa/start":
             self.reply_html(b"""<!doctype html><title>Cra Loopback PWA</title>
