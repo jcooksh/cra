@@ -1,0 +1,29 @@
+#ifndef CRA_WINDOWS_PAGE_VIEWPORT_WIN_H_
+#define CRA_WINDOWS_PAGE_VIEWPORT_WIN_H_
+
+#include <stdint.h>
+
+// Resolve these functions from the same chrome.dll that owns the WebContents.
+// Call on Chromium's UI thread. Pass a live, marked Cra WebContents and a raw
+// HWND in this process owned by the same thread. The app retains its parent
+// window and clips its own painting against the native child.
+//
+// Attach starts hidden, borrows the page, and creates one child HWND per page.
+// Bounds are positive-sized rectangles in the parent's client pixels. A
+// repeated attach to that HWND resizes the existing viewport. Detach before
+// moving a page to another HWND. Page destruction also destroys its viewport.
+typedef int(__cdecl* CraAttachWindowsViewportFn)(void* web_contents,
+                                                 void* parent_hwnd,
+                                                 int32_t x,
+                                                 int32_t y,
+                                                 int32_t width,
+                                                 int32_t height);
+typedef int(__cdecl* CraResizeWindowsViewportFn)(void* web_contents,
+                                                 int32_t x,
+                                                 int32_t y,
+                                                 int32_t width,
+                                                 int32_t height);
+typedef int(__cdecl* CraShowWindowsViewportFn)(void* web_contents, int visible);
+typedef int(__cdecl* CraDetachWindowsViewportFn)(void* web_contents);
+
+#endif  // CRA_WINDOWS_PAGE_VIEWPORT_WIN_H_

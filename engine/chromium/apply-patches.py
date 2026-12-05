@@ -95,6 +95,8 @@ WINDOWS_SOURCES = {
     "cra/windows/history_swipe_win.h": "cra/windows/history_swipe_win.h",
     "cra/windows/hosted_web_contents.cc": "cra/windows/hosted_web_contents.cc",
     "cra/windows/hosted_web_contents.h": "cra/windows/hosted_web_contents.h",
+    "cra/windows/page_viewport_win.cc": "cra/windows/page_viewport_win.cc",
+    "cra/windows/page_viewport_win.h": "cra/windows/page_viewport_win.h",
 }
 
 

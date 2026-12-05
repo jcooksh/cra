@@ -1,0 +1,127 @@
+diff --git a/ui/views/controls/webview/webview.cc b/ui/views/controls/webview/webview.cc
+--- a/ui/views/controls/webview/webview.cc
++++ b/ui/views/controls/webview/webview.cc
+@@ -116,6 +116,13 @@
+   }
+   return web_contents();
+ }
++
++#if BUILDFLAG(IS_WIN)
++void WebView::AllowCraHostedPageAttachment() {
++  CHECK(!web_contents());
++  allows_cra_hosted_page_ = true;
++}
++#endif
+
+ void WebView::SetWebContents(content::WebContents* replacement) {
+   TRACE_EVENT0("views", "WebView::SetWebContents");
+@@ -607,9 +614,17 @@
+     return;
+   }
+   // Cra: its pages stay in Cra's windows, and its page-host windows attach none (cra_hosted_page.h).
+-  if (web_contents()->GetUserData(CraHostedPageKey()) ||
+-      GetWidget()->GetNativeWindowProperty(kCraPageHostWindow)) {
+-    return;
++  if (GetWidget()->GetNativeWindowProperty(kCraPageHostWindow)) {
++    return;
++  }
++  if (web_contents()->GetUserData(CraHostedPageKey())) {
++#if BUILDFLAG(IS_WIN)
++    if (!allows_cra_hosted_page_) {
++      return;
++    }
++#else
++    return;
++#endif
+   }
+
+   gfx::NativeView view_to_attach = web_contents()->GetNativeView();
+diff --git a/ui/views/controls/webview/webview.h b/ui/views/controls/webview/webview.h
+--- a/ui/views/controls/webview/webview.h
++++ b/ui/views/controls/webview/webview.h
+@@ -18,6 +18,7 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/scoped_observation.h"
++#include "build/build_config.h"
+ #include "content/public/browser/web_contents_observer.h"
+ #include "ui/accessibility/platform/ax_mode_observer.h"
+ #include "ui/accessibility/platform/ax_platform.h"
+@@ -102,6 +103,12 @@
+   // those it implicitly creates via GetWebContents() above.
+   virtual void SetWebContents(content::WebContents* web_contents);
+
++#if BUILDFLAG(IS_WIN)
++  // Only Cra's own viewport can attach a page marked as externally hosted.
++  // The hidden Chrome host is still excluded. Call before assigning a page.
++  void AllowCraHostedPageAttachment();
++#endif
++
+   // Similar to `SetWebContents()` but this method takes the ownership of the
+   // `web_contents`.
+   void SetOwnedWebContents(std::unique_ptr<content::WebContents> web_contents);
+@@ -303,6 +310,10 @@
+
+   bool IsObservingAXModeForTesting();
+   bool IsObservingWidgetAXManagerForTesting();
++
++#if BUILDFLAG(IS_WIN)
++  bool allows_cra_hosted_page_ = false;
++#endif
+
+   void AttachWebContentsNativeView();
+   void DetachWebContentsNativeView();
+diff --git a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
+--- a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
++++ b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
+@@ -270,6 +270,12 @@
+
+ // DesktopWindowTreeHostWin, DesktopWindowTreeHost implementation:
+
++void DesktopWindowTreeHostWin::SetCraClientParent(
++    gfx::AcceleratedWidget parent) {
++  CHECK(!message_handler_);
++  cra_client_parent_ = parent;
++}
++
+ void DesktopWindowTreeHostWin::Init(const Widget::InitParams& params) {
+   wm::SetAnimationHost(content_window(), this);
+   if (params.type == Widget::InitParams::TYPE_WINDOW &&
+@@ -284,8 +290,14 @@
+                         GetWidget()->widget_delegate(),
+                         native_widget_delegate_.get());
+
+-  HWND parent_hwnd = nullptr;
+-  if (params.parent && params.parent->GetHost()) {
++  HWND parent_hwnd = std::exchange(cra_client_parent_, nullptr);
++  if (parent_hwnd) {
++    CHECK_EQ(params.type, Widget::InitParams::TYPE_WINDOW_FRAMELESS);
++    CHECK(!params.child && !params.parent);
++    message_handler_->set_window_style(
++        WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS);
++    message_handler_->set_window_ex_style(0);
++  } else if (params.parent && params.parent->GetHost()) {
+     parent_hwnd = params.parent->GetHost()->GetAcceleratedWidget();
+   } else if (params.context && params.context->GetHost() &&
+              params.type != Widget::InitParams::TYPE_WINDOW &&
+diff --git a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.h b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.h
+--- a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.h
++++ b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.h
+@@ -73,6 +73,10 @@
+
+   // A way of converting an HWND into a content window.
+   static aura::Window* GetContentWindowForHWND(HWND hwnd);
++
++  // Set before initialization to create a Cra child HWND of an app-owned HWND
++  // while retaining a desktop Aura root for keyboard focus and IME.
++  void SetCraClientParent(gfx::AcceleratedWidget parent);
+
+   // When DesktopDragDropClientWin starts a touch-initiated drag, it calls
+   // this method to record that we're in touch drag mode, and synthesizes
+@@ -328,5 +332,6 @@
+
+   void ClearBackgroundPaintBrush();
+
++  gfx::AcceleratedWidget cra_client_parent_ = gfx::kNullAcceleratedWidget;
+   std::unique_ptr<HWNDMessageHandler> message_handler_;
+   std::unique_ptr<aura::client::FocusClient> focus_client_;
