@@ -80,6 +80,7 @@ public final class NSGraphicsContext {
                     if let layer = view.layer, !layer.isHidden {
                         paintGradient(layer, in: view.drawnBounds, flipped: view.isFlipped, opacity: opacity, context: ctx)
                         paintBitmap(layer, in: view.drawnBounds, flipped: view.isFlipped, opacity: opacity, context: ctx)
+                        paintText(layer, in: view.drawnBounds, flipped: view.isFlipped, opacity: opacity, context: ctx)
                     }
                     if opacity < 1 {
                         ctx.setAlpha(opacity)
@@ -189,6 +190,7 @@ public final class NSGraphicsContext {
         }
         paintGradient(layer, in: bounds, flipped: flipped, opacity: opacity, context: context)
         paintBitmap(layer, in: bounds, flipped: flipped, opacity: opacity, context: context)
+        paintText(layer, in: bounds, flipped: flipped, opacity: opacity, context: context)
         context.saveGState()
         context.translateBy(x: -layer.bounds.minX, y: -layer.bounds.minY)
         if let shape = layer as? CAShapeLayer, let path = shape.path {
@@ -368,6 +370,11 @@ public final class NSGraphicsContext {
         context.saveGState()
         defer { context.restoreGState() }
         if let rounded = layer.cornerPath(in: bounds) { context.clip(to: rounded) }
+        drawLayerPixels(raster.pixels, size: raster.size, bounds: bounds, flipped: flipped, opacity: opacity, context: context)
+    }
+
+    private static func paintText(_ layer: CALayer, in bounds: CGRect, flipped: Bool, opacity: CGFloat, context: CGContext) {
+        guard let text = layer as? CATextLayer, let raster = text.raster(in: bounds.size, transform: context.ctm) else { return }
         drawLayerPixels(raster.pixels, size: raster.size, bounds: bounds, flipped: flipped, opacity: opacity, context: context)
     }
 

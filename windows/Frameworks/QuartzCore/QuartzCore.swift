@@ -30,3 +30,6 @@
 @_exported import func AppKit.CATransform3DIsAffine
 @_exported import func AppKit.CATransform3DIsIdentity
 @_exported import func AppKit.CATransform3DEqualToTransform
+@_exported import class AppKit.CATextLayer
+@_exported import enum AppKit.CATextLayerAlignmentMode
+@_exported import enum AppKit.CATextLayerTruncationMode

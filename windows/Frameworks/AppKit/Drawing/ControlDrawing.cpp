@@ -1,7 +1,9 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <d2d1.h>
 #include <dwrite.h>
+#include <wincodec.h>
 #include <wrl/client.h>
 #include <mutex>
 #include <cwchar>
@@ -14,6 +16,8 @@
 #include "include/CraControls.h"
 
 #pragma comment(lib, "dwrite.lib")
+#pragma comment(lib, "d2d1.lib")
+#pragma comment(lib, "windowscodecs.lib")
 
 namespace {
 RECT rect(CraControlRect r) { return RECT{r.x, r.y, r.x + r.width, r.y + r.height}; }
@@ -26,18 +30,27 @@ HFONT attributedFont(int pixels, int weight, bool monospaced, bool underline = f
                        DEFAULT_PITCH, controlFamily(monospaced));
 }
 
+using Microsoft::WRL::ComPtr;
+
+IDWriteFactory* textFactory() {
+    static const auto factory = [] {
+        ComPtr<IDWriteFactory> result;
+        DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                            reinterpret_cast<IUnknown **>(result.GetAddressOf()));
+        return result;
+    }();
+    return factory.Get();
+}
+
 CraFontMetrics loadFontMetrics(int weight, bool monospaced) {
-    using Microsoft::WRL::ComPtr;
-    ComPtr<IDWriteFactory> factory;
+    auto *factory = textFactory();
     ComPtr<IDWriteGdiInterop> interop;
     ComPtr<IDWriteFont> face;
     LOGFONTW request{};
     request.lfWeight = weight;
     request.lfCharSet = DEFAULT_CHARSET;
     wcscpy_s(request.lfFaceName, controlFamily(monospaced));
-    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                                   reinterpret_cast<IUnknown**>(factory.GetAddressOf()))) ||
-        FAILED(factory->GetGdiInterop(interop.GetAddressOf())) ||
+    if (!factory || FAILED(factory->GetGdiInterop(interop.GetAddressOf())) ||
         FAILED(interop->CreateFontFromLOGFONT(&request, face.GetAddressOf()))) return {};
 
     DWRITE_FONT_METRICS metrics{};
@@ -133,12 +146,7 @@ public:
         const auto *wide = reinterpret_cast<const wchar_t *>(text);
         const size_t length = wcslen(wide);
         if (!length || length > INT_MAX) return;
-        static const auto factory = [] {
-            ComPtr<IDWriteFactory> result;
-            DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                                reinterpret_cast<IUnknown **>(result.GetAddressOf()));
-            return result;
-        }();
+        auto *factory = textFactory();
         if (!factory) return;
 
         ComPtr<IDWriteTextFormat> format;
@@ -401,4 +409,104 @@ void craPaintAttributedLabel(void *rawDC, CraControlRect frame, CraControlRect c
         }
     }
     RestoreDC(dc, state);
+}
+
+
+namespace {
+class TextRasterApartment {
+    const HRESULT status = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+public:
+    ~TextRasterApartment() { if (SUCCEEDED(status)) CoUninitialize(); }
+    explicit operator bool() const { return SUCCEEDED(status) || status == RPC_E_CHANGED_MODE; }
+};
+
+ID2D1Factory* textRasterFactory() {
+    static const auto factory = [] {
+        ComPtr<ID2D1Factory> result;
+        D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, result.GetAddressOf());
+        return result;
+    }();
+    return factory.Get();
+}
+
+D2D1_COLOR_F textColor(uint32_t argb) {
+    return D2D1::ColorF(argb & 0xFFFFFF, static_cast<float>(argb >> 24) / 255);
+}
+} // namespace
+
+int32_t craRasterizeLayerText(uint8_t *bgra, uint32_t width, uint32_t height, const uint16_t *text,
+                              uint32_t textLength, const CraAttributedRun *runs, uint32_t runCount,
+                              int32_t alignment, int32_t truncateTail, int32_t wrapped) {
+    if (!bgra || !width || !height || width > 4096 || height > 4096 ||
+        !text || !textLength || !runs || !runCount) return 0;
+    auto *write = textFactory();
+    auto *drawing = textRasterFactory();
+    if (!write || !drawing) return 0;
+
+    const auto &base = runs[0];
+    ComPtr<IDWriteTextFormat> format;
+    if (FAILED(write->CreateTextFormat(controlFamily(base.monospaced != 0), nullptr,
+               static_cast<DWRITE_FONT_WEIGHT>(base.weight), DWRITE_FONT_STYLE_NORMAL,
+               DWRITE_FONT_STRETCH_NORMAL, static_cast<float>(std::max(1, base.fontPixels)), L"",
+               format.GetAddressOf()))) return 0;
+    ComPtr<IDWriteTextLayout> layout;
+    if (FAILED(write->CreateTextLayout(reinterpret_cast<const wchar_t *>(text), textLength, format.Get(),
+               static_cast<float>(width), static_cast<float>(height), layout.GetAddressOf()))) return 0;
+
+    switch (alignment) {
+        case 1: layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER); break;
+        case 2: layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING); break;
+        case 3: layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_JUSTIFIED); break;
+        default: layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING); break;
+    }
+    layout->SetWordWrapping(wrapped ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+    if (truncateTail) {
+        const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+        ComPtr<IDWriteInlineObject> ellipsis;
+        if (SUCCEEDED(write->CreateEllipsisTrimmingSign(format.Get(), ellipsis.GetAddressOf()))) {
+            layout->SetTrimming(&trimming, ellipsis.Get());
+        }
+    }
+
+    const TextRasterApartment apartment;
+    if (!apartment) return 0;
+    ComPtr<IWICImagingFactory> imaging;
+    ComPtr<IWICBitmap> bitmap;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                               IID_PPV_ARGS(imaging.GetAddressOf()))) ||
+        FAILED(imaging->CreateBitmap(width, height, GUID_WICPixelFormat32bppPBGRA,
+                                     WICBitmapCacheOnLoad, bitmap.GetAddressOf()))) return 0;
+
+    ComPtr<ID2D1RenderTarget> target;
+    const auto properties = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+        D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+    if (FAILED(drawing->CreateWicBitmapRenderTarget(bitmap.Get(), properties, target.GetAddressOf()))) return 0;
+    target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+
+    ComPtr<ID2D1SolidColorBrush> ink;
+    if (FAILED(target->CreateSolidColorBrush(textColor(base.foregroundARGB), ink.GetAddressOf()))) return 0;
+    for (uint32_t n = 0; n < runCount; ++n) {
+        const auto &run = runs[n];
+        if (run.offset < 0 || run.length <= 0 || static_cast<uint32_t>(run.offset) >= textLength) continue;
+        const auto offset = static_cast<uint32_t>(run.offset);
+        const DWRITE_TEXT_RANGE range{offset, std::min(static_cast<uint32_t>(run.length), textLength - offset)};
+        if (run.monospaced != base.monospaced) layout->SetFontFamilyName(controlFamily(run.monospaced != 0), range);
+        if (run.weight != base.weight) layout->SetFontWeight(static_cast<DWRITE_FONT_WEIGHT>(run.weight), range);
+        if (run.fontPixels != base.fontPixels) layout->SetFontSize(static_cast<float>(std::max(1, run.fontPixels)), range);
+        if (run.underline) layout->SetUnderline(TRUE, range);
+        if (run.foregroundARGB != base.foregroundARGB) {
+            ComPtr<ID2D1SolidColorBrush> brush;
+            if (FAILED(target->CreateSolidColorBrush(textColor(run.foregroundARGB), brush.GetAddressOf())) ||
+                FAILED(layout->SetDrawingEffect(brush.Get(), range))) return 0;
+        }
+    }
+
+    target->BeginDraw();
+    target->Clear(D2D1::ColorF(0, 0.0f));
+    target->DrawTextLayout(D2D1::Point2F(), layout.Get(), ink.Get(),
+                           D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    if (FAILED(target->EndDraw())) return 0;
+    return SUCCEEDED(bitmap->CopyPixels(nullptr, width * 4, width * height * 4, bgra));
 }
