@@ -6,9 +6,13 @@
 struct CraWindowsPage;
 struct CraHostedEvaluationRequest;
 
-// Both callbacks are made on Chromium's UI thread, after Start returns.
-// Reply strings are borrowed during the callback. Release cancels delivery.
 extern "C" {
+// Dispatches app-supplied script to this live page or its open DevTools frontend.
+__declspec(dllexport) int __cdecl CraExecuteHostedPageJavaScript(
+    CraWindowsPage* page, const char* script, size_t script_size, int in_devtools);
+
+// Callbacks run on Chromium's UI thread after Start returns. Reply strings
+// are borrowed during the callback. Release cancels delivery.
 using CraHostedEvaluationCurrent = int(__cdecl*)(void*);
 using CraHostedEvaluationReply =
     void(__cdecl*)(void*, const char*, const char*);

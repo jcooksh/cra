@@ -89,6 +89,9 @@ __declspec(dllexport) CraWindowsPage* __cdecl CraCreateHostedWebContents(
 // page. This returns NULL if it has closed, including during engine shutdown.
 __declspec(dllexport) void* __cdecl CraGetHostedWebContents(CraWindowsPage* page);
 
+// Observes Chromium's camera and microphone indicator without requesting access.
+__declspec(dllexport) int __cdecl CraHostedIsCapturingUserMedia(CraWindowsPage* page);
+
 // Runs a supported Chrome command for this live page on the browser UI thread.
 __declspec(dllexport) int __cdecl CraRunHostedChromeCommand(
     CraWindowsPage* page, const char* name, size_t name_length);
@@ -150,6 +153,7 @@ enum CraPageEvent {
   CraPageExclusiveAccessChanged = 13,
   CraPageFullscreenChanged = 14,
   CraPageNewTabRequested = 15,  // status = open in background
+  CraPageMediaCaptureChanged = 16,  // status = capturing camera or microphone
 };
 
 enum CraHostedLinkWindow {

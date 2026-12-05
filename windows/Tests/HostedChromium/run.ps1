@@ -24,6 +24,7 @@ param(
     [switch] $Appearance,
     [switch] $Editing,
     [switch] $Commands,
+    [switch] $PageScript,
     [switch] $Translation,
     [switch] $OnDesktop
 )
@@ -57,6 +58,7 @@ if (!$OnDesktop) {
     if ($Appearance) { $args += ' -Appearance' }
     if ($Editing) { $args += ' -Editing' }
     if ($Commands) { $args += ' -Commands' }
+    if ($PageScript) { $args += ' -PageScript' }
     if ($TabMenu) { $args += ' -TabMenu' }
     if ($History) { $args += ' -History' }
     if ($WebsiteRules) { $args += ' -WebsiteRules' }
@@ -259,6 +261,7 @@ try {
     if ($Appearance) { $env:CRA_HOSTED_APPEARANCE_CHECK = '1' }
     if ($Editing) { $env:CRA_HOSTED_EDIT_CHECK = '1' }
     if ($Commands) { $env:CRA_HOSTED_COMMAND_CHECK = '1' }
+    if ($PageScript) { $env:CRA_HOSTED_PAGE_SCRIPT_CHECK = '1' }
     if ($TabMenu) { $env:CRA_HOSTED_TAB_MENU_CHECK = '1' }
     if ($History) { $env:CRA_HOSTED_HISTORY_CHECK = '1' }
     if ($WebsiteRules) { $env:CRA_HOSTED_WEBSITE_RULES_CHECK = '1' }
@@ -392,6 +395,9 @@ try {
     }
     if ($LinkMenu -and (!$linkMenuInvoked -or !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Native Chromium Little Window context action' -Quiet))) {
         throw 'The owned Chromium menu selection did not reach the original delegate.'
+    }
+    if ($PageScript -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Original page JavaScript' -Quiet)) {
+        throw 'The hosted main-world script and capture-state checks did not pass.'
     }
     if ($Commands -and $confirmedCommands.Count -ne 2) {
         throw 'The original actions must open both visible Chromium command windows.'

@@ -25,6 +25,8 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/cra_engine_hooks.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
+#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
+#include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -78,7 +80,8 @@
 #include "url/gurl.h"
 
 struct CraWindowsPage final : public content::WebContentsObserver,
-                              public find_in_page::FindResultObserver {
+                              public find_in_page::FindResultObserver,
+                              public MediaStreamCaptureIndicator::Observer {
   explicit CraWindowsPage(content::WebContents* page);
   ~CraWindowsPage() override;
 
@@ -108,6 +111,9 @@ struct CraWindowsPage final : public content::WebContentsObserver,
   void DidToggleFullscreenModeForTab(bool entered_fullscreen,
                                     bool will_cause_resize) override;
   void WebContentsDestroyed() override;
+  void OnIsCapturingVideoChanged(content::WebContents* page, bool capturing) override;
+  void OnIsCapturingAudioChanged(content::WebContents* page, bool capturing) override;
+  bool IsCapturingUserMedia() const;
 
   base::WeakPtr<content::WebContents> contents;
 
@@ -124,6 +130,7 @@ struct CraWindowsPage final : public content::WebContentsObserver,
   void Notify(CraPageEvent kind, const GURL* target = nullptr, int status = 0);
   void Deliver(Event event);
   void NotifyVideoPictureInPicture();
+  void NotifyMediaCapture(content::WebContents* page);
   bool IsHostedFullscreen() const;
   void NotifyExclusiveAccess(bool force_update);
 
@@ -135,6 +142,9 @@ struct CraWindowsPage final : public content::WebContentsObserver,
       CraVideoPictureInPictureClosed;
   raw_ptr<void> context_ = nullptr;
   CraPageObserver observer_ = nullptr;
+  base::ScopedObservation<MediaStreamCaptureIndicator,
+                          MediaStreamCaptureIndicator::Observer>
+      media_capture_{this};
   base::WeakPtrFactory<CraWindowsPage> weak_factory_{this};
 };
 
@@ -340,7 +350,14 @@ void CraWindowsPage::SetObserver(void* context, CraPageObserver callback) {
   observer_ = callback;
   picture_in_picture_ = CraVideoPictureInPictureClosed;
   announced_fullscreen_ = false;
+  media_capture_.Reset();
   if (observer_) {
+    media_capture_.Observe(MediaCaptureDevicesDispatcher::GetInstance()
+                               ->GetMediaStreamCaptureIndicator()
+                               .get());
+    if (IsCapturingUserMedia()) {
+      Notify(CraPageMediaCaptureChanged, nullptr, 1);
+    }
     if (IsHostedFullscreen()) {
       announced_fullscreen_ = true;
       Notify(CraPageFullscreenChanged, nullptr, true);
@@ -437,7 +454,29 @@ void CraWindowsPage::NotifyVideoPictureInPicture() {
   }
 }
 
+bool CraWindowsPage::IsCapturingUserMedia() const {
+  return contents && !contents->IsBeingDestroyed() &&
+         MediaCaptureDevicesDispatcher::GetInstance()
+             ->GetMediaStreamCaptureIndicator()
+             ->IsCapturingUserMedia(contents.get());
+}
+
+void CraWindowsPage::OnIsCapturingVideoChanged(content::WebContents* page, bool) {
+  NotifyMediaCapture(page);
+}
+
+void CraWindowsPage::OnIsCapturingAudioChanged(content::WebContents* page, bool) {
+  NotifyMediaCapture(page);
+}
+
+void CraWindowsPage::NotifyMediaCapture(content::WebContents* page) {
+  if (contents && contents.get() == page) {
+    Notify(CraPageMediaCaptureChanged, nullptr, IsCapturingUserMedia());
+  }
+}
+
 void CraWindowsPage::WebContentsDestroyed() {
+  media_capture_.Reset();
   web_contents()->RemoveUserData(HostedPageHandleKey());
   contents.reset();
   Notify(CraPageClosed);
@@ -1003,6 +1042,10 @@ void* __cdecl CraGetHostedWebContents(CraWindowsPage* page) {
   return page && content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)
              ? page->contents.get()
              : nullptr;
+}
+
+int __cdecl CraHostedIsCapturingUserMedia(CraWindowsPage* page) {
+  return CraGetHostedWebContents(page) && page->IsCapturingUserMedia();
 }
 
 int __cdecl CraRunHostedChromeCommand(CraWindowsPage* page, const char* name,

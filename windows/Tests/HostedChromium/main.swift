@@ -50,7 +50,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, translation, appearance, editing, commands, relaunch, updating, quitting }
+    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, translation, appearance, editing, commands, pageScript, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -94,6 +94,9 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var tabMenuShowing = false
     private var editingVerified = false
     private var commandsVerified = false
+    private var pageScriptVerified = false
+    private var scriptChangedWrongDocument = false
+    private var reportedUserMedia = false
     private var appearanceVerified = false
     private var changedAppearance: [Int] = []
     private var checkAppearance: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_APPEARANCE_CHECK"] == "1" }
@@ -327,12 +330,17 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 phase = .quitting
                 quit()
             }
-        case .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .commands, .updating, .quitting: break
+        case .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .commands, .pageScript, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
 
     private func completeChecks() {
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_PAGE_SCRIPT_CHECK"] == "1", !pageScriptVerified, let browser {
+            phase = .pageScript
+            Task { await verifyPageScript(browser) }
+            return
+        }
         if ProcessInfo.processInfo.environment["CRA_HOSTED_COMMAND_CHECK"] == "1", !commandsVerified, let browser {
             phase = .commands
             Task { await verifyChromeCommands(browser) }
@@ -560,6 +568,56 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         up.mi.dwFlags = DWORD(right ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP)
         var inputs = [motion, down, up]
         return SendInput(UINT(inputs.count), &inputs, Int32(MemoryLayout<INPUT>.size)) == inputs.count
+    }
+
+    private func verifyPageScript(_ browser: CraBrowser) async {
+        func waitForTitle(_ title: String) async -> Bool {
+            let expires = Date().addingTimeInterval(6)
+            while !failed && Date() < expires {
+                if browser.currentTitle == title { return true }
+                try? await Task.sleep(for: .milliseconds(70))
+            }
+            return false
+        }
+
+        guard !browser.isCapturingMedia else { fail("Unexpected camera or microphone capture in the fixture"); return }
+        browser.executeJavaScript("document.title = 'Cra command reached the wrong document'", inDevTools: true)
+        browser.executeJavaScript("window.craMainWorldMarker = 'app-✓'; document.dispatchEvent(new Event('cra-main-world'))")
+        guard await waitForTitle("Cra main-world script ran"), !scriptChangedWrongDocument else {
+            fail("The original page script missed the main world or a missing DevTools frontend targeted the page")
+            return
+        }
+        let response: String? = await withCheckedContinuation { continuation in
+            browser.evaluate(inIsolatedWorld: "cra",
+                             params: #"{"expression":"typeof window.craMainWorldMarker","returnByValue":true}"#) { result, _ in
+                continuation.resume(returning: result)
+            }
+        }
+        guard let data = response?.data(using: .utf8),
+              let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let result = reply["result"] as? [String: Any], result["value"] as? String == "undefined" else {
+            fail("Isolated evaluation saw a global set by the app's main-world script")
+            return
+        }
+        browser.executeJavaScript("document.dispatchEvent(new Event('cra-synthetic-capture'))", inDevTools: false)
+        guard await waitForTitle("Cra synthetic canvas track live"),
+              !browser.isCapturingMedia, !reportedUserMedia else {
+            fail("The Chrome camera and microphone indicator misclassified synthetic canvas capture")
+            return
+        }
+        browser.executeJavaScript("window.craFixtureTrack?.stop()")
+        let destination = first.deletingLastPathComponent().appendingPathComponent("script-landing")
+        browser.loadURL(destination.absoluteString)
+        browser.executeJavaScript("document.title = 'Cra command reached the wrong document'")
+        guard await waitForTitle("Cra DOM script-landing"), browser.currentURL == destination.absoluteString,
+              !scriptChangedWrongDocument, !browser.isCapturingMedia else {
+            fail("A page script crossed a provisional navigation")
+            return
+        }
+        note("PASS Original page JavaScript ran in the main world, stayed separate from isolated evaluation, and respected navigation and missing DevTools")
+        note("PASS Chromium's camera and microphone indicator excluded a real synthetic canvas stream")
+        pageScriptVerified = true
+        completeChecks()
     }
 
     private func verifyChromeCommands(_ browser: CraBrowser) async {
@@ -1159,7 +1217,14 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         if url == first.absoluteString || url == second.absoluteString { fail("Loopback page failed to load (\(errorCode))") }
     }
 
+    func browser(_ browser: CraBrowser, didChangeMediaCapture capturing: Bool) {
+        if phase == .pageScript, browser === self.browser, capturing { reportedUserMedia = true }
+    }
+
     func browser(_ browser: CraBrowser, didChangeTitle title: String) {
+        if phase == .pageScript, browser === self.browser, title == "Cra command reached the wrong document" {
+            scriptChangedWrongDocument = true
+        }
         if phase == .linkMenu, browser === self.browser, title == "Cra test link context menu" {
             note("PASS Trusted input reached the loopback link's DOM contextmenu event")
         }

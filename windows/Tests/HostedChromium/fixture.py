@@ -70,7 +70,9 @@ nous lisons une histoire sur un village au bord de la mer, puis nous parlons
 des voyages que nous aimerions faire pendant les vacances.</p>
 </main></body></html>""".encode())
             return
-        if self.path not in ("/first", "/second", "/external"):
+        if self.path == "/script-landing":
+            time.sleep(0.7)
+        if self.path not in ("/first", "/second", "/external", "/script-landing"):
             self.send_error(404)
             return
         page = self.path[1:]
@@ -78,6 +80,16 @@ des voyages que nous aimerions faire pendant les vacances.</p>
 <style>html,body{{margin:0;width:100%;height:100%}} body{{background:#063cdc}}
 #panel{{position:absolute;width:50%;height:100%;background:#e72416}}</style>
 <script>addEventListener('DOMContentLoaded', () => {{
+document.addEventListener('cra-main-world', () => {{
+    if (window.craMainWorldMarker === 'app-✓') document.title = 'Cra main-world script ran';
+}});
+document.addEventListener('cra-synthetic-capture', () => {{
+    const canvas = document.createElement('canvas');
+    canvas.getContext('2d').fillRect(0, 0, 10, 10);
+    const track = canvas.captureStream().getVideoTracks()[0];
+    if (track?.readyState === 'live') document.title = 'Cra synthetic canvas track live';
+    window.craFixtureTrack = track;
+}});
 document.addEventListener('fullscreenchange', () => {{
     document.title = document.fullscreenElement ? 'Cra test document fullscreen' : 'Cra test document restored';
 }});

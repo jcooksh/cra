@@ -9,23 +9,28 @@
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/location.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
+#include "chrome/browser/devtools/devtools_window.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/devtools_agent_host_client.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "content/public/common/url_constants.h"
 #include "cra/windows/hosted_web_contents.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -315,6 +320,39 @@ struct CraHostedEvaluationRequest final : content::WebContentsObserver,
   base::OneShotTimer timer_;
   base::WeakPtrFactory<CraHostedEvaluationRequest> weak_{this};
 };
+
+int __cdecl CraExecuteHostedPageJavaScript(CraWindowsPage* page,
+                                           const char* script,
+                                           size_t script_size,
+                                           int in_devtools) {
+  auto* contents =
+      static_cast<content::WebContents*>(CraGetHostedWebContents(page));
+  if (!contents || contents->IsBeingDestroyed() || !script || !script_size) {
+    return 0;
+  }
+  if (in_devtools) {
+    auto* window = DevToolsWindow::GetInstanceForInspectedWebContents(contents);
+    contents = window ? window->GetDevToolsWebContents().get() : nullptr;
+    if (!contents || contents->IsBeingDestroyed() ||
+        !contents->GetLastCommittedURL().SchemeIs(content::kChromeDevToolsScheme)) {
+      return 0;
+    }
+  }
+  auto* frame = contents->GetPrimaryMainFrame();
+  if (!frame || !frame->IsActive() || !frame->IsRenderFrameLive() ||
+      contents->GetController().GetPendingEntry()) {
+    return 0;
+  }
+  std::u16string source;
+  if (!base::UTF8ToUTF16(script, script_size, &source)) {
+    return 0;
+  }
+
+  // As on Mac, dispatch to the current main frame's global world without
+  // minting user activation. Keep this separate from isolated evaluation.
+  frame->ExecuteJavaScriptForTests(source, base::NullCallback(), /*world_id=*/0);
+  return 1;
+}
 
 CraHostedEvaluationRequest* __cdecl CraEvaluateHostedPage(
     CraWindowsPage* page,

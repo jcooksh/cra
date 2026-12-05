@@ -1,0 +1,12 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -493,6 +493,8 @@
+       "//chrome/browser:startup_data",
+       "//chrome/browser/lifetime",
+       "//chrome/browser/profiles:profile",
++      "//chrome/browser/devtools:devtools",
++      "//chrome/browser/media/webrtc:webrtc",
+       "//chrome/browser/profiles:profile_util",
+       "//chrome/browser/themes",
+       "//chrome/browser/translate",

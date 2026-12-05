@@ -32,6 +32,7 @@ public protocol CraBrowserDelegate: AnyObject {
     func browserDidClose(_ browser: CraBrowser)
     func browser(_ browser: CraBrowser, didChangeAudible audible: Bool)
     func browser(_ browser: CraBrowser, didChangeSoundPlaying playing: Bool)
+    func browser(_ browser: CraBrowser, didChangeMediaCapture capturing: Bool)
     func browser(_ browser: CraBrowser, didChangePictureInPicture active: Bool)
     func browser(_ browser: CraBrowser, didChangePictureInPicturePlayback playing: Bool)
     func browser(_ browser: CraBrowser, acceptsDroppedLink url: String, title: String, at point: NSPoint) -> Bool
@@ -48,6 +49,7 @@ public extension CraBrowserDelegate {
     func browser(_ browser: CraBrowser, didFindMatches count: Int, activeMatch: Int, generation: UUID, quote: Bool, identifier: Int, finalUpdate: Bool) {}
     func browser(_ browser: CraBrowser, didChangeAudible audible: Bool) {}
     func browser(_ browser: CraBrowser, didChangeSoundPlaying playing: Bool) {}
+    func browser(_ browser: CraBrowser, didChangeMediaCapture capturing: Bool) {}
     func browser(_ browser: CraBrowser, didChangePictureInPicture active: Bool) {}
     func browser(_ browser: CraBrowser, didChangePictureInPicturePlayback playing: Bool) {}
     func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo) {}
@@ -199,6 +201,11 @@ public final class CraBrowser: NSObject {
     /// Media-session control events are independent of native tab audibility.
     public var reportsMediaSession: Bool { false }
 
+    public var isCapturingMedia: Bool {
+        guard let native else { return false }
+        return native.api.isCapturingUserMedia?(native.page) == 1
+    }
+
     public var hasUncontrollableSound: Bool {
         guard let native else { return true }
         return native.api.soundUncontrollable?(native.page) != 0
@@ -303,6 +310,16 @@ public final class CraBrowser: NSObject {
     public func reload() { command("reload", action: .reload) }
     public func reloadIgnoringCache() { command("reloadIgnoringCache", action: .reloadIgnoringCache) }
     public func stopLoading() { command("stop", action: .stop) }
+
+    public func executeJavaScript(_ script: String) {
+        executeJavaScript(script, inDevTools: false)
+    }
+
+    public func executeJavaScript(_ script: String, inDevTools: Bool) {
+        guard !closing, !isClosed, !isSpare, !NativeHostedPages.stopping,
+              let native, let execute = native.api.executeJavaScript else { return }
+        script.withCString { _ = execute(native.page, $0, script.utf8.count, inDevTools ? 1 : 0) }
+    }
 
     public func runChromeCommand(_ name: String) -> Bool {
         guard !closing, !isClosed, !isSpare, let native, let run = native.api.runChromeCommand else { return false }
@@ -711,6 +728,8 @@ public final class CraBrowser: NSObject {
                 isAudible = audible
                 delegate?.browser(self, didChangeAudible: audible)
             }
+        case .mediaCaptureChanged:
+            delegate?.browser(self, didChangeMediaCapture: event.status != 0)
         case .soundPlayingChanged:
             delegate?.browser(self, didChangeSoundPlaying: event.status != 0)
         case .videoPictureInPictureChanged:

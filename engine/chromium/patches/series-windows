@@ -36,3 +36,4 @@ cra-history-search-win.patch
 cra-protocol-handler-sites-win.patch
 cra-content-blocking.patch
 cra-chrome-commands-win.patch
+cra-page-javascript-win.patch
