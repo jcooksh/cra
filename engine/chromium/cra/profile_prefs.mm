@@ -4,13 +4,12 @@
 #include "cra/profile_prefs.h"
 
 #include "cra/managed_extensions.h"
+#include "cra/preference_json.h"
 
 #include <map>
 #include <memory>
 #include <optional>
 
-#include "base/json/json_reader.h"
-#include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_multi_source_observation.h"
 #include "base/strings/sys_string_conversions.h"
@@ -356,40 +355,20 @@ NSString* PreferenceJSON(Profile* profile, NSString* name) {
   if (!profile || g_stopped) {
     return nil;
   }
-  const PrefService::Preference* pref = profile->GetPrefs()->FindPreference(base::SysNSStringToUTF8(name));
-  if (!pref) {
-    return nil;
-  }
-  std::string json;
-  base::JSONWriter::Write(*pref->GetValue(), &json);
-  return base::SysUTF8ToNSString(json);
+  auto json = ReadPreferenceJSON(*profile->GetPrefs(), base::SysNSStringToUTF8(name));
+  return json ? base::SysUTF8ToNSString(*json) : nil;
 }
 
 bool SetPreferenceJSON(Profile* profile, NSString* name, NSString* json) {
-  if (!profile || g_stopped) {
-    return false;
-  }
-  std::string key = base::SysNSStringToUTF8(name);
-  const PrefService::Preference* pref = profile->GetPrefs()->FindPreference(key);
-  std::optional<base::Value> value = base::JSONReader::Read(base::SysNSStringToUTF8(json), base::JSON_PARSE_RFC);
-  if (!pref || !pref->IsUserModifiable() || !value || value->type() != pref->GetType()) {
-    return false;
-  }
-  profile->GetPrefs()->Set(key, *value);
-  return true;
+  return profile && !g_stopped &&
+         UpdatePreferenceJSON(*profile->GetPrefs(), base::SysNSStringToUTF8(name),
+                              base::SysNSStringToUTF8(json));
 }
 
 bool ResetPreference(Profile* profile, NSString* name) {
-  if (!profile || g_stopped) {
-    return false;
-  }
-  std::string key = base::SysNSStringToUTF8(name);
-  const PrefService::Preference* pref = profile->GetPrefs()->FindPreference(key);
-  if (!pref || !pref->IsUserModifiable()) {
-    return false;
-  }
-  profile->GetPrefs()->ClearPref(key);
-  return true;
+  return profile && !g_stopped &&
+         UpdatePreferenceJSON(*profile->GetPrefs(), base::SysNSStringToUTF8(name),
+                              std::nullopt);
 }
 
 void SetProfileLoadedHandler(void (^handler)(NSString*)) {

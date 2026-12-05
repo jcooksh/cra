@@ -1,0 +1,53 @@
+#if os(Windows)
+import Foundation
+import WinSDK
+
+extension CraCEFRuntime {
+    private typealias VisitPreference = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Int) -> Void
+    private typealias ReadPreference = @convention(c) (UnsafePointer<UInt16>?, UnsafePointer<CChar>?, UnsafeMutableRawPointer?, VisitPreference) -> Int32
+    private typealias UpdatePreference = @convention(c) (UnsafePointer<UInt16>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32
+
+    private static func withPreferenceProfile<T>(_ path: String?, fallback: T,
+                                                  perform: (HMODULE, UnsafePointer<UInt16>?) -> T) -> T {
+        guard !NativeHostedPages.stopping, let api = NativeHostedPages.api else { return fallback }
+        guard let path else { return perform(api.module, nil) }
+        guard let leaf = NativeProfileFolder.leaf(for: path, under: api.root) else { return fallback }
+        return (Array(leaf.utf16) + [0]).withUnsafeBufferPointer { perform(api.module, $0.baseAddress) }
+    }
+
+    public static func preference(_ name: String, forProfile path: String?) -> String? {
+        guard !name.utf8.contains(0) else { return nil }
+        return withPreferenceProfile(path, fallback: nil) { module, folder in
+            guard let address = GetProcAddress(module, "CraVisitHostedProfilePreference") else { return nil }
+            let read = unsafeBitCast(address, to: ReadPreference.self)
+            var result: String?
+            let ok = withUnsafeMutablePointer(to: &result) { destination in
+                read(folder, name, destination) { context, text, count in
+                    guard let context, let text, count >= 0 else { return }
+                    let bytes = UnsafeRawBufferPointer(start: text, count: count)
+                    context.assumingMemoryBound(to: String?.self).pointee = String(bytes: bytes, encoding: .utf8)
+                }
+            }
+            return ok == 1 ? result : nil
+        }
+    }
+
+    @discardableResult public static func setPreference(_ name: String, json: String, forProfile path: String?) -> Bool {
+        updatePreference(name, json: json, path: path)
+    }
+
+    @discardableResult public static func resetPreference(_ name: String, forProfile path: String?) -> Bool {
+        updatePreference(name, json: nil, path: path)
+    }
+
+    private static func updatePreference(_ name: String, json: String?, path: String?) -> Bool {
+        guard !name.utf8.contains(0), json?.utf8.contains(0) != true else { return false }
+        return withPreferenceProfile(path, fallback: false) { module, folder in
+            guard let address = GetProcAddress(module, "CraUpdateHostedProfilePreference") else { return false }
+            let update = unsafeBitCast(address, to: UpdatePreference.self)
+            guard let json else { return update(folder, name, nil) == 1 }
+            return json.withCString { update(folder, name, $0) == 1 }
+        }
+    }
+}
+#endif

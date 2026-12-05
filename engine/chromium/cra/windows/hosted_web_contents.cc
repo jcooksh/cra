@@ -1,6 +1,5 @@
 #include "cra/windows/hosted_web_contents.h"
 
-#include "cra/windows/hosted_document_start_win.h"
 #include <memory>
 #include <optional>
 #include <set>
@@ -43,6 +42,8 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "cra/hosted_browser.h"
+#include "cra/preference_json.h"
+#include "cra/windows/hosted_document_start_win.h"
 #include "net/base/net_errors.h"
 #include "net/cert/x509_util.h"
 #include "ui/base/page_transition_types.h"
@@ -270,6 +271,19 @@ bool IsAvailableNamedProfile(ProfileManager& manager,
   return entry && !entry->IsOmitted() && !entry->IsSigninRequired();
 }
 
+Profile* LoadedHostedProfile(const wchar_t* folder) {
+  auto* manager = HostedProfileManager();
+  if (!manager) {
+    return nullptr;
+  }
+  const auto path = ProfilePath(*manager, folder);
+  if (!path || (folder && !IsAvailableNamedProfile(*manager, *path))) {
+    return nullptr;
+  }
+  auto* profile = manager->GetProfileByPath(*path);
+  return profile && profile->IsRegularProfile() ? profile : nullptr;
+}
+
 bool HasExistingProfileFiles(const base::FilePath& path) {
   const auto preferences = path.Append(chrome::kPreferencesFilename);
   base::FilePath canonical;
@@ -389,18 +403,35 @@ void __cdecl CraReleaseHostedProfileLoad(CraHostedProfileLoad* load) {
   delete load;
 }
 
+int __cdecl CraVisitHostedProfilePreference(const wchar_t* folder,
+                                            const char* name,
+                                            void* context,
+                                            CraHostedPreferenceVisit visit) {
+  auto* profile = LoadedHostedProfile(folder);
+  if (!profile || !name || !visit) {
+    return 0;
+  }
+  auto json = cra::ReadPreferenceJSON(*profile->GetPrefs(), name);
+  if (!json) {
+    return 0;
+  }
+  visit(context, json->data(), json->size());
+  return 1;
+}
+
+int __cdecl CraUpdateHostedProfilePreference(const wchar_t* folder,
+                                             const char* name,
+                                             const char* json) {
+  auto* profile = LoadedHostedProfile(folder);
+  return profile && name &&
+         cra::UpdatePreferenceJSON(*profile->GetPrefs(), name,
+                                   json ? std::optional<std::string_view>(json) : std::nullopt);
+}
+
 CraWindowsPage* __cdecl CraCreateHostedWebContents(const wchar_t* profile_folder,
                                                   int off_the_record) {
-  auto* manager = HostedProfileManager();
-  if (!manager) {
-    return nullptr;
-  }
-  const auto path = ProfilePath(*manager, profile_folder);
-  if (!path || (profile_folder && !IsAvailableNamedProfile(*manager, *path))) {
-    return nullptr;
-  }
-  auto* profile = manager->GetProfileByPath(*path);
-  if (!profile || !profile->IsRegularProfile()) {
+  auto* profile = LoadedHostedProfile(profile_folder);
+  if (!profile) {
     return nullptr;
   }
   if (off_the_record) {

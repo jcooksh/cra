@@ -27,6 +27,14 @@ __declspec(dllexport) CraHostedProfileLoad* __cdecl CraEnsureHostedProfileLoaded
 __declspec(dllexport) void __cdecl CraReleaseHostedProfileLoad(
     CraHostedProfileLoad* load);
 
+// Read and update a loaded regular profile from the browser UI thread. JSON
+// is UTF-8 and is borrowed only during the synchronous visit.
+typedef void(__cdecl* CraHostedPreferenceVisit)(void*, const char*, size_t);
+__declspec(dllexport) int __cdecl CraVisitHostedProfilePreference(
+    const wchar_t* folder, const char* name, void* context, CraHostedPreferenceVisit visit);
+__declspec(dllexport) int __cdecl CraUpdateHostedProfilePreference(
+    const wchar_t* folder, const char* name, const char* json_or_null_to_reset);
+
 // Runs on Chromium's UI thread after the hosted engine reports ready. The
 // caller supplies a loaded profile's directory name, or NULL for Default.
 // A missing profile fails without opening a page in another profile.

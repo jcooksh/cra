@@ -97,6 +97,7 @@ WINDOWS_SOURCES = {
     "cra/hosted_browser.h": "cra/hosted_browser.h",
     "cra/page_history.cc": "cra/page_history.cc",
     "cra/page_history.h": "cra/page_history.h",
+    "cra/preference_json.h": "cra/preference_json.h",
     "content/public/browser/cra_viewport_input_win.h": "hooks/cra_viewport_input_win.h",
     "content/browser/renderer_host/cra_viewport_input_impl_win.h": "hooks/cra_viewport_input_impl_win.h",
 }
