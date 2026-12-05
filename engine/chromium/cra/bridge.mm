@@ -24,6 +24,7 @@
 #include "cra/history.h"
 #include "cra/web_apps.h"
 #include "cra/managed_extensions.h"
+#include "cra/page_find.h"
 #include "cra/page_history.h"
 #include "cra/page_protocol.h"
 #include "cra/permission_prompt.h"
@@ -2398,8 +2399,7 @@ static BOOL UninstallExtensionIn(content::BrowserContext* context, NSString* ext
   std::string _boostTint;
   // The app's find session (AskOnPage.FindRequest): every result Chrome reports is tagged with it. Nil
   // after -stopFinding:, so a late result of a stopped search reaches nobody.
-  NSUUID* _findGeneration;
-  BOOL _findQuote;
+  cra::PageFindSession _findSession;
   BOOL _closeRequested;
   BOOL _pendingFocus;
   // The saved back and forward list the page opens with (GitHub #273), until it has gone in.
@@ -3125,16 +3125,15 @@ static TabSharingInfoBarDelegate* ShareInsteadBar(content::WebContents* contents
   SEL selector = @selector(browser:didFindMatches:activeMatch:generation:quote:identifier:finalUpdate:);
   // The session is read here, as the result arrives: a later search never lends it its tag. Chrome's
   // find helper drops replies to any request but its current one.
-  NSUUID* generation = _findGeneration;
-  if (!find || !generation || ![_delegate respondsToSelector:selector]) {
+  if (!find || !_findSession.generation().is_valid() || ![_delegate respondsToSelector:selector]) {
     return;
   }
   const find_in_page::FindNotificationDetails& result = find->find_result();
   [_delegate browser:self
       didFindMatches:result.number_of_matches()
          activeMatch:result.active_match_ordinal()
-          generation:generation
-               quote:_findQuote
+          generation:[[NSUUID alloc] initWithUUIDString:base::SysUTF8ToNSString(_findSession.generation().AsLowercaseString())]
+               quote:_findSession.quote()
           identifier:result.request_id()
          finalUpdate:result.final_update()];
 }
@@ -3748,22 +3747,11 @@ static TabSharingInfoBarDelegate* ShareInsteadBar(content::WebContents* contents
   if (!find) {
     return;
   }
-  // Within one session Chrome's find helper tells a new search from the next match itself. A new
-  // session stops the old one first, so the same text again (A, B, A) is a fresh search with its own
-  // request, and the old one's replies are dropped.
-  if (![_findGeneration isEqual:generation] || _findQuote != quote) {
-    _findGeneration = nil;
-    find->StopFinding(find_in_page::SelectionAction::kKeep);
-    _findGeneration = generation;
-    _findQuote = quote;
-  }
-  find->StartFinding(base::SysNSStringToUTF16(text), forward, matchCase, /*find_match=*/true);
+  _findSession.Start(*find, base::SysNSStringToUTF16(text), forward, matchCase,
+                     base::Uuid::ParseCaseInsensitive(base::SysNSStringToUTF8(generation.UUIDString)), quote);
 }
 - (void)stopFinding:(BOOL)clearSelection {
-  _findGeneration = nil;
-  if (auto* find = _contents ? find_in_page::FindTabHelper::FromWebContents(_contents) : nullptr) {
-    find->StopFinding(clearSelection ? find_in_page::SelectionAction::kClear : find_in_page::SelectionAction::kKeep);
-  }
+  _findSession.Stop(_contents ? find_in_page::FindTabHelper::FromWebContents(_contents) : nullptr, clearSelection);
 }
 #pragma mark Picture in Picture
 

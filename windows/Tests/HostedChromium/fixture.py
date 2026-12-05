@@ -15,7 +15,7 @@ class Handler(BaseHTTPRequestHandler):
 <style>html,body{{margin:0;width:100%;height:100%}} body{{background:#063cdc}}
 #panel{{position:absolute;width:50%;height:100%;background:#e72416}}</style>
 <script>addEventListener('DOMContentLoaded', () => {{
-const panel = document.createElement('div'); panel.id = 'panel'; document.body.append(panel);
+const panel = document.createElement('div'); panel.id = 'panel'; panel.textContent = 'WindowNeedle windowneedle WindowNeedle'; document.body.append(panel);
 requestAnimationFrame(() => requestAnimationFrame(() => document.title = 'Cra DOM {page}'));
 }});</script><body></body>""".encode()
         self.send_response(200)

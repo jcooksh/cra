@@ -24,6 +24,9 @@ struct NativeHostedPageEvent: Sendable {
 @MainActor
 struct NativeHostedPageAPI {
     typealias Create = @convention(c) (UnsafePointer<UInt16>?, Int32) -> OpaquePointer?
+    typealias FindReply = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Int32, Int32, Int32, Int32, Int32) -> Void
+    typealias Find = @convention(c) (OpaquePointer?, UnsafePointer<UInt16>?, Int, Int32, Int32, UnsafePointer<CChar>?, Int32, UnsafeMutableRawPointer?, FindReply?) -> Int32
+    typealias StopFind = @convention(c) (OpaquePointer?, Int32) -> Void
     typealias Contents = @convention(c) (OpaquePointer?) -> UnsafeMutableRawPointer?
     typealias Navigate = @convention(c) (OpaquePointer?, Int32, UnsafePointer<CChar>?) -> Int32
     typealias Close = @convention(c) (OpaquePointer?) -> Void
@@ -52,6 +55,8 @@ struct NativeHostedPageAPI {
     let ensureProfile: NativeProfileLoads.Ensure
     let releaseProfile: NativeProfileLoads.Release
     let contents: Contents
+    let find: Find?
+    let stopFind: StopFind?
     let navigate: Navigate
     let close: Close
     let closeVideoPictureInPicture: CloseVideoPictureInPicture?
@@ -100,6 +105,8 @@ struct NativeHostedPageAPI {
         self.ensureProfile = ensureProfile
         self.releaseProfile = releaseProfile
         self.contents = contents
+        find = resolve("CraFindHostedText", as: Find.self)
+        stopFind = resolve("CraStopHostedFind", as: StopFind.self)
         self.navigate = navigate
         self.close = close
         closeVideoPictureInPicture = resolve("CraCloseHostedVideoPictureInPicture", as: CloseVideoPictureInPicture.self)

@@ -10,6 +10,7 @@ param(
     [Parameter(Mandatory)][string] $ApplicationDirectory,
     [Parameter(Mandatory)][string] $ResultDirectory,
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+\.\d+$')][string] $EngineVersion,
+    [switch] $Find,
     [switch] $Relaunch,
     [switch] $ProfileLoads,
     [switch] $OnDesktop
@@ -34,6 +35,7 @@ if (!$OnDesktop) {
     $pwsh = (Get-Process -Id $PID).Path
     $args = '-NoProfile -NonInteractive -WindowStyle Hidden -File "{0}" -OnDesktop -ApplicationDirectory "{1}" -ResultDirectory "{2}" -EngineVersion {3}' `
         -f $PSCommandPath, $app, $result, $EngineVersion
+    if ($Find) { $args += ' -Find' }
     if ($Relaunch) { $args += ' -Relaunch' }
     if ($ProfileLoads) { $args += ' -ProfileLoads' }
     $action = New-ScheduledTaskAction -Execute $pwsh -Argument $args -WorkingDirectory $app
@@ -179,6 +181,7 @@ try {
         '{}' | Set-Content -LiteralPath (Join-Path $named 'Preferences') -Encoding utf8NoBOM
         $env:CRA_HOSTED_PROFILE_LOAD_CHECK = '1'
     }
+    if ($Find) { $env:CRA_HOSTED_FIND_CHECK = '1' }
     if ($Relaunch) { $env:CRA_HOSTED_RELAUNCH_CHECK = '1' }
     $env:CRA_DATA_DIR = $profile
     $env:CRA_HOSTED_COMPONENT_ROOT = $result

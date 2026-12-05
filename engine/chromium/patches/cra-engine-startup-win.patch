@@ -46,8 +46,9 @@ diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
        "//chrome/browser/win/isolated_browser:isolated_browser_support",
        "//chrome/chrome_elf",
        "//chrome/common:buildflags",
-@@ -460,12 +488,17 @@
+@@ -460,12 +488,18 @@
 +      "//components/download/public/common:public",
++      "//components/find_in_page:find_in_page",
 +      "//components/keep_alive_registry",
        "//components/memory_system",
        "//components/policy:generated",

@@ -3,6 +3,8 @@ import AppKit
 import CraCefTransport
 import Foundation
 
+public enum CraFindAction: Int { case show, next, previous }
+
 @MainActor
 public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didChangeTitle title: String)
@@ -13,6 +15,7 @@ public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didFailLoadingURL url: String, errorCode: Int)
     func browser(_ browser: CraBrowser, didRestoreHistoryEntries count: Int, error: String?)
     func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo)
+    func browser(_ browser: CraBrowser, didFindMatches count: Int, activeMatch: Int, generation: UUID, quote: Bool, identifier: Int, finalUpdate: Bool)
     func browserDidClose(_ browser: CraBrowser)
     func browser(_ browser: CraBrowser, didChangeAudible audible: Bool)
     func browser(_ browser: CraBrowser, didChangeSoundPlaying playing: Bool)
@@ -22,6 +25,7 @@ public protocol CraBrowserDelegate: AnyObject {
 }
 
 public extension CraBrowserDelegate {
+    func browser(_ browser: CraBrowser, didFindMatches count: Int, activeMatch: Int, generation: UUID, quote: Bool, identifier: Int, finalUpdate: Bool) {}
     func browser(_ browser: CraBrowser, didChangeAudible audible: Bool) {}
     func browser(_ browser: CraBrowser, didChangeSoundPlaying playing: Bool) {}
     func browser(_ browser: CraBrowser, didChangePictureInPicture active: Bool) {}
@@ -196,6 +200,11 @@ public final class CraBrowser: NSObject {
     private var native: (api: NativeHostedPageAPI, page: OpaquePointer, token: UInt)?
     private var pendingProfile: UInt?
     private var pendingScreenshot: UInt?
+    private struct FindRequest: Equatable {
+        let generation: UUID
+        let quote: Bool
+    }
+    private var findRequest: FindRequest?
     private var audioMuteChoice: Bool?
     private var pendingEvaluations: Set<UInt> = []
     private var releaseHistoryBinding: ((Bool) -> Void)?
@@ -265,6 +274,34 @@ public final class CraBrowser: NSObject {
     public func reload() { command("reload", action: .reload) }
     public func reloadIgnoringCache() { command("reloadIgnoringCache", action: .reloadIgnoringCache) }
     public func stopLoading() { command("stop", action: .stop) }
+
+    public func findText(_ text: String, forward: Bool, matchCase: Bool, findNext: Bool, generation: UUID, quote: Bool) {
+        guard !closing, !isClosed, !isSpare, let native, let find = native.api.find,
+              native.api.stopFind != nil else { return }
+        let request = FindRequest(generation: generation, quote: quote)
+        findRequest = request
+        let accepted = Array(text.utf16).withUnsafeBufferPointer { buffer in
+            find(native.page, buffer.baseAddress, buffer.count, forward ? 1 : 0, matchCase ? 1 : 0,
+                 generation.uuidString, quote ? 1 : 0, UnsafeMutableRawPointer(bitPattern: native.token), Self.findReply)
+        }
+        if accepted == 0 { findRequest = nil }
+    }
+
+    public func stopFinding(_ clearSelection: Bool) {
+        findRequest = nil
+        if let native { native.api.stopFind?(native.page, clearSelection ? 1 : 0) }
+    }
+
+    private static let findReply: NativeHostedPageAPI.FindReply = { context, id, quote, count, active, identifier, final in
+        guard let context, let id, let generation = UUID(uuidString: String(cString: id)) else { return }
+        let token = UInt(bitPattern: context)
+        let request = FindRequest(generation: generation, quote: quote != 0)
+        DispatchQueue.main.async {
+            guard let browser = NativeHostedPages.running[token], !browser.closing, browser.findRequest == request else { return }
+            browser.delegate?.browser(browser, didFindMatches: Int(count), activeMatch: Int(active), generation: generation,
+                                      quote: request.quote, identifier: Int(identifier), finalUpdate: final != 0)
+        }
+    }
 
     public func setFocused(_ focused: Bool) {
         guard !isClosed, !closing, viewportVisible, let native,

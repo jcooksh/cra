@@ -42,7 +42,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, screenshot, second, returning, sandbox, relaunch, quitting }
+    enum Phase { case first, finding, screenshot, second, returning, sandbox, relaunch, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -59,6 +59,10 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var profileLoadCompleted = false
     private var checkRelaunch: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_RELAUNCH_CHECK"] == "1" }
     private var checkNamedProfile: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_PROFILE_LOAD_CHECK"] == "1" }
+    private enum FindStep { case first, next, previous, quote, missing }
+    private var findStep = FindStep.first
+    private var findID = UUID()
+    private var firstMatch = 0
     var deadline = Date().addingTimeInterval(60)
     var transcript: [String] = []
     var ready = false
@@ -146,9 +150,11 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 #if CRA_VERIFY_HOSTED_PREFERENCES
                 guard verifyProfilePreferences() else { return }
                 #endif
-                phase = .screenshot
-                browser.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"png","fromSurface":true,"captureBeyondViewport":false}"#) {
-                    [weak self] result, error in self?.receivedPixels(result, error: error)
+                if ProcessInfo.processInfo.environment["CRA_HOSTED_FIND_CHECK"] == "1" {
+                    phase = .finding
+                    browser.findText("WindowNeedle", forward: true, matchCase: false, findNext: false, generation: findID, quote: false)
+                } else {
+                    capture(browser)
                 }
             }
         case .second:
@@ -185,9 +191,48 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 phase = .quitting
                 quit()
             }
-        case .screenshot, .quitting: break
+        case .finding, .screenshot, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
+    }
+
+    private func capture(_ browser: CraBrowser) {
+        phase = .screenshot
+        browser.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"png","fromSurface":true,"captureBeyondViewport":false}"#) {
+            [weak self] result, error in self?.receivedPixels(result, error: error)
+        }
+    }
+
+    func browser(_ browser: CraBrowser, didFindMatches count: Int, activeMatch: Int, generation: UUID,
+                 quote: Bool, identifier: Int, finalUpdate: Bool) {
+        guard phase == .finding, generation == findID, finalUpdate else { return }
+        switch findStep {
+        case .first:
+            guard count == 3, (1...3).contains(activeMatch), !quote else { fail("Unexpected initial Find result"); return }
+            firstMatch = activeMatch
+            findStep = .next
+            browser.findText("WindowNeedle", forward: true, matchCase: false, findNext: true, generation: findID, quote: false)
+        case .next:
+            guard count == 3, activeMatch == firstMatch % 3 + 1 else { fail("Find Next did not advance"); return }
+            findStep = .previous
+            browser.findText("WindowNeedle", forward: false, matchCase: false, findNext: true, generation: findID, quote: false)
+        case .previous:
+            guard count == 3, activeMatch == firstMatch else { fail("Find Previous did not return"); return }
+            findStep = .quote
+            findID = UUID()
+            browser.findText("WindowNeedle", forward: true, matchCase: true, findNext: false, generation: findID, quote: true)
+        case .quote:
+            guard count == 2, quote else { fail("Ask on Page quote search lost case or session"); return }
+            browser.stopFinding(false)
+            findStep = .missing
+            findID = UUID()
+            browser.findText("CraAbsentNeedle", forward: true, matchCase: true, findNext: false, generation: findID, quote: false)
+        case .missing:
+            guard count == 0, !quote else { fail("Find returned a stale match"); return }
+            browser.stopFinding(true)
+            note("PASS Native Chromium Find counted rendered text, moved forward and backward, and isolated quote and stopped sessions")
+            capture(browser)
+        }
     }
 
     private func startProfileLoadCheck(engine: HMODULE) -> Bool {

@@ -51,6 +51,18 @@ __declspec(dllexport) CraWindowsPage* __cdecl CraCreateHostedWebContents(
 // page. This returns NULL if it has closed, including during engine shutdown.
 __declspec(dllexport) void* __cdecl CraGetHostedWebContents(CraWindowsPage* page);
 
+// Search an attached page with Chrome's FindTabHelper. The UUID and text are
+// borrowed during this call, and the result UUID during the reply.
+typedef void(__cdecl* CraHostedFindResult)(void* context, const char* generation,
+                                          int quote, int count, int active,
+                                          int request_id, int final_update);
+__declspec(dllexport) int __cdecl CraFindHostedText(
+    CraWindowsPage* page, const uint16_t* text, size_t length, int forward,
+    int match_case, const char* generation, int quote, void* context,
+    CraHostedFindResult callback);
+__declspec(dllexport) void __cdecl CraStopHostedFind(CraWindowsPage* page,
+                                                     int clear_selection);
+
 // Read the last committed entry's SSL state on Chromium's UI thread.
 // Certificate bytes are borrowed only during the callback, with the leaf first.
 typedef void(__cdecl* CraHostedCertificate)(void* context,

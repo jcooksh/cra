@@ -6,6 +6,8 @@
 #include <string>
 #include <utility>
 
+#include "base/compiler_specific.h"
+#include "base/containers/span.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
@@ -47,6 +49,8 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "cra/hosted_browser.h"
 #include "cra/preference_json.h"
+#include "cra/page_find.h"
+#include "components/find_in_page/find_result_observer.h"
 #include "cra/windows/hosted_document_start_win.h"
 #include "net/base/net_errors.h"
 #include "net/cert/x509_util.h"
@@ -55,11 +59,18 @@
 #include "ui/views/controls/webview/cra_hosted_page.h"
 #include "url/gurl.h"
 
-struct CraWindowsPage final : public content::WebContentsObserver {
+struct CraWindowsPage final : public content::WebContentsObserver,
+                              public find_in_page::FindResultObserver {
   explicit CraWindowsPage(content::WebContents* page);
   ~CraWindowsPage() override;
 
   void SetObserver(void* context, CraPageObserver callback);
+  void OnFindResultAvailable(content::WebContents* page) override;
+  void OnFindTabHelperDestroyed(find_in_page::FindTabHelper* helper) override;
+  cra::PageFindSession find_session;
+  raw_ptr<find_in_page::FindTabHelper> find_helper = nullptr;
+  raw_ptr<void> find_context = nullptr;
+  CraHostedFindResult find_callback = nullptr;
   void DidStartNavigation(content::NavigationHandle* handle) override;
   void DidFinishNavigation(content::NavigationHandle* handle) override;
   void DidStartLoading() override;
@@ -102,7 +113,25 @@ struct CraWindowsPage final : public content::WebContentsObserver {
 CraWindowsPage::CraWindowsPage(content::WebContents* page)
     : content::WebContentsObserver(page), contents(page->GetWeakPtr()) {}
 
+void CraWindowsPage::OnFindResultAvailable(content::WebContents* page) {
+  if (!find_callback || !find_helper || !find_session.generation().is_valid()) {
+    return;
+  }
+  const auto& result = find_helper->find_result();
+  find_callback(find_context, find_session.generation().AsLowercaseString().c_str(),
+                find_session.quote(), result.number_of_matches(),
+                result.active_match_ordinal(), result.request_id(), result.final_update());
+}
+
+void CraWindowsPage::OnFindTabHelperDestroyed(find_in_page::FindTabHelper* helper) {
+  find_helper = nullptr;
+  find_callback = nullptr;
+}
+
 CraWindowsPage::~CraWindowsPage() {
+  if (find_helper) {
+    find_helper->RemoveObserver(this);
+  }
   if (contents) {
     content::SetCraApprovedLinkDropHandler(contents.get(), {});
   }
@@ -539,6 +568,40 @@ void* __cdecl CraGetHostedWebContents(CraWindowsPage* page) {
   return page && content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)
              ? page->contents.get()
              : nullptr;
+}
+
+int __cdecl CraFindHostedText(CraWindowsPage* page, const uint16_t* text,
+                              size_t length, int forward, int match_case,
+                              const char* generation, int quote, void* context,
+                              CraHostedFindResult callback) {
+  auto* contents = static_cast<content::WebContents*>(CraGetHostedWebContents(page));
+  if (!contents || contents->IsBeingDestroyed() || !generation || !callback ||
+      (!text && length)) {
+    return 0;
+  }
+  const auto uuid = base::Uuid::ParseCaseInsensitive(generation);
+  auto* helper = find_in_page::FindTabHelper::FromWebContents(contents);
+  if (!uuid.is_valid() || !helper) {
+    return 0;
+  }
+  if (!page->find_helper) {
+    helper->AddObserver(page);
+    page->find_helper = helper;
+  }
+  page->find_context = context;
+  page->find_callback = callback;
+  // SAFETY: the Swift caller borrows length UTF-16 code units for this call.
+  const auto units = UNSAFE_BUFFERS(base::span(text, length));
+  const std::u16string query(units.begin(), units.end());
+  page->find_session.Start(*helper, query, forward, match_case, uuid, quote);
+  return 1;
+}
+
+void __cdecl CraStopHostedFind(CraWindowsPage* page, int clear_selection) {
+  if (CraGetHostedWebContents(page)) {
+    page->find_callback = nullptr;
+    page->find_session.Stop(page->find_helper, clear_selection);
+  }
 }
 
 int __cdecl CraReadHostedSSLStatus(CraWindowsPage* page,
