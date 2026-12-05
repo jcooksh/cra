@@ -47,6 +47,14 @@ public struct ViewList<each Content: View>: View {
     public var body: Never { fatalError("ViewList is rendered by the host") }
 }
 
+public struct Group<Content: View>: View {
+    let content: Content
+
+    public init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+    public var body: Never { fatalError("Group is rendered by the host") }
+}
+
 public struct OptionalView<Content: View>: View {
     let content: Content?
     public var body: Never { fatalError("OptionalView is rendered by the host") }
@@ -633,6 +641,7 @@ final class HostingStateContext {
 indirect enum HostedPosition: Hashable {
     case ordinal(Int)
     case key(AnyHashable)
+    case branch(Bool)
     case nested(HostedPosition, HostedPosition)
 }
 
@@ -656,6 +665,21 @@ struct HostedIdentity {
 struct HostedChild {
     let position: HostedPosition
     let description: HostedPresentation?
+
+    func flattened(includingLists: Bool) -> [HostedChild] {
+        guard let description else { return [] }
+        let children: [HostedChild]
+        switch description.content {
+        case .group(let members): children = members
+        case .list(let members) where includingLists: children = members
+        default: return [self]
+        }
+        let parent = description.structuralPath.reduce(position) { .nested($0, $1) }
+        return children.flatMap { child in
+            HostedChild(position: .nested(parent, child.position), description: child.description)
+                .flattened(includingLists: includingLists)
+        }
+    }
 }
 
 @propertyWrapper
@@ -705,6 +729,7 @@ extension State: HostedStateProperty {
 struct HostedPresentation {
     indirect enum Content {
         case list([HostedChild])
+        case group([HostedChild])
         case stack(HostedStack, [HostedChild])
         case spacer(CGFloat)
         case image(Image)
@@ -732,6 +757,7 @@ struct HostedPresentation {
     var focus: HostedFocus?
     var tag: AnyHashable?
     var id: AnyHashable?
+    var structuralPath: [HostedPosition] = []
     var alignment = Alignment.center
     var controlSize: NSControl.ControlSize?
     var borderless = false
@@ -745,6 +771,22 @@ struct HostedPresentation {
     var maxWidth: CGFloat?
     var minHeight: CGFloat?
     var maxHeight: CGFloat?
+
+    /// View-producing modifiers attach to each Group member in the surrounding container.
+    func mapGroupMembers(_ apply: (HostedPresentation, HostedPosition?) -> HostedPresentation) -> HostedPresentation {
+        guard case .group(let children) = content else { return apply(self, nil) }
+        var copy = self
+        copy.content = .group(children.map { child in
+            HostedChild(position: child.position, description: child.description.map { apply($0, child.position) })
+        })
+        return copy
+    }
+
+    func scoped(to position: HostedPosition) -> Self {
+        var copy = self
+        copy.structuralPath.insert(position, at: 0)
+        return copy
+    }
 
     struct Padding {
         var top: CGFloat = 0
@@ -797,10 +839,22 @@ extension ViewList: HostedView {
     }
 }
 
-private func stackChildren(_ content: some View, at identity: HostedIdentity) -> [HostedChild] {
-    let description = content.hostedPresentation(at: identity.child())
-    if case .list(let children) = description?.content { return children }
-    return [HostedChild(position: .ordinal(0), description: description)]
+extension Group: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        let position = HostedPosition.ordinal(0)
+        let description = content.hostedPresentation(at: identity.child(position))
+        let child = HostedChild(position: position, description: description)
+        return HostedPresentation(content: .group(child.flattened(includingLists: true)),
+                                  structuralPath: description?.structuralPath ?? [])
+    }
+}
+
+private func stackChildren(_ content: some View, at identity: HostedIdentity, includingLists: Bool = false) -> [HostedChild] {
+    guard let description = content.hostedPresentation(at: identity.child()) else { return [] }
+    if case .list(let children) = description.content, description.structuralPath.isEmpty {
+        return children.flatMap { $0.flattened(includingLists: includingLists) }
+    }
+    return HostedChild(position: .ordinal(0), description: description).flattened(includingLists: includingLists)
 }
 
 extension HStack: HostedView {
@@ -820,7 +874,12 @@ extension ShadowView: HostedView {
         let base = content.hostedPresentation(at: identity.child())
         // The unscrolled shadow is outside the base layout, as for a native window shadow.
         let backing = HostedPresentation(content: .shadow(color.native, radius: radius, offset: offset))
-        return HostedPresentation(content: .background(base, backing))
+        guard let base else { return HostedPresentation(content: .background(nil, backing)) }
+        return base.mapGroupMembers { child, _ in
+            var result = HostedPresentation(content: .background(child, backing))
+            result.structuralPath = child.structuralPath
+            return result
+        }
     }
 }
 
@@ -830,13 +889,7 @@ extension AnyView: HostedView {
 
 extension ZStack: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
-        func flatten(_ child: HostedChild) -> [HostedChild] {
-            guard case .list(let children) = child.description?.content else { return [child] }
-            return children.flatMap { nested in
-                flatten(HostedChild(position: .nested(child.position, nested.position), description: nested.description))
-            }
-        }
-        let children = stackChildren(content, at: identity).flatMap(flatten)
+        let children = stackChildren(content, at: identity, includingLists: true)
         return HostedPresentation(content: .stack(.overlaid(alignment), children))
     }
 }
@@ -856,17 +909,29 @@ extension ShapePaint: HostedView {
 extension BackgroundView: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         let base = content.hostedPresentation(at: identity.child(.ordinal(0)))
-        let backing = background.hostedPresentation(at: identity.child(.ordinal(1)))
-        return HostedPresentation(content: .background(base, backing))
+        let accessory = identity.child(.ordinal(1))
+        guard let base else {
+            return HostedPresentation(content: .background(nil, background.hostedPresentation(at: accessory)))
+        }
+        return base.mapGroupMembers { child, position in
+            let scoped = position.map { accessory.child($0) } ?? accessory
+            let backing = background.hostedPresentation(at: scoped)
+            var result = HostedPresentation(content: .background(child, backing))
+            result.structuralPath = child.structuralPath
+            return result
+        }
     }
 }
 
 extension ClippedShapeView: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         guard let base = content.hostedPresentation(at: identity.child()) else { return nil }
-        var result = HostedPresentation(content: .overlay(base, nil, .center))
-        result.clipPath = { bounds.path(in: $0) }
-        return result
+        return base.mapGroupMembers { child, _ in
+            var result = HostedPresentation(content: .overlay(child, nil, .center))
+            result.structuralPath = child.structuralPath
+            result.clipPath = { bounds.path(in: $0) }
+            return result
+        }
     }
 }
 
@@ -880,9 +945,13 @@ extension OptionalView: HostedView {
 
 extension ConditionalView: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        func render(_ view: some View, first: Bool) -> HostedPresentation? {
+            let branch = HostedPosition.branch(first)
+            return view.hostedPresentation(at: identity.child(branch))?.scoped(to: branch)
+        }
         switch content {
-        case .first(let view): return view.hostedPresentation(at: identity.child(.ordinal(0)))
-        case .second(let view): return view.hostedPresentation(at: identity.child(.ordinal(1)))
+        case .first(let view): return render(view, first: true)
+        case .second(let view): return render(view, first: false)
         }
     }
 }
@@ -948,9 +1017,18 @@ extension InheritedSheetEnvironment: HostedView {
 extension OverlayView: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         let base = content.hostedPresentation(at: identity.child(.ordinal(0)))
-        let painted = overlay.hostedPresentation(at: identity.child(.ordinal(1)))
-        guard painted != nil else { return base }
-        return HostedPresentation(content: .overlay(base, painted, alignment))
+        let accessory = identity.child(.ordinal(1))
+        guard let base else {
+            let painted = overlay.hostedPresentation(at: accessory)
+            return painted.map { HostedPresentation(content: .overlay(nil, $0, alignment)) }
+        }
+        return base.mapGroupMembers { child, position in
+            let scoped = position.map { accessory.child($0) } ?? accessory
+            guard let painted = overlay.hostedPresentation(at: scoped) else { return child }
+            var result = HostedPresentation(content: .overlay(child, painted, alignment))
+            result.structuralPath = child.structuralPath
+            return result
+        }
     }
 }
 
@@ -1061,64 +1139,68 @@ extension ModifiedView: HostedView {
         default:
             break
         }
-        guard var presentation = content.hostedPresentation(at: child) else { return nil }
-        switch modifier {
-        case .frame(let width, let height, let alignment):
-            presentation.width = width ?? presentation.width
-            presentation.height = height ?? presentation.height
-            presentation.alignment = alignment
-        case .accessibilityLabel(let label):
-            presentation.label = label
-        case .accessibilityHidden(let hidden):
-            presentation.accessibilityHidden = hidden
-        case .disabled(let disabled):
-            presentation.disabled = presentation.disabled || disabled
-        case .padding(let edges, let length):
-            if edges.contains(.top) { presentation.padding.top += length; presentation.height? += length }
-            if edges.contains(.leading) { presentation.padding.left += length; presentation.width? += length }
-            if edges.contains(.bottom) { presentation.padding.bottom += length; presentation.height? += length }
-            if edges.contains(.trailing) { presentation.padding.right += length; presentation.width? += length }
-        case .fixedSize(let horizontal, let vertical):
-            if case .text(var text) = presentation.content {
-                text.wraps = !horizontal && vertical
-                presentation.content = .text(text)
-            }
-        case .keyboardShortcut(let shortcut):
-            presentation.shortcut = shortcut
-        case .onAppear(let action):
-            identity.state?.onAppear(at: identity.path, action)
-        case .environment, .environmentValue, .scrollIndicators:
-            break
-        case .help(let help):
-            presentation.help = help
-        case .focused(let focus):
-            _ = focus.isFocused() // Track the binding even when body only projects it.
-            presentation.focus = focus
-        case .tag(let tag):
-            presentation.tag = tag
-        case .foreground, .foregroundColor, .font:
-            break
-        case .opacity(let opacity):
-            presentation.opacity *= min(1, max(0, opacity))
-        case .offset(let offset):
-            presentation.offset.x += offset.x
-            presentation.offset.y += offset.y
-        case .scale(let scale):
-            presentation.scale *= scale
-        case .controlSize(let size):
-            presentation.controlSize = size
-        case .plainButton:
-            presentation.borderless = true
-        case .id(let id):
-            presentation.id = id
-        case .flexibleFrame(let minWidth, let maxWidth, let minHeight, let maxHeight, let alignment):
-            presentation.minWidth = minWidth ?? presentation.minWidth
-            presentation.maxWidth = maxWidth ?? presentation.maxWidth
-            presentation.minHeight = minHeight ?? presentation.minHeight
-            presentation.maxHeight = maxHeight ?? presentation.maxHeight
-            presentation.alignment = alignment
+        guard let presentation = content.hostedPresentation(at: child) else { return nil }
+        if case .onAppear(let action) = modifier {
+            identity.state?.onAppear(at: identity.path + presentation.structuralPath, action)
         }
-        return presentation
+        return presentation.mapGroupMembers { member, _ in
+            var presentation = member
+            switch modifier {
+            case .frame(let width, let height, let alignment):
+                presentation.width = width ?? presentation.width
+                presentation.height = height ?? presentation.height
+                presentation.alignment = alignment
+            case .accessibilityLabel(let label):
+                presentation.label = label
+            case .accessibilityHidden(let hidden):
+                presentation.accessibilityHidden = hidden
+            case .disabled(let disabled):
+                presentation.disabled = presentation.disabled || disabled
+            case .padding(let edges, let length):
+                if edges.contains(.top) { presentation.padding.top += length; presentation.height? += length }
+                if edges.contains(.leading) { presentation.padding.left += length; presentation.width? += length }
+                if edges.contains(.bottom) { presentation.padding.bottom += length; presentation.height? += length }
+                if edges.contains(.trailing) { presentation.padding.right += length; presentation.width? += length }
+            case .fixedSize(let horizontal, let vertical):
+                if case .text(var text) = presentation.content {
+                    text.wraps = !horizontal && vertical
+                    presentation.content = .text(text)
+                }
+            case .keyboardShortcut(let shortcut):
+                presentation.shortcut = shortcut
+            case .onAppear, .environment, .environmentValue, .scrollIndicators:
+                break
+            case .help(let help):
+                presentation.help = help
+            case .focused(let focus):
+                _ = focus.isFocused() // Track the binding even when body only projects it.
+                presentation.focus = focus
+            case .tag(let tag):
+                presentation.tag = tag
+            case .foreground, .foregroundColor, .font:
+                break
+            case .opacity(let opacity):
+                presentation.opacity *= min(1, max(0, opacity))
+            case .offset(let offset):
+                presentation.offset.x += offset.x
+                presentation.offset.y += offset.y
+            case .scale(let scale):
+                presentation.scale *= scale
+            case .controlSize(let size):
+                presentation.controlSize = size
+            case .plainButton:
+                presentation.borderless = true
+            case .id(let id):
+                presentation.id = id
+            case .flexibleFrame(let minWidth, let maxWidth, let minHeight, let maxHeight, let alignment):
+                presentation.minWidth = minWidth ?? presentation.minWidth
+                presentation.maxWidth = maxWidth ?? presentation.maxWidth
+                presentation.minHeight = minHeight ?? presentation.minHeight
+                presentation.maxHeight = maxHeight ?? presentation.maxHeight
+                presentation.alignment = alignment
+            }
+            return presentation
+        }
     }
 }
 

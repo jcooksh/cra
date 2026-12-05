@@ -647,6 +647,14 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $representableProof $appOutput
     Write-Host "Built $representableProof from the original dialog scroll content."
 
+    $settingsSearchContent = Join-Path $repo 'Sources/Cra/UI/Settings/SettingsSearchContent.swift'
+    $swiftUIGroupTest = Join-Path $PSScriptRoot 'Tests/SwiftUIGroup/main.swift'
+    $swiftUIGroupProof = Join-Path $appOutput 'CraSwiftUIGroupTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraSwiftUIGroupTests `
+        -o $swiftUIGroupProof $settingsSearchContent $swiftUIGroupTest @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $swiftUIGroupProof $appOutput
+    Write-Host "Built $swiftUIGroupProof from the original Settings search content."
+
     $menuSource = Join-Path $repo 'Sources/Cra/UI/SiteControlCenterMenu.swift'
     $generatedMenu = Join-Path $work 'SiteControlCenterMenu.windows.swift'
     & $translator $menuSource $generatedMenu

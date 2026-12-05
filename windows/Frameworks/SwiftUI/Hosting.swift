@@ -325,6 +325,10 @@ private final class HostedMount {
     }
 
     func render(_ description: HostedPresentation?, in parent: NSView, disabled: Bool = false) {
+        if self.description?.structuralPath != description?.structuralPath ||
+            self.description?.id != description?.id {
+            unmount()
+        }
         self.description = description
         let isDisabled = disabled || description?.disabled == true
         buttonTarget.invoke = nil
@@ -447,7 +451,7 @@ private final class HostedMount {
             mount(view, in: parent)
         case .stack(let stack, let children):
             renderStack(stack, children: children, parent: parent, disabled: isDisabled)
-        case .list(let children):
+        case .list(let children), .group(let children):
             renderStack(.vertical(.center, 8), children: children, parent: parent, disabled: isDisabled)
         case .spacer, nil:
             mount(nil, in: parent)

@@ -352,36 +352,24 @@ private struct SettingsSearchResults: View {
 
     var body: some View {
         let results = nav.results
-        Group {
-            if nav.query.trimmingCharacters(in: .whitespaces).isEmpty {
-                hint("Type what you’re looking for: a setting, a switch or a tab.")
-            } else if results.isEmpty {
-                hint("No settings match “\(nav.query)”.")
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            ForEach(Array(results.enumerated()), id: \.offset) { i, entry in
-                                SettingsSearchRow(entry: entry, selected: i == min(nav.selection, results.count - 1)) {
-                                    nav.reveal(entry)
-                                }
-                                .id(i)
+        SettingsSearchContent(query: nav.query, hasResults: !results.isEmpty) {
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(results.enumerated()), id: \.offset) { i, entry in
+                            SettingsSearchRow(entry: entry, selected: i == min(nav.selection, results.count - 1)) {
+                                nav.reveal(entry)
                             }
+                            .id(i)
                         }
-                        .padding(.horizontal, SettingsMetrics.paneInset - 10)
-                        .padding(.vertical, SettingsMetrics.paneTop)
                     }
-                    .onChange(of: nav.selection) { _, i in proxy.scrollTo(i) }
+                    .padding(.horizontal, SettingsMetrics.paneInset - 10)
+                    .padding(.vertical, SettingsMetrics.paneTop)
                 }
+                .onChange(of: nav.selection) { _, i in proxy.scrollTo(i) }
             }
         }
         .onChange(of: nav.query) { _, _ in nav.selection = 0 }
-    }
-
-    private func hint(_ text: String) -> some View {
-        Text(text).font(.system(size: 13)).foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.top, 40)
     }
 }
 

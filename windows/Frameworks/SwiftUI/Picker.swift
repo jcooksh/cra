@@ -33,7 +33,7 @@ public struct Picker<SelectionValue: Hashable, Content: View>: View {
         case .text(let text):
             guard let tag = presentation.tag, let value = tag.base as? SelectionValue else { return [] }
             return [.init(title: text.string, selected: tag == selected, select: { selection.wrappedValue = value })]
-        case .list(let children):
+        case .list(let children), .group(let children):
             return children.compactMap(\.description).flatMap { self.children(in: $0, selected: selected) }
         case .section(let title, let content):
             return [.init(title: title)] + (content.map { children(in: $0, selected: selected) } ?? [])
