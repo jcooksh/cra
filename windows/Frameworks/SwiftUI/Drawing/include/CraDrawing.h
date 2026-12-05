@@ -20,8 +20,16 @@ typedef struct {
 
 int32_t craDecodeImageFile(const uint16_t *path, CraImagePixels *output);
 int32_t craDecodeImageData(const uint8_t *bytes, uint32_t size, CraImagePixels *output);
+/* Copies a borrowed HBITMAP, fitting it without enlargement or cropping. */
+int32_t craCopyWindowsBitmap(void *bitmap, int32_t hasAlpha, uint32_t maxWidth, uint32_t maxHeight,
+                             CraImagePixels *output);
 int32_t craEncodeImagePNG(const uint8_t *rgba, uint32_t width, uint32_t height, uint32_t stride,
                           uint8_t **bytes, uint32_t *size);
+int32_t craIsWICImageFile(const uint16_t *path);
+int32_t craDecodeWICThumbnail(const uint16_t *path, uint32_t index, uint32_t side, int32_t oriented,
+                              CraImagePixels *output, int32_t *hasAlpha);
+int32_t craEncodeImageBGRA(const uint8_t *pixels, uint32_t width, uint32_t height, int32_t jpeg,
+                           float quality, uint8_t **bytes, uint32_t *size);
 void craFreeImageBuffer(void *buffer);
 
 #ifdef __cplusplus

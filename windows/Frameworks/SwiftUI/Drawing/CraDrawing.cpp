@@ -3,7 +3,9 @@
 #include <windows.h>
 #include <objbase.h>
 #include <wincodec.h>
+#include <ocidl.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <limits>
 #include <memory>
 
@@ -58,18 +60,77 @@ bool bitmapSize(UINT width, UINT height) {
 
 using ImageBuffer = std::unique_ptr<BYTE, decltype(&CoTaskMemFree)>;
 
-bool decode(IWICImagingFactory *factory, IWICBitmapDecoder *decoder, CraImagePixels &output) {
-    ComPtr<IWICBitmapFrameDecode> frame;
+bool copyPixels(IWICImagingFactory *factory, IWICBitmapSource *source, CraImagePixels &output) {
     UINT width = 0, height = 0;
-    if (FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&width, &height)) ||
-        !bitmapSize(width, height)) return false;
-    auto converter = convert(factory, frame.Get(), GUID_WICPixelFormat32bppPBGRA);
+    if (FAILED(source->GetSize(&width, &height)) || !bitmapSize(width, height)) return false;
+    auto converter = convert(factory, source, GUID_WICPixelFormat32bppPBGRA);
     if (!converter) return false;
     const UINT stride = width * 4, size = stride * height;
     ImageBuffer pixels(static_cast<BYTE *>(CoTaskMemAlloc(size)), CoTaskMemFree);
     if (!pixels || FAILED(converter->CopyPixels(nullptr, stride, size, pixels.get()))) return false;
     output = {pixels.release(), width, height};
     return true;
+}
+
+bool decode(IWICImagingFactory *factory, IWICBitmapDecoder *decoder, CraImagePixels &output) {
+    ComPtr<IWICBitmapFrameDecode> frame;
+    return SUCCEEDED(decoder->GetFrame(0, &frame)) && copyPixels(factory, frame.Get(), output);
+}
+
+ComPtr<IWICBitmapSource> fitBitmap(IWICImagingFactory *factory, IWICBitmapSource *source,
+                                  UINT maxWidth, UINT maxHeight) {
+    UINT width = 0, height = 0;
+    if (FAILED(source->GetSize(&width, &height)) || !width || !height) return nullptr;
+    if (width <= maxWidth && height <= maxHeight) return source;
+
+    const double scale = std::min(double(maxWidth) / width, double(maxHeight) / height);
+    const UINT fittedWidth = std::max(1u, static_cast<UINT>(width * scale));
+    const UINT fittedHeight = std::max(1u, static_cast<UINT>(height * scale));
+    ComPtr<IWICBitmapScaler> scaled;
+    if (FAILED(factory->CreateBitmapScaler(&scaled)) ||
+        FAILED(scaled->Initialize(source, fittedWidth, fittedHeight, WICBitmapInterpolationModeFant))) return nullptr;
+    return scaled;
+}
+
+bool alphaChannel(IWICImagingFactory *factory, IWICBitmapFrameDecode *frame) {
+    ComPtr<IWICPalette> palette;
+    BOOL alpha = FALSE;
+    if (SUCCEEDED(factory->CreatePalette(&palette)) && SUCCEEDED(frame->CopyPalette(palette.Get())) &&
+        SUCCEEDED(palette->HasAlpha(&alpha))) return alpha != FALSE;
+
+    WICPixelFormatGUID format;
+    ComPtr<IWICComponentInfo> component;
+    ComPtr<IWICPixelFormatInfo2> pixelFormat;
+    return SUCCEEDED(frame->GetPixelFormat(&format)) &&
+           SUCCEEDED(factory->CreateComponentInfo(format, &component)) &&
+           SUCCEEDED(component.As(&pixelFormat)) &&
+           SUCCEEDED(pixelFormat->SupportsTransparency(&alpha)) && alpha != FALSE;
+}
+
+WICBitmapTransformOptions exifTransform(IWICBitmapFrameDecode *frame) {
+    ComPtr<IWICMetadataQueryReader> metadata;
+    if (FAILED(frame->GetMetadataQueryReader(&metadata))) return WICBitmapTransformRotate0;
+
+    static const wchar_t *paths[] = {L"/app1/ifd/{ushort=274}", L"/ifd/{ushort=274}",
+                                     L"/eXIf/ifd/{ushort=274}"};
+    unsigned orientation = 1;
+    for (const auto path : paths) {
+        PROPVARIANT property{};
+        const bool found = SUCCEEDED(metadata->GetMetadataByName(path, &property)) && property.vt == VT_UI2;
+        if (found) orientation = property.uiVal;
+        PropVariantClear(&property);
+        if (found) break;
+    }
+    switch (orientation) {
+        case 2: return WICBitmapTransformFlipHorizontal;
+        case 3: return WICBitmapTransformRotate180;
+        case 4: return WICBitmapTransformFlipVertical;
+        case 5: return static_cast<WICBitmapTransformOptions>(WICBitmapTransformRotate90 | WICBitmapTransformFlipVertical);
+        case 6: return WICBitmapTransformRotate90;
+        case 7: return static_cast<WICBitmapTransformOptions>(WICBitmapTransformRotate90 | WICBitmapTransformFlipHorizontal);
+        case 8: return WICBitmapTransformRotate270;
+        default: return WICBitmapTransformRotate0;
+    }
 }
 
 bool paint(HDC dc, IWICBitmapSource *source, IWICImagingFactory *factory,
@@ -173,32 +234,103 @@ int32_t craDecodeImageData(const uint8_t *bytes, uint32_t size, CraImagePixels *
     return decode(factory.Get(), decoder.Get(), *output);
 }
 
-int32_t craEncodeImagePNG(const uint8_t *rgba, uint32_t width, uint32_t height, uint32_t stride,
-                          uint8_t **bytes, uint32_t *size) {
-    if (!rgba || !bytes || !size || !bitmapSize(width, height) || stride < width * 4 ||
+int32_t craCopyWindowsBitmap(void *bitmap, int32_t hasAlpha, uint32_t maxWidth, uint32_t maxHeight,
+                             CraImagePixels *output) {
+    if (!bitmap || !maxWidth || !maxHeight || !output) return 0;
+    *output = {};
+    Apartment apartment;
+    if (!apartment) return 0;
+    auto factory = imagingFactory();
+    if (!factory) return 0;
+
+    ComPtr<IWICBitmap> source;
+    auto alpha = hasAlpha ? WICBitmapUsePremultipliedAlpha : WICBitmapIgnoreAlpha;
+    if (FAILED(factory->CreateBitmapFromHBITMAP(static_cast<HBITMAP>(bitmap), nullptr, alpha, &source))) return 0;
+    auto fitted = fitBitmap(factory.Get(), source.Get(), maxWidth, maxHeight);
+    return fitted && copyPixels(factory.Get(), fitted.Get(), *output);
+}
+
+int32_t craIsWICImageFile(const uint16_t *path) {
+    if (!path) return 0;
+    Apartment apartment;
+    if (!apartment) return 0;
+    auto factory = imagingFactory();
+    if (!factory) return 0;
+    auto decoder = fileDecoder(factory.Get(), path);
+    UINT count = 0;
+    return decoder && SUCCEEDED(decoder->GetFrameCount(&count)) && count > 0;
+}
+
+int32_t craDecodeWICThumbnail(const uint16_t *path, uint32_t index, uint32_t side, int32_t oriented,
+                              CraImagePixels *output, int32_t *hasAlpha) {
+    if (!path || !side || !output || !hasAlpha) return 0;
+    *output = {};
+    *hasAlpha = 0;
+    Apartment apartment;
+    if (!apartment) return 0;
+    auto factory = imagingFactory();
+    if (!factory) return 0;
+    auto decoder = fileDecoder(factory.Get(), path);
+    ComPtr<IWICBitmapFrameDecode> frame;
+    if (!decoder || FAILED(decoder->GetFrame(index, &frame))) return 0;
+    const auto transform = oriented ? exifTransform(frame.Get()) : WICBitmapTransformRotate0;
+    auto source = fitBitmap(factory.Get(), frame.Get(), side, side);
+    if (!source) return 0;
+
+    if (transform != WICBitmapTransformRotate0) {
+        UINT width = 0, height = 0;
+        if (FAILED(source->GetSize(&width, &height)) || !bitmapSize(width, height)) return 0;
+        ComPtr<IWICBitmap> buffered;
+        ComPtr<IWICBitmapFlipRotator> rotator;
+        if (FAILED(factory->CreateBitmapFromSource(source.Get(), WICBitmapCacheOnLoad, &buffered)) ||
+            FAILED(factory->CreateBitmapFlipRotator(&rotator)) ||
+            FAILED(rotator->Initialize(buffered.Get(), transform))) return 0;
+        source = rotator;
+    }
+    if (!copyPixels(factory.Get(), source.Get(), *output)) return 0;
+    *hasAlpha = alphaChannel(factory.Get(), frame.Get());
+    return 1;
+}
+
+namespace {
+int32_t encodeImage(const uint8_t *pixels, uint32_t width, uint32_t height, uint32_t stride,
+                    REFWICPixelFormatGUID pixelFormat, bool jpeg, float quality,
+                    uint8_t **bytes, uint32_t *size) {
+    if (!pixels || !bytes || !size || !bitmapSize(width, height) || stride < width * 4 ||
         stride > std::numeric_limits<UINT>::max() / height) return 0;
     Apartment apartment;
     if (!apartment) return 0;
     auto factory = imagingFactory();
     if (!factory) return 0;
     ComPtr<IWICBitmap> bitmap;
-    if (FAILED(factory->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppPRGBA,
-                                               stride, stride * height, const_cast<BYTE *>(rgba), &bitmap))) return 0;
+    if (FAILED(factory->CreateBitmapFromMemory(width, height, pixelFormat,
+                                               stride, stride * height, const_cast<BYTE *>(pixels), &bitmap))) return 0;
 
-    // The bitmap context stores premultiplied RGBA. PNG stores straight alpha.
-    auto source = convert(factory.Get(), bitmap.Get(), GUID_WICPixelFormat32bppBGRA);
+    // Encoded PNG uses straight alpha, while JPEG accepts opaque BGR.
+    const auto requested = jpeg ? GUID_WICPixelFormat24bppBGR : GUID_WICPixelFormat32bppBGRA;
+    auto source = convert(factory.Get(), bitmap.Get(), requested);
     if (!source) return 0;
     ComPtr<IStream> stream;
     ComPtr<IWICBitmapEncoder> encoder;
     ComPtr<IWICBitmapFrameEncode> frame;
-    auto format = GUID_WICPixelFormat32bppBGRA;
+    ComPtr<IPropertyBag2> options;
     if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) ||
-        FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) ||
+        FAILED(factory->CreateEncoder(jpeg ? GUID_ContainerFormatJpeg : GUID_ContainerFormatPng, nullptr, &encoder)) ||
         FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) ||
-        FAILED(encoder->CreateNewFrame(&frame, nullptr)) || FAILED(frame->Initialize(nullptr)) ||
-        FAILED(frame->SetSize(width, height)) || FAILED(frame->SetPixelFormat(&format)) ||
-        format != GUID_WICPixelFormat32bppBGRA || FAILED(frame->WriteSource(source.Get(), nullptr)) ||
-        FAILED(frame->Commit()) || FAILED(encoder->Commit())) return 0;
+        FAILED(encoder->CreateNewFrame(&frame, jpeg ? options.GetAddressOf() : nullptr))) return 0;
+    if (jpeg) {
+        wchar_t name[] = L"ImageQuality";
+        PROPBAG2 property{};
+        property.pstrName = name;
+        VARIANT value{};
+        value.vt = VT_R4;
+        value.fltVal = quality;
+        if (!options || FAILED(options->Write(1, &property, &value))) return 0;
+    }
+    auto format = requested;
+    if (FAILED(frame->Initialize(options.Get())) || FAILED(frame->SetSize(width, height)) ||
+        FAILED(frame->SetPixelFormat(&format)) || format != requested ||
+        FAILED(frame->WriteSource(source.Get(), nullptr)) || FAILED(frame->Commit()) || FAILED(encoder->Commit())) return 0;
 
     STATSTG streamInfo{};
     LARGE_INTEGER origin{};
@@ -211,6 +343,20 @@ int32_t craEncodeImagePNG(const uint8_t *rgba, uint32_t width, uint32_t height, 
     *bytes = encoded.release();
     *size = length;
     return 1;
+}
+
+} // namespace
+
+int32_t craEncodeImagePNG(const uint8_t *rgba, uint32_t width, uint32_t height, uint32_t stride,
+                          uint8_t **bytes, uint32_t *size) {
+    return encodeImage(rgba, width, height, stride, GUID_WICPixelFormat32bppPRGBA, false, 0, bytes, size);
+}
+
+int32_t craEncodeImageBGRA(const uint8_t *pixels, uint32_t width, uint32_t height, int32_t jpeg,
+                           float quality, uint8_t **bytes, uint32_t *size) {
+    if (!bitmapSize(width, height) || !(quality >= 0 && quality <= 1)) return 0;
+    return encodeImage(pixels, width, height, width * 4, GUID_WICPixelFormat32bppPBGRA, jpeg != 0,
+                       quality, bytes, size);
 }
 
 void craFreeImageBuffer(void *buffer) { CoTaskMemFree(buffer); }

@@ -3,6 +3,17 @@ import CraCore
 import ImageIO
 import UniformTypeIdentifiers
 
+// ImageIO receives Core Foundation values on macOS and Foundation values on Windows.
+#if os(Windows)
+private typealias EaselImageURL = URL
+private typealias EaselImageString = String
+private typealias EaselImageOptions = [String: Any]
+#else
+private typealias EaselImageURL = CFURL
+private typealias EaselImageString = CFString
+private typealias EaselImageOptions = CFDictionary
+#endif
+
 /// Share Easel… and the site's Open in Cra for an easel. Arc kept a shared easel on arc.net; Cra's
 /// link carries the easel itself after the # of crabrowser.app/easel#…, pictures shrunk to fit
 /// (EaselShareLink), so nothing is stored anywhere. The site's page draws it for anyone, and its
@@ -49,17 +60,17 @@ enum EaselShare {
     /// A picture at most `side` pixels on its longest side: JPEG, or PNG when it has transparency
     /// (a JPEG would paint that black).
     nonisolated static func encode(_ url: URL, side: Int) -> Data? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+        guard let source = CGImageSourceCreateWithURL(url as EaselImageURL, nil) else { return nil }
+        let options: [EaselImageString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                         kCGImageSourceThumbnailMaxPixelSize: side,
                                         kCGImageSourceCreateThumbnailWithTransform: true]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as EaselImageOptions) else { return nil }
         let alpha = image.alphaInfo
         let opaque = alpha == .none || alpha == .noneSkipFirst || alpha == .noneSkipLast
         let out = NSMutableData()
-        let type = (opaque ? UTType.jpeg : UTType.png).identifier as CFString
+        let type = (opaque ? UTType.jpeg : UTType.png).identifier as EaselImageString
         guard let destination = CGImageDestinationCreateWithData(out, type, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, image, opaque ? [kCGImageDestinationLossyCompressionQuality: 0.72] as CFDictionary : nil)
+        CGImageDestinationAddImage(destination, image, opaque ? [kCGImageDestinationLossyCompressionQuality: 0.72] as EaselImageOptions : nil)
         guard CGImageDestinationFinalize(destination) else { return nil }
         return out as Data
     }

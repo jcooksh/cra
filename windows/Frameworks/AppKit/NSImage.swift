@@ -13,7 +13,8 @@ public final class NSImage {
     #if os(Windows)
     private let pixels: Data?
 
-    private init?(bitmap: CraImagePixels, sourceURL: URL? = nil) {
+    /// Takes ownership of a buffer allocated by CraDrawing.
+    @_spi(WindowsDrawing) public init?(bitmap: CraImagePixels, sourceURL: URL? = nil) {
         guard let pointer = bitmap.pixels else { return nil }
         self.sourceURL = sourceURL
         systemSymbolName = nil

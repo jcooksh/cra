@@ -1,0 +1,4 @@
+module CraThumbnailSupport {
+    header "ThumbnailSupport.h"
+    export *
+}

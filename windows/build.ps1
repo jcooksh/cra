@@ -22,6 +22,7 @@ $graphicsDrawing = Join-Path $frameworks 'CoreGraphics/WindowsDrawing'
 $controls = Join-Path $frameworks 'AppKit/Drawing'
 $sockets = Join-Path $frameworks 'Darwin/SocketSupport'
 $fileAssociations = Join-Path $frameworks 'UniformTypeIdentifiers/Native'
+$thumbnails = Join-Path $frameworks 'QuickLookThumbnailing/Native'
 $compression = Join-Path $frameworks 'FoundationSupport/Compression'
 $localeSupport = Join-Path $frameworks 'FoundationSupport/LocaleSupport'
 $support = Join-Path $test 'Support'
@@ -48,7 +49,7 @@ $swift = Find-CraSwiftCompiler
 
 $target = 'x86_64-unknown-windows-msvc'
 $common = @('-target', $target, '-swift-version', '5', '-module-cache-path', (Join-Path $work 'module-cache'),
-    '-I', $work, '-I', $native, '-I', $sockets, '-I', $compression, '-I', $localeSupport, '-I', $fileAssociations,
+    '-I', $work, '-I', $native, '-I', $sockets, '-I', $compression, '-I', $localeSupport, '-I', $fileAssociations, '-I', $thumbnails,
     '-I', (Join-Path $drawing 'include'), '-I', (Join-Path $graphicsDrawing 'include'), '-I', (Join-Path $controls 'include'))
 $cl = (Get-Command cl.exe).Source
 & $swift --version
@@ -70,6 +71,8 @@ Build-Framework 'CoreFoundation'
 Build-Framework 'CoreGraphics'
 Build-Framework 'Darwin'
 Build-Framework 'AppKit'
+Build-Framework 'QuickLookThumbnailing'
+Build-Framework 'ImageIO'
 Build-Framework 'SwiftUI'
 $foundationSupport = @(Get-SwiftSources (Join-Path $frameworks 'FoundationSupport'))
 
@@ -189,6 +192,7 @@ $nativeSources = @(
     @{ Directory = $native; File = 'WinDisplayLink.c'; Standard = '/std:c17' }
     @{ Directory = $native; File = 'WinPaint.cpp'; Standard = '/std:c++17' }
     @{ Directory = $drawing; File = 'CraDrawing.cpp'; Standard = '/std:c++17' }
+    @{ Directory = $thumbnails; File = 'ThumbnailSupport.cpp'; Standard = '/std:c++17' }
     @{ Directory = $graphicsDrawing; File = 'CraGraphics.cpp'; Standard = '/std:c++17' }
     @{ Directory = $controls; File = 'ControlDrawing.cpp'; Standard = '/std:c++17' }
     @{ Directory = $sockets; File = 'SocketSupport.c'; Standard = '/std:c17' }
@@ -244,8 +248,8 @@ else { $sources += $foundationSupport }
 $sources += Join-Path $test 'CompressionChecks.swift'
 $sources += Join-Path $test 'LibraryDrawingChecks.swift'
 $sources += Join-Path $test 'main.swift'
-$frameworkObjects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'AppKit', 'SwiftUI', 'UniformTypeIdentifiers' | ForEach-Object { Join-Path $work "$_.obj" })
-$system = @('user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32', 'icu' |
+$frameworkObjects = @('CoreGraphics', 'CoreFoundation', 'Darwin', 'AppKit', 'SwiftUI', 'UniformTypeIdentifiers', 'QuickLookThumbnailing', 'ImageIO' | ForEach-Object { Join-Path $work "$_.obj" })
+$system = @('user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', 'uuid', 'ntdll', 'ws2_32', 'icu', 'shell32' |
     ForEach-Object { '-Xlinker'; "$_.lib" })
 
 $appOutput = Join-Path $output 'app'
