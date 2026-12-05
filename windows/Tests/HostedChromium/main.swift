@@ -18,12 +18,16 @@ enum CraLog {
 func runCraApplication(arguments: [String], launchURLs: [URL]) {
     let env = ProcessInfo.processInfo.environment
     guard let rootPath = env["CRA_HOSTED_COMPONENT_ROOT"], let profile = env["CRA_DATA_DIR"],
-          let expectedVersion = env["CRA_HOSTED_COMPONENT_VERSION"],
-          let first = launchURLs.first, launchURLs.count == 1, first.scheme == "http",
-          first.host == "127.0.0.1", first.port != nil else { exit(2) }
+          let expectedVersion = env["CRA_HOSTED_COMPONENT_VERSION"] else { exit(2) }
     let root = URL(fileURLWithPath: rootPath, isDirectory: true).standardizedFileURL
-    guard URL(fileURLWithPath: profile, isDirectory: true).standardizedFileURL == root.appendingPathComponent("profile", isDirectory: true),
-          arguments.dropFirst().map({ $0 }) == [first.absoluteString] else { exit(2) }
+    guard URL(fileURLWithPath: profile, isDirectory: true).standardizedFileURL == root.appendingPathComponent("profile", isDirectory: true) else { exit(2) }
+    #if CRA_INSTALLED_UPGRADE
+    guard let upgrade = InstalledUpgrade(shared: root, urls: launchURLs, arguments: arguments) else { exit(2) }
+    let test = HostedChromiumTest(root: upgrade.root, first: upgrade.url, version: expectedVersion)
+    test.upgrade = upgrade
+    #else
+    guard let first = launchURLs.first, launchURLs.count == 1, first.scheme == "http",
+          first.host == "127.0.0.1", first.port != nil, arguments.dropFirst().map({ $0 }) == [first.absoluteString] else { exit(2) }
     if first.path == "/external", env["CRA_HOSTED_RELAUNCH_CHECK"] == "1" {
         let cache = DataFolderPath.craChromiumDirectory
         guard CraCEFRuntime.initialize(withCachePath: cache.path, userAgentProduct: "",
@@ -37,12 +41,13 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
     }
     guard first.path == "/first" else { exit(2) }
     let test = HostedChromiumTest(root: root, first: first, version: expectedVersion)
+    #endif
     test.start()
 }
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, relaunch, quitting }
+    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -67,7 +72,12 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var findStep = FindStep.first
     private var findID = Foundation.UUID()
     private var firstMatch = 0
+    #if CRA_INSTALLED_UPGRADE
+    var upgrade: InstalledUpgrade?
+    var deadline = Date().addingTimeInterval(240)
+    #else
     var deadline = Date().addingTimeInterval(60)
+    #endif
     var transcript: [String] = []
     var ready = false
     var stopped = false
@@ -82,6 +92,10 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     }
 
     func start() {
+        #if CRA_INSTALLED_UPGRADE
+        guard let upgrade else { exit(2) }
+        upgrade.initialize(quit: { [weak self] in self?.finishUpgrade() }, fail: { [weak self] in self?.fail($0) })
+        #endif
         write(String(GetCurrentProcessId()), to: "browser.pid")
         if checkPrivacy {
             // Exercise choices made before the original Swift engine-ready callback.
@@ -155,6 +169,12 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             exit(5)
         }
         note("PASS The native Chromium loop returned through Cra's production entry point")
+        #if CRA_INSTALLED_UPGRADE
+        guard upgrade.complete(note: note) else {
+            note("FAIL The verified update did not queue through the original Windows lifecycle")
+            exit(6)
+        }
+        #endif
         note("PASS framework integration finished")
     }
 
@@ -229,6 +249,10 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             if checkNamedProfile && !(receivedProfile && profileLoadCompleted) { break }
             if (try? String(contentsOf: root.appendingPathComponent("sandbox.pass"), encoding: .utf8)) == "verified" {
                 note("PASS The owned renderer had a restricted or AppContainer low-integrity token")
+                #if CRA_INSTALLED_UPGRADE
+                phase = .updating
+                upgrade?.activate(note: note, quit: finishUpgrade, fail: fail)
+                #else
                 if checkRelaunch {
                     phase = .relaunch
                     write("ready", to: "relaunch.request")
@@ -236,6 +260,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                     phase = .quitting
                     quit()
                 }
+                #endif
             }
         case .relaunch:
             let url = first.deletingLastPathComponent().appendingPathComponent("external").absoluteString
@@ -246,7 +271,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 phase = .quitting
                 quit()
             }
-        case .finding, .screenshot, .quitting: break
+        case .finding, .screenshot, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
@@ -454,6 +479,13 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         }
         return nil
     }
+
+    #if CRA_INSTALLED_UPGRADE
+    private func finishUpgrade() {
+        phase = .quitting
+        quit()
+    }
+    #endif
 
     private func quit() {
         guard !quitting else { return }

@@ -57,7 +57,8 @@ try {
     & $swift @flags -parse-as-library -static -whole-module-optimization -emit-object -emit-module -module-name Sparkle `
         -emit-module-path (Join-Path $work 'Sparkle.swiftmodule') -o $sparkle @sparkleSources $configuration
 
-    $inputs='Sources/Cra/App/WindowsBrowserEntry.swift','Sources/Cra/App/WindowsLaunchArguments.swift','Sources/Cra/App/WindowsHostedPointer.swift',
+    $inputs='windows/Tests/HostedChromium/main.swift','Sources/Cra/App/EngineFramework.swift','Packages/CraCore/Sources/CraCore/ChromiumLocale.swift',
+        'Packages/CraCore/Sources/CraCore/EngineVersion.swift','Sources/Cra/App/WindowsBrowserEntry.swift','Sources/Cra/App/WindowsLaunchArguments.swift','Sources/Cra/App/WindowsHostedPointer.swift',
         'Sources/Cra/Services/ChromiumQuitCancel.swift','Packages/CraCore/Sources/CraCore/DataFolderPath.swift','windows/Frameworks/Darwin/Files.swift' |
         ForEach-Object { Join-Path $source $_ }
     $projected=@(Get-ChildItem -LiteralPath $fixture -Filter '*.swift' -File | ForEach-Object FullName)
@@ -66,7 +67,7 @@ try {
         ForEach-Object { '-Xlinker'; "$_.lib" }
     $component=(New-Item -ItemType Directory -Path (Join-Path $work 'component')).FullName
     $dll=Join-Path $component 'CraApp.dll'
-    & $swift @flags -parse-as-library -whole-module-optimization -emit-library -module-name CraHostedUpgradeFixture -o $dll @inputs @projected `
+    & $swift @flags -D CRA_INSTALLED_UPGRADE -parse-as-library -whole-module-optimization -emit-library -module-name CraHostedUpgradeFixture -o $dll @inputs @projected `
         @objects $sparkle $update.Objects @libs -Xlinker $update.Library -Xlinker /EXPORT:CraStartWindowsBrowser
     if (!((& dumpbin.exe /nologo /exports $dll) -match '\sCraStartWindowsBrowser\s*$')) { throw 'Component lacks the production startup export.' }
 
