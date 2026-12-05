@@ -129,6 +129,7 @@ public final class PlatformWindow {
             window.renderNativeControls(in: dc, windowHeight: size.height, scale: scale)
             didPaint?(dc)
         case CraPointerDown, CraPointerDouble:
+            CGEventSource.recordPrimaryButtonDown()
             pressed = true
             cursor = window.dispatchPointer(.leftMouseDown, at: point, clickCount: e.kind == CraPointerDouble ? 2 : 1, modifiers: modifiers)
         case CraPointerUp:

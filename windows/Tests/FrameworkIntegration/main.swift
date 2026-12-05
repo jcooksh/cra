@@ -162,6 +162,10 @@ private final class FrameworkChecks {
         switch stage {
         case 0:
             check(true, "foreground, maximized, primary monitor; scale \(native.scale)")
+            let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+            check(idle.isFinite && idle >= 0 && CGEventSource.secondsSinceLastEventType(
+                .combinedSessionState, eventType: .leftMouseDown) == .infinity,
+                "Windows session idle clock starts without a recorded Cra click")
             check(near(colorPixel, 0xf1645d), "original BrandMark color pixels \(String(describing: colorPixel))")
             check(libraryRendered, "all six original library icons paint, clip and composite on the native device context")
             check(near(monoPixel, 0), "original BrandMark monochrome pixels \(String(describing: monoPixel))")
@@ -219,6 +223,8 @@ private final class FrameworkChecks {
             caption = "Holding the split divider"
             send(TestDown, at: gap)
             check(dragBegan == 1, "original split mouseDown invoked its drag callback")
+            let clickAge = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
+            check(clickAge >= 0 && clickAge < 1, "Cra's click age came from the dispatched Win32 button message")
         case 2:
             check(pillPixel != nil && pillPixel != 0xffffff && pillPixel != UInt32.max, "dragging paints the original divider pill")
             caption = "Dragging the divider 40 points"
