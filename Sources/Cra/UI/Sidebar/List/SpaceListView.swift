@@ -16,6 +16,9 @@ extension NSPasteboard.PasteboardType {
 /// pointer costs a lookup, not a tracking-area pass over every row.
 @MainActor
 final class SpaceListView: NSView, NSDraggingSource {
+    #if os(Windows)
+    nonisolated(unsafe) private var clipObservers: [NSObjectProtocol] = []
+    #endif
     enum RowKey: Hashable {
         case item(UUID)
         case liveStatus(UUID)
@@ -220,18 +223,29 @@ final class SpaceListView: NSView, NSDraggingSource {
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.hasHorizontalScroller = false
+        #if os(macOS)
         scrollView.horizontalScrollElasticity = .none
         scrollView.verticalScrollElasticity = .allowed
         scrollView.automaticallyAdjustsContentInsets = false
+        #endif
         document.list = self
         document.wantsLayer = true
         scrollView.documentView = document
         scrollView.contentView.postsBoundsChangedNotifications = true
-        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         // A legacy scroller narrows the clip view when it appears or goes (rows added, the
         // "Show scroll bars" setting, a mouse plugged in) without the list resizing.
         scrollView.contentView.postsFrameChangedNotifications = true
+        #if os(Windows)
+        clipObservers = [
+            NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scrollView.contentView,
+                                                   queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.scrolled() } },
+            NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scrollView.contentView,
+                                                   queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.relayoutIfResized() } }
+        ]
+        #else
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         NotificationCenter.default.addObserver(self, selector: #selector(relayoutIfResized), name: NSView.frameDidChangeNotification, object: scrollView.contentView)
+        #endif
         addSubview(scrollView)
         for h in [topHairline, bottomHairline] {
             h.wantsLayer = true
@@ -262,6 +276,12 @@ final class SpaceListView: NSView, NSDraggingSource {
         sync()
     }
 
+    #if os(Windows)
+    deinit {
+        for observer in clipObservers { NotificationCenter.default.removeObserver(observer) }
+    }
+    #endif
+
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
@@ -286,7 +306,10 @@ final class SpaceListView: NSView, NSDraggingSource {
     /// Arc's rows give up 8 pt to a legacy scroller, none to an overlay one.
     private var rowsWidth: CGFloat { legacyScrollerShown ? bounds.width - 8 : bounds.width }
 
-    @objc private func relayoutIfResized() {
+    #if os(macOS)
+    @objc
+    #endif
+    private func relayoutIfResized() {
         guard rowsWidth != laidOutWidth else { return }
         laidOutWidth = rowsWidth
         layoutRows()
@@ -1123,7 +1146,10 @@ final class SpaceListView: NSView, NSDraggingSource {
 
     // MARK: Scrolling
 
-    @objc private func scrolled() {
+    #if os(macOS)
+    @objc
+    #endif
+    private func scrolled() {
         if abs(scrollView.contentView.bounds.minY - materializedAt) > 120 { materialize() }
         if !scrolling {
             scrolling = true
@@ -2016,94 +2042,6 @@ enum SidebarListMetrics {
     /// SwiftUI's .snappy(duration: 0.22, extraBounce: 0), which the list's changes used.
     static let duration: TimeInterval = 0.22
     static let timing = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
-}
-
-/// The scroll view of every list in the sidebar: a space's tabs and the Library's pages. Space
-/// and Library swipes are read by the window controller's scroll monitor, which has to see every
-/// event of a gesture: responsive scrolling takes a gesture's events off that path once it starts
-/// over the list, and the swipe then never arrives, or loses its end and stays between two pages
-/// (over Library ▸ Downloads, 9 Nov 2026). A horizontal gesture never scrolls a list.
-/// It goes on up instead: on the Library's Spaces page the cards scroll sideways under the
-/// fingers, or under Shift and a mouse wheel, over a card's list too (Arc 1.171). A whole gesture
-/// goes one way (ScrollGestureAxis): decided event by event, a sideways swipe's events that moved
-/// more down than across stayed with the list, and the cards jerked (#1022).
-final class SidebarListScrollView: NSScrollView {
-    override class var isCompatibleWithResponsiveScrolling: Bool { false }
-    private var axis = ScrollGestureAxis()
-    /// For cra://debug?spacesStripSwipe: the events lists kept and sent on since the last reset.
-    static var debugRoutes = (own: 0, up: 0)
-
-    override func scrollWheel(with event: NSEvent) {
-        let route = axis.route(phase: .init(event.phase), momentum: .init(event.momentumPhase),
-                               dx: Double(event.scrollingDeltaX), dy: Double(event.scrollingDeltaY))
-        if route == .up {
-            Self.debugRoutes.up += 1
-            nextResponder?.scrollWheel(with: event)
-            return
-        }
-        Self.debugRoutes.own += 1
-        super.scrollWheel(with: event)
-    }
-}
-
-extension ScrollGestureAxis.Phase {
-    init(_ phase: NSEvent.Phase) {
-        if phase.contains(.began) { self = .began }
-        else if phase.contains(.changed) { self = .changed }
-        else if phase.contains(.ended) { self = .ended }
-        else if phase.contains(.cancelled) { self = .cancelled }
-        else if phase.contains(.stationary) { self = .stationary }
-        else if phase.contains(.mayBegin) { self = .mayBegin }
-        else { self = .none }
-    }
-}
-
-/// Arc 1.171's list scroller (31 Oct 2026, issue #31): AppKit's overlay scroller, shown while
-/// scrolling and faded out after, with no track and a 4 pt knob 3 pt in from the sidebar's
-/// edge, white at 49 % on dark themes. It is only as wide as the 10 pt gutter right of the rows,
-/// so it never covers a row's trailing buttons.
-/// With "Show scroll bars: Always" (or Automatic with a mouse) Arc follows the system to a legacy
-/// scroller instead (1 Nov 2026, issue #48): always shown, no track, AppKit's legacy knob (5 pt
-/// wide, 3 pt in, 1 pt inside its knob rect, 50 % white or black), and its rows give up 8 pt.
-/// Forcing overlay there hid the knob: AppKit never fades an overlay knob in while the system
-/// prefers legacy. The legacy knob snaps to pixels, as the sidebar can be any width.
-final class SidebarScroller: NSScroller {
-    var isDarkTheme = true { didSet { if isDarkTheme != oldValue { needsDisplay = true } } }
-
-    /// AppKit flashes an overlay knob as soon as two fingers touch the trackpad over a list, and
-    /// a swipe between spaces starts like that: the window's scroll monitor hides the knob until
-    /// a gesture turns out to scroll the list (the legacy scroller always shows).
-    static var hiddenForSwipe = false {
-        didSet { if hiddenForSwipe != oldValue { for s in all.allObjects { s.needsDisplay = true } } }
-    }
-    private static let all = NSHashTable<SidebarScroller>.weakObjects()
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        Self.all.add(self)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override class var isCompatibleWithOverlayScrollers: Bool { true }
-    override class func scrollerWidth(for controlSize: NSControl.ControlSize, scrollerStyle: NSScroller.Style) -> CGFloat { 10 }
-
-    override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
-
-    override func drawKnob() {
-        let knob = rect(for: .knob)
-        guard knob.height > 0 else { return }
-        if scrollerStyle == .legacy {
-            let r = NSRect(x: bounds.maxX - 8, y: knob.minY + 1, width: 5, height: max(0, knob.height - 2))
-            NSColor(white: isDarkTheme ? 1 : 0, alpha: 0.5).setFill()
-            NSBezierPath(roundedRect: backingAlignedRect(r, options: .alignAllEdgesNearest), xRadius: 2.5, yRadius: 2.5).fill()
-            return
-        }
-        guard !Self.hiddenForSwipe else { return }
-        let r = NSRect(x: bounds.maxX - 7, y: knob.minY + 2, width: 4, height: max(0, knob.height - 4))
-        (isDarkTheme ? NSColor.white.withAlphaComponent(0.49) : NSColor.black.withAlphaComponent(0.3)).setFill()
-        NSBezierPath(roundedRect: r, xRadius: 2, yRadius: 2).fill()
-    }
 }
 
 /// The list's document: rows sit on it, it takes drops, hovers and the list's own menu.

@@ -551,6 +551,12 @@ open class NSWindow: NSResponder {
         if !rect.isEmpty { onInvalidate?(rect) }
     }
 
+    @MainActor func scrollAtPointer(_ event: NSEvent) {
+        guard isVisible else { return }
+        content?.layoutSubtreeIfNeeded()
+        if let hit = content?.hitTest(event.locationInWindow) { hit.scrollWheel(with: event) }
+    }
+
     public func cursor(at pointInWindow: NSPoint) -> NSCursor {
         content?.layoutSubtreeIfNeeded()
         var view = content?.hitTest(pointInWindow)

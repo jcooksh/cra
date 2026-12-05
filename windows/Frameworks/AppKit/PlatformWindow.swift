@@ -215,7 +215,10 @@ public final class PlatformWindow {
 
     @MainActor func dispatchScroll(_ incoming: NSEvent) {
         guard let event = NSEvent.filterLocal(incoming), event.window === window, event.type == .scrollWheel else { return }
-        NSApplication.shared.withCurrentEvent(event) { didScroll?(event) }
+        NSApplication.shared.withCurrentEvent(event) {
+            didScroll?(event)
+            window.scrollAtPointer(event)
+        }
     }
 
     private func updateWindowMask() {
@@ -381,8 +384,10 @@ public final class PlatformWindow {
         case CraQueryCursor:
             cursor = window.cursor(at: point)
         case CraWheel:
+            let horizontalShift = modifiers.contains(.shift) && e.wheelX == 0
             let incoming = NSEvent(type: .scrollWheel, window: window, at: point,
-                                   delta: .init(x: e.wheelX, y: e.wheelY), clickCount: 0,
+                                   delta: .init(x: horizontalShift ? e.wheelY : -e.wheelX,
+                                                y: horizontalShift ? 0 : e.wheelY), clickCount: 0,
                                    modifiers: modifiers, timestamp: eventTimestamp(e))
             dispatchScroll(incoming)
         case CraTimer:

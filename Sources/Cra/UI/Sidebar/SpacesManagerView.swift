@@ -57,13 +57,17 @@ final class SpacesManagerView: NSView {
         super.init(frame: .zero)
         scroll.drawsBackground = false
         // The window's full-size content would otherwise push the cards down by the title bar.
+        #if os(macOS)
         scroll.automaticallyAdjustsContentInsets = false
+        #endif
         scroll.contentInsets = NSEdgeInsetsZero
         scroll.hasHorizontalScroller = true
         scroll.hasVerticalScroller = false
         scroll.autohidesScrollers = true
+        #if os(macOS)
         scroll.horizontalScrollElasticity = .allowed
         scroll.verticalScrollElasticity = .none
+        #endif
         scroll.documentView = document
         addSubview(scroll)
         document.addSubview(plus)
@@ -424,11 +428,4 @@ private final class SpaceMoveHandle: NSView {
         NSCursor.pop()
         onEnd()
     }
-}
-
-/// The cards' row. Like the tab lists (SidebarListScrollView) it stays off responsive scrolling,
-/// which would take a gesture's events past the window's scroll monitor once it starts here:
-/// a swipe that starts with the cards at their end has to reach the monitor to leave the Library.
-final class SpacesStripScrollView: NSScrollView {
-    override class var isCompatibleWithResponsiveScrolling: Bool { false }
 }

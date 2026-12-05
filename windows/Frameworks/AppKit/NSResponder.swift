@@ -11,6 +11,8 @@ open class NSResponder: NSObject {
     @MainActor open func becomeFirstResponder() -> Bool { true }
     @MainActor open func resignFirstResponder() -> Bool { true }
 
+    @MainActor open func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
+
     @MainActor open func keyDown(with event: NSEvent) { nextResponder?.keyDown(with: event) }
     @MainActor open func keyUp(with event: NSEvent) { nextResponder?.keyUp(with: event) }
     @MainActor open func flagsChanged(with event: NSEvent) { nextResponder?.flagsChanged(with: event) }

@@ -4760,7 +4760,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     /// The Spaces page's row of cards under the pointer.
     private func spacesStrip(at event: NSEvent) -> NSScrollView? {
-        guard let root = shell.sidebarHost.window?.contentView?.superview else { return nil }
+        let content = shell.sidebarHost.window?.contentView
+        #if os(Windows)
+        guard let root = content else { return nil }
+        #else
+        guard let root = content?.superview else { return nil }
+        #endif
         var v = root.hitTest(event.locationInWindow)
         while let view = v, !(view is NSScrollView && (view as? NSScrollView)?.hasHorizontalScroller == true) { v = view.superview }
         return v as? NSScrollView

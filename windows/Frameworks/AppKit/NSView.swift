@@ -15,6 +15,11 @@ open class NSView: NSResponder {
         public static let maxYMargin = Self(rawValue: 1 << 5)
     }
 
+    public static let frameDidChangeNotification = Notification.Name("NSViewFrameDidChangeNotification")
+    public static let boundsDidChangeNotification = Notification.Name("NSViewBoundsDidChangeNotification")
+    public var postsFrameChangedNotifications = false
+    public var postsBoundsChangedNotifications = false
+
     private var frameRect: NSRect
     private var boundsRect: NSRect
     private weak var attachedWindow: NSWindow?
@@ -23,6 +28,7 @@ open class NSView: NSResponder {
     public var window: NSWindow? { superview?.window ?? attachedWindow }
 
     open var isFlipped: Bool { false }
+    open class var isCompatibleWithResponsiveScrolling: Bool { false }
     open var isHidden = false {
         didSet {
             if oldValue != isHidden {
@@ -119,6 +125,13 @@ open class NSView: NSResponder {
             }
             layer?.frame = bounds
             geometryChanged(oldArea: oldArea)
+            if postsBoundsChangedNotifications && boundsRect != oldBounds {
+                NotificationCenter.default.post(name: Self.boundsDidChangeNotification, object: self)
+            }
+            if postsFrameChangedNotifications {
+                NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self)
+            }
+            (superview as? NSClipView)?.documentFrameChanged(self)
         }
     }
 
@@ -133,6 +146,9 @@ open class NSView: NSResponder {
             needsLayout = true
             layer?.frame = bounds
             geometryChanged(oldArea: oldArea)
+            if postsBoundsChangedNotifications {
+                NotificationCenter.default.post(name: Self.boundsDidChangeNotification, object: self)
+            }
         }
     }
 
@@ -140,6 +156,18 @@ open class NSView: NSResponder {
     public func setFrameSize(_ newSize: NSSize) { frame = NSRect(origin: frame.origin, size: newSize) }
     public func setBoundsOrigin(_ newOrigin: NSPoint) { bounds = NSRect(origin: newOrigin, size: bounds.size) }
     public func setBoundsSize(_ newSize: NSSize) { bounds = NSRect(origin: bounds.origin, size: newSize) }
+
+    @discardableResult
+    public func scrollToVisible(_ rect: NSRect) -> Bool {
+        var ancestor = superview
+        while let view = ancestor {
+            if let clip = view as? NSClipView {
+                return clip.reveal(convert(rect, to: clip))
+            }
+            ancestor = view.superview
+        }
+        return false
+    }
 
     public var visibleRect: NSRect {
         guard !isHiddenOrHasHiddenAncestor else { return .zero }

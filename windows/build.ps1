@@ -435,7 +435,7 @@ if ($IncludeTranslatedControls) {
     $commandWork = Join-Path $work 'command-editor'
     $null = New-Item -ItemType Directory -Path $commandWork -Force
     $commandCore = @('SidebarAddressPanel', 'CommandBarSelectionKeys', 'KeyChord', 'TypingUndoSteps',
-        'ChromePageAddress', 'IDNDisplay', 'FaviconInk', 'CommandBarSpaceRow', 'CommandBarShadow' |
+        'ChromePageAddress', 'IDNDisplay', 'FaviconInk', 'CommandBarSpaceRow', 'CommandBarShadow', 'ScrollGestureAxis' |
         ForEach-Object { Join-Path $repo "Packages/CraCore/Sources/CraCore/$_.swift" })
     $commandCoreObject = Join-Path $commandWork 'CraCore.obj'
     & $swift @common -parse-as-library -static -whole-module-optimization -emit-object -emit-module -module-name CraCore `
@@ -465,6 +465,15 @@ if ($IncludeTranslatedControls) {
         -o $shapeProof $shapeSource $shapeTest $commandCoreObject @objects @frameworkObjects @system
     Copy-CraSwiftRuntime $swift $shapeProof $appOutput
     Write-Host "Built $shapeProof for the original Command palette mask, border and shadow."
+
+    $sidebarScrollSource = @('SidebarListScrollView', 'SidebarScroller' |
+        ForEach-Object { Join-Path $repo "Sources/Cra/UI/Sidebar/List/$_.swift" })
+    $sidebarScrollSource += Join-Path $PSScriptRoot 'Tests/SidebarScrolling/main.swift'
+    $sidebarScrollProof = Join-Path $appOutput 'CraSidebarScrollingTests.exe'
+    & $swift -I $commandWork @common -whole-module-optimization -emit-executable -module-name CraSidebarScrollingTests `
+        -o $sidebarScrollProof @sidebarScrollSource $commandCoreObject @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $sidebarScrollProof $appOutput
+    Write-Host "Built $sidebarScrollProof from the original sidebar scroll views."
 
     $menuSource = Join-Path $repo 'Sources/Cra/UI/SiteControlCenterMenu.swift'
     $generatedMenu = Join-Path $work 'SiteControlCenterMenu.windows.swift'
