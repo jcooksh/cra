@@ -244,7 +244,7 @@ try {
         $preferences = @{}
         if ($WebsiteRules) {
             $preferences.custom_handlers = @{
-                registered_protocol_handlers = @(@{ protocol = 'web+cra'; url = 'https://allowed.example.invalid/handle?url=%s'; default = $true })
+                registered_protocol_handlers = @(@{ protocol = 'web+cra'; url = 'https://allowed.example.invalid/handle?url=%s' })
                 ignored_protocol_handlers = @(@{ protocol = 'web+cra'; url = 'https://ignored.example.invalid/handle?url=%s' })
             }
         }

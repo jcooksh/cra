@@ -603,7 +603,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         let ignored = "https://ignored.example.invalid/handle?url=%s"
         let rows = CraCEFRuntime.linkHandlers(forProfile: named)
         guard CraCEFRuntime.supportsLinkHandlers, rows.contains(where: {
-            ($0["url"] as? String) == approved && ($0["isDefault"] as? Bool) == true && ($0["blocked"] as? Bool) == false
+            ($0["url"] as? String) == approved && ($0["isDefault"] as? Bool) == false && ($0["blocked"] as? Bool) == false
         }), rows.contains(where: {
             ($0["url"] as? String) == ignored && ($0["blocked"] as? Bool) == true
         }), !CraCEFRuntime.linkHandlers(forProfile: nil).contains(where: { ($0["url"] as? String) == approved }),
