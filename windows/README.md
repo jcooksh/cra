@@ -46,7 +46,7 @@ The full-core run also checks original application services. The persistence cod
 
 The original sidebar transparency preference reads Windows' Transparency effects setting through a Swift/WinRT projection of `Windows.UI.ViewManagement.UISettings`. The build pins The Browser Company's generator and the Windows SDK metadata by version and SHA-256. The foreground check reads the machine's current preference, verifies the native event subscription, and exercises Cra's override and reset. [Original transparency setting](../Sources/Cra/UI/ReduceTransparency.swift), [projection build](DisplayProjection.ps1)
 
-The action and display-link selectors in these tests are translated to typed Swift callbacks during the build. The Windows `NSMenu` adapter supports popups and submenus with row enablement and explicit target-action dispatch. Menu-bar integration, shortcuts and responder-chain validation still need adapters. The original source files are the translator inputs. The translator reports unsupported selector forms.
+The action and display-link selectors in these tests are translated to typed Swift callbacks during the build. The Windows `NSMenu` adapter supports popups and submenus with row enablement and explicit target-action dispatch. The original AppDelegate handles native menu shortcuts. Windows desktop checks cover Ctrl+Q, its quit veto, and right-click, middle-click and mouse side-button dispatch. The original source files are the translator inputs. The translator reports unsupported selector forms.
 
 ## CraCore unit tests
 
@@ -143,7 +143,7 @@ The engine output is under `src/out/CraWindows`. With the launcher and original 
 ./windows/stage-application.ps1 -EngineDirectory "$root/src/out/CraWindows" -LauncherDirectory './build/windows-launcher/app' -ApplicationDirectory './build/windows-application/app' -OutputDirectory './build/windows-stage' -Version $version
 ```
 
-The Windows Sparkle adapter validates a signed feed, checks package bytes and preserves the user’s download and quit choices. Its tests exercise a fixture at the installation handoff. [Updater implementation and release integration](Frameworks/Sparkle/README.md)
+The Windows Sparkle adapter validates a signed feed, checks package bytes and preserves the user’s download and quit choices. On a physical Windows desktop, Velopack installed component version 0.0.101. The original Swift updater discovered and verified 0.0.102 over HTTPS, saved state, quit Chromium and relaunched the installed replacement. The check verifies the replacement version, automatic update preference, and a Chromium profile preference. [Reproduce the installed upgrade](Tests/InstalledUpgrade/README.md) [Updater implementation and release integration](Frameworks/Sparkle/README.md)
 
 The Windows Security adapter verifies the embedded Authenticode signature on a candidate executable or on `Cra.exe` in a candidate install directory. The original newest-copy check compares the verified signer certificate's SHA-256 fingerprint. An updated copy must carry the same certificate to match. The verifier rejects multiple signatures.
 
@@ -158,7 +158,7 @@ Use two locally trusted executables with single embedded signatures from differe
 
 The Windows compatibility workflow uses Swift 6.4.3 to build the complete CraCore package and run original Swift tests. The compiler reads the macOS sources directly except where a Windows Foundation or Objective-C compatibility call is generated during the build. The workflow also runs the window and input checks when an interactive desktop is available. Enable **Also build and check the sandboxed CEF link summary** when manually dispatching the workflow. A maintainer can require **Full CraCore (Windows)** in the repository’s branch rules. [Workflow](../.github/workflows/windows-frameworks.yml), [CraCore package](../Packages/CraCore/Package.swift), [source translation](Translator/main.swift)
 
-Use `./windows/build.ps1 -FullCore -CheckApplication -OutputDirectory ./build/windows-audit` to type-check the original browser target. The patched Chromium x64 executable and DLL have linked on Windows. The original Swift application still has compatibility gaps. An installable browser and an upgrade between two installed browser releases still require end-to-end verification.
+Use `./windows/build.ps1 -FullCore -CheckApplication -OutputDirectory ./build/windows-audit` to type-check the original browser target. The patched Chromium x64 executable and DLL have linked on Windows. The original Swift application still has compatibility gaps. The full browser still needs to link, pass feature tests on Windows, and upgrade between two full-product installations. The installed upgrade check above exercises a component with the production launcher and updater.
 
 Maintainers can enable paired releases after preparing a Windows builder and configuring signing. With pairing enabled, publication requires signed Windows and macOS artifacts from the same commit and release version. Installed Windows copies use the configured signed release feed. [Release setup](../docs/release.md) · [Release workflow](../.github/workflows/release.yml)
 

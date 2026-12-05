@@ -58,7 +58,6 @@ $excluded = @{
     DateComparisonTests = 'Runs the macOS dyld_info executable against Mach-O imports.'
     DevToolsPipeDescriptorsTests = 'Uses macOS POSIX descriptor semantics and macOS system file paths.'
     DirectoryEntryTests = 'Requires the Darwin dirent layout and POSIX virtual-memory APIs.'
-    LittleWindowRaiseTests = 'Requires the macOS CoreGraphics window-list dictionary API.'
     LiveFolderPluginArchiveTests = 'Requires the Apple Compression-backed archive implementation.'
     MobilePullHapticsTests = 'Windows Swift 6.4.3 diagnoses the original CGFloat.init overloads as ambiguous.'
     ProtectedVideosTests = 'Asserts the Darwin Foundation HTTPCookie.sameSitePolicy API.'
