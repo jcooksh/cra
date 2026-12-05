@@ -303,7 +303,12 @@ public final class PlatformWindow {
                                 nativeMenuKey: UnicodeScalar(e.menuKey).flatMap { e.menuKey == 0 ? nil : String($0) },
                                 isARepeat: e.keyRepeat != 0, timestamp: eventTimestamp(e))
             return window.dispatchKeyboard(event) { routed in
-                guard !routed.isARepeat, !routed.modifierFlags.intersection([.command, .control, .option, .function]).isEmpty else { return false }
+                guard !routed.isARepeat else { return false }
+                let modifiers = routed.modifierFlags.intersection([.command, .control, .option, .function])
+                let characters = routed.charactersIgnoringModifiers?.unicodeScalars
+                let isFunctionKey = characters?.count == 1 &&
+                    characters?.first.map { (0xf704...0xf71b).contains($0.value) } == true
+                guard !modifiers.isEmpty || isFunctionKey else { return false }
                 return performMenuEquivalent(routed)
             } ? 1 : 0
         case CraMenuPopup, CraMenuCommand:

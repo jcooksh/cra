@@ -58,6 +58,8 @@ static __declspec(thread) unsigned windowCount;
 static __declspec(thread) CraWindow *windows;
 static __declspec(thread) HICON applicationLargeIcon, applicationSmallIcon;
 static __declspec(thread) CraLastWindowClosedCallback lastWindowClosed;
+static __declspec(thread) HHOOK fullscreenKeyboardHook;
+static __declspec(thread) BOOL forwardingFullscreenKey;
 static const wchar_t className[] = L"CraFrameworkWindow";
 // The existing Chromium viewport owns the frame while this property is set.
 static const wchar_t hostedFullscreenProperty[] = L"CraHostedContentFullscreen";
@@ -669,11 +671,12 @@ static void keyText(UINT key, UINT scan, const BYTE *state, HKL layout, WCHAR *t
     text[length > 0 && length <= 7 ? length : 0] = 0;
 }
 
-static int routeWindowKey(CraWindow *window, UINT message, UINT key, LPARAM details) {
+static int routeWindowKey(CraWindow *window, UINT message, UINT key, LPARAM details, BOOL ownedFullscreenKey) {
     HWND hwnd = window->hwnd;
     // Leave input for native edit controls, hosted Chromium, IME and system
     // shortcuts with their actual receiver.
-    if (window->creating || window->closing || GetForegroundWindow() != hwnd || GetFocus() != hwnd ||
+    if (window->creating || window->closing || GetForegroundWindow() != hwnd ||
+        (!ownedFullscreenKey && GetFocus() != hwnd) ||
         key == VK_PACKET || key == VK_PROCESSKEY || keyPressed(VK_LWIN) || keyPressed(VK_RWIN)) return 0;
     const BOOL control = keyPressed(VK_CONTROL), alt = keyPressed(VK_MENU);
     const BOOL altGr = control && keyPressed(VK_RMENU);
@@ -722,6 +725,30 @@ static int routeWindowKey(CraWindow *window, UINT message, UINT key, LPARAM deta
         event.keyUnmodified = (const uint16_t *)unmodified;
     }
     return window->callback(window, &event, window->context);
+}
+
+// Chromium's focused child HWND shares the app UI thread, but its key
+// messages never reach the owner's WndProc. Route bare F11 to that owner's
+// menu before dispatch, leaving every other key with its native receiver.
+static LRESULT CALLBACK forwardFullscreenKey(int code, WPARAM operation, LPARAM parameter) {
+    if (code == HC_ACTION && operation == PM_REMOVE && !forwardingFullscreenKey) {
+        MSG *message = (MSG *)parameter;
+        if (message && message->message == WM_KEYDOWN && message->wParam == VK_F11 &&
+            message->hwnd && message->hwnd == GetFocus() && !keyPressed(VK_SHIFT) &&
+            !keyPressed(VK_CONTROL) && !keyPressed(VK_MENU)) {
+            HWND owner = GetAncestor(message->hwnd, GA_ROOT);
+            if (owner && owner != message->hwnd && IsChild(owner, message->hwnd)) {
+                CraWindow *window = findApplicationWindow(owner);
+                if (window) {
+                    forwardingFullscreenKey = TRUE;
+                    if (routeWindowKey(window, message->message, VK_F11, message->lParam, TRUE))
+                        message->message = WM_NULL;
+                    forwardingFullscreenKey = FALSE;
+                }
+            }
+        }
+    }
+    return CallNextHookEx(NULL, code, operation, parameter);
 }
 
 static unsigned captionCapabilities(CraWindow *window) {
@@ -857,7 +884,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SYSKEYDOWN:
     case WM_KEYUP:
     case WM_SYSKEYUP:
-        if (routeWindowKey(w, msg, (UINT)wp, lp)) return 0;
+        if (routeWindowKey(w, msg, (UINT)wp, lp, FALSE)) return 0;
         break;
     case WM_INITMENUPOPUP:
     case WM_MENUCOMMAND: {
@@ -1029,6 +1056,8 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (applicationLargeIcon || applicationSmallIcon) setWindowIcons(hwnd, NULL, NULL);
             w->callback(w, &e, w->context);
             if (--windowCount == 0) {
+                if (fullscreenKeyboardHook) UnhookWindowsHookEx(fullscreenKeyboardHook);
+                fullscreenKeyboardHook = NULL;
                 if (lastWindowClosed) lastWindowClosed();
                 else PostQuitMessage(0);
             }
@@ -1066,6 +1095,8 @@ CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, vo
     w->next = windows;
     windows = w;
     ++windowCount;
+    if (!fullscreenKeyboardHook)
+        fullscreenKeyboardHook = SetWindowsHookExW(WH_GETMESSAGE, forwardFullscreenKey, NULL, GetCurrentThreadId());
     if (applicationLargeIcon || applicationSmallIcon)
         setWindowIcons(hwnd, applicationLargeIcon, applicationSmallIcon);
     return w;

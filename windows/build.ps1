@@ -493,6 +493,13 @@ if ($IncludeTranslatedControls) {
         Copy-CraSwiftRuntime $swift $dragSessionProof $appOutput
         Write-Host "Built $dragSessionProof with the original sidebar drag payload and reorder policies."
 
+        $fullscreenWindowProof = Join-Path $appOutput 'CraWindowFullscreenTests.exe'
+        & $swift @common -whole-module-optimization -emit-executable -module-name CraWindowFullscreenTests `
+            -o $fullscreenWindowProof (Join-Path $PSScriptRoot 'Tests/WindowFullscreen/main.swift') `
+            @coreArguments @objects @frameworkObjects @system
+        Copy-CraSwiftRuntime $swift $fullscreenWindowProof $appOutput
+        Write-Host "Built $fullscreenWindowProof with native placement and Cra's original fullscreen layout."
+
         $sidebarSymbolSources = @('FolderIconPickImages', 'FolderSymbolImages' |
             ForEach-Object { Join-Path $repo "Sources/Cra/UI/Sidebar/$_.swift" })
         $sidebarSymbolSources += Join-Path $PSScriptRoot 'Tests/SidebarSymbols/main.swift'

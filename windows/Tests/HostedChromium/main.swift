@@ -49,7 +49,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 }
 
 @MainActor
-private final class HostedChromiumTest: CraBrowserDelegate {
+private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
     enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, editing, commands, pageScript, zoom, printing, devTools, browserDiagnostics, windowlessWatch, adoption, relaunch, updating, quitting }
     let root: URL
     let first: URL
@@ -86,6 +86,9 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var fullscreenClickSent = false
     private var fullscreenExitRequested = false
     private var fullscreenVerified = false
+    private var checkNestedWindowFullscreen: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_NESTED_FULLSCREEN_CHECK"] == "1" }
+    private var windowFrameBeforeFullscreen: CGRect?
+    private var windowFullscreenSurvivedPageExit = false
     private var linkMenuStarted = false
     private var linkMenuVerified = false
     private var historyVerified = false
@@ -674,6 +677,21 @@ private final class HostedChromiumTest: CraBrowserDelegate {
 
     private func verifyFullscreen(_ browser: CraBrowser) {
         guard host.handle != nil else { fail("The fullscreen test lost its owned window"); return }
+        if checkNestedWindowFullscreen && windowFrameBeforeFullscreen == nil {
+            window.delegate = self
+            let view = fullscreenMenu()
+            let rootMenu = NSMenu()
+            let viewItem = NSMenuItem(title: "View", action: nil, keyEquivalent: "")
+            viewItem.submenu = view
+            rootMenu.addItem(viewItem)
+            NSApplication.shared.mainMenu = rootMenu
+            windowFrameBeforeFullscreen = fullscreenOwnerFrame()
+            guard windowFrameBeforeFullscreen != nil, view.performActionForItem(at: 0),
+                  window.styleMask.contains(.fullScreen) else {
+                fail("The native View command did not fullscreen the browser window first")
+                return
+            }
+        }
         if !fullscreenClickSent {
             fullscreenClickSent = clickFixture(x: 0.85, y: 0.39, right: false)
         } else if !fullscreenExitRequested {
@@ -687,14 +705,79 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             // The original BrowserManager.show calls this while the old page is
             // still visible. Do the same before any viewport hide can exit it.
             fullscreenExitRequested = true
-            browser.exitFullscreen()
+            if checkNestedWindowFullscreen && windowFullscreenSurvivedPageExit {
+                guard pressFullscreenKeyInRenderer() else {
+                    fail("The hosted renderer did not own the native focus for F11")
+                    return
+                }
+            } else {
+                browser.exitFullscreen()
+            }
         } else {
             guard browser.currentTitle == "Cra test document restored", fullscreenEvents == [true, false],
-                  fullscreenNotices.last == .some(.none), viewport() != nil else { return }
+                  fullscreenNotices.last == .some(.none),
+                  viewport(requireGeometry: !checkNestedWindowFullscreen || windowFullscreenSurvivedPageExit) != nil else { return }
+            if checkNestedWindowFullscreen {
+                if !windowFullscreenSurvivedPageExit {
+                    guard window.styleMask.contains(.fullScreen),
+                          fullscreenOwnerFrame() != windowFrameBeforeFullscreen else {
+                        fail("Exiting renderer fullscreen disturbed independent window fullscreen")
+                        return
+                    }
+                    note("PASS Exiting Chromium document fullscreen preserved independent AppKit window fullscreen")
+                    windowFullscreenSurvivedPageExit = true
+                    fullscreenClickSent = false
+                    fullscreenExitRequested = false
+                    fullscreenEvents.removeAll()
+                    fullscreenNotices.removeAll()
+                    return
+                }
+                guard !window.styleMask.contains(.fullScreen),
+                      fullscreenOwnerFrame() == windowFrameBeforeFullscreen else {
+                    fail("Exiting nested fullscreen failed to restore the original native window placement")
+                    return
+                }
+                note("PASS View fullscreen exit released Chromium first and restored the original AppKit HWND placement")
+            }
             note("PASS Original tab-leave exitFullscreen restored the WebContents DOM and native viewport before hiding it")
             fullscreenVerified = true
             completeChecks()
         }
+    }
+
+    private func pressFullscreenKeyInRenderer() -> Bool {
+        guard let owner = host.handle?.assumingMemoryBound(to: HWND__.self), let focused = GetFocus(),
+              GetForegroundWindow() == owner, focused != owner, IsChild(owner, focused) else { return false }
+        var down = INPUT()
+        down.type = DWORD(INPUT_KEYBOARD)
+        down.ki.wVk = WORD(VK_F11)
+        var up = down
+        up.ki.dwFlags = DWORD(KEYEVENTF_KEYUP)
+        var inputs = [down, up]
+        return SendInput(2, &inputs, Int32(MemoryLayout<INPUT>.size)) == 2
+    }
+
+    private func fullscreenMenu() -> NSMenu {
+        let menu = NSMenu(title: "View")
+        let item = NSMenuItem(title: "Enter Full Screen", action: Selector("toggleFullScreen:"), keyEquivalent: "\u{f70e}")
+        item.keyEquivalentModifierMask = []
+        item.target = window
+        menu.addItem(item)
+        return menu
+    }
+
+    private func fullscreenOwnerFrame() -> CGRect? {
+        guard let owner = host.handle?.assumingMemoryBound(to: HWND__.self) else { return nil }
+        var rect = RECT()
+        guard GetWindowRect(owner, &rect) else { return nil }
+        return CGRect(x: Int(rect.left), y: Int(rect.top),
+                      width: Int(rect.right - rect.left), height: Int(rect.bottom - rect.top))
+    }
+
+    func windowExitHostedContentFullscreen(_ sender: NSWindow) -> Bool {
+        guard sender === window, checkNestedWindowFullscreen, let browser else { return false }
+        browser.exitFullscreen()
+        return true
     }
 
     private func clickFixture(x: Double, y: Double, right: Bool) -> Bool {
@@ -1493,7 +1576,10 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     }
 
     func browser(_ browser: CraBrowser, didChangeFullscreen fullscreen: Bool) {
-        if phase == .fullscreen, browser === self.browser { fullscreenEvents.append(fullscreen) }
+        if phase == .fullscreen, browser === self.browser {
+            fullscreenEvents.append(fullscreen)
+            if !fullscreen && checkNestedWindowFullscreen { window.hostedContentFullscreenDidEnd() }
+        }
     }
 
     func browser(_ browser: CraBrowser, exclusiveAccessNotice notice: CraExclusiveAccessNotice, force: Bool) {

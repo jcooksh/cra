@@ -47,7 +47,8 @@ public extension NSWindow {
     }
 
     @MainActor internal func applyAnimatedFrame(_ requested: NSRect, display: Bool, on preferredScreen: NSScreen? = nil) {
-        guard requested.minX.isFinite, requested.minY.isFinite, requested.width.isFinite, requested.height.isFinite,
+        guard !fullscreenTransition, !isFullscreenForMenu,
+              requested.minX.isFinite, requested.minY.isFinite, requested.width.isFinite, requested.height.isFinite,
               requested.width > 0, requested.height > 0 else { return }
         let minimum = minimumContentSize
         let frame = NSRect(origin: requested.origin, size: NSSize(width: max(requested.width, minimum.width),

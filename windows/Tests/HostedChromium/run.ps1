@@ -17,6 +17,7 @@ param(
     [switch] $ProfileLoads,
     [switch] $PluginFetch,
     [switch] $Fullscreen,
+    [switch] $NestedWindowFullscreen,
     [switch] $LinkMenu,
     [switch] $TabMenu,
     [switch] $History,
@@ -62,6 +63,7 @@ if (!$OnDesktop) {
     if ($PluginFetch) { $args += ' -PluginFetch' }
     if ($SecureDNS) { $args += ' -SecureDNS' }
     if ($Fullscreen) { $args += ' -Fullscreen' }
+    if ($NestedWindowFullscreen) { $args += ' -NestedWindowFullscreen' }
     if ($LinkMenu) { $args += ' -LinkMenu' }
     if ($Appearance) { $args += ' -Appearance' }
     if ($Editing) { $args += ' -Editing' }
@@ -290,7 +292,8 @@ try {
     if ($Privacy) { $env:CRA_HOSTED_PRIVACY_CHECK = '1' }
     if ($SecureDNS) { $env:CRA_HOSTED_DNS_CHECK = '1' }
     if ($Find) { $env:CRA_HOSTED_FIND_CHECK = '1' }
-    if ($Fullscreen) { $env:CRA_HOSTED_FULLSCREEN_CHECK = '1' }
+    if ($Fullscreen -or $NestedWindowFullscreen) { $env:CRA_HOSTED_FULLSCREEN_CHECK = '1' }
+    if ($NestedWindowFullscreen) { $env:CRA_HOSTED_NESTED_FULLSCREEN_CHECK = '1' }
     if ($LinkMenu) { $env:CRA_HOSTED_LINK_MENU_CHECK = '1' }
     if ($Appearance) { $env:CRA_HOSTED_APPEARANCE_CHECK = '1' }
     if ($Editing) { $env:CRA_HOSTED_EDIT_CHECK = '1' }
@@ -440,6 +443,9 @@ try {
     }
     if ($Fullscreen -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Original tab-leave exitFullscreen restored' -Quiet)) {
         throw 'The browser did not report an actual HTML fullscreen entry and native tab-leave exit.'
+    }
+    if ($NestedWindowFullscreen -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS View fullscreen exit released Chromium first' -Quiet)) {
+        throw 'The browser did not verify independent and combined fullscreen restoration.'
     }
     if ($WebsiteRules) {
         foreach ($marker in 'PASS Original Websites settings', 'PASS Original domain blocker') {

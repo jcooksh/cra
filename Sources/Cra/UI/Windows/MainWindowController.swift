@@ -7658,7 +7658,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     func saveFrameNow() {
         frameSaveWork?.cancel()
         frameSaveWork = nil
-        guard let window, !window.styleMask.contains(.fullScreen) else { return }
+        guard let window else { return }
+        #if os(Windows)
+        guard !window.isFullscreenForMenu else { return }
+        #else
+        guard !window.styleMask.contains(.fullScreen) else { return }
+        #endif
         store.updateWindow(windowID) { $0.frame = NSStringFromRect(window.frame) }
     }
 

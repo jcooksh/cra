@@ -55,6 +55,7 @@ extension NSWindow {
     @MainActor private func changeFullscreen(entering: Bool, handle: UnsafeMutableRawPointer) {
         guard !fullscreenTransition else { return }
         fullscreenTransition = true
+        frameAnimation = nil
         defer { fullscreenTransition = false }
 
         let willName = entering ? NSWindow.willEnterFullScreenNotification : NSWindow.willExitFullScreenNotification
