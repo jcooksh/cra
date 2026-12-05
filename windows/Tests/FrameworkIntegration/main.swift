@@ -271,6 +271,9 @@ private final class FrameworkChecks {
         case 7:
             #if CRA_COMPLETE_CORE
             mainLoopChecks.checkStopped(check)
+            MainActor.assumeIsolated {
+                for (passed, message) in checkHostedQuit() { check(passed, message) }
+            }
             #endif
             completed = true
             caption = failed ? "One or more checks failed. See the test log." : "Original Swift view and input checks passed."

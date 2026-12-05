@@ -1,0 +1,76 @@
+diff --git a/chrome/browser/lifetime/application_lifetime_desktop.h b/chrome/browser/lifetime/application_lifetime_desktop.h
+--- a/chrome/browser/lifetime/application_lifetime_desktop.h
++++ b/chrome/browser/lifetime/application_lifetime_desktop.h
+@@ -68,6 +68,13 @@
+ base::CallbackListSubscription AddClosingAllBrowsersCallback(
+     base::RepeatingCallback<void(bool)> closing_all_browsers_callback);
+
++#if BUILDFLAG(IS_WIN)
++// Reports the abort once Chromium has reset its beforeunload state.
++base::CallbackListSubscription AddBrowserCloseCancelledCallback(
++    base::RepeatingClosure callback);
++void OnBrowserCloseCancelled();
++#endif
++
+ // Sets the exit type to `ExitType::kClean` for all browser profiles.
+ void MarkAsCleanShutdown();
+
+diff --git a/chrome/browser/lifetime/application_lifetime_desktop.cc b/chrome/browser/lifetime/application_lifetime_desktop.cc
+--- a/chrome/browser/lifetime/application_lifetime_desktop.cc
++++ b/chrome/browser/lifetime/application_lifetime_desktop.cc
+@@ -86,6 +86,13 @@
+   return *callback_list;
+ }
+
++#if BUILDFLAG(IS_WIN)
++base::RepeatingClosureList& GetBrowserCloseCancelledCallbackList() {
++  static base::NoDestructor<base::RepeatingClosureList> callback_list;
++  return *callback_list;
++}
++#endif
++
+ // Saves the number of tabs and windows per profile to prefs before restart.
+ void SavePreRestartTabWindowCounts() {
+   if (!base::FeatureList::IsEnabled(features::kRecordTabWindowDiffOnRestart)) {
+@@ -504,6 +511,17 @@
+   HandleAppExitingForPlatform();
+ }
+
++#if BUILDFLAG(IS_WIN)
++base::CallbackListSubscription AddBrowserCloseCancelledCallback(
++    base::RepeatingClosure callback) {
++  return GetBrowserCloseCancelledCallbackList().Add(std::move(callback));
++}
++
++void OnBrowserCloseCancelled() {
++  GetBrowserCloseCancelledCallbackList().Notify();
++}
++#endif
++
+ void OnClosingAllBrowsers(bool closing) {
+   GetClosingAllBrowsersCallbackList().Notify(closing);
+ }
+diff --git a/chrome/browser/lifetime/browser_close_manager.cc b/chrome/browser/lifetime/browser_close_manager.cc
+--- a/chrome/browser/lifetime/browser_close_manager.cc
++++ b/chrome/browser/lifetime/browser_close_manager.cc
+@@ -41,6 +41,10 @@
+ #include "chrome/browser/chrome_browser_application_mac.h"
+ #endif
+
++#if BUILDFLAG(IS_WIN)
++#include "chrome/browser/lifetime/application_lifetime_desktop.h"
++#endif
++
+ namespace {
+
+ // Navigates a browser window for |profile|, creating one if necessary, to the
+@@ -95,6 +99,9 @@
+         return true;
+       },
+       BrowserCollection::Order::kCreation);
++#if BUILDFLAG(IS_WIN)
++  chrome::OnBrowserCloseCancelled();
++#endif
+ }
+
+ void BrowserCloseManager::TryToCloseBrowsers() {

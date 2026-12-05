@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import ObjectiveC
 
@@ -23,3 +24,43 @@ enum ChromiumQuitCancel {
         method_setImplementation(method, imp_implementationWithBlock(block))
     }
 }
+#elseif os(Windows)
+import AppKit
+import WinSDK
+
+@MainActor
+enum ChromiumQuitCancel {
+    private typealias Callback = @convention(c) (UnsafeMutableRawPointer?) -> Void
+    private typealias Configure = @convention(c) (UnsafeMutableRawPointer?, Callback, Callback) -> Int32
+    private typealias Request = @convention(c) () -> Int32
+    private static var didCancel: (@MainActor (Bool) -> Void)?
+
+    static func install(_ cancelled: @escaping @MainActor (Bool) -> Void) -> Bool {
+        // The browser is already running inside the stock launcher’s loaded
+        // DLL. Registration succeeds only in its active hosted UI process.
+        guard didCancel == nil,
+              let engine = GetModuleHandleW(Array("chrome.dll".utf16) + [0]),
+              let configure = GetProcAddress(engine, "CraConfigureHostedQuit"),
+              let request = GetProcAddress(engine, "CraRequestHostedQuit") else { return false }
+        let configureQuit = unsafeBitCast(configure, to: Configure.self)
+        let requestQuit = unsafeBitCast(request, to: Request.self)
+        guard configureQuit(nil, { _ in
+            MainActor.assumeIsolated {
+                if NSApp.cancelHostedBrowserTermination() { ChromiumQuitCancel.didCancel?(true) }
+            }
+        }, { _ in
+            MainActor.assumeIsolated {
+                NSApp.completeHostedBrowserTermination()
+                ChromiumQuitCancel.didCancel = nil
+            }
+        }) != 0 else { return false }
+        guard NSApp.useHostedBrowserTermination({
+            if requestQuit() != 0 { return true }
+            cancelled(false)
+            return false
+        }) else { return false }
+        didCancel = cancelled
+        return true
+    }
+}
+#endif

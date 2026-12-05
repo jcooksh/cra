@@ -78,10 +78,11 @@ public final class NSApplication: NSObject {
     #endif
 
     private enum Termination {
-        case idle, asking, waiting, accepted
+        case idle, asking, waiting, waitingForBrowser, accepted
     }
 
     private var termination = Termination.idle
+    private var hostedBrowserQuit: (@MainActor () -> Bool)?
     private var launched = false
     private var running = false
 
@@ -136,7 +137,36 @@ public final class NSApplication: NSObject {
         }
     }
 
+    /// Uses Chromium's browser close sequence after the application's own
+    /// confirmation and save steps. The engine reports its final result later.
+    public func useHostedBrowserTermination(_ request: @escaping @MainActor () -> Bool) -> Bool {
+        guard termination == .idle, hostedBrowserQuit == nil else { return false }
+        hostedBrowserQuit = request
+        return true
+    }
+
+    @discardableResult
+    public func cancelHostedBrowserTermination() -> Bool {
+        guard termination == .waitingForBrowser else { return false }
+        termination = .idle
+        return true
+    }
+
+    public func completeHostedBrowserTermination() {
+        guard termination == .waitingForBrowser else { return }
+        finishTermination()
+    }
+
     private func acceptTermination() {
+        guard let hostedBrowserQuit else {
+            finishTermination()
+            return
+        }
+        termination = .waitingForBrowser
+        if !hostedBrowserQuit() { _ = cancelHostedBrowserTermination() }
+    }
+
+    private func finishTermination() {
         termination = .accepted
         let notification = Notification(name: Self.willTerminateNotification, object: self)
         delegate?.applicationWillTerminate(notification)

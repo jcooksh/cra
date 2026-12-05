@@ -30,6 +30,23 @@ typedef int(__cdecl* CraConfigureEngineLifecycleWithDispatchFn)(
     void* main_queue_event,
     CraEngineDispatchCallback drain_main_queue);
 
+// Validate the native hosted marker and isolated profile in the loaded DLL
+// before loading Swift or initializing anything that may use the profile.
+// Returns 1 for a valid hosted launch, 0 otherwise. Does not register or seal
+// lifecycle state; ChromeMain independently validates the final launch.
+typedef int(__cdecl* CraValidateEngineLaunchFn)();
+
+// Resolve from the loaded Chrome DLL. Install quit callbacks during its ready
+// callback, then request quit on the browser UI thread. A request returns 1 when
+// queued and 0 when it cannot start. Chromium runs beforeunload; cancelled runs
+// when Chromium aborts, and accepted runs once its message loop has exited.
+// Keep callback context alive until ChromeMain returns.
+typedef int(__cdecl* CraConfigureHostedQuitFn)(
+    void* context,
+    CraEngineLifecycleCallback cancelled,
+    CraEngineLifecycleCallback accepted);
+typedef int(__cdecl* CraRequestHostedQuitFn)();
+
 #ifdef __cplusplus
 namespace base {
 class CommandLine;

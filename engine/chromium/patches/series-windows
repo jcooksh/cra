@@ -2,3 +2,4 @@
 cra-hosted-pages.patch
 cra-engine-startup-win.patch
 cra-engine-profile-win.patch
+cra-engine-quit-win.patch

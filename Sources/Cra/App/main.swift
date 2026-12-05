@@ -114,7 +114,15 @@ MainActor.assumeIsolated {
         ChromiumDockTile.install()
         #endif
         ChromiumHistorySwipe.install()
+        #if os(Windows)
+        guard ChromiumQuitCancel.install({ delegate.quitWasCancelled(byBrowser: $0) }) else {
+            CraLog.note("quit: Chromium hosted quit bridge could not be installed")
+            CraLog.flush()
+            didNotStart()
+        }
+        #else
         ChromiumQuitCancel.install { delegate.quitWasCancelled() }
+        #endif
 
         // Only now: the "another Cra is running" and failed-start exits above leave no session marker.
         Perf.phase("chromiumStarted")

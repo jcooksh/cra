@@ -3,8 +3,11 @@
 #include <windows.h>
 
 #include <array>
+#include <optional>
+#include <string>
 #include <utility>
 
+#include "base/base_paths.h"
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/command_line.h"
@@ -12,16 +15,26 @@
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
+#include "base/path_service.h"
 #include "base/synchronization/lock.h"
 #include "base/task/current_thread.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/win/object_watcher.h"
 #include "base/win/scoped_handle.h"
 #include "chrome/browser/cra_engine_hooks.h"
+#include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/chrome_elf/chrome_elf_main.h"
-#include "chrome/common/chrome_paths_internal.h"
+#include "chrome/common/chrome_constants.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/install_static/install_details.h"
 #include "chrome/install_static/install_util.h"
+#include "chrome/install_static/user_data_dir.h"
 #include "cra/engine_lifecycle.h"
+
+// chrome_elf owns the primary install details. Read its payload before
+// ChromeMain sets up this DLL's own secondary copy.
+extern "C" const install_static::InstallDetails::Payload __declspec(dllimport)*
+GetInstallDetailsPayload();
 
 namespace {
 
@@ -36,6 +49,10 @@ struct Lifecycle {
   base::win::ScopedHandle main_queue_event;
   CraEngineDispatchCallback drain_main_queue = nullptr;
   DWORD owner_thread = 0;
+  bool quit_active = false;
+  bool quit_pending = false;
+  base::RepeatingClosure quit_cancelled;
+  base::RepeatingClosure quit_accepted;
 };
 
 Lifecycle::Lifecycle() = default;
@@ -44,6 +61,40 @@ Lifecycle::~Lifecycle() = default;
 Lifecycle& GetLifecycle() {
   static base::NoDestructor<Lifecycle> lifecycle;
   return *lifecycle;
+}
+
+void ResolveHostedQuit(bool browser_exited) {
+  auto& lifecycle = GetLifecycle();
+  base::RepeatingClosure callback;
+  {
+    base::AutoLock lock(lifecycle.lock);
+    if (browser_exited) {
+      lifecycle.quit_active = false;
+    }
+    if (lifecycle.quit_pending) {
+      lifecycle.quit_pending = false;
+      callback = browser_exited ? lifecycle.quit_accepted
+                                : lifecycle.quit_cancelled;
+    }
+    if (browser_exited) {
+      lifecycle.quit_cancelled.Reset();
+      lifecycle.quit_accepted.Reset();
+    }
+  }
+  if (callback) {
+    callback.Run();
+  }
+}
+
+void BeginHostedQuit() {
+  {
+    auto& lifecycle = GetLifecycle();
+    base::AutoLock lock(lifecycle.lock);
+    if (!lifecycle.quit_active || !lifecycle.quit_pending) {
+      return;
+    }
+  }
+  chrome::CloseAllBrowsersAndQuit();
 }
 
 class WindowsEngineLifecycleParts final
@@ -69,6 +120,7 @@ class WindowsEngineLifecycleParts final
   const CraEngineDispatchCallback drain_main_queue_;
   const DWORD owner_thread_;
   base::win::ObjectWatcher watcher_;
+  base::CallbackListSubscription quit_cancelled_subscription_;
 };
 
 WindowsEngineLifecycleParts::WindowsEngineLifecycleParts(
@@ -88,12 +140,21 @@ void WindowsEngineLifecycleParts::PostBrowserStart() {
   if (main_queue_event_.is_valid()) {
     WatchMainQueue();
   }
+  quit_cancelled_subscription_ = chrome::AddBrowserCloseCancelledCallback(
+      base::BindRepeating(&ResolveHostedQuit, false));
+  {
+    auto& lifecycle = GetLifecycle();
+    base::AutoLock lock(lifecycle.lock);
+    lifecycle.quit_active = true;
+  }
   EngineLifecycleParts::PostBrowserStart();
 }
 
 void WindowsEngineLifecycleParts::PostMainMessageLoopRun() {
   watcher_.StopWatching();
   main_queue_event_.Close();
+  quit_cancelled_subscription_ = {};
+  ResolveHostedQuit(true);
   EngineLifecycleParts::PostMainMessageLoopRun();
 }
 
@@ -158,25 +219,49 @@ base::FilePath CanonicalStockDirectory(const base::FilePath& path) {
   return canonical.empty() ? canonical : canonical.Append(path.BaseName());
 }
 
-bool ValidateProfile(const base::FilePath& requested) {
+bool ValidateHostedProfile(const base::CommandLine& command_line,
+                           const std::wstring& native_command_line,
+                           const std::optional<std::wstring>& marker,
+                           const install_static::InstallConstants& mode) {
+  if (!marker || !marker->empty() || command_line.GetSwitches().size() != 2 ||
+      !command_line.GetArgs().empty() ||
+      !command_line.HasSwitch(switches::kUserDataDir)) {
+    return false;
+  }
+  const auto requested = command_line.GetSwitchValuePath(switches::kUserDataDir);
   base::FilePath selected;
   base::FilePath stock;
   if (!requested.IsAbsolute() || !base::DirectoryExists(requested) ||
       !base::NormalizeFilePath(requested, &selected) ||
+      selected.value().size() >= MAX_PATH ||
       !base::FilePath::CompareEqualIgnoreCase(requested.value(),
                                              selected.value()) ||
-      !chrome::GetDefaultUserDataDirectory(&stock)) {
+      !base::PathService::Get(base::DIR_LOCAL_APP_DATA, &stock)) {
     return false;
   }
-  stock = CanonicalStockDirectory(stock);
+  std::wstring install_subdirectory;
+  install_static::AppendChromeInstallSubDirectory(mode, true,
+                                                  &install_subdirectory);
+  stock = CanonicalStockDirectory(
+      stock.Append(install_subdirectory).Append(chrome::kUserDataDirname));
   if (stock.empty() || stock.IsParent(selected) || selected.IsParent(stock) ||
       base::FilePath::CompareEqualIgnoreCase(stock.value(), selected.value())) {
     return false;
   }
 
-  // ChromeMainDelegate, Crashpad and the singleton use chrome_elf's profile
-  // resolution. Require it to agree with the native command line without a
-  // policy redirect or substitution.
+  // The hosted branch checks policy and the existing directory without any
+  // fallback. Evaluate it uncached so preflight doesn't fix the profile in
+  // chrome_elf, and ChromeMain can independently check it again.
+  std::wstring resolved, invalid;
+  bool policy_set = false;
+  return install_static::GetUserDataDirectoryImpl(
+             native_command_line, mode, &resolved, &invalid, &policy_set) &&
+         !policy_set && invalid.empty() &&
+         base::FilePath::CompareEqualIgnoreCase(resolved, selected.value());
+}
+
+bool MatchesElfProfile(const base::FilePath& requested) {
+  // ChromeMainDelegate, Crashpad and the singleton use this resolution.
   std::array<wchar_t, MAX_PATH> resolved{}, invalid{};
   bool policy_set = false;
   return GetUserDataDirectoryThunk(resolved.data(), resolved.size(),
@@ -184,10 +269,22 @@ bool ValidateProfile(const base::FilePath& requested) {
                                    &policy_set) &&
          !policy_set && !invalid[0] &&
          base::FilePath::CompareEqualIgnoreCase(resolved.data(),
-                                               selected.value());
+                                               requested.value());
 }
 
 }  // namespace
+
+extern "C" __declspec(dllexport) int __cdecl CraValidateEngineLaunch() {
+  const auto* details = GetInstallDetailsPayload();
+  if (!details || details->size != sizeof(*details) || !details->mode) {
+    return 0;
+  }
+  const std::wstring native_command_line = ::GetCommandLineW();
+  const auto marker = install_static::GetCommandLineSwitch(
+      native_command_line, install_static::kCraHostedBrowserSwitch);
+  return ValidateHostedProfile(base::CommandLine::FromString(native_command_line),
+                               native_command_line, marker, *details->mode);
+}
 
 extern "C" __declspec(dllexport) int __cdecl CraConfigureEngineLifecycle(
     void* context,
@@ -219,6 +316,39 @@ CraConfigureEngineLifecycleWithDispatch(
                            drain_main_queue);
 }
 
+extern "C" __declspec(dllexport) int __cdecl CraConfigureHostedQuit(
+    void* context,
+    CraEngineLifecycleCallback cancelled,
+    CraEngineLifecycleCallback accepted) {
+  if (!cancelled || !accepted) {
+    return 0;
+  }
+  auto& lifecycle = GetLifecycle();
+  base::AutoLock lock(lifecycle.lock);
+  if (!lifecycle.quit_active || lifecycle.quit_cancelled ||
+      lifecycle.owner_thread != ::GetCurrentThreadId()) {
+    return 0;
+  }
+  lifecycle.quit_cancelled = base::BindRepeating(cancelled, context);
+  lifecycle.quit_accepted = base::BindRepeating(accepted, context);
+  return 1;
+}
+
+extern "C" __declspec(dllexport) int __cdecl CraRequestHostedQuit() {
+  auto& lifecycle = GetLifecycle();
+  base::AutoLock lock(lifecycle.lock);
+  if (!lifecycle.quit_active || lifecycle.quit_pending ||
+      !lifecycle.quit_cancelled ||
+      lifecycle.owner_thread != ::GetCurrentThreadId() ||
+      !base::SingleThreadTaskRunner::HasCurrentDefault()) {
+    return 0;
+  }
+  lifecycle.quit_pending = base::SingleThreadTaskRunner::GetCurrentDefault()
+                               ->PostTask(FROM_HERE,
+                                          base::BindOnce(&BeginHostedQuit));
+  return lifecycle.quit_pending;
+}
+
 namespace cra {
 
 bool PrepareWindowsEngineStartup(base::CommandLine& command_line,
@@ -230,17 +360,18 @@ bool PrepareWindowsEngineStartup(base::CommandLine& command_line,
   }
   lifecycle.sealed = true;
 
+  const std::wstring native_command_line = ::GetCommandLineW();
   const auto marker = install_static::GetCommandLineSwitch(
-      ::GetCommandLineW(), install_static::kCraHostedBrowserSwitch);
+      native_command_line, install_static::kCraHostedBrowserSwitch);
   if (!marker && !lifecycle.ready) {
     return true;
   }
-  if (!marker || !marker->empty() || !lifecycle.ready || !has_sandbox_broker ||
+  if (!lifecycle.ready || !has_sandbox_broker ||
       (lifecycle.main_queue_event.is_valid() &&
        lifecycle.owner_thread != ::GetCurrentThreadId()) ||
-      command_line.GetSwitches().size() != 2 || !command_line.GetArgs().empty() ||
-      !command_line.HasSwitch(switches::kUserDataDir) ||
-      !ValidateProfile(command_line.GetSwitchValuePath(switches::kUserDataDir))) {
+      !ValidateHostedProfile(command_line, native_command_line, marker,
+                             install_static::InstallDetails::Get().mode()) ||
+      !MatchesElfProfile(command_line.GetSwitchValuePath(switches::kUserDataDir))) {
     return false;
   }
 

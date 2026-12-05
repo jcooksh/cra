@@ -973,8 +973,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var quitRequests = QuitRequests()
 
     /// Chromium stopped the quit (a page's "Leave site?" ▸ Stay): the next ⌘Q asks again.
-    func quitWasCancelled() {
+    func quitWasCancelled(byBrowser: Bool = true) {
+        #if os(Windows)
+        CraLog.note(byBrowser ? "quit: cancelled by Chromium" : "quit: Chromium could not start shutdown")
+        #else
         CraLog.note("quit: cancelled by a page")
+        #endif
         quitRequests.cancelled()
         // The quit dropped the engine's spare pages: the next tab would take one with no page (#1090). New ones
         // are made as tabs open.
