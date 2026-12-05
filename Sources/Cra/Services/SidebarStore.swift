@@ -1463,10 +1463,8 @@ final class SidebarStore {
         detach(id)
         it = items[id] ?? it
         var parent = items[newParent]!
-        var at = index ?? parent.children.count
-        if fromParent == newParent, let old = oldIndex, old < at { at -= 1 }
-        at = min(max(0, at), parent.children.count)
-        parent.children.insert(id, at: at)
+        SidebarChildOrder.insertDetached(id, into: &parent.children, at: index,
+                                         previousIndex: fromParent == newParent ? oldIndex : nil)
         items[newParent] = parent
         it.parentID = newParent
         if var t = it.tab {

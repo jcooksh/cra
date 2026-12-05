@@ -344,9 +344,7 @@ extension EnvironmentValues {
     }
 }
 
-struct SidebarDragItem: Codable, Transferable {
-    let id: UUID
-
+extension SidebarDragItem {
     /// `.draggable` evaluates its payload when the drag starts; record what
     /// is being dragged so drop targets can preview before the drop.
     static func begin(_ id: UUID, _ ui: SidebarUIState) -> SidebarDragItem {
@@ -354,7 +352,12 @@ struct SidebarDragItem: Codable, Transferable {
         return SidebarDragItem(id: id)
     }
 
+}
+
+#if os(macOS)
+extension SidebarDragItem: Transferable {
     static var transferRepresentation: some TransferRepresentation {
         CodableRepresentation(contentType: .craSidebarItem)
     }
 }
+#endif

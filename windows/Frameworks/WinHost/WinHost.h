@@ -79,6 +79,13 @@ typedef void (*CraDropDataVisit)(void *context, const uint8_t *data, uint32_t le
 int craRegisterDropDestination(void *hwnd, void *context, CraDropDestination destination);
 void craVisitDropFormats(void *data, void *context, CraDropFormatVisit visit);
 int craReadDropData(void *data, uint32_t format, uint32_t maximum, void *context, CraDropDataVisit visit);
+typedef void (*CraDragSourceWrite)(void *writer, uint32_t format, const uint8_t *bytes, uint32_t length);
+typedef void (*CraDragSourcePayload)(void *context, void *writer, CraDragSourceWrite write);
+typedef void (*CraDragSourceMove)(void *context, int32_t screenX, int32_t screenY);
+/* Returns the accepted OLE effect. Cancel is distinct from an outside release. */
+uint32_t craRunDragSource(void *hwnd, uint32_t local, uint32_t outside, void *context,
+                         CraDragSourcePayload payload, CraDragSourceMove move, int *cancelled);
+int craIsLocalDragSource(void *data);
 
 CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, void *context);
 void craWindowShow(CraWindow *window, int maximized);

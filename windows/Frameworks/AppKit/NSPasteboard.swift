@@ -91,6 +91,39 @@ public final class NSPasteboard {
         storage.items = Self.readDragItems(object)
     }
 
+    static func dragBoard(_ writers: [any NSPasteboardWriting]) -> NSPasteboard? {
+        let pasteboard = NSPasteboard(dragItems: [])
+        let items = pasteboard.items(from: writers)
+        guard !items.isEmpty, items.allSatisfy({ !$0.isEmpty }) else { return nil }
+        return NSPasteboard(dragItems: items)
+    }
+
+    private init(dragItems: [Item]) {
+        name = Name("NSDragPboard")
+        let storage = NamedBoard()
+        storage.items = dragItems
+        board = storage
+    }
+
+    func publicDragFormats() -> [(UINT, Data)] {
+        guard let board else { return [] }
+        Self.lock.lock()
+        let items = board.items
+        Self.lock.unlock()
+
+        var formats: [UINT: Data] = [:]
+        for item in items {
+            for (type, data) in item where type.unicode || type.rawNative {
+                let format = type.format
+                if format != 0, formats[format] == nil { formats[format] = Self.nativeBytes(data, for: type) }
+            }
+        }
+        let paths = items.compactMap { $0[.fileURL] }
+        let files = paths.compactMap { String(data: $0, encoding: .utf8).flatMap(URL.init(string:)) }
+        if files.count == paths.count, !files.isEmpty { formats[UINT(CF_HDROP)] = WindowsClipboardFiles.encode(files) }
+        return formats.sorted { rankFormat($0.key) < rankFormat($1.key) }.map { ($0.key, $0.value) }
+    }
+
     public var changeCount: Int {
         guard let board else { return Int(GetClipboardSequenceNumber()) }
         Self.lock.lock()
@@ -148,8 +181,8 @@ public final class NSPasteboard {
         } ?? nil
     }
 
-    @discardableResult public func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool {
-        let items = objects.map { object in
+    private func items(from objects: [any NSPasteboardWriting]) -> [Item] {
+        objects.map { object in
             object.writableTypes(for: self).reduce(into: Item()) { item, type in
                 switch object.pasteboardPropertyList(forType: type) {
                 case let data as Data: item[type] = data
@@ -158,6 +191,10 @@ public final class NSPasteboard {
                 }
             }
         }
+    }
+
+    @discardableResult public func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool {
+        let items = items(from: objects)
         guard !items.isEmpty, items.allSatisfy({ !$0.isEmpty }) else { return false }
         if let board {
             Self.lock.lock()

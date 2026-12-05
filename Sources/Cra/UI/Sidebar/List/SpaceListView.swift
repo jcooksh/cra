@@ -1693,15 +1693,17 @@ final class SpaceListView: NSView, NSDraggingSource {
     // MARK: Drag source
 
     func beginDrag(_ id: UUID, from row: SidebarRowView, event: NSEvent) {
+        guard let item = SidebarDropPasteboard.draggingItem(id) else { return }
         hoverAt(nil)
         ui.draggingID = id
         reorderHaptics = .init()
         splitHold = .init()
-        let pb = NSPasteboardItem()
-        if let data = try? JSONEncoder().encode(SidebarDragItem(id: id)) { pb.setData(data, forType: .craSidebarItem) }
-        let item = NSDraggingItem(pasteboardWriter: pb)
+        #if os(Windows)
+        item.draggingFrame = row.bounds
+        #else
         // The row follows the pointer at its own size, as in Arc (#942).
         item.setDraggingFrame(row.bounds, unscaled: dragImage(of: row))
+        #endif
         row.beginDraggingSession(with: [item], event: event, source: self)
         edgePager.start()
     }
@@ -1728,6 +1730,7 @@ final class SpaceListView: NSView, NSDraggingSource {
         }
     }
 
+    #if !os(Windows)
     /// The row as it looks at rest, on a rounded card.
     private func dragImage(of row: SidebarRowView) -> NSImage {
         let size = row.bounds.size
@@ -1741,9 +1744,10 @@ final class SpaceListView: NSView, NSDraggingSource {
             return true
         }
     }
+    #endif
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .withinApplication ? [.move, .copy, .generic, .private] : []
+        SidebarDropPasteboard.sourceOperations(context)
     }
 
     /// Outside every Cra window a tab doesn't slide back to its row: let go, it opens there (#219).
@@ -1754,20 +1758,28 @@ final class SpaceListView: NSView, NSDraggingSource {
 
     /// Whether the window under a screen point, any app's, is one of Cra's.
     static func isOverAppWindow(_ point: NSPoint) -> Bool {
+        #if os(Windows)
+        NSWindow.isDragPointOverApplication(point)
+        #else
         let n = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
         return n > 0 && NSApp.window(withWindowNumber: n) != nil
+        #endif
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        #if os(Windows)
+        dragEnded(ui.draggingID, at: screenPoint, operation: operation, allowsTearOff: !session.wasCancelled)
+        #else
         dragEnded(ui.draggingID, at: screenPoint, operation: operation)
+        #endif
     }
 
     /// A row's drag is over (`cra://debug?dragEnd` ends one the same way).
-    func dragEnded(_ dragged: UUID?, at screenPoint: NSPoint, operation: NSDragOperation) {
+    func dragEnded(_ dragged: UUID?, at screenPoint: NSPoint, operation: NSDragOperation, allowsTearOff: Bool = true) {
         autoscroller.stop()
         edgePager.stop()
         // Let go outside every Cra window where nothing took it: Arc opens the tab in a Blank Window there.
-        if let id = dragged, TabTearOff.tearsOff(isTab: store.item(id)?.isTab == true, incognito: store.isIncognito(item: id),
+        if allowsTearOff, let id = dragged, TabTearOff.tearsOff(isTab: store.item(id)?.isTab == true, incognito: store.isIncognito(item: id),
                                                        dropAccepted: !operation.isEmpty, overAppWindow: Self.isOverAppWindow(screenPoint)) {
             actions.tearOffTab(id, screenPoint)
         }
@@ -1826,9 +1838,8 @@ final class SpaceListView: NSView, NSDraggingSource {
         }
         // Rows here set draggingID when the drag starts; a drag from another window only says
         // what it carries through the pasteboard.
-        if entered, let data = info.draggingPasteboard.data(forType: .craSidebarItem),
-           let d = try? JSONDecoder().decode(SidebarDragItem.self, from: data), ui.draggingID != d.id {
-            ui.draggingID = d.id
+        if entered, let id = SidebarDropPasteboard.draggedID(on: info.draggingPasteboard), ui.draggingID != id {
+            ui.draggingID = id
         }
         autoscroller.update()
         if entered { reorderHaptics = .init(); splitHold = .init() }

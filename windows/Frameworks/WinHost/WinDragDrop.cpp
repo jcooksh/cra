@@ -2,12 +2,15 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <ole2.h>
+#include <shlobj.h>
 #include <shlguid.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
 
 #include <atomic>
 #include <cstring>
+#include <map>
+#include <vector>
 #include <utility>
 #include <new>
 
@@ -38,6 +41,162 @@ DWORD ChooseEffect(DWORD effects, DWORD preferred) {
     }
     return DROPEFFECT_NONE;
 }
+
+template<class Interface>
+class DragInterface : public Interface {
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **result) override {
+        if (!result) return E_POINTER;
+        *result = nullptr;
+        if (iid != IID_IUnknown && iid != __uuidof(Interface)) return E_NOINTERFACE;
+        *result = static_cast<Interface *>(this);
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const auto count = --references_;
+        if (!count) delete this;
+        return count;
+    }
+
+protected:
+    virtual ~DragInterface() = default;
+
+private:
+    std::atomic<ULONG> references_{1};
+};
+
+class DragData final : public DragInterface<IDataObject> {
+public:
+    static void Add(void *writer, uint32_t id, const uint8_t *bytes, uint32_t length) {
+        auto &data = *static_cast<DragData *>(writer);
+        if (!id || id > UINT16_MAX || !bytes || !length || length > data.remaining_) return;
+        const auto format = static_cast<CLIPFORMAT>(id);
+        if (data.formats_.count(format)) return;
+        data.formats_.emplace(format, std::vector<uint8_t>(bytes, bytes + length));
+        data.remaining_ -= length;
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryGetData(FORMATETC *format) override {
+        if (!format) return E_POINTER;
+        if (!(format->tymed & TYMED_HGLOBAL)) return DV_E_TYMED;
+        if (format->lindex != -1) return DV_E_LINDEX;
+        if (format->dwAspect != DVASPECT_CONTENT) return DV_E_DVASPECT;
+        if (format->ptd) return DV_E_DVTARGETDEVICE;
+        return formats_.count(format->cfFormat) ? S_OK : DV_E_FORMATETC;
+    }
+    HRESULT STDMETHODCALLTYPE GetData(FORMATETC *format, STGMEDIUM *result) override {
+        if (!result) return E_POINTER;
+        *result = {};
+        const auto status = QueryGetData(format);
+        if (FAILED(status)) return status;
+        const auto &bytes = formats_.at(format->cfFormat);
+        auto memory = GlobalAlloc(GMEM_MOVEABLE, bytes.size());
+        if (!memory) return E_OUTOFMEMORY;
+        auto *destination = GlobalLock(memory);
+        if (!destination) {
+            GlobalFree(memory);
+            return E_OUTOFMEMORY;
+        }
+        memcpy(destination, bytes.data(), bytes.size());
+        GlobalUnlock(memory);
+        result->tymed = TYMED_HGLOBAL;
+        result->hGlobal = memory;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD direction, IEnumFORMATETC **result) override {
+        if (!result) return E_POINTER;
+        *result = nullptr;
+        if (direction != DATADIR_GET) return E_NOTIMPL;
+        std::vector<FORMATETC> formats;
+        for (const auto &item : formats_) formats.push_back(GlobalFormat(item.first));
+        return SHCreateStdEnumFmtEtc(static_cast<UINT>(formats.size()), formats.data(), result);
+    }
+    HRESULT STDMETHODCALLTYPE GetCanonicalFormatEtc(FORMATETC *, FORMATETC *out) override {
+        if (!out) return E_POINTER;
+        *out = {};
+        return DATA_S_SAMEFORMATETC;
+    }
+    HRESULT STDMETHODCALLTYPE GetDataHere(FORMATETC *, STGMEDIUM *) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetData(FORMATETC *, STGMEDIUM *, BOOL) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE DAdvise(FORMATETC *, DWORD, IAdviseSink *, DWORD *) override { return OLE_E_ADVISENOTSUPPORTED; }
+    HRESULT STDMETHODCALLTYPE DUnadvise(DWORD) override { return OLE_E_ADVISENOTSUPPORTED; }
+    HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA **) override { return OLE_E_ADVISENOTSUPPORTED; }
+
+private:
+    std::map<CLIPFORMAT, std::vector<uint8_t>> formats_;
+    uint32_t remaining_ = 32 * 1024 * 1024;
+};
+
+thread_local DragData *activeDragData = nullptr;
+
+class DragSource final : public DragInterface<IDropSource> {
+public:
+    DragSource(HWND window, DWORD local, DWORD outside, void *context, CraDragSourceMove move)
+        : window_(window), local_(local), outside_(outside), context_(context), move_(move) {}
+
+    HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL escape, DWORD keys) override {
+        if (escape || !IsWindow(window_) || !IsWindowVisible(window_)) {
+            cancelled = true;
+            return DRAGDROP_S_CANCEL;
+        }
+        POINT cursor{};
+        const HWND target = Destination(cursor);
+        NotifyMove(cursor);
+        if (keys & MK_LBUTTON) return S_OK;
+        const DWORD allowed = EffectsFor(target);
+        // DoDragDrop receives a fixed union. Outside a permitted context an
+        // advertised effect can never cause Drop on the external target.
+        if (!allowed || (target != lastTarget_ && local_ != outside_) ||
+            (lastEffect_ && !(allowed & lastEffect_))) {
+            return DRAGDROP_S_CANCEL;
+        }
+        return DRAGDROP_S_DROP;
+    }
+
+    HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD effect) override {
+        POINT cursor{};
+        lastTarget_ = Destination(cursor);
+        lastEffect_ = effect & kDropEffects;
+        NotifyMove(cursor);
+        if (lastEffect_ && !(lastEffect_ & EffectsFor(lastTarget_))) {
+            SetCursor(LoadCursorW(nullptr, IDC_NO));
+            return S_OK;
+        }
+        return DRAGDROP_S_USEDEFAULTCURSORS;
+    }
+
+    bool cancelled = false;
+
+private:
+    static HWND Destination(POINT &cursor) {
+        return GetCursorPos(&cursor) ? WindowFromPoint(cursor) : nullptr;
+    }
+
+    DWORD EffectsFor(HWND target) const {
+        DWORD process = 0;
+        GetWindowThreadProcessId(target, &process);
+        return process == GetCurrentProcessId() ? local_ : outside_;
+    }
+
+    void NotifyMove(POINT cursor) {
+        if (!move_ || (moved_ && cursor.x == pointer_.x && cursor.y == pointer_.y)) return;
+        pointer_ = cursor;
+        moved_ = true;
+        move_(context_, cursor.x, cursor.y);
+    }
+
+    HWND window_;
+    DWORD local_;
+    DWORD outside_;
+    void *context_;
+    CraDragSourceMove move_;
+    POINT pointer_{};
+    bool moved_ = false;
+    HWND lastTarget_ = nullptr;
+    DWORD lastEffect_ = DROPEFFECT_NONE;
+};
 
 class DropTarget final : public IDropTarget {
 public:
@@ -242,4 +401,52 @@ int craReadDropData(void *data, uint32_t id, uint32_t maximum, void *context, Cr
     }
     ReleaseStgMedium(&medium);
     return delivered ? 1 : 0;
+}
+
+
+int craIsLocalDragSource(void *data) {
+    if (!activeDragData || !data) return 0;
+    if (data == static_cast<IDataObject *>(activeDragData)) return 1;
+    ComPtr<IUnknown> identity;
+    auto *object = static_cast<IDataObject *>(data);
+    return SUCCEEDED(object->QueryInterface(IID_PPV_ARGS(&identity))) &&
+           identity.Get() == static_cast<IUnknown *>(activeDragData);
+}
+
+uint32_t craRunDragSource(void *hwnd, uint32_t local, uint32_t outside, void *context,
+                         CraDragSourcePayload payload, CraDragSourceMove move, int *cancelled) {
+    if (!cancelled) return DROPEFFECT_NONE;
+    *cancelled = 1;
+    HWND window = static_cast<HWND>(hwnd);
+    local &= kDropEffects;
+    outside &= kDropEffects;
+    if (activeDragData || !window || !IsWindowVisible(window) || !IsWindowEnabled(window) ||
+        GetWindowThreadProcessId(window, nullptr) != GetCurrentThreadId() ||
+        !((local | outside) & kDropEffects) || GetAsyncKeyState(VK_LBUTTON) >= 0 ||
+        FAILED(OleInitialize(nullptr))) return DROPEFFECT_NONE;
+
+    ComPtr<DragData> data;
+    data.Attach(new (std::nothrow) DragData());
+    ComPtr<DragSource> source;
+    source.Attach(new (std::nothrow) DragSource(window, local, outside, context, move));
+    if (!data || !source) {
+        OleUninitialize();
+        return DROPEFFECT_NONE;
+    }
+    // An OLE object needs an advertised format. The marker only describes
+    // the format; local item identities never enter the marshalled object.
+    const uint8_t marker = 1;
+    DragData::Add(data.Get(), RegisterClipboardFormatW(L"Cra.AppKitDragMarker"), &marker, 1);
+    if (outside && payload) payload(context, data.Get(), DragData::Add);
+
+    activeDragData = data.Get();
+    if (GetCapture() == window) ReleaseCapture();
+    DWORD effect = DROPEFFECT_NONE;
+    const HRESULT result = DoDragDrop(data.Get(), source.Get(), local | outside, &effect);
+    activeDragData = nullptr;
+    *cancelled = FAILED(result) || source->cancelled;
+    data.Reset();
+    source.Reset();
+    OleUninitialize();
+    return result == DRAGDROP_S_DROP ? effect & kDropEffects : DROPEFFECT_NONE;
 }

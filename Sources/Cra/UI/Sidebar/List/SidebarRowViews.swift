@@ -909,7 +909,7 @@ class SidebarRowView: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard let p = press else { return }
         let q = convert(event.locationInWindow, from: nil)
-        guard hypot(q.x - p.point.x, q.y - p.point.y) > 3 else { return }
+        guard SidebarRowPress.becomesDrag(from: p.point, to: q) else { return }
         press = nil
         push(in: false)
         if let id = dragItemID(at: p.point) { list?.beginDrag(id, from: self, event: p.event) }

@@ -1305,8 +1305,7 @@ final class FavoritesGridView: NSView {
     /// slot under the pointer, the others move aside, and letting go puts it there.
     private func dropSlot(_ info: NSDraggingInfo) -> Drop? {
         guard !order.isEmpty,
-              let data = info.draggingPasteboard.data(forType: .craSidebarItem),
-              let id = (try? JSONDecoder().decode(SidebarDragItem.self, from: data))?.id,
+              let id = SidebarDropPasteboard.draggedID(on: info.draggingPasteboard),
               let item = store.item(id), item.isTab || item.isSplit,
               store.isIncognito(item: id) == store.isIncognito(space: spaceID), !store.isBlank(space: spaceID) else { return nil }
         let w = bounds.width
@@ -1342,8 +1341,7 @@ final class FavoritesGridView: NSView {
         guard let d = drop ?? dropSlot(sender), let space = store.space(spaceID) else { drop = nil; return false }
         let container = space.favoritesContainerID
         let children = store.item(container)?.children ?? []
-        let resting = order.filter { $0 != d.id }
-        let index = d.slot < resting.count ? (children.firstIndex(of: resting[d.slot]) ?? children.count) : children.count
+        let index = SidebarChildOrder.favoriteInsertionIndex(for: d.id, slot: d.slot, visible: order, children: children)
         if order.contains(d.id) {
             store.moveItem(d.id, to: container, index: index)
         } else {
@@ -2304,15 +2302,17 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
     }
     override func mouseDragged(with event: NSEvent) {
         guard let p = press, let grid else { return }
-        guard hypot(event.locationInWindow.x - p.locationInWindow.x, event.locationInWindow.y - p.locationInWindow.y) > 3 else { return }
+        guard SidebarRowPress.becomesDrag(from: p.locationInWindow, to: event.locationInWindow) else { return }
         press = nil
         push(in: false)
+        guard let item = SidebarDropPasteboard.draggingItem(itemID) else { return }
         grid.ui.draggingID = itemID
-        let pb = NSPasteboardItem()
-        if let data = try? JSONEncoder().encode(SidebarDragItem(id: itemID)) { pb.setData(data, forType: .craSidebarItem) }
-        let item = NSDraggingItem(pasteboardWriter: pb)
+        #if os(Windows)
+        item.draggingFrame = bounds
+        #else
         // At the tile's own size the whole way, as a tab's row (#942).
         item.setDraggingFrame(bounds.insetBy(dx: -Self.dragShadow, dy: -Self.dragShadow), unscaled: dragImage())
+        #endif
         beginDraggingSession(with: [item], event: p, source: self)
     }
     override func mouseUp(with event: NSEvent) {
@@ -2342,9 +2342,10 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .withinApplication ? [.move, .copy, .generic, .private] : []
+        SidebarDropPasteboard.sourceOperations(context)
     }
 
+    #if !os(Windows)
     /// Room around the drag image for its shadow.
     private static let dragShadow: CGFloat = 6
 
@@ -2380,6 +2381,7 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
             return true
         }
     }
+    #endif
 
     /// Outside every Cra window a favorite doesn't slide back to its tile: let go, it opens there (#1005).
     func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
@@ -2388,18 +2390,22 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        #if os(Windows)
+        dragEnded(at: screenPoint, operation: operation, allowsTearOff: !session.wasCancelled)
+        #else
         dragEnded(at: screenPoint, operation: operation)
+        #endif
     }
 
     /// The tile's drag is over (`cra://debug?dragEnd` ends one the same way). Let go outside every Cra window where
     /// nothing took it, the favorite stays and a new Blank Window there opens its page, as Arc's does (#1005, TabTearOff).
-    func dragEnded(at screenPoint: NSPoint, operation: NSDragOperation) {
+    func dragEnded(at screenPoint: NSPoint, operation: NSDragOperation, allowsTearOff: Bool = true) {
         grid?.ui.draggingID = nil
         if grid?.ui.listDrop != nil { grid?.ui.listDrop = nil }
         grid?.favoriteDragEnded()
         FavoritesGridView.sidebarDragEnded()
         guard let grid else { return }
-        if TabTearOff.tearsOff(isTab: grid.store.item(itemID)?.isTab == true, incognito: grid.store.isIncognito(item: itemID),
+        if allowsTearOff, TabTearOff.tearsOff(isTab: grid.store.item(itemID)?.isTab == true, incognito: grid.store.isIncognito(item: itemID),
                                dropAccepted: !operation.isEmpty, overAppWindow: SpaceListView.isOverAppWindow(screenPoint)) {
             grid.actions.tearOffTab(itemID, screenPoint)
         }
