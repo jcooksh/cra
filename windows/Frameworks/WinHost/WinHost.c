@@ -15,6 +15,8 @@
 #include "WinHost.h"
 #include "WindowsKeyCodes.h"
 
+static void captureTextEditBackgrounds(HWND parent, HDC canvas, const RECT *painted);
+
 struct CraWindow {
     HWND hwnd;
     CraWindowCallback callback;
@@ -871,6 +873,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             e.dc = target;
             w->callback(w, &e, w->context);
             if (bitmap) {
+                captureTextEditBackgrounds(hwnd, mem, &ps.rcPaint);
                 RECT r = ps.rcPaint;
                 BitBlt(screen, r.left, r.top, r.right-r.left, r.bottom-r.top,
                        mem, r.left, r.top, SRCCOPY);
@@ -1417,7 +1420,9 @@ int craRunModalEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitOb
 struct CraTextEdit {
     HWND parent, hwnd;
     HFONT font, cueFont;
-    int fontPixels, fontWeight, monospaced, textRGB, cueRGB;
+    HBRUSH background, inheritedBackground;
+    int fontPixels, fontWeight, monospaced, textRGB, cueRGB, backgroundRGB;
+    BOOL drawsBackground, multiline, focusRing;
     wchar_t *attributedCue;
     CraTextEditCallback callback;
     void *context;
@@ -1426,7 +1431,11 @@ struct CraTextEdit {
     BOOL composing, changing, closed;
 };
 
+static const wchar_t textEditProperty[] = L"CraWinHost.TextEdit";
+
 static void disposeTextEdit(CraTextEdit *edit) {
+    if (edit->background) DeleteObject(edit->background);
+    if (edit->inheritedBackground) DeleteObject(edit->inheritedBackground);
     if (edit->font) DeleteObject(edit->font);
     if (edit->cueFont) DeleteObject(edit->cueFont);
     free(edit->attributedCue);
@@ -1458,6 +1467,64 @@ static void reportTextChange(CraTextEdit *edit) {
 
 static COLORREF textEditColor(int rgb) { return RGB((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
 
+// The parent paints its layers into a full client bitmap before clipping
+// out native children. Copy just the pixels behind each borderless editor.
+static void captureTextEditBackgrounds(HWND parent, HDC canvas, const RECT *painted) {
+    for (HWND child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+        CraTextEdit *edit = GetPropW(child, textEditProperty);
+        if (!edit || edit->drawsBackground || !IsWindowVisible(child)) continue;
+        RECT client, intersection;
+        if (!GetClientRect(child, &client) || IsRectEmpty(&client)) continue;
+        const int width = client.right, height = client.bottom;
+        MapWindowPoints(child, parent, (POINT *)&client, 2);
+        if (edit->inheritedBackground && !IntersectRect(&intersection, &client, painted)) continue;
+        HDC behind = CreateCompatibleDC(canvas);
+        HBITMAP bitmap = behind ? CreateCompatibleBitmap(canvas, width, height) : NULL;
+        HBRUSH brush = NULL;
+        if (bitmap) {
+            HGDIOBJ previous = SelectObject(behind, bitmap);
+            if (previous && previous != HGDI_ERROR) {
+                FillRect(behind, &(RECT){0, 0, width, height}, GetSysColorBrush(COLOR_WINDOW));
+                if (BitBlt(behind, 0, 0, width, height, canvas, client.left, client.top, SRCCOPY))
+                    brush = CreatePatternBrush(bitmap);
+                SelectObject(behind, previous);
+            }
+            DeleteObject(bitmap);
+        }
+        if (behind) DeleteDC(behind);
+        if (brush) {
+            if (edit->inheritedBackground) DeleteObject(edit->inheritedBackground);
+            edit->inheritedBackground = brush;
+            InvalidateRect(child, NULL, TRUE);
+        }
+    }
+}
+
+static HBRUSH textEditBackground(CraTextEdit *edit, HDC dc) {
+    if (craSystemHighContrast()) {
+        SetBkColor(dc, GetSysColor(COLOR_WINDOW));
+        return GetSysColorBrush(COLOR_WINDOW);
+    }
+    if (!edit->drawsBackground && edit->inheritedBackground) {
+        SetBrushOrgEx(dc, 0, 0, NULL);
+        SetBkMode(dc, TRANSPARENT);
+        return edit->inheritedBackground;
+    }
+    SetBkColor(dc, edit->drawsBackground && edit->background ? textEditColor(edit->backgroundRGB)
+                                                           : GetSysColor(COLOR_WINDOW));
+    SetBkMode(dc, OPAQUE);
+    return edit->drawsBackground && edit->background ? edit->background : GetSysColorBrush(COLOR_WINDOW);
+}
+
+static void paintEditFocus(CraTextEdit *edit, HDC dc) {
+    RECT bounds;
+    if (dc && edit->focusRing && GetFocus() == edit->hwnd && GetClientRect(edit->hwnd, &bounds)) {
+        // Retain the native caret and selection. The ring only marks the edge
+        // of the edit's client area, independently of WS_BORDER.
+        FrameRect(dc, &bounds, GetSysColorBrush(COLOR_HIGHLIGHT));
+    }
+}
+
 static HFONT makeEditFont(int pixels, int weight, int monospaced) {
     return CreateFontW(-pixels, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH,
@@ -1470,21 +1537,24 @@ static void paintAttributedCue(CraTextEdit *edit, HDC dc) {
     if (!GetClientRect(edit->hwnd, &bounds)) return;
     const int state = SaveDC(dc);
     if (!state) return;
-    FillRect(dc, &bounds, GetSysColorBrush(COLOR_WINDOW));
+    FillRect(dc, &bounds, textEditBackground(edit, dc));
     if (edit->cueFont) SelectObject(dc, edit->cueFont);
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, textEditColor(edit->cueRGB));
-    DrawTextW(dc, edit->attributedCue, -1, &bounds, DT_SINGLELINE | DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
+    SetTextColor(dc, craSystemHighContrast() ? GetSysColor(COLOR_GRAYTEXT) : textEditColor(edit->cueRGB));
+    DrawTextW(dc, edit->attributedCue, -1, &bounds,
+              (edit->multiline ? DT_WORDBREAK : DT_SINGLELINE) | DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
+    paintEditFocus(edit, dc);
     RestoreDC(dc, state);
 }
 
 static LRESULT CALLBACK textParentProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data) {
     CraTextEdit *edit = (CraTextEdit *)data;
     if ((message == WM_CTLCOLOREDIT || message == WM_CTLCOLORSTATIC) &&
-        lp && (HWND)lp == edit->hwnd && edit->textRGB >= 0) {
-        SetTextColor((HDC)wp, textEditColor(edit->textRGB));
-        SetBkColor((HDC)wp, GetSysColor(COLOR_WINDOW));
-        return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
+        lp && (HWND)lp == edit->hwnd) {
+        HDC dc = (HDC)wp;
+        SetTextColor(dc, edit->textRGB < 0 || craSystemHighContrast() ? GetSysColor(COLOR_WINDOWTEXT)
+                                                                    : textEditColor(edit->textRGB));
+        return (LRESULT)textEditBackground(edit, dc);
     }
     if (message == WM_COMMAND && lp && (HWND)lp == edit->hwnd && HIWORD(wp) == EN_CHANGE) {
         reportTextChange(edit);
@@ -1506,6 +1576,12 @@ static LRESULT CALLBACK textEditProc(HWND hwnd, UINT message, WPARAM wp, LPARAM 
             EndPaint(hwnd, &paint);
             return 0;
         }
+        if (edit->focusRing && GetFocus() == hwnd) {
+            const LRESULT result = DefSubclassProc(hwnd, message, wp, lp);
+            HDC dc = GetDC(hwnd);
+            if (dc) { paintEditFocus(edit, dc); ReleaseDC(hwnd, dc); }
+            return result;
+        }
         break;
     case WM_PRINTCLIENT:
         if (edit->attributedCue && !GetWindowTextLengthW(hwnd)) {
@@ -1514,6 +1590,7 @@ static LRESULT CALLBACK textEditProc(HWND hwnd, UINT message, WPARAM wp, LPARAM 
         }
         break;
     case WM_NCDESTROY:
+        RemovePropW(hwnd, textEditProperty);
         edit->hwnd = NULL;
         RemoveWindowSubclass(hwnd, textEditProc, id);
         break;
@@ -1589,7 +1666,7 @@ static LRESULT CALLBACK textEditProc(HWND hwnd, UINT message, WPARAM wp, LPARAM 
     return DefSubclassProc(hwnd, message, wp, lp);
 }
 
-CraTextEdit *craTextEditOpen(void *parent, CraTextEditCallback callback, void *context) {
+CraTextEdit *craTextEditOpen(void *parent, int multiline, int scrollable, CraTextEditCallback callback, void *context) {
     if (!parent || !callback || GetWindowThreadProcessId(parent, NULL) != GetCurrentThreadId()) return NULL;
     CraTextEdit *edit = calloc(1, sizeof(*edit));
     if (!edit) return NULL;
@@ -1597,10 +1674,16 @@ CraTextEdit *craTextEditOpen(void *parent, CraTextEditCallback callback, void *c
     edit->callback = callback;
     edit->context = context;
     edit->textRGB = -1;
-    edit->hwnd = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL,
-                                 0, 0, 0, 0, edit->parent, NULL, GetModuleHandleW(NULL), NULL);
+    edit->backgroundRGB = -1;
+    edit->multiline = multiline != 0;
+    DWORD style = WS_CHILD | WS_TABSTOP;
+    if (multiline) style |= ES_MULTILINE | ES_WANTRETURN | (scrollable ? ES_AUTOVSCROLL : 0);
+    else if (scrollable) style |= ES_AUTOHSCROLL;
+    edit->hwnd = CreateWindowExW(0, L"EDIT", L"", style, 0, 0, 0, 0,
+                                 edit->parent, NULL, GetModuleHandleW(NULL), NULL);
     if (edit->hwnd && SetWindowSubclass(edit->parent, textParentProc, (UINT_PTR)edit, (DWORD_PTR)edit) &&
-        SetWindowSubclass(edit->hwnd, textEditProc, (UINT_PTR)edit, (DWORD_PTR)edit)) return edit;
+        SetWindowSubclass(edit->hwnd, textEditProc, (UINT_PTR)edit, (DWORD_PTR)edit) &&
+        SetPropW(edit->hwnd, textEditProperty, edit)) return edit;
     craTextEditClose(edit);
     return NULL;
 }
@@ -1636,6 +1719,7 @@ void craTextEditPlace(CraTextEdit *edit, int x, int y, int width, int height, Cr
         if (region && !SetWindowRgn(hwnd, region, TRUE)) DeleteObject(region);
     }
     if (!IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    if (!edit->drawsBackground) InvalidateRect(edit->parent, NULL, FALSE);
 }
 
 int craTextEditFocus(CraTextEdit *edit) {
@@ -1686,12 +1770,24 @@ void craTextEditSetOptions(CraTextEdit *edit, const CraTextEditOptions *options)
     edit->cueFont = NULL;
     edit->attributedCue = NULL;
     edit->textRGB = options->textRGB;
-    if (options->cueRGB >= 0 && placeholder && *placeholder) {
+    edit->focusRing = options->focusRing != 0;
+    if (edit->drawsBackground && !options->drawsBackground) InvalidateRect(edit->parent, NULL, FALSE);
+    edit->drawsBackground = options->drawsBackground != 0;
+    if (edit->backgroundRGB != options->backgroundRGB) {
+        if (edit->background) DeleteObject(edit->background);
+        edit->background = options->backgroundRGB < 0 ? NULL : CreateSolidBrush(textEditColor(options->backgroundRGB));
+        edit->backgroundRGB = options->backgroundRGB;
+    }
+    if (edit->drawsBackground && edit->inheritedBackground) {
+        DeleteObject(edit->inheritedBackground);
+        edit->inheritedBackground = NULL;
+    }
+    if ((edit->multiline || options->cueRGB >= 0) && placeholder && *placeholder) {
         edit->attributedCue = _wcsdup(placeholder);
         edit->cueFont = makeEditFont(options->cuePixels, options->cueWeight, options->cueMonospaced);
-        edit->cueRGB = options->cueRGB;
+        edit->cueRGB = options->cueRGB >= 0 ? options->cueRGB : 0x808080;
     }
-    SendMessageW(hwnd, EM_SETCUEBANNER, TRUE, (LPARAM)placeholder);
+    if (!edit->multiline) SendMessageW(hwnd, EM_SETCUEBANNER, TRUE, (LPARAM)placeholder);
     SendMessageW(hwnd, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(0, 0));
     InvalidateRect(hwnd, NULL, TRUE);
 }

@@ -1,5 +1,6 @@
 import Foundation
 import CraControls
+import WinHost
 
 /// A Swift action emitted by the compatibility translator. The receiver is
 /// checked against the original declaring type before the method is called.
@@ -89,7 +90,7 @@ public struct NSFont: Equatable {
 public enum NSTextAlignment: Int32 { case left, center, right }
 
 public enum NSLineBreakMode {
-    case byClipping, byTruncatingTail
+    case byClipping, byTruncatingTail, byWordWrapping
 }
 
 public extension NSColor {
@@ -143,18 +144,71 @@ open class NSControl: NSView {
     public enum StateValue: Int { case off, on }
 }
 
+public enum NSFocusRingType { case `default`, none, exterior }
+
+open class NSTextFieldCell: NSObject {
+    public fileprivate(set) weak var controlView: NSView?
+    public var stringValue: String { didSet { field?.cellTextChanged() } }
+    public var font: NSFont? { didSet { field?.cellAppearanceChanged() } }
+    public var wraps = false { didSet { field?.cellAppearanceChanged() } }
+    public var usesSingleLineMode = false { didSet { field?.cellAppearanceChanged() } }
+    public var isScrollable = true { didSet { field?.cellAppearanceChanged() } }
+    public var truncatesLastVisibleLine = false { didSet { field?.needsDisplay = true } }
+    public var lineBreakMode: NSLineBreakMode = .byClipping { didSet { field?.cellAppearanceChanged() } }
+    private var field: NSTextField? { controlView as? NSTextField }
+
+    public init(textCell: String) {
+        stringValue = textCell
+        super.init()
+    }
+
+    var resolvedFont: NSFont { font ?? .systemFont(ofSize: 13) }
+    var wrapsText: Bool { !usesSingleLineMode && (wraps || lineBreakMode == .byWordWrapping) }
+    public var cellSize: NSSize { field?.fittingSize ?? measured(stringValue, using: resolvedFont) }
+    public func cellSize(forBounds bounds: NSRect) -> NSSize {
+        guard bounds.width > 0, bounds.height > 0 else { return .zero }
+        let size = field?.fittingSize(proposedWidth: bounds.width)
+            ?? measured(stringValue, using: resolvedFont, wrapWidth: wrapsText ? bounds.width : nil)
+        return NSSize(width: min(bounds.width, size.width), height: min(bounds.height, size.height))
+    }
+}
+
 open class NSTextField: NSControl {
-    private var text = ""
     private(set) var attributedLabel: NSAttributedString?
+    private var settingLabel = false
+
+    public var cell: NSTextFieldCell? = NSTextFieldCell(textCell: "") {
+        didSet {
+            if oldValue !== cell {
+                oldValue?.controlView = nil
+                if let cell, let previousOwner = cell.controlView as? NSTextField, previousOwner !== self {
+                    previousOwner.cell = nil
+                }
+                cell?.controlView = self
+                cellTextChanged()
+                cellAppearanceChanged()
+            }
+        }
+    }
+
+    public override init(frame: NSRect) {
+        super.init(frame: frame)
+        cell?.controlView = self
+    }
+
+    public required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        cell?.controlView = self
+    }
 
     public var stringValue: String {
-        get { text }
+        get { cell?.stringValue ?? "" }
         set { setLabel(newValue, attributes: nil) }
     }
 
     public var attributedStringValue: NSAttributedString {
         get {
-            attributedLabel ?? NSAttributedString(string: text, attributes: [
+            attributedLabel ?? NSAttributedString(string: stringValue, attributes: [
                 .font: resolvedFont, .foregroundColor: textColor ?? .labelColor
             ])
         }
@@ -162,18 +216,35 @@ open class NSTextField: NSControl {
     }
 
     private func setLabel(_ value: String, attributes: NSAttributedString?) {
-        let textChanged = value != text
-        guard textChanged || attributedLabel != nil || attributes != nil else { return }
+        guard let cell, value != cell.stringValue || attributedLabel != nil || attributes != nil else { return }
         attributedLabel = attributes
-        text = value
-        needsDisplay = true
-        if textChanged { nativeEditor?.setText(value) }
+        settingLabel = true
+        cell.stringValue = value
+        settingLabel = false
     }
 
-    public var font: NSFont? { didSet { needsDisplay = true; nativeEditor?.updateOptions() } }
-    public var isEditable = false { didSet { refreshNativeEditor() } }
+    fileprivate func cellTextChanged() {
+        if !settingLabel { attributedLabel = nil }
+        needsDisplay = true
+        nativeEditor?.setText(stringValue)
+    }
+
+    fileprivate func cellAppearanceChanged() {
+        needsDisplay = true
+        refreshNativeEditor()
+        nativeEditor?.updateOptions()
+    }
+
+    public var font: NSFont? {
+        get { cell?.font }
+        set { cell?.font = newValue }
+    }
+    public var isEditable = false { didSet { refreshNativeEditor(); nativeEditor?.updateOptions() } }
     public var isSelectable = false { didSet { refreshNativeEditor() } }
     public var isBordered = true { didSet { nativeEditor?.updateOptions() } }
+    public var drawsBackground = false { didSet { needsDisplay = true; nativeEditor?.updateOptions() } }
+    public var backgroundColor: NSColor? { didSet { needsDisplay = true; nativeEditor?.updateOptions() } }
+    public var focusRingType: NSFocusRingType = .default { didSet { nativeEditor?.updateOptions() } }
     public var isBezeled: Bool {
         get { isBordered }
         set { isBordered = newValue }
@@ -193,6 +264,7 @@ open class NSTextField: NSControl {
         stringValue = value
         isEditable = true
         isSelectable = true
+        drawsBackground = true
     }
 
     open var intrinsicContentSize: NSSize { fittingSize }
@@ -208,12 +280,17 @@ open class NSTextField: NSControl {
     }
 
     func refreshNativeEditor() {
-        guard isEditable || isSelectable, let window, let handle = window.nativeWindowHandle else {
+        guard cell != nil, isEditable || isSelectable, let window, let handle = window.nativeWindowHandle else {
             nativeEditor = nil
             return
         }
-        if nativeEditor?.parent != handle {
-            nativeEditor = NativeTextFieldEditor(field: self, parent: handle)
+        let mode = NativeTextFieldEditor.Mode(multiline: cell?.wrapsText == true, scrollable: cell?.isScrollable == true)
+        if nativeEditor?.parent != handle || nativeEditor?.mode != mode {
+            let selection = nativeEditor?.selection
+            if nativeEditor?.hasFocus == true { requestsNativeFocus = true }
+            nativeEditor = nil
+            nativeEditor = NativeTextFieldEditor(field: self, parent: handle, mode: mode)
+            if let selection { nativeEditor?.selection = selection }
         }
         nativeEditor?.place()
         if requestsNativeFocus && nativeEditor?.focus() == true { requestsNativeFocus = false }
@@ -258,8 +335,18 @@ open class NSTextField: NSControl {
         }
     }
     public var alignment: NSTextAlignment = .left { didSet { needsDisplay = true } }
-    public var wraps = false { didSet { needsDisplay = true } }
-    public var lineBreakMode: NSLineBreakMode = .byClipping { didSet { needsDisplay = true } }
+    public var wraps: Bool {
+        get { cell?.wraps ?? false }
+        set { cell?.wraps = newValue }
+    }
+    public var usesSingleLineMode: Bool {
+        get { cell?.usesSingleLineMode ?? false }
+        set { cell?.usesSingleLineMode = newValue }
+    }
+    public var lineBreakMode: NSLineBreakMode {
+        get { cell?.lineBreakMode ?? .byClipping }
+        set { cell?.lineBreakMode = newValue }
+    }
 
     private var resolvedFont: NSFont { font ?? .systemFont(ofSize: 13) }
 
@@ -275,7 +362,7 @@ open class NSTextField: NSControl {
             let size = NativeAttributedLine(attributedLabel, defaultFont: resolvedFont, defaultColor: textColor ?? .labelColor).size
             if !attributedLabel.string.isEmpty { return size }
         }
-        return measured(stringValue, using: resolvedFont, wrapWidth: wraps ? proposedWidth : nil)
+        return measured(stringValue, using: resolvedFont, wrapWidth: cell?.wrapsText == true ? proposedWidth : nil)
     }
 
     open override func hitTest(_ point: NSPoint) -> NSView? {
@@ -286,7 +373,8 @@ open class NSTextField: NSControl {
 extension NSTextField: NativeControlDrawing {
     fileprivate var controlAppearance: ControlAppearance {
         ControlAppearance(text: stringValue, font: resolvedFont, color: textColor ?? .labelColor,
-                          truncate: lineBreakMode == .byTruncatingTail, alignment: alignment, wraps: wraps)
+                          truncate: lineBreakMode == .byTruncatingTail || cell?.truncatesLastVisibleLine == true,
+                          alignment: alignment, wraps: cell?.wrapsText == true)
     }
 }
 
@@ -431,6 +519,16 @@ public extension NSWindow {
                   (view as? NSTextField)?.nativeEditor?.isPlaced != true,
                   (view as? NSButton)?.imagePosition != .imageOnly else { return }
             let appearance = control.controlAppearance
+            if let field = view as? NSTextField, field.drawsBackground {
+                func nativeRect(_ rect: NSRect) -> CraRect {
+                    let raw = pixels(rect)
+                    return CraRect(x: Double(raw.x), y: Double(raw.y),
+                                   width: Double(raw.width), height: Double(raw.height))
+                }
+                let color = field.backgroundColor ?? .windowBackgroundColor
+                let alpha = UInt32((max(0, min(1, color.alphaComponent * opacity)) * 255).rounded())
+                craPaintLayer(dc, nativeRect(frame), nativeRect(clip), 0, alpha << 24 | color.nativeRGB, 0, 0)
+            }
             if let value = (view as? NSTextField)?.attributedLabel {
                 NativeAttributedLine(value, defaultFont: appearance.font, defaultColor: appearance.color, scale: scale)
                     .draw(in: dc, frame: pixels(frame), clip: pixels(clip), truncateTail: appearance.truncate,

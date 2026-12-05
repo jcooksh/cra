@@ -75,6 +75,12 @@ open class NSTextView: NSView {
 }
 
 final class NativeTextFieldEditor {
+    struct Mode: Equatable {
+        let multiline: Bool
+        let scrollable: Bool
+    }
+
+    let mode: Mode
     private weak var field: NSTextField?
     private(set) var handle: OpaquePointer?
     let parent: UnsafeMutableRawPointer
@@ -84,12 +90,13 @@ final class NativeTextFieldEditor {
     private var placement: (frame: NSRect, clip: NSRect, scale: CGFloat, height: CGFloat)?
     private var optionScale: CGFloat = 0
 
-    init?(field: NSTextField, parent: UnsafeMutableRawPointer) {
+    init?(field: NSTextField, parent: UnsafeMutableRawPointer, mode: Mode) {
+        self.mode = mode
         self.parent = parent
         self.field = field
         textView.field = field
         let context = Unmanaged.passUnretained(self).toOpaque()
-        handle = craTextEditOpen(parent, { context, kind, key, flags, text in
+        handle = craTextEditOpen(parent, mode.multiline ? 1 : 0, mode.scrollable ? 1 : 0, { context, kind, key, flags, text in
             guard let context else { return 0 }
             let editor = Unmanaged<NativeTextFieldEditor>.fromOpaque(context).takeUnretainedValue()
             return MainActor.assumeIsolated { editor.receive(kind, key: key, flags: flags, text: text) ? 1 : 0 }
@@ -115,6 +122,9 @@ final class NativeTextFieldEditor {
                  fontPixels: pixels(font), fontWeight: font.weight.rawValue, monospaced: font.monospaced ? 1 : 0,
                  bordered: field.isBordered ? 1 : 0, readOnly: field.isEditable ? 0 : 1,
                  textRGB: field.textColor.map { Int32($0.nativeRGB) } ?? -1,
+                 drawsBackground: field.drawsBackground ? 1 : 0,
+                 backgroundRGB: field.backgroundColor.map { Int32($0.nativeRGB) } ?? -1,
+                 focusRing: field.focusRingType == .exterior || (field.focusRingType == .default && field.isBordered) ? 1 : 0,
                  cuePixels: pixels(cueFont), cueWeight: cueFont.weight.rawValue, cueMonospaced: cueFont.monospaced ? 1 : 0,
                  cueRGB: cueColor.map { Int32($0.nativeRGB) } ?? -1)
             craTextEditSetOptions(handle, &options)

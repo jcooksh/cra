@@ -224,10 +224,10 @@ int craMediaPlayerRead(CraMediaPlayer *player, CraMediaPlayerState *state);
 int craMediaPlayerToggle(CraMediaPlayer *player);
 typedef struct CraTextEdit CraTextEdit;
 enum CraTextEditEvent { CraTextChanged, CraTextFocused, CraTextKey, CraTextBlurred };
-/* A native Unicode single-line EDIT on the owning Cra window's UI thread. */
+/* A native Unicode EDIT on the owning Cra window's UI thread. */
 typedef int (*CraTextEditCallback)(void *context, enum CraTextEditEvent event, unsigned key,
                                    unsigned modifiers, const uint16_t *text);
-CraTextEdit *craTextEditOpen(void *parent, CraTextEditCallback callback, void *context);
+CraTextEdit *craTextEditOpen(void *parent, int multiline, int scrollable, CraTextEditCallback callback, void *context);
 void craTextEditClose(CraTextEdit *edit);
 void craTextEditPlace(CraTextEdit *edit, int x, int y, int width, int height, CraRect clip);
 int craTextEditFocus(CraTextEdit *edit);
@@ -237,6 +237,7 @@ void craTextEditSetText(CraTextEdit *edit, const uint16_t *text);
 typedef struct {
     const uint16_t *placeholder;
     int fontPixels, fontWeight, monospaced, bordered, readOnly, textRGB;
+    int drawsBackground, backgroundRGB, focusRing;
     int cuePixels, cueWeight, cueMonospaced, cueRGB;
 } CraTextEditOptions;
 void craTextEditSetOptions(CraTextEdit *edit, const CraTextEditOptions *options);

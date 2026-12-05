@@ -96,22 +96,20 @@ final class CommandTextField {
         field.isBordered = false
         field.isBezeled = false
         field.font = .systemFont(ofSize: 18, weight: .medium)
+        field.drawsBackground = false
+        field.focusRingType = .none
         #if os(Windows)
         field.textColor = .labelColor
         #else
-        field.drawsBackground = false
-        field.focusRingType = .none
         // Arc's typed text is (230,231,233) on its dark bar.
         field.textColor = NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.9, alpha: 1) : .labelColor }
         #endif
         field.placeholderAttributedString = placeholder(controller.placeholder)
         field.delegate = coordinator
         field.lineBreakMode = .byTruncatingTail
-        #if os(macOS)
         field.cell?.usesSingleLineMode = true
         field.cell?.wraps = false
         field.cell?.isScrollable = true
-        #endif
         coordinator.field = field
         coordinator.undo = FieldTypingUndo(field: field) { [weak coordinator] text in coordinator?.restoreTyped(text) }
         return field
