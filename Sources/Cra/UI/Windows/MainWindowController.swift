@@ -4037,7 +4037,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// the press is theirs. AppKit's menus keep the press that closes them, so it never reaches the window.
     private func sheetOrMenuTakes(_ event: NSEvent) -> Bool {
         pressClosedOverlayAt == event.timestamp || window?.attachedSheet != nil || NSApp.modalWindow != nil
-            || NSApp.windows.contains { $0.isVisible && NSStringFromClass(type(of: $0)) == "_NSPopoverWindow" }
+            || NSApp.windows.contains { $0.isVisible && PageDialogs.isPopover($0) }
     }
 
     /// The time of the latest press that closed another window, a popover or the command bar. A panel that closes on a

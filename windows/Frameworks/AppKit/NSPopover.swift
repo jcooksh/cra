@@ -48,6 +48,11 @@ public extension NSPopoverDelegate {
     }
 
     public var isShown: Bool { panel?.isVisible == true && !closing }
+
+    /// Reports the native popover panel to window-routing code.
+    public static func isPresenting(in window: NSWindow) -> Bool {
+        (window as? PopoverPanel)?.presentation?.isShown == true
+    }
     private var panel: PopoverPanel?
     private weak var anchor: NSView?
     private weak var owner: NSWindow?
@@ -84,6 +89,7 @@ public extension NSPopoverDelegate {
         panel.backgroundColor = .windowBackgroundColor
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = true
         panel.animationBehavior = animationBehavior
         panel.contentViewController = controller
         panel.delegate = self

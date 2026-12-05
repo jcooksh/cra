@@ -7,6 +7,14 @@ import CraCEF
 /// field or press a button through accessibility without sending pointer or keyboard events.
 @MainActor
 enum PageDialogs {
+    static func isPopover(_ window: NSWindow) -> Bool {
+        #if os(Windows)
+        NSPopover.isPresenting(in: window)
+        #else
+        NSStringFromClass(type(of: window)) == "_NSPopoverWindow"
+        #endif
+    }
+
     /// The windows, front to back. Not `NSApp.orderedWindows`: it leaves panels out, and Chrome's
     /// "Leave site?" alert is one.
     static func windows() -> [NSWindow] {
@@ -18,7 +26,7 @@ enum PageDialogs {
             // The page’s native JavaScript sheet and Chrome’s app-modal "Leave site?" alert.
             if cls == "_NSAlertPanel" { return true }
             // macOS's share picker (navigator.share), a popover from the page's view.
-            if cls == "_NSPopoverWindow" { return true }
+            if isPopover(w) { return true }
             return cls == ChromiumDialog.windowClass && w.parent.map { CraCEFRuntime.isPageWindow($0) } == true
         }
     }
@@ -59,7 +67,7 @@ enum PageDialogs {
     private static func line(_ label: String, _ w: NSWindow, page: CGRect?, window: NSWindow?) -> String {
         let cls = NSStringFromClass(type(of: w))
         let kind = w is NSColorPanel ? "colors" : cls == "RenderWidgetPopupWindow" ? "popup" : cls == "_NSAlertPanel" ? "alert"
-            : cls == "_NSPopoverWindow" ? "popover" : "chrome"
+            : isPopover(w) ? "popover" : "chrome"
         let at = PageDialogPlacement.of(w.frame, page: page, window: window?.frame ?? .zero)
         let sheetOnPageWindow = window.map { owner in
             w.isSheet && (w.sheetParent === owner || w.sheetParent?.parent === owner)
