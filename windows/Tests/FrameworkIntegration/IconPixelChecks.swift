@@ -25,6 +25,15 @@ func checkIconPixels(originalIcon: URL) -> [(Bool, String)] {
         return rep
     }
 
+    let rgba: [UInt8] = [255, 0, 0, 255, 0, 0, 127, 127, 0, 255, 0, 255, 0, 0, 0, 0]
+    guard let sample = bitmap(width: 2, height: 2), let input = sample.bitmapData else {
+        return [(false, "create bitmap round-trip fixture")]
+    }
+    for (i, byte) in rgba.enumerated() { input[i] = byte }
+    let copy = sample.representation(using: .png, properties: [:]).flatMap(NSBitmapImageRep.init(data:))
+    let exactSamples = copy?.pixelsWide == 2 && copy?.pixelsHigh == 2 &&
+        copy?.bitmapData.map { Array(UnsafeBufferPointer(start: $0, count: rgba.count)) } == rgba
+
     // An opaque, non-square source with distinct top and bottom rows.
     let opaque = makeSource(width: 96, height: 48) { context in
         context.setFillColor(blue)
@@ -80,6 +89,7 @@ func checkIconPixels(originalIcon: URL) -> [(Bool, String)] {
     let cutoutBox = opaqueBox(mark)
     let originalBox = opaqueBox(bundled)
     return [
+        (exactSamples, "native bitmap decode preserves premultiplied RGBA bytes and row order"),
         (NSBitmapImageRep(data: Data([0, 1, 2])) == nil && NSImage(contentsOfFile: "") == nil,
          "invalid file and image data produce no image representation"),
         (original.size == NSSize(width: 512, height: 512) && opaque.size == NSSize(width: 96, height: 48) &&

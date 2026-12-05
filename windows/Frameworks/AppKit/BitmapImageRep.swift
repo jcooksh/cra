@@ -20,9 +20,17 @@ public final class NSBitmapImageRep {
         self.init(bitmapDataPlanes: nil, pixelsWide: source.width, pixelsHigh: source.height,
                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32)
-        context.drawWindowsBGRA(source.windowsBGRA, width: source.width, height: source.height,
-                                in: CGRect(x: 0, y: 0, width: source.width, height: source.height))
-        guard bitmapData != nil else { return nil }
+        // Both buffers use tightly packed, top-down rows and premultiplied alpha.
+        // Copy pixels directly so drawing interpolation cannot change samples.
+        guard let destination = bitmapData else { return nil }
+        source.windowsBGRA.withUnsafeBytes { (bgra: UnsafeRawBufferPointer) in
+            for i in stride(from: 0, to: bgra.count, by: 4) {
+                destination[i] = bgra[i + 2]
+                destination[i + 1] = bgra[i + 1]
+                destination[i + 2] = bgra[i]
+                destination[i + 3] = bgra[i + 3]
+            }
+        }
     }
 
     public init?(bitmapDataPlanes planes: UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>?,
