@@ -22,7 +22,7 @@ Run them as the user signed in at the Windows desktop. The desktop runner verifi
 
 ```powershell
 $bin = './build/windows-frameworks/app'
-foreach ($test in 'CraFrameworkTests', 'CraInfoBarTests', 'CraLibraryAnimationTests') {
+foreach ($test in 'CraFrameworkTests', 'CraInfoBarTests', 'CraLibraryAnimationTests', 'CraMenuTests') {
     ./windows/Tests/run-on-desktop.ps1 -Executable "$bin/$test.exe" -ResultDirectory ./build/windows-receipts
 }
 ```
@@ -34,6 +34,7 @@ foreach ($test in 'CraFrameworkTests', 'CraInfoBarTests', 'CraLibraryAnimationTe
 | `CraFrameworkTests.exe` | The split divider and DevTools handle responded to dragging. Sidebar wheel paging, tooltip hit-testing and the SwiftUI brand mark ran. The renderer produced two-color pixels for all six Library icons and verified clipping and transparency. | [Split divider](../Sources/Cra/UI/SplitView/SplitDraggerHandleView.swift), [DevTools handle](../Sources/Cra/UI/DevToolsResizeHandle.swift), [sidebar wheel](../Sources/Cra/UI/Windows/SidebarWheel.swift), [tooltip hit test](../Sources/Cra/UI/TooltipCover.swift), [brand mark](../Sources/Cra/UI/BrandMark.swift), [Library icons](../Packages/CraCore/Sources/CraCore/LibraryRailIcons.swift) |
 | `CraInfoBarTests.exe` | The information bar drew its message and buttons, dispatched actions, and ignored releases outside a control or following capture cancellation. | [Information bar](../Sources/Cra/UI/SplitView/InfoBarStrip.swift) |
 | `CraLibraryAnimationTests.exe` | The glyph and rail views drew native pixels, produced intermediate and settled frames, and stopped an active animation when its view was removed. The test checked increasing display timestamps on the Windows UI thread and follows the machine’s Reduce Motion setting. | [Library glyph](../Sources/Cra/UI/Sidebar/LibraryGlyphView.swift), [Library rail views](../Sources/Cra/UI/Sidebar/LibraryRailIconView.swift) |
+| `CraMenuTests.exe` | The Site Control Center More popup showed the original Unicode labels, separators and disabled New Boost row. Escape cancelled it, then a click picked All Site Settings and dispatched its callback. Both native popup handles were released. | [Site Control Center More menu](../Sources/Cra/UI/SiteControlCenterMenu.swift) |
 | `CarbonCompatibilityChecks.exe` | The original keyboard service resolved keys on the active Windows layout. The original global hotkey received a registered Win32 shortcut from scoped test input and released it for reuse. | [Global shortcut](../Sources/Cra/Services/GlobalHotkey.swift), [keyboard layout](../Sources/Cra/Services/KeyboardLayoutCharacters.swift) |
 | `PowerSourceCompatibilityChecks.exe` | The original battery service read AC status and received Windows’ initial power notification. Its debug override restored the observed state when cleared. | [Power source](../Sources/Cra/Services/PowerSource.swift) |
 
@@ -41,7 +42,7 @@ The full-core run also checks original application services. The persistence cod
 
 The original sidebar transparency preference reads Windows' Transparency effects setting through a Swift/WinRT projection of `Windows.UI.ViewManagement.UISettings`. The build pins The Browser Company's generator and the Windows SDK metadata by version and SHA-256. The foreground check reads the machine's current preference, verifies the native event subscription, and exercises Cra's override and reset. [Original transparency setting](../Sources/Cra/UI/ReduceTransparency.swift), [projection build](DisplayProjection.ps1)
 
-The action and display-link selectors in these tests are translated to typed Swift callbacks during the build. The original source files are the translator inputs. The translator reports unsupported selector forms.
+The action and display-link selectors in these tests are translated to typed Swift callbacks during the build. The Windows `NSMenu` adapter supports flat popups with row enablement and explicit target-action dispatch. Submenus, menu-bar integration, shortcuts and responder-chain validation still need adapters. The original source files are the translator inputs. The translator reports unsupported selector forms.
 
 ## CraCore unit tests
 

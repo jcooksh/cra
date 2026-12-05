@@ -50,6 +50,7 @@ int craRunEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitObserve
 void craWindowClose(CraWindow *window);
 void craWindowInvalidate(CraWindow *window);
 void *craWindowHandle(CraWindow *window);
+int32_t craTrackPopupMenu(void *menu, void *owner, int32_t x, int32_t y);
 void craWindowSetTimer(CraWindow *window, unsigned milliseconds);
 void craWindowStopTimer(CraWindow *window);
 typedef struct CraDisplayLink CraDisplayLink;

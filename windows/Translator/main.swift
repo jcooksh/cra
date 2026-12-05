@@ -73,7 +73,7 @@ private func newestCopySigningSource(_ source: String, tree: SourceFileSyntax, i
     return location + translated + "\n#sourceLocation()\n"
 }
 
-/// Translate supported self-targeted controls and display links into typed
+/// Translate supported self-targeted controls, menu items and display links into typed
 /// Swift callbacks. Unsupported Objective-C entry points
 /// are reported before emitting the generated source.
 private final class CompatibilityEdits: SyntaxVisitor {
@@ -118,6 +118,12 @@ private final class CompatibilityEdits: SyntaxVisitor {
             return .skipChildren
         }
 
+        if let menu = matchMenuItemSelector(node, method: method.baseName.text) {
+            usedAttributes.insert(menu.attribute.positionAfterSkippingLeadingTrivia.utf8Offset)
+            edits.append(Edit(node, "AppKit.Selector(\(menu.owner).self) { target in target.\(method.baseName.trimmedDescription)() }"))
+            return .skipChildren
+        }
+
         guard let sequence = node.parent?.parent?.as(SequenceExprSyntax.self),
               let (targetName, _) = assignment(sequence), targetName == "action",
               sequence.elements.last?.id == node.id,
@@ -127,7 +133,7 @@ private final class CompatibilityEdits: SyntaxVisitor {
               owner.inheritanceClause?.inheritedTypes.first?.type.as(IdentifierTypeSyntax.self)?.name.text == "NSButton",
               hasSelfTarget(before: sequence, in: initializer),
               let attribute = actionAttribute(named: method.baseName.text, in: owner) else {
-            report(node, "Unsupported selector. Expected a self-targeted NSButton action or an NSView display link")
+            report(node, "Unsupported selector. Expected a self-targeted NSButton or NSMenuItem action, or an NSView display link")
             return .skipChildren
         }
 
@@ -198,6 +204,25 @@ private final class CompatibilityEdits: SyntaxVisitor {
         }
         edits.append(Edit(from: parts[0], through: parts[2], "CraWindowsFoundation.double(\(parts[0].trimmedDescription))"))
         return .visitChildren
+    }
+
+    private func matchMenuItemSelector(_ selector: MacroExpansionExprSyntax, method: String)
+        -> (owner: String, attribute: AttributeSyntax)? {
+        guard let argument = selector.parent?.as(LabeledExprSyntax.self), argument.label?.text == "action",
+              let call = selector.parent?.parent?.parent?.as(FunctionCallExprSyntax.self),
+              call.calledExpression.trimmedDescription == "super.init",
+              call.arguments.map({ $0.label?.text }) == ["title", "action", "keyEquivalent"],
+              let initializer = ancestor(InitializerDeclSyntax.self, from: Syntax(call)),
+              let owner = ancestor(ClassDeclSyntax.self, from: Syntax(initializer)),
+              owner.modifiers.contains(where: { $0.name.text == "final" }),
+              owner.inheritanceClause?.inheritedTypes.first?.type.as(IdentifierTypeSyntax.self)?.name.text == "NSMenuItem",
+              let statements = initializer.body?.statements, statements.count >= 2,
+              statements.dropLast().last?.item.as(FunctionCallExprSyntax.self)?.id == call.id,
+              let target = statements.last?.item.as(SequenceExprSyntax.self),
+              let (name, value) = assignment(target), name == "target",
+              value.as(DeclReferenceExprSyntax.self)?.baseName.text == "self",
+              let attribute = actionAttribute(named: method, in: owner) else { return nil }
+        return (owner.name.trimmedDescription, attribute)
     }
 
     private func anyObjectOperand(_ expression: ExprSyntax) -> String? {
@@ -299,7 +324,8 @@ do {
     let adaptSigning = args.first == "--adapt-newest-copy-signing"
     let extractSigning = args.first == "--extract-newest-copy-signing"
     let adaptLoopObserver = args.first == "--adapt-main-loop-observer"
-    if extractSiteKey || adaptCarbon || adaptPower || adaptSigning || extractSigning || adaptLoopObserver { args.removeFirst() }
+    let translateSelectors = args.first == "--translate-selectors"
+    if extractSiteKey || adaptCarbon || adaptPower || adaptSigning || extractSigning || adaptLoopObserver || translateSelectors { args.removeFirst() }
     guard args.count == 2 else {
         throw TranslationError(message: "Usage: translate-button-actions [mode] source.swift generated.swift")
     }

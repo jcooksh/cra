@@ -97,6 +97,11 @@ void craSetApplicationIcons(void *largeIcon, void *smallIcon) {
     if (previousSmall != applicationSmallIcon) craDestroyWindowIcon(previousSmall);
 }
 
+// TPM_RETURNCMD returns an item ID in BOOL, which Swift otherwise imports as Bool.
+int32_t craTrackPopupMenu(void *menu, void *owner, int32_t x, int32_t y) {
+    return TrackPopupMenuEx((HMENU)menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, (HWND)owner, NULL);
+}
+
 static CraHostEvent eventFor(HWND hwnd, enum CraEvent kind) {
     CraHostEvent e = {0};
     RECT client;

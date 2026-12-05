@@ -1,0 +1,4 @@
+module MenuInteractionSupport {
+    header "MenuInteractionSupport.h"
+    export *
+}

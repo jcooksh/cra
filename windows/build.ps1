@@ -132,6 +132,8 @@ if ($CheckApplication) {
                 '--adapt-power-source-import'
             } elseif ($file -eq (Join-Path $repo 'Sources/Cra/App/NewestCopy.swift')) {
                 '--adapt-newest-copy-signing'
+            } elseif ($file -eq (Join-Path $repo 'Sources/Cra/UI/SiteControlCenterMenu.swift')) {
+                '--translate-selectors'
             }
             if ($adaptation) {
                 $relative = [IO.Path]::GetRelativePath($repo, $file)
@@ -305,4 +307,24 @@ if ($IncludeTranslatedControls) {
     Copy-Item -LiteralPath $builtLibraryTest -Destination $libraryTest -Force
     Copy-CraSwiftRuntime $swift $libraryTest $appOutput
     Write-Host "Built $libraryTest with typed display links from the original Cra Library views."
+
+    $menuCheck = Join-Path $PSScriptRoot 'Tests/MenuInteraction'
+    $menuSupport = Join-Path $menuCheck 'Native'
+    $menuSupportObject = Join-Path $work 'MenuInteractionSupport.obj'
+    & $cl /nologo /c /MD /O2 /utf-8 /std:c17 "/Fo$menuSupportObject" (Join-Path $menuSupport 'MenuInteractionSupport.c')
+    $menuSource = Join-Path $repo 'Sources/Cra/UI/SiteControlCenterMenu.swift'
+    $generatedMenu = Join-Path $work 'SiteControlCenterMenu.windows.swift'
+    & $translator $menuSource $generatedMenu
+    $menuSources = @('SiteMoreMenu', 'ProtectedMedia', 'ProtectedVideos' | ForEach-Object {
+        Join-Path $repo "Packages/CraCore/Sources/CraCore/$_.swift"
+    })
+    $menuSources += (Join-Path $frameworks 'FoundationSupport/Exports.swift'), (Join-Path $frameworks 'FoundationSupport/Cookies.swift')
+    $menuSources += $generatedMenu, (Join-Path $menuCheck 'main.swift')
+    $menuTest = Join-Path $appOutput 'CraMenuTests.exe'
+    $builtMenuTest = Join-Path $work 'CraMenuTests.exe'
+    & $swift @common -I $support -I $menuSupport -whole-module-optimization -emit-executable -module-name CraMenuTests -o $builtMenuTest `
+        @menuSources @objects @frameworkObjects $menuSupportObject @system -Xlinker comctl32.lib
+    Copy-Item -LiteralPath $builtMenuTest -Destination $menuTest -Force
+    Copy-CraSwiftRuntime $swift $menuTest $appOutput
+    Write-Host "Built $menuTest from the original Site Control Center More menu."
 }
