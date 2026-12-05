@@ -1,0 +1,69 @@
+diff --git a/ui/views/controls/webview/webview.cc b/ui/views/controls/webview/webview.cc
+--- a/ui/views/controls/webview/webview.cc
++++ b/ui/views/controls/webview/webview.cc
+@@ -582,6 +582,14 @@
+ 
+ void WebView::OnWebContentsFocused(
+     content::RenderWidgetHost* render_widget_host) {
++#if BUILDFLAG(IS_WIN)
++  // The hidden browser tab and external viewport both observe the same page.
++  // Only the WebView allowed to attach the native page can acquire focus for it.
++  if (web_contents()->GetUserData(CraHostedPageKey()) &&
++      !allows_cra_hosted_page_) {
++    return;
++  }
++#endif
+   RequestFocusWithReason(FocusManager::FocusChangeReason::kFocusNativeView);
+   web_contents_focused_callbacks_.Notify(this);
+ }
+diff --git a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
+--- a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
++++ b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
+@@ -590,6 +590,21 @@
+ }
+ 
+ void DesktopWindowTreeHostWin::Activate() {
++  if (is_cra_viewport_) {
++    // A desktop Aura root embedded as WS_CHILD belongs to Cra's foreground
++    // window. Calling HWNDMessageHandler::Activate would promote the child
++    // to foreground and take activation away from the containing window.
++    const HWND child = GetHWND();
++    const HWND root = child ? ::GetAncestor(child, GA_ROOT) : nullptr;
++    if (root && root == ::GetForegroundWindow() && ::IsWindowEnabled(root) &&
++        ::IsWindowEnabled(child) && ::IsWindowVisible(child)) {
++      const HWND focused = ::GetFocus();
++      if (focused != child && !::IsChild(child, focused)) {
++        ::SetFocus(child);
++      }
++    }
++    return;
++  }
+   if (WidgetActivationDelegate::Get()) {
+     WidgetActivationDelegate::Get()->MaybeActivate(GetWidget(),
+                                                    /*activate=*/true);
+@@ -598,6 +613,11 @@
+ }
+ 
+ void DesktopWindowTreeHostWin::Deactivate() {
++  if (is_cra_viewport_) {
++    // The app transfers focus when hiding or switching its viewport. The
++    // top-level handler would activate an unrelated window in the Z order.
++    return;
++  }
+   if (WidgetActivationDelegate::Get()) {
+     WidgetActivationDelegate::Get()->Deactivate(GetWidget());
+   } else {
+@@ -606,6 +626,13 @@
+ }
+ 
+ bool DesktopWindowTreeHostWin::IsActive() const {
++  if (is_cra_viewport_) {
++    const HWND child = GetHWND();
++    const HWND focused = ::GetFocus();
++    return child && focused && ::IsWindowVisible(child) &&
++           ::GetAncestor(child, GA_ROOT) == ::GetForegroundWindow() &&
++           (focused == child || ::IsChild(child, focused));
++  }
+   if (WidgetActivationDelegate::Get()) {
+     return WidgetActivationDelegate::Get()->IsActive(GetWidget());
+   }
