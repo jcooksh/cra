@@ -12,7 +12,7 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
 @@ -7665,6 +7666,10 @@
      mojo::PendingRemote<network::mojom::URLLoaderFactory>* out_factory) {
    CHECK(content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
- 
+
 +  if (content::IsCraWindowlessPage(web_contents_getter.Run())) {
 +    return false;
 +  }
@@ -34,7 +34,7 @@ diff --git a/chrome/browser/download/chrome_download_manager_delegate.cc b/chrom
 @@ -2554,6 +2555,11 @@
      return;
    }
- 
+
 +  if (content::IsCraWindowlessPage(web_contents)) {
 +    OnCheckDownloadAllowedFailed(std::move(check_download_allowed_cb));
 +    return;
@@ -78,7 +78,7 @@ diff --git a/components/permissions/permission_manager.cc b/components/permissio
 +          content::WebContents::FromRenderFrameHost(render_frame_host))) {
 +    return content::PermissionResult(PermissionStatus::DENIED);
 +  }
- 
+
    const GURL requesting_origin =
        PermissionUtil::GetLastCommittedOriginAsURL(render_frame_host);
 diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
