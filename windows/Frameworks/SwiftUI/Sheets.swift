@@ -28,7 +28,7 @@ struct HostedSheetRequest {
 // scope's observable objects into it before evaluating its first body.
 struct InheritedSheetEnvironment<Content: View>: View {
     let content: Content
-    let objects: [ObjectIdentifier: AnyObject]
+    let inherited: EnvironmentValues
 
     var body: Never { fatalError("Inherited sheet environment is rendered by its host") }
 }

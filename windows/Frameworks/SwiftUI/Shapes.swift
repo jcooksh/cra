@@ -14,6 +14,10 @@ public struct Color: View {
         native = NSColor(red: red, green: green, blue: blue, alpha: opacity)
     }
 
+    public init(white: Double, opacity: Double = 1) {
+        self.init(red: white, green: white, blue: white, opacity: opacity)
+    }
+
     public static var white: Color { Color(red: 1, green: 1, blue: 1) }
     public static var black: Color { Color(red: 0, green: 0, blue: 0) }
     public static var clear: Color { Color(red: 0, green: 0, blue: 0, opacity: 0) }
@@ -54,12 +58,17 @@ public extension Shape {
     func stroke(_ color: Color, lineWidth: CGFloat = 1) -> ShapePaint<Self> {
         ShapePaint(shape: self, fill: color, lineWidth: lineWidth)
     }
+
+    func strokeBorder(_ color: Color, lineWidth: CGFloat = 1) -> ShapePaint<Self> {
+        ShapePaint(shape: self, fill: color, lineWidth: lineWidth, inset: lineWidth / 2)
+    }
 }
 
 public struct ShapePaint<PaintedShape: Shape>: View {
     let shape: PaintedShape
     let fill: Color
     let lineWidth: CGFloat?
+    var inset: CGFloat = 0
 
     public var body: Never { fatalError("ShapePaint is rendered by its host") }
 }

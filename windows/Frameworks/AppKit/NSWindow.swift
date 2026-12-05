@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import WinHost
 #if os(macOS)
@@ -552,7 +553,8 @@ open class NSWindow: NSResponder {
     }
 
     @MainActor func dispatchKeyboard(_ incoming: NSEvent, menuEquivalent: (NSEvent) -> Bool) -> Bool {
-        NSApplication.shared.withCurrentEvent(incoming) {
+        clearHelp()
+        return NSApplication.shared.withCurrentEvent(incoming) {
             guard let event = NSEvent.filterLocal(incoming) else { return true }
             guard event.window === self else { return false }
             return NSApplication.shared.withCurrentEvent(event) {
@@ -619,6 +621,7 @@ open class NSWindow: NSResponder {
     }
 
     @MainActor func scrollAtPointer(_ event: NSEvent) {
+        clearHelp()
         guard isVisible else { return }
         content?.layoutSubtreeIfNeeded()
         if let hit = content?.hitTest(event.locationInWindow) { hit.scrollWheel(with: event) }
@@ -680,10 +683,47 @@ open class NSWindow: NSResponder {
         return NSApplication.shared.withCurrentEvent(event) { routePointer(event) }
     }
 
+    private weak var helpView: NSView?
+    private var helpText: String?
+    private var helpRequest: DispatchWorkItem?
+    private var helpPopup: UnsafeMutableRawPointer?
+
+    @MainActor private func updateHelp(at point: NSPoint) {
+        let view = content?.helpView(at: point)
+        let text = view?.toolTip
+        guard view !== helpView || text != helpText else { return }
+        clearHelp()
+        guard let view, let text else { return }
+        helpView = view
+        helpText = text
+        let request = DispatchWorkItem { [weak self, weak view] in
+            MainActor.assumeIsolated {
+                guard let self, let view, let point = self.lastPoint,
+                      self.helpView === view, self.content?.helpView(at: point) === view,
+                      view.toolTip == text, let handle = self.displayHandle else { return }
+                let wide = Array(text.utf16) + [0]
+                self.helpPopup = wide.withUnsafeBufferPointer { craShowHelp(handle, $0.baseAddress) }
+            }
+        }
+        helpRequest = request
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500), execute: request)
+    }
+
+    private func clearHelp() {
+        helpRequest?.cancel()
+        helpRequest = nil
+        craHideHelp(helpPopup)
+        helpPopup = nil
+        helpView = nil
+        helpText = nil
+    }
+
     @MainActor private func routePointer(_ event: NSEvent) -> NSCursor {
         let point = event.locationInWindow
         content?.layoutSubtreeIfNeeded()
         let hit = content?.hitTest(point)
+        if event.type == .mouseMoved { updateHelp(at: point) }
+        else if event.type != .cursorUpdate { clearHelp() }
         let cursor = cursor(at: point)
         (heldCursor ?? cursor).set()
         refreshTracking(at: point, modifiers: event.modifierFlags,
@@ -735,6 +775,7 @@ open class NSWindow: NSResponder {
     func cancelSecondaryPointer() { secondaryPresses.removeAll() }
 
     public func resetPointer() {
+        clearHelp()
         let point = lastPoint ?? .zero
         let pressed = pressedView
         pressedView = nil

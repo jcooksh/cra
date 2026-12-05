@@ -11,6 +11,8 @@ public struct UnitPoint {
     public static let bottom = Self(verticalFraction: 0)
 }
 
+public enum ScrollIndicatorVisibility { case automatic, visible, hidden, never }
+
 public struct ScrollView<Content: View>: View {
     let content: Content
 

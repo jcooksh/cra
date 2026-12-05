@@ -114,25 +114,27 @@ public final class NSImage {
                 path.move(to: point(-arm, -arm * direction / 2))
                 path.addLine(to: point(0, arm * direction / 2))
                 path.addLine(to: point(arm, -arm * direction / 2))
-            case "arrow.right":
-                path.move(to: point(-side * 0.35, 0))
-                path.addLine(to: point(side * 0.36, 0))
-                path.move(to: point(side * 0.10, side * 0.25))
-                path.addLine(to: point(side * 0.36, 0))
-                path.addLine(to: point(side * 0.10, -side * 0.25))
+            case "arrow.right", "arrow.left":
+                let direction: CGFloat = systemSymbolName == "arrow.left" ? -1 : 1
+                path.move(to: point(-side * 0.35 * direction, 0))
+                path.addLine(to: point(side * 0.36 * direction, 0))
+                path.move(to: point(side * 0.10 * direction, side * 0.25))
+                path.addLine(to: point(side * 0.36 * direction, 0))
+                path.addLine(to: point(side * 0.10 * direction, -side * 0.25))
             case "info.circle":
                 path.addEllipse(in: rect.insetBy(dx: side * 0.12, dy: side * 0.12))
                 path.move(to: point(0, -side * 0.15))
                 path.addLine(to: point(0, side * 0.025))
                 path.move(to: point(0, side * 0.16))
                 path.addLine(to: point(0, side * 0.17))
-            case "arrow.turn.down.right":
-                path.move(to: point(-arm, arm))
-                path.addLine(to: point(-arm, -arm / 2))
-                path.addLine(to: point(arm, -arm / 2))
-                path.move(to: point(arm / 3, arm / 6))
-                path.addLine(to: point(arm, -arm / 2))
-                path.addLine(to: point(arm / 3, -arm))
+            case "arrow.turn.down.right", "arrow.turn.down.left":
+                let direction: CGFloat = systemSymbolName == "arrow.turn.down.left" ? -1 : 1
+                path.move(to: point(-arm * direction, arm))
+                path.addLine(to: point(-arm * direction, -arm / 2))
+                path.addLine(to: point(arm * direction, -arm / 2))
+                path.move(to: point(arm / 3 * direction, arm / 6))
+                path.addLine(to: point(arm * direction, -arm / 2))
+                path.addLine(to: point(arm / 3 * direction, -arm))
             case "lock.fill":
                 path.move(to: point(-arm * 0.58, 0))
                 path.addLine(to: point(-arm * 0.58, arm * 0.55))
@@ -179,6 +181,71 @@ public final class NSImage {
                 path.addEllipse(in: rect.insetBy(dx: side * 0.3, dy: side * 0.12))
                 path.move(to: point(-side * 0.38, 0))
                 path.addLine(to: point(side * 0.38, 0))
+            case "envelope", "envelope.fill":
+                let envelope = CGRect(x: rect.midX - side * 0.36, y: rect.midY - side * 0.26,
+                                      width: side * 0.72, height: side * 0.52)
+                path.addRoundedRect(in: envelope, cornerWidth: side * 0.04, cornerHeight: side * 0.04)
+                path.move(to: point(-side * 0.31, side * 0.19))
+                path.addLine(to: point(0, -side * 0.05))
+                path.addLine(to: point(side * 0.31, side * 0.19))
+            case "cursorarrow":
+                path.move(to: point(-arm, arm))
+                path.addLine(to: point(arm, -arm * 0.25))
+                path.addLine(to: point(arm * 0.20, -arm * 0.32))
+                path.addLine(to: point(arm * 0.42, -arm))
+                path.addLine(to: point(0, -arm * 1.12))
+                path.addLine(to: point(-arm * 0.23, -arm * 0.45))
+                path.addLine(to: point(-arm, -arm * 0.95))
+                path.closeSubpath()
+                context.saveGState()
+                defer { context.restoreGState() }
+                context.setFillColor((tint ?? .labelColor).cgColor)
+                context.addPath(path)
+                context.fillPath()
+                return
+            case "arrow.up.left.and.arrow.down.right":
+                for d: CGFloat in [-1, 1] {
+                    path.move(to: point(0.12 * arm * d, -0.12 * arm * d))
+                    path.addLine(to: point(arm * d, -arm * d))
+                    path.move(to: point(0.45 * arm * d, -arm * d))
+                    path.addLine(to: point(arm * d, -arm * d))
+                    path.addLine(to: point(arm * d, -0.45 * arm * d))
+                }
+            case "pin.fill":
+                path.addEllipse(in: CGRect(x: rect.midX - arm * 0.75, y: rect.midY,
+                                           width: arm * 1.5, height: arm * 1.2))
+                path.move(to: point(0, 0))
+                path.addLine(to: point(0, -arm * 1.3))
+            case "folder":
+                path.move(to: point(-arm * 1.1, -arm * 0.8))
+                path.addLine(to: point(-arm * 1.1, arm * 0.8))
+                path.addLine(to: point(-arm * 0.25, arm * 0.8))
+                path.addLine(to: point(0, arm * 0.43))
+                path.addLine(to: point(arm * 1.1, arm * 0.43))
+                path.addLine(to: point(arm * 1.1, -arm * 0.8))
+                path.closeSubpath()
+            case "computermouse.fill":
+                let body = CGRect(x: rect.midX - arm * 0.72, y: rect.midY - arm * 1.15,
+                                  width: arm * 1.44, height: arm * 2.3)
+                path.addRoundedRect(in: body, cornerWidth: arm * 0.55, cornerHeight: arm * 0.55)
+                path.move(to: point(0, arm))
+                path.addLine(to: point(0, arm * 0.28))
+            case "calendar":
+                path.addRoundedRect(in: CGRect(x: rect.midX - arm, y: rect.midY - arm,
+                                                width: arm * 2, height: arm * 2),
+                                    cornerWidth: arm * 0.18, cornerHeight: arm * 0.18)
+                path.move(to: point(-arm, arm * 0.42))
+                path.addLine(to: point(arm, arm * 0.42))
+            case "phone":
+                path.move(to: point(-arm, arm))
+                path.addQuadCurve(to: point(arm, -arm), control: point(-arm, -arm))
+            case "message":
+                path.addRoundedRect(in: CGRect(x: rect.midX - arm, y: rect.midY - arm * 0.55,
+                                                width: arm * 2, height: arm * 1.6),
+                                    cornerWidth: arm * 0.25, cornerHeight: arm * 0.25)
+                path.move(to: point(-arm * 0.55, -arm * 0.55))
+                path.addLine(to: point(-arm * 0.72, -arm))
+                path.addLine(to: point(0, -arm * 0.55))
             case "magnifyingglass":
                 let circle = NSRect(x: rect.midX - side * 0.37, y: rect.midY - side * 0.18,
                                     width: side * 0.55, height: side * 0.55)
@@ -230,7 +297,9 @@ public final class NSImage {
 
     public convenience init?(systemSymbolName: String, accessibilityDescription: String?) {
         guard ["xmark", "chevron.up", "chevron.down", "magnifyingglass", "arrow.right", "globe", "info.circle",
-               "link", "arrow.turn.down.right", "minus.circle.fill", "lock.fill"].contains(systemSymbolName) else { return nil }
+               "link", "arrow.turn.down.right", "minus.circle.fill", "lock.fill", "arrow.left", "arrow.turn.down.left",
+               "arrow.up.left.and.arrow.down.right", "envelope", "envelope.fill", "cursorarrow", "pin.fill",
+               "folder", "computermouse.fill", "calendar", "phone", "message"].contains(systemSymbolName) else { return nil }
         self.init(symbolName: systemSymbolName, description: accessibilityDescription, size: 12, stroke: 0.13)
     }
 

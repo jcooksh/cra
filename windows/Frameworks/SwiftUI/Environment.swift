@@ -8,10 +8,21 @@ public struct DismissAction {
     public func callAsFunction() { dismiss() }
 }
 
+public protocol EnvironmentKey {
+    associatedtype Value
+    static var defaultValue: Value { get }
+}
+
 public struct EnvironmentValues {
     public internal(set) var colorScheme = ColorScheme.light
     public internal(set) var dismiss = DismissAction(dismiss: {})
     var objects: [ObjectIdentifier: AnyObject] = [:]
+    var customValues: [ObjectIdentifier: Any] = [:]
+
+    public subscript<Key: EnvironmentKey>(_ key: Key.Type) -> Key.Value {
+        get { customValues[ObjectIdentifier(key)] as? Key.Value ?? key.defaultValue }
+        set { customValues[ObjectIdentifier(key)] = newValue as Any }
+    }
 }
 
 protocol HostedEnvironmentProperty {
@@ -50,6 +61,10 @@ public struct Environment<Value>: HostedEnvironmentProperty {
 }
 
 public extension View {
+    func environment<Value>(_ key: WritableKeyPath<EnvironmentValues, Value>, _ value: Value) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .environmentValue { $0[keyPath: key] = value })
+    }
+
     func environment<Object: Observable & AnyObject>(_ object: Object) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .environment(ObjectIdentifier(Object.self), object))
     }

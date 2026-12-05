@@ -210,6 +210,8 @@ int craWindowShadowPresent(void *shadow, void *host, const uint8_t *pixels,
 int craWindowShadowMove(void *shadow, void *host, int32_t margin);
 void craWindowShadowClose(void *shadow);
 int craWindowShadowIsBehind(void *shadow, void *host);
+void *craShowHelp(void *owner, const uint16_t *text);
+void craHideHelp(void *tip);
 void craPaintLayer(void *dc, CraRect rect, CraRect clip, double radius,
                    uint32_t fillARGB, uint32_t borderARGB, double borderWidth);
 #ifdef __cplusplus

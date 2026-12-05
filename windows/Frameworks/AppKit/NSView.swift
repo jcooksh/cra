@@ -48,6 +48,17 @@ open class NSView: NSResponder {
         appearance ?? superview?.effectiveAppearance ?? NSApplication.shared.effectiveAppearance
     }
     #endif
+    public var toolTip: String?
+
+    func helpView(at point: NSPoint) -> NSView? {
+        guard !isHidden, visibleRect.contains(convert(point, from: nil)) else { return nil }
+        for child in subviews.reversed() {
+            if let target = child.helpView(at: point) { return target }
+            if child.hitTest(convert(point, from: nil)) != nil { break }
+        }
+        return toolTip?.isEmpty == false ? self : nil
+    }
+
     public var clipsToBounds = false { didSet { setNeedsDisplay(bounds) } }
     public var autoresizesSubviews = true
     public var autoresizingMask: AutoresizingMask = []

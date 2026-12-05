@@ -1708,3 +1708,58 @@ void craTextEditSelectAllAtStart(CraTextEdit *edit) {
     SendMessageW(edit->hwnd, EM_SETSEL, GetWindowTextLengthW(edit->hwnd), 0);
     SendMessageW(edit->hwnd, EM_SCROLLCARET, 0, 0);
 }
+
+static LRESULT CALLBACK releaseHelpText(HWND tip, UINT message, WPARAM wparam, LPARAM lparam,
+                                      UINT_PTR id, DWORD_PTR ref) {
+    if (message == WM_NCDESTROY) {
+        RemoveWindowSubclass(tip, releaseHelpText, id);
+        void *text = RemovePropW(tip, L"CraHelpText");
+        LRESULT result = DefSubclassProc(tip, message, wparam, lparam);
+        free(text);
+        return result;
+    }
+    return DefSubclassProc(tip, message, wparam, lparam);
+}
+
+// One tracked tooltip per host, created on the same UI thread as its owner.
+void *craShowHelp(void *rawOwner, const uint16_t *text) {
+    HWND owner = rawOwner;
+    if (!owner || !text || !text[0] || GetForegroundWindow() != owner) return NULL;
+    POINT cursor;
+    if (!GetCursorPos(&cursor) || GetAncestor(WindowFromPoint(cursor), GA_ROOT) != owner) return NULL;
+    const INITCOMMONCONTROLSEX controls = { .dwSize = sizeof(controls), .dwICC = ICC_TAB_CLASSES };
+    if (!InitCommonControlsEx(&controls)) return NULL;
+    HWND tip = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, TOOLTIPS_CLASSW, NULL,
+                               WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP, CW_USEDEFAULT, CW_USEDEFAULT,
+                               CW_USEDEFAULT, CW_USEDEFAULT, owner, NULL, GetModuleHandleW(NULL), NULL);
+    if (!tip) return NULL;
+    wchar_t *copy = _wcsdup((const wchar_t *)text);
+    if (!copy || !SetPropW(tip, L"CraHelpText", copy)) {
+        free(copy);
+        DestroyWindow(tip);
+        return NULL;
+    }
+
+    if (!SetWindowSubclass(tip, releaseHelpText, 1, 0)) {
+        RemovePropW(tip, L"CraHelpText");
+        free(copy);
+        DestroyWindow(tip);
+        return NULL;
+    }
+    // The hosted process may use Comctl32 v5, whose tooltip rejects the v6 structure size.
+    TOOLINFOW tool = { .cbSize = TTTOOLINFOW_V2_SIZE, .uFlags = TTF_IDISHWND | TTF_TRACK | TTF_ABSOLUTE,
+                      .hwnd = owner, .uId = (UINT_PTR)owner, .lpszText = copy };
+    if (!SendMessageW(tip, TTM_ADDTOOLW, 0, (LPARAM)&tool)) {
+        DestroyWindow(tip);
+        return NULL;
+    }
+    SendMessageW(tip, TTM_SETMAXTIPWIDTH, 0, MulDiv(360, GetDpiForWindow(owner), 96));
+    SendMessageW(tip, TTM_TRACKPOSITION, 0, MAKELPARAM(cursor.x + 12, cursor.y + 20));
+    SendMessageW(tip, TTM_TRACKACTIVATE, TRUE, (LPARAM)&tool);
+    return tip;
+}
+
+void craHideHelp(void *rawTip) {
+    HWND tip = rawTip;
+    if (tip && GetPropW(tip, L"CraHelpText")) DestroyWindow(tip);
+}

@@ -26,38 +26,55 @@ enum SettingsMetrics {
 /// Arc's Settings colours as they read in its window captures (raw Display P3 bytes, dark and light). The
 /// window follows the system appearance. Victor (12 Nov 2026): not Arc's navy; the window keeps the
 /// system's window colour Cra's Settings had before, with the cards and hairlines laid over it as before.
+#if os(Windows)
+@MainActor
+#endif
 enum SettingsPalette {
     private static func p3(_ r: Int, _ g: Int, _ b: Int) -> NSColor {
         NSColor(displayP3Red: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1)
     }
     private static func dynamic(dark: NSColor, light: NSColor) -> NSColor {
+        #if os(Windows)
+        NSApplication.shared.effectiveAppearance.name == .darkAqua ? dark : light
+        #else
         NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light }
+        #endif
     }
     private static func white(_ a: CGFloat) -> NSColor { NSColor.white.withAlphaComponent(a) }
     private static func black(_ a: CGFloat) -> NSColor { NSColor.black.withAlphaComponent(a) }
 
-    static let window = NSColor.windowBackgroundColor
+    static var window: NSColor { NSColor.windowBackgroundColor }
     /// The hairline under the tabs.
-    static let tabLine = dynamic(dark: white(0.08), light: black(0.08))
-    static let card = dynamic(dark: white(0.05), light: white(0.6))
+    static var tabLine: NSColor { dynamic(dark: white(0.08), light: black(0.08)) }
+    static var card: NSColor { dynamic(dark: white(0.05), light: white(0.6)) }
     /// Card border and the hairlines between rows.
-    static let hairline = dynamic(dark: white(0.1), light: black(0.1))
-    static let selectedTab = dynamic(dark: white(0.1), light: p3(255, 255, 255))
-    static let selectedTabBorder = dynamic(dark: white(0.12), light: p3(255, 255, 255))
+    static var hairline: NSColor { dynamic(dark: white(0.1), light: black(0.1)) }
+    static var selectedTab: NSColor { dynamic(dark: white(0.1), light: p3(255, 255, 255)) }
+    static var selectedTabBorder: NSColor { dynamic(dark: white(0.12), light: p3(255, 255, 255)) }
     /// A chosen row of a list (the profiles).
-    static let selectedRow = dynamic(dark: white(0.1), light: black(0.06))
-    static let switchOff = dynamic(dark: white(0.22), light: p3(224, 224, 224))
-    static let knobOn = dynamic(dark: p3(223, 235, 255), light: p3(255, 255, 255))
-    static let knobOff = dynamic(dark: p3(200, 200, 205), light: p3(255, 255, 255))
+    static var selectedRow: NSColor { dynamic(dark: white(0.1), light: black(0.06)) }
+    static var switchOff: NSColor { dynamic(dark: white(0.22), light: p3(224, 224, 224)) }
+    static var knobOn: NSColor { dynamic(dark: p3(223, 235, 255), light: p3(255, 255, 255)) }
+    static var knobOff: NSColor { dynamic(dark: p3(200, 200, 205), light: p3(255, 255, 255)) }
 }
 
+#if os(Windows)
+@MainActor
+#endif
 extension Color {
     /// Arc's blue (a chosen tab, a switch that is on): the system's own.
-    static let settingsBlue = Color(nsColor: .systemBlue)
-    static let settingsWindow = Color(nsColor: SettingsPalette.window)
-    static let settingsHairline = Color(nsColor: SettingsPalette.hairline)
+    static var settingsBlue: Color {
+        #if os(Windows)
+        Color(nsColor: .linkColor)
+        #else
+        Color(nsColor: .systemBlue)
+        #endif
+    }
+    static var settingsWindow: Color { Color(nsColor: SettingsPalette.window) }
+    static var settingsHairline: Color { Color(nsColor: SettingsPalette.hairline) }
 }
 
+#if !os(Windows)
 /// Arc's switch: 36 × 16 pt, a round knob 3 pt inside the track.
 struct SettingsSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -83,6 +100,11 @@ struct SettingsSwitchStyle: ToggleStyle {
 extension ToggleStyle where Self == SettingsSwitchStyle {
     static var arcSwitch: SettingsSwitchStyle { SettingsSwitchStyle() }
 }
+#else
+extension CheckboxToggleStyle {
+    static var arcSwitch: Self { .checkbox }
+}
+#endif
 
 private extension View {
     /// Arc's card: a 1 pt hairline round a slightly lighter fill, 5.5 pt corners.
@@ -165,7 +187,9 @@ struct SettingsPictureFrame<Content: View>: View {
             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             .padding(3)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white))
+            #if !os(Windows)
             .accessibilityHidden(true)
+            #endif
     }
 }
 
@@ -435,59 +459,10 @@ struct SettingsTileRow: View {
                 Text(title).font(.system(size: 13))
             }
         } trailing: {
-            Toggle(title, isOn: $isOn).toggleStyle(.arcSwitch).labelsHidden()
+            Toggle(title, isOn: $isOn)
+                .toggleStyle(.arcSwitch).labelsHidden()
         }
         .settingsSearchTarget(title)
-    }
-}
-
-/// Settings ▸ Pages ▸ Margin (Ideas #366): a slider over PageMargin.range in whole points, its value beside it.
-/// The window follows while it moves. Greyed while Edge to edge is on, which takes the margin away.
-struct SettingsMarginSlider: View {
-    @Binding var margin: Double
-    var enabled = true
-
-    var body: some View {
-        SettingsPointsSlider("Margin", value: $margin, range: PageMargin.range, clamp: PageMargin.clamped,
-                             enabled: enabled, disabledValue: 0)
-    }
-}
-
-/// A slider in whole points with its value beside it: Settings ▸ Pages ▸ Margin, Settings ▸ Tabs ▸ Tab height and
-/// Text size. What it shows and sets is `clamp`ed, so a stored value outside `range` shows as the nearest one.
-struct SettingsPointsSlider: View {
-    let label: String
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    let clamp: (Double) -> Double
-    var enabled = true
-    /// What it reads while greyed (Margin: Edge to edge's 0 pt).
-    var disabledValue: Double?
-
-    init(_ label: String, value: Binding<Double>, range: ClosedRange<Double>, clamp: @escaping (Double) -> Double,
-         enabled: Bool = true, disabledValue: Double? = nil) {
-        self.label = label
-        self._value = value
-        self.range = range
-        self.clamp = clamp
-        self.enabled = enabled
-        self.disabledValue = disabledValue
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Slider(value: Binding(get: { clamp(value) }, set: { value = clamp($0) }), in: range, step: 1) { Text(label) }
-                .labelsHidden()
-                .controlSize(.small)
-                .frame(width: 120)
-            Text("\(Int(enabled ? clamp(value) : disabledValue ?? clamp(value))) pt")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 32, alignment: .trailing)
-        }
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.5)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -506,23 +481,26 @@ extension EnvironmentValues {
 extension View {
     /// A row Settings search can go to by its title (SettingsEntry.target): its pane's scroll view finds it by
     /// this anchor, and it lights up while it is the one picked.
-    func settingsSearchTarget(_ title: String) -> some View { modifier(SettingsSearchTarget(title: title)) }
+    func settingsSearchTarget(_ title: String) -> some View { SettingsSearchTarget(title: title, content: self) }
 }
 
 /// What a row's anchor in its pane's scroll view is called (SwiftUI `.id`), so a picked result can be scrolled to.
 private func settingsSearchAnchor(_ title: String) -> String { "settings-row:" + title }
 
-private struct SettingsSearchTarget: ViewModifier {
+private struct SettingsSearchTarget<Content: View>: View {
     let title: String
+    let content: Content
     @Environment(\.settingsHighlight) private var highlight
 
-    func body(content: Content) -> some View {
+    var body: some View {
         let lit = highlight == title
         content
             .background {
                 RoundedRectangle(cornerRadius: SettingsMetrics.cardCorner, style: .continuous)
                     .fill(Color.settingsBlue.opacity(lit ? 0.18 : 0))
+                    #if !os(Windows)
                     .animation(.easeOut(duration: lit ? 0.15 : 0.6), value: lit)
+                    #endif
             }
             .id(settingsSearchAnchor(title))
     }
@@ -545,7 +523,11 @@ struct SettingsScrollView<Content: View>: View {
         guard let highlight else { return }
         // After the pane has laid out its rows: a tab switch and the scroll come in one go otherwise.
         DispatchQueue.main.async {
+            #if os(Windows)
+            proxy.scrollTo(settingsSearchAnchor(highlight), anchor: .center)
+            #else
             withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(settingsSearchAnchor(highlight), anchor: .center) }
+            #endif
         }
     }
 }

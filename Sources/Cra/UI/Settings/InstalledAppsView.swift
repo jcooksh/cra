@@ -17,11 +17,15 @@ struct InstalledAppsView: View {
                 }
                 Spacer(minLength: 8)
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 15, weight: .light)).frame(width: 32, height: 32).contentShape(Rectangle())
+                    Image(systemName: "xmark").font(.system(size: 15, weight: .light)).frame(width: 32, height: 32)
+                        #if !os(Windows)
+                        .contentShape(Rectangle())
+                        #endif
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .help("Close")
+                .accessibilityLabel("Close")
                 .keyboardShortcut(.cancelAction)
                 .padding(.leading, 24)
             }
@@ -67,8 +71,12 @@ struct InstalledAppsView: View {
             Button("Open") { installed.open(app) }
             Button { installed.remove(app) } label: {
                 Image(systemName: "minus.circle.fill").font(.system(size: 13))
+                    #if os(Windows)
+                    .foregroundStyle(.secondary)
+                    #else
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(.background, .secondary)
+                    #endif
             }
             .buttonStyle(.plain)
             .help("Remove the app")

@@ -58,7 +58,7 @@ public struct Selector: Equatable {
 }
 
 public struct NSFont: Equatable {
-    public enum Weight: Int32 { case light = 300, regular = 400, medium = 500, semibold = 600, bold = 700 }
+    public enum Weight: Int32 { case light = 300, regular = 400, medium = 500, semibold = 600, bold = 700, heavy = 800, black = 900 }
     public static func systemFontSize(for size: NSControl.ControlSize) -> CGFloat {
         switch size {
         case .mini: return 9
@@ -300,6 +300,7 @@ open class NSButton: NSControl {
     public func setButtonType(_ type: ButtonType) { buttonType = type; needsDisplay = true }
 
     public var title = "" { didSet { needsDisplay = true } }
+    public var showsTitle = true { didSet { needsDisplay = true } }
     public var bezelStyle: BezelStyle = .push { didSet { needsDisplay = true } }
     public var isBordered = true { didSet { needsDisplay = true } }
     public var image: NSImage? { didSet { needsDisplay = true } }
@@ -316,7 +317,7 @@ open class NSButton: NSControl {
 
     open override var fittingSize: NSSize {
         if imagePosition == .imageOnly { return image?.size ?? .zero }
-        let textSize = measured(title, using: buttonFont)
+        let textSize = measured(showsTitle ? title : "", using: buttonFont)
         if buttonType == .switch {
             return NSSize(width: textSize.width + 20, height: max(15, textSize.height))
         }
@@ -381,7 +382,7 @@ extension NSButton: NativeControlDrawing {
         let nativeButton: CraControlButton
         if buttonType == .switch { nativeButton = state == .on ? CraCheckedCheckbox : CraCheckbox }
         else { nativeButton = isBordered ? CraPushButton : CraNotAButton }
-        return ControlAppearance(text: title, font: buttonFont, color: color, alignment: buttonType == .switch ? .left : .center,
+        return ControlAppearance(text: showsTitle ? title : "", font: buttonFont, color: color, alignment: buttonType == .switch ? .left : .center,
                                  button: nativeButton, pressed: pressed,
                                  closeIcon: imagePosition == .imageOnly && image?.systemSymbolName == "xmark",
                                  enabled: isEnabled)

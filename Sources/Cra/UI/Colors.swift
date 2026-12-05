@@ -10,6 +10,22 @@ extension Color {
     init(_ c: RGB) { self.init(.sRGB, red: c.r, green: c.g, blue: c.b, opacity: 1) }
 }
 
+#if os(Windows)
+extension NSColor {
+    init(hex: String) {
+        let c = HexColor.components(hex) ?? (0.5, 0.5, 0.5)
+        self.init(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1)
+    }
+
+    init(_ c: RGB, alpha: CGFloat = 1) {
+        self.init(srgbRed: c.r, green: c.g, blue: c.b, alpha: alpha)
+    }
+
+    init(displayP3 c: RGB, alpha: CGFloat = 1) {
+        self.init(displayP3Red: c.r, green: c.g, blue: c.b, alpha: alpha)
+    }
+}
+#else
 extension NSColor {
     convenience init(hex: String) {
         let c = HexColor.components(hex) ?? (0.5, 0.5, 0.5)
@@ -25,3 +41,4 @@ extension NSColor {
         self.init(displayP3Red: c.r, green: c.g, blue: c.b, alpha: alpha)
     }
 }
+#endif

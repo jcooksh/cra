@@ -19,6 +19,21 @@ public struct NSColor: Equatable, Sendable {
         self.init(red: srgbRed, green: green, blue: blue, alpha: alpha)
     }
 
+    public init(displayP3Red red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
+        func linear(_ value: CGFloat) -> CGFloat {
+            let unit = Self.unit(value)
+            return unit <= 0.04045 ? unit / 12.92 : pow((unit + 0.055) / 1.055, 2.4)
+        }
+        func gamma(_ value: CGFloat) -> CGFloat {
+            let unit = Self.unit(value)
+            return unit <= 0.0031308 ? 12.92 * unit : 1.055 * pow(unit, 1 / 2.4) - 0.055
+        }
+        let r = linear(red), g = linear(green), b = linear(blue)
+        self.init(red: gamma(1.22494 * r - 0.22494 * g),
+                  green: gamma(-0.04206 * r + 1.04206 * g),
+                  blue: gamma(-0.01964 * r - 0.07864 * g + 1.09828 * b), alpha: alpha)
+    }
+
     public init(white: CGFloat, alpha: CGFloat) { self.init(red: white, green: white, blue: white, alpha: alpha) }
     public init(cgColor: CGColor) { self.init(red: cgColor.red, green: cgColor.green, blue: cgColor.blue, alpha: cgColor.alpha) }
     public var cgColor: CGColor { CGColor(red: red, green: green, blue: blue, alpha: alpha) }

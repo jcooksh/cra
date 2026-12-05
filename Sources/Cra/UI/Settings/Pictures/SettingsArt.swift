@@ -1,5 +1,16 @@
 import SwiftUI
 
+/// The pictures on Settings rows for settings that change how Cra looks (see SettingsArt.swift
+/// for the parts).
+enum SettingsArt {
+    /// Favicon colours for made-up tabs.
+    static let blue = Color(hex: "#4285F4")
+    static let red = Color(hex: "#EA4335")
+    static let yellow = Color(hex: "#FBBC05")
+    static let green = Color(hex: "#34A853")
+    static let purple = Color(hex: "#9B51E0")
+}
+
 // The parts Settings pictures are drawn from. A setting that changes how Cra looks carries a
 // picture the way Arc's Max pane does (an 88×56 drawing on a pastel, in a white frame): a few
 // parts of a browser window put together to show the change. Pictures keep their colours in dark mode,

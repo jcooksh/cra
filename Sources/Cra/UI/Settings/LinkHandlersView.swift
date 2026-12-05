@@ -29,11 +29,15 @@ struct LinkHandlersView: View {
                 }
                 Spacer(minLength: 8)
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 15, weight: .light)).frame(width: 32, height: 32).contentShape(Rectangle())
+                    Image(systemName: "xmark").font(.system(size: 15, weight: .light)).frame(width: 32, height: 32)
+                        #if !os(Windows)
+                        .contentShape(Rectangle())
+                        #endif
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .help("Close")
+                .accessibilityLabel("Close")
                 .keyboardShortcut(.cancelAction)
                 .padding(.leading, 24)
             }
@@ -91,8 +95,12 @@ struct LinkHandlersView: View {
             Spacer(minLength: 8)
             Button { remove(site, in: group) } label: {
                 Image(systemName: "minus.circle.fill").font(.system(size: 13))
+                    #if os(Windows)
+                    .foregroundStyle(.secondary)
+                    #else
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(.background, .secondary)
+                    #endif
             }
             .buttonStyle(.plain)
             .help(site.blocked ? "Let it ask again" : "Stop it opening these links")
@@ -120,7 +128,11 @@ struct LinkHandlersView: View {
 
     /// Every profile's sites, Default first. Empty on an engine without the list (CEF, or before #1103).
     static func groups(store: SidebarStore) -> [Group] {
+        #if os(Windows)
+        guard CraCEFRuntime.supportsLinkHandlers else { return [] }
+        #else
         guard CraCEFRuntime.responds(to: NSSelectorFromString("linkHandlersForProfile:")) else { return [] }
+        #endif
         let profiles: [(UUID?, String?)] = [(nil, nil)] + store.profiles.map { ($0.id, ExtensionStore.profilePath($0.directoryName)) }
         return profiles.compactMap { id, path in
             let sites = LinkHandlerSites.ordered(CraCEFRuntime.linkHandlers(forProfile: path).compactMap(LinkHandlerSites.Site.init(row:)))
@@ -131,7 +143,11 @@ struct LinkHandlersView: View {
     }
 
     static func remove(_ site: LinkHandlerSites.Site, profilePath: String?) -> Bool {
+        #if os(Windows)
+        guard CraCEFRuntime.supportsLinkHandlers else { return false }
+        #else
         guard CraCEFRuntime.responds(to: NSSelectorFromString("removeLinkHandler:url:blocked:profilePath:")) else { return false }
+        #endif
         let removed = CraCEFRuntime.removeLinkHandler(site.scheme, url: site.url, blocked: site.blocked, profilePath: profilePath)
         CraLog.note("link handlers: \(removed ? "removed" : "couldn't remove") \(site.host) for \(site.scheme):\(site.blocked ? " (turned down)" : "")")
         return removed

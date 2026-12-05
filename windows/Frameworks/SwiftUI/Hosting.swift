@@ -141,6 +141,31 @@ private final class HostingShapeView: NSView {
     }
 }
 
+private final class HostingShadowView: NSView {
+    var color = NSColor.clear
+    var radius: CGFloat = 0
+    var offset = CGSize.zero
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    @MainActor override func draw(_ dirtyRect: NSRect) {
+        guard radius.isFinite, !bounds.isEmpty, color.alpha > 0,
+              let context = NSGraphicsContext.current?.cgContext else { return }
+        let steps = radius > 0 ? min(12, max(2, Int(ceil(min(radius, 12))))) : 1
+        let base = bounds.offsetBy(dx: offset.width, dy: -offset.height)
+        for step in (0..<steps).reversed() {
+            let spread = radius * CGFloat(step) / CGFloat(steps)
+            let rect = base.insetBy(dx: -spread, dy: -spread)
+            let rounded = max(0, min(rect.width / 2, rect.height / 2, spread + radius / 2))
+            let path = CGPath(roundedRect: rect, cornerWidth: rounded, cornerHeight: rounded, transform: nil)
+            let alpha = 1 - pow(1 - color.alpha, 1 / CGFloat(steps))
+            context.setFillColor(color.withAlphaComponent(alpha).cgColor)
+            context.addPath(path)
+            context.fillPath()
+        }
+    }
+}
+
 private final class HostedMount {
     private let buttonTarget = HostingButtonTarget()
     private(set) var view: NSView?
@@ -205,21 +230,30 @@ private final class HostedMount {
             let size = (view as? HostingStackView)?.fittingSize(proposedWidth: frame.width) ?? view.fittingSize
             if !expands(horizontal: true) {
                 let width = min(frame.width, size.width)
-                if description.alignment == .top { frame.origin.x += (frame.width - width) / 2 }
+                if description.alignment == .top || description.alignment == .bottom { frame.origin.x += (frame.width - width) / 2 }
+                else if description.alignment == .trailing { frame.origin.x += frame.width - width }
                 frame.size.width = width
             }
             if !expands(horizontal: false) {
                 let height = min(frame.height, size.height)
                 let remaining = frame.height - height
                 switch description.alignment {
-                case .leading: frame.origin.y += remaining / 2
+                case .leading, .trailing: frame.origin.y += remaining / 2
                 case .top, .topLeading: frame.origin.y += remaining
                 case .center, .bottom: break
                 }
                 frame.size.height = height
             }
         }
-        view?.frame = frame
+        let unscaled = frame.size
+        let scale = description.scale.isFinite ? max(0, description.scale) : 1
+        frame = frame.insetBy(dx: frame.width * (1 - scale) / 2, dy: frame.height * (1 - scale) / 2)
+        frame.origin.x += description.offset.x
+        frame.origin.y -= description.offset.y
+        if let view {
+            view.frame = frame
+            if view.bounds.size != unscaled { view.bounds.size = unscaled }
+        }
         applyClip()
         (view as? HostingTextField)?.scheduleFocusUpdate()
     }
@@ -262,6 +296,7 @@ private final class HostedMount {
         case .picker(let picker):
             let view = self.view as? HostingButton ?? HostingButton()
             view.title = picker.title
+            view.showsTitle = true
             view.image = nil
             view.imagePosition = .noImage
             view.contentTintColor = nil
@@ -280,17 +315,26 @@ private final class HostedMount {
             mount(view, in: parent)
         case .divider:
             mount(view as? HostingDivider ?? HostingDivider(), in: parent)
-        case .overlay(let base, let accessory):
-            renderLayered(base, accessory: accessory, behind: false, parent: parent, disabled: isDisabled)
+        case .overlay(let base, let accessory, let alignment):
+            renderLayered(base, accessory: accessory, behind: false, alignment: alignment, parent: parent, disabled: isDisabled)
         case .background(let base, let accessory):
-            renderLayered(base, accessory: accessory, behind: true, parent: parent, disabled: isDisabled)
+            renderLayered(base, accessory: accessory, behind: true, alignment: .center, parent: parent, disabled: isDisabled)
         case .shape(let shape):
             let view = self.view as? HostingShapeView ?? HostingShapeView()
             view.shape = shape
             mount(view, in: parent)
-        case .scroll(let content, let coordinator):
+        case .shadow(let color, let radius, let offset):
+            let view = self.view as? HostingShadowView ?? HostingShadowView()
+            view.color = color
+            view.radius = radius
+            view.offset = offset
+            view.needsDisplay = true
+            mount(view, in: parent)
+        case .scroll(let content, let coordinator, let indicators):
             let view = self.view as? HostingScrollView ?? HostingScrollView(frame: .zero)
             mount(view, in: parent)
+            view.hasVerticalScroller = indicators != .hidden && indicators != .never
+            view.autohidesScrollers = indicators != .visible
             view.render(content, disabled: isDisabled)
             coordinator?.target = view
         case .section(let title, let child):
@@ -315,6 +359,7 @@ private final class HostedMount {
             }
             view.controlSize = description?.controlSize ?? .regular
             view.isBordered = description?.borderless != true
+            view.showsTitle = description?.hidesButtonTitle != true
             view.isEnabled = !isDisabled
             view.setButtonType(checked == nil ? .momentaryPushIn : .switch)
             view.state = checked == true ? .on : .off
@@ -330,6 +375,8 @@ private final class HostedMount {
         case .spacer, nil:
             mount(nil, in: parent)
         }
+        view?.toolTip = description?.help
+        view?.alphaValue = description?.opacity ?? 1
     }
 
     private func applyClip() {
@@ -355,11 +402,11 @@ private final class HostedMount {
         }
     }
 
-    private func renderLayered(_ content: HostedPresentation?, accessory: HostedPresentation?, behind: Bool,
+    private func renderLayered(_ content: HostedPresentation?, accessory: HostedPresentation?, behind: Bool, alignment: Alignment,
                                parent: NSView, disabled: Bool) {
         let view = self.view as? HostingOverlayView ?? HostingOverlayView()
         mount(view, in: parent)
-        view.render(content, accessory: accessory, behind: behind, disabled: disabled)
+        view.render(content, accessory: accessory, behind: behind, alignment: alignment, disabled: disabled)
     }
 
     private func renderStack(_ stack: HostedStack, children: [HostedChild], parent: NSView, disabled: Bool) {
@@ -381,9 +428,11 @@ private final class HostingOverlayView: NSView {
     private let base = HostedMount()
     private let overlay = HostedMount()
     private var drawsBehind = false
+    private var alignment = Alignment.center
 
-    func render(_ content: HostedPresentation?, accessory: HostedPresentation?, behind: Bool, disabled: Bool) {
+    func render(_ content: HostedPresentation?, accessory: HostedPresentation?, behind: Bool, alignment: Alignment, disabled: Bool) {
         drawsBehind = behind
+        self.alignment = alignment
         base.render(content, in: self, disabled: disabled)
         overlay.render(accessory, in: self, disabled: disabled)
         let front = behind ? base.view : overlay.view
@@ -411,7 +460,19 @@ private final class HostingOverlayView: NSView {
         let ideal = overlay.minimumSize(horizontal: false, proposedWidth: bounds.width)
         let width = overlay.expands(horizontal: true) ? bounds.width : min(bounds.width, ideal.width)
         let height = overlay.expands(horizontal: false) ? bounds.height : min(bounds.height, ideal.height)
-        overlay.place(in: NSRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height))
+        let x: CGFloat
+        let y: CGFloat
+        switch alignment {
+        case .leading, .topLeading: x = bounds.minX
+        case .trailing: x = bounds.maxX - width
+        default: x = bounds.midX - width / 2
+        }
+        switch alignment {
+        case .bottom: y = bounds.minY
+        case .top, .topLeading: y = bounds.maxY - height
+        default: y = bounds.midY - height / 2
+        }
+        overlay.place(in: NSRect(x: x, y: y, width: width, height: height))
     }
 }
 
@@ -543,12 +604,17 @@ private final class HostingStackView: NSView {
                 let ideal = child.minimumSize(horizontal: false, proposedWidth: bounds.width)
                 let width = child.expands(horizontal: true) ? bounds.width : ideal.width
                 let height = child.expands(horizontal: false) ? bounds.height : ideal.height
-                let x = alignment == .leading || alignment == .topLeading ? bounds.minX : bounds.midX - width / 2
+                let x: CGFloat
+                switch alignment {
+                case .leading, .topLeading: x = bounds.minX
+                case .trailing: x = bounds.maxX - width
+                default: x = bounds.midX - width / 2
+                }
                 let y: CGFloat
                 switch alignment {
                 case .bottom: y = bounds.minY
                 case .top, .topLeading: y = bounds.maxY - height
-                case .center, .leading: y = bounds.midY - height / 2
+                case .center, .leading, .trailing: y = bounds.midY - height / 2
                 }
                 child.place(in: NSRect(x: x, y: y, width: width, height: height))
             }
@@ -647,6 +713,7 @@ open class NSHostingView<Content: View>: NSView {
 
     @MainActor open override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        state.updateSubscriptions(attached: window != nil)
         state.updateVisibility(window != nil)
         if window == nil { updateSheets() }
         else { scheduleSheetUpdate() }
@@ -721,6 +788,7 @@ open class NSHostingView<Content: View>: NSView {
             }
         }
         state.finishUpdate()
+        state.updateSubscriptions(attached: window != nil)
         mounted.render(description, in: self)
         needsLayout = true
         needsDisplay = true

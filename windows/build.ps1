@@ -40,6 +40,7 @@ if ($CheckApplication -and $BuildApplication) {
     throw 'Choose either -CheckApplication or -BuildApplication.'
 }
 $application = $CheckApplication -or $BuildApplication
+$linksPaneProofEnabled = $FullCore -and $IncludeTranslatedControls
 if ($application -and $IncludeTranslatedControls) {
     throw 'The original application and translated-control harness are separate builds.'
 }
@@ -132,6 +133,11 @@ if ($FullCore) {
     $loopSource = (Get-Item -LiteralPath (Join-Path $repo 'Sources/Cra/Perf/MainLoopObserver.swift')).FullName
     $loopObserver = Join-Path $work 'MainLoopObserver.windows.swift'
     & $TranslatorExecutable --adapt-main-loop-observer $loopSource $loopObserver
+}
+
+if ($linksPaneProofEnabled) {
+    $common += '-I', (Join-Path $frameworks 'CraCEF/Transport/include'), '-I', (Join-Path $frameworks 'CraCEF/HostedStartup')
+    Build-Framework 'CraCEF'
 }
 
 if ($application) {
@@ -259,11 +265,11 @@ $nativeSources = @(
 if ($FullCore) {
     $nativeSources += @{ Directory = (Join-Path $frameworks 'IOKitPowerSources/Native'); File = 'PowerSource.c'; Standard = '/std:c17' }
 }
+if ($BuildApplication -or $linksPaneProofEnabled) {
+    $nativeSources += @{ Directory = (Join-Path $frameworks 'CraCEF/Transport'); File = 'CraCefTransport.cpp'; Standard = '/std:c++17' }
+}
 if ($BuildApplication) {
-    $nativeSources += @(
-        @{ Directory = (Join-Path $frameworks 'Carbon/Native'); File = 'CarbonKeyboard.c'; Standard = '/std:c17' }
-        @{ Directory = (Join-Path $frameworks 'CraCEF/Transport'); File = 'CraCefTransport.cpp'; Standard = '/std:c++17' }
-    )
+    $nativeSources += @{ Directory = (Join-Path $frameworks 'Carbon/Native'); File = 'CarbonKeyboard.c'; Standard = '/std:c17' }
 } else {
     $nativeSources += @{ Directory = $support; File = 'TestSupport.c'; Standard = '/std:c17' }
 }
@@ -438,6 +444,19 @@ if ($IncludeTranslatedControls) {
             -o $airTrafficProof @airTrafficSources @coreArguments @objects @frameworkObjects $menuSupportObject @system
         Copy-CraSwiftRuntime $swift $airTrafficProof $appOutput
         Write-Host "Built $airTrafficProof from the original Links control and Air Traffic Control sheet."
+
+        $linksPaneSources = @('App/CraCoreExports', 'App/KeyBindings', 'Services/Persistence', 'Services/CraLog',
+            'Perf/Perf', 'UI/Colors', 'UI/SpaceMenuTitle', 'UI/Settings/LinksPane', 'UI/Settings/LinksHero',
+            'UI/Settings/SettingsScallopedBand', 'UI/Settings/SettingsKit', 'UI/Settings/AirTrafficControlView',
+            'UI/Settings/AirTrafficControlRouteField', 'UI/Settings/InstalledAppsView', 'UI/Settings/LinkHandlersView',
+            'UI/Settings/Pictures/SettingsArt', 'UI/Settings/Pictures/LinksPictures' |
+            ForEach-Object { Join-Path $repo "Sources/Cra/$_.swift" })
+        $linksPaneSources += Join-Path $PSScriptRoot 'Tests/LinksPane/main.swift'
+        $linksPaneProof = Join-Path $appOutput 'CraLinksPaneTests.exe'
+        & $swift @common -whole-module-optimization -emit-executable -module-name CraLinksPaneTests `
+            -o $linksPaneProof @linksPaneSources @coreArguments (Join-Path $work 'CraCEF.obj') @objects @frameworkObjects @system
+        Copy-CraSwiftRuntime $swift $linksPaneProof $appOutput
+        Write-Host "Built $linksPaneProof from the original Links settings pane and its sheets."
     }
 
     $linksHeroSources = @(

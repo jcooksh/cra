@@ -88,6 +88,7 @@ public struct ClippedShapeView<Content: View, Bounds: Shape>: View {
 public struct OverlayView<Content: View, Overlay: View>: View {
     let content: Content
     let overlay: Overlay
+    let alignment: Alignment
 
     public var body: Never { fatalError("OverlayView is rendered by its host") }
 }
@@ -105,9 +106,36 @@ public extension View {
         ClippedShapeView(content: self, bounds: bounds)
     }
 
-    func overlay<Overlay: View>(@ViewBuilder content: () -> Overlay) -> OverlayView<Self, Overlay> {
-        OverlayView(content: self, overlay: content())
+    func overlay<Overlay: View>(alignment: Alignment = .center, @ViewBuilder content: () -> Overlay) -> OverlayView<Self, Overlay> {
+        OverlayView(content: self, overlay: content(), alignment: alignment)
     }
+
+    func overlay<Overlay: View>(_ overlay: Overlay, alignment: Alignment = .center) -> OverlayView<Self, Overlay> {
+        OverlayView(content: self, overlay: overlay, alignment: alignment)
+    }
+}
+
+public struct ShadowView<Content: View>: View {
+    let content: Content
+    let color: Color
+    let radius: CGFloat
+    let offset: CGSize
+
+    public var body: Never { fatalError("ShadowView is rendered by its host") }
+}
+
+public extension View {
+    func shadow(color: Color = .black.opacity(0.33), radius: CGFloat, x: CGFloat = 0, y: CGFloat = 0) -> ShadowView<Self> {
+        ShadowView(content: self, color: color, radius: radius, offset: CGSize(width: x, height: y))
+    }
+}
+
+public struct AnyView: View {
+    let render: (HostedIdentity) -> HostedPresentation?
+
+    public init<Content: View>(_ content: Content) { render = { content.hostedPresentation(at: $0) } }
+
+    public var body: Never { fatalError("AnyView is rendered by its host") }
 }
 
 public struct Image: View {
@@ -160,12 +188,19 @@ public struct ModifiedView<Content: View>: View {
         case keyboardShortcut(KeyboardShortcut)
         case onAppear(() -> Void)
         case environment(ObjectIdentifier, AnyObject)
+        case environmentValue((inout EnvironmentValues) -> Void)
+        case help(String)
+        case scrollIndicators(ScrollIndicatorVisibility)
         case focused(HostedFocus)
         case tag(AnyHashable)
         case foreground(HierarchicalShapeStyle)
         case foregroundColor(Color)
         case controlSize(NSControl.ControlSize)
         case plainButton
+        case offset(CGPoint)
+        case scale(CGFloat)
+        case opacity(Double)
+        case font(Font?)
         case id(AnyHashable)
         case flexibleFrame(minWidth: CGFloat?, maxWidth: CGFloat?, minHeight: CGFloat?, maxHeight: CGFloat?, alignment: Alignment)
     }
@@ -190,13 +225,37 @@ public extension View {
         ModifiedView(content: self, modifier: .id(AnyHashable(value)))
     }
 
+    func help(_ text: String) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .help(text))
+    }
+
+    func scrollIndicators(_ visibility: ScrollIndicatorVisibility) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .scrollIndicators(visibility))
+    }
+
     func accessibilityLabel(_ label: String) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .accessibilityLabel(label))
     }
 
+    func offset(x: CGFloat = 0, y: CGFloat = 0) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .offset(CGPoint(x: x, y: y)))
+    }
+
+    func scaleEffect(_ scale: CGFloat) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .scale(scale))
+    }
+
+    func opacity(_ opacity: Double) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .opacity(opacity))
+    }
+
+    func font(_ font: Font?) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .font(font))
+    }
+
     func padding(_ length: CGFloat) -> ModifiedView<Self> { padding(.all, length) }
 
-    func fixedSize(horizontal: Bool, vertical: Bool) -> ModifiedView<Self> {
+    func fixedSize(horizontal: Bool = true, vertical: Bool = true) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .fixedSize(horizontal: horizontal, vertical: vertical))
     }
 
@@ -251,7 +310,7 @@ public enum Edge {
     }
 }
 
-public enum Alignment { case center, leading, top, topLeading, bottom }
+public enum Alignment { case center, leading, trailing, top, topLeading, bottom }
 public enum HorizontalAlignment { case leading, center, trailing }
 public enum VerticalAlignment { case top, center, bottom, firstTextBaseline }
 
@@ -290,12 +349,24 @@ public struct Spacer: View {
 public enum HierarchicalShapeStyle { case primary, secondary }
 
 public struct Font {
+    public typealias Weight = NSFont.Weight
+    public enum Design { case `default`, rounded, monospaced }
     let pointSize: CGFloat
-    var weight: NSFont.Weight = .regular
+    var weight: Weight = .regular
+    var design: Design = .default
+
+    var native: NSFont {
+        design == .monospaced ? .monospacedSystemFont(ofSize: pointSize, weight: weight)
+                              : .systemFont(ofSize: pointSize, weight: weight)
+    }
+
+    public func monospacedDigit() -> Font {
+        Font(pointSize: pointSize, weight: weight, design: .monospaced)
+    }
 
     public static let headline = Font(pointSize: 13, weight: .semibold)
-    public static func system(size: CGFloat, weight: NSFont.Weight = .regular) -> Font {
-        Font(pointSize: size, weight: weight)
+    public static func system(size: CGFloat, weight: Weight = .regular, design: Design = .default) -> Font {
+        Font(pointSize: size, weight: weight, design: design)
     }
 }
 
@@ -326,7 +397,7 @@ public struct Text: View {
 
     public func font(_ font: Font?) -> Text {
         var result = self
-        result.nativeFont = font.map { NSFont.systemFont(ofSize: $0.pointSize, weight: $0.weight) }
+        result.nativeFont = font?.native
         return result
     }
 }
@@ -399,6 +470,7 @@ public struct Binding<Value> {
 }
 
 public struct Toggle<Label: View>: View {
+    var labelHidden = false
     let isOn: Binding<Bool>
     let label: Label
 
@@ -410,6 +482,10 @@ public struct Toggle<Label: View>: View {
     public var body: Never { fatalError("Toggle is rendered by the host") }
 }
 
+public extension Toggle where Label == Text {
+    init(_ title: String, isOn: Binding<Bool>) { self.init(isOn: isOn) { Text(title) } }
+}
+
 public struct CheckboxToggleStyle {
     public static var checkbox: Self { Self() }
 }
@@ -417,6 +493,12 @@ public struct CheckboxToggleStyle {
 public extension Toggle {
     // The Windows host uses the standard checkbox for boolean rows.
     func toggleStyle(_ style: CheckboxToggleStyle) -> Self { self }
+
+    func labelsHidden() -> Self {
+        var copy = self
+        copy.labelHidden = true
+        return copy
+    }
 }
 
 public struct ForEach<Data: RandomAccessCollection, ID: Hashable, Content: View>: View {
@@ -482,6 +564,28 @@ final class HostingStateContext {
     private var changes: [() -> Void] = []
     private(set) var sheets: [HostedSheetRequest] = []
 
+    private var notifications: [[HostedPosition]: (NotificationPublisher, (Notification) -> Void)] = [:]
+    private var subscriptions: [[HostedPosition]: HostedNotificationSubscription] = [:]
+
+    func receive(_ publisher: NotificationPublisher, at path: [HostedPosition], action: @escaping (Notification) -> Void) {
+        notifications[path] = (publisher, action)
+    }
+
+    func updateSubscriptions(attached: Bool) {
+        guard attached else {
+            subscriptions.removeAll()
+            return
+        }
+        subscriptions = subscriptions.filter { notifications[$0.key] != nil }
+        for (path, (publisher, action)) in notifications {
+            if let current = subscriptions[path], current.publisher.matches(publisher) {
+                current.action = action
+            } else {
+                subscriptions[path] = HostedNotificationSubscription(publisher, action: action)
+            }
+        }
+    }
+
     func present(_ sheet: HostedSheetRequest) { sheets.append(sheet) }
 
     func afterUpdate(_ action: @escaping () -> Void) { changes.append(action) }
@@ -506,6 +610,7 @@ final class HostingStateContext {
     func beginUpdate() {
         appearances.removeAll(keepingCapacity: true)
         sheets.removeAll(keepingCapacity: true)
+        notifications.removeAll(keepingCapacity: true)
     }
 
     func retain<Value>(_ slot: Value, at key: Key) -> Value {
@@ -520,9 +625,10 @@ final class HostingStateContext {
     }
 }
 
-enum HostedPosition: Hashable {
+indirect enum HostedPosition: Hashable {
     case ordinal(Int)
     case key(AnyHashable)
+    case nested(HostedPosition, HostedPosition)
 }
 
 struct HostedIdentity {
@@ -532,6 +638,8 @@ struct HostedIdentity {
     var scrollCoordinator: HostedScrollCoordinator?
     var foreground: HierarchicalShapeStyle?
     var foregroundColor: NSColor?
+    var scrollIndicatorVisibility = ScrollIndicatorVisibility.automatic
+    var font: Font?
 
     func child(_ position: HostedPosition = .ordinal(0)) -> Self {
         var copy = self
@@ -600,10 +708,11 @@ struct HostedPresentation {
         case picker(HostedPicker)
         case section(String, HostedPresentation?)
         case divider
-        case scroll(HostedPresentation?, HostedScrollCoordinator?)
-        case overlay(HostedPresentation?, HostedPresentation?)
+        case scroll(HostedPresentation?, HostedScrollCoordinator?, ScrollIndicatorVisibility)
+        case overlay(HostedPresentation?, HostedPresentation?, Alignment)
         case background(HostedPresentation?, HostedPresentation?)
         case shape(HostedShape)
+        case shadow(NSColor, radius: CGFloat, offset: CGSize)
         case button(HostedButtonLabel, checked: Bool?, action: () -> Void)
     }
     var content: Content
@@ -620,6 +729,11 @@ struct HostedPresentation {
     var controlSize: NSControl.ControlSize?
     var borderless = false
     var clipPath: (@MainActor (CGRect) -> Path)?
+    var help: String?
+    var hidesButtonTitle = false
+    var offset = CGPoint.zero
+    var scale: CGFloat = 1
+    var opacity: CGFloat = 1
     var minWidth: CGFloat?
     var maxWidth: CGFloat?
     var minHeight: CGFloat?
@@ -694,9 +808,29 @@ extension VStack: HostedView {
     }
 }
 
+extension ShadowView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        let base = content.hostedPresentation(at: identity.child())
+        // The unscrolled shadow is outside the base layout, as for a native window shadow.
+        let backing = HostedPresentation(content: .shadow(color.native, radius: radius, offset: offset))
+        return HostedPresentation(content: .background(base, backing))
+    }
+}
+
+extension AnyView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? { render(identity.child()) }
+}
+
 extension ZStack: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
-        HostedPresentation(content: .stack(.overlaid(alignment), stackChildren(content, at: identity)))
+        func flatten(_ child: HostedChild) -> [HostedChild] {
+            guard case .list(let children) = child.description?.content else { return [child] }
+            return children.flatMap { nested in
+                flatten(HostedChild(position: .nested(child.position, nested.position), description: nested.description))
+            }
+        }
+        let children = stackChildren(content, at: identity).flatMap(flatten)
+        return HostedPresentation(content: .stack(.overlaid(alignment), children))
     }
 }
 
@@ -708,7 +842,7 @@ extension Color: HostedView {
 
 extension ShapePaint: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
-        HostedPresentation(content: .shape(HostedShape(path: { shape.path(in: $0) }, color: fill.native, lineWidth: lineWidth)))
+        HostedPresentation(content: .shape(HostedShape(path: { shape.path(in: $0.insetBy(dx: inset, dy: inset)) }, color: fill.native, lineWidth: lineWidth)))
     }
 }
 
@@ -723,7 +857,7 @@ extension BackgroundView: HostedView {
 extension ClippedShapeView: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         guard let base = content.hostedPresentation(at: identity.child()) else { return nil }
-        var result = HostedPresentation(content: .overlay(base, nil))
+        var result = HostedPresentation(content: .overlay(base, nil, .center))
         result.clipPath = { bounds.path(in: $0) }
         return result
     }
@@ -761,24 +895,32 @@ extension Text: HostedView {
         var copy = self
         copy.foreground = foreground ?? identity.foreground
         copy.foregroundColor = foreground == nil ? identity.foregroundColor : nil
+        copy.nativeFont = nativeFont ?? identity.font?.native
         return HostedPresentation(content: .text(copy))
+    }
+}
+
+extension OnReceiveView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        identity.state?.receive(publisher, at: identity.path, action: action)
+        return content.hostedPresentation(at: identity.child())
     }
 }
 
 extension SheetView: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         if isPresented.wrappedValue, let state = identity.state {
-            let objects = identity.environment.objects
+            let inherited = identity.environment
             let request = HostedSheetRequest(
                 id: identity.path,
                 isPresented: isPresented,
                 onDismiss: onDismiss,
                 makeController: {
-                    NSHostingController(rootView: InheritedSheetEnvironment(content: presentation(), objects: objects))
+                    NSHostingController(rootView: InheritedSheetEnvironment(content: presentation(), inherited: inherited))
                 },
                 updateController: { controller in
                     let controller = controller as? NSHostingController<InheritedSheetEnvironment<Presentation>>
-                    controller?.rootView = InheritedSheetEnvironment(content: presentation(), objects: objects)
+                    controller?.rootView = InheritedSheetEnvironment(content: presentation(), inherited: inherited)
                 })
             state.present(request)
         }
@@ -789,7 +931,9 @@ extension SheetView: HostedView {
 extension InheritedSheetEnvironment: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         var child = identity.child()
-        child.environment.objects = objects
+        let dismiss = child.environment.dismiss
+        child.environment = inherited
+        child.environment.dismiss = dismiss
         return content.hostedPresentation(at: child)
     }
 }
@@ -799,13 +943,13 @@ extension OverlayView: HostedView {
         let base = content.hostedPresentation(at: identity.child(.ordinal(0)))
         let painted = overlay.hostedPresentation(at: identity.child(.ordinal(1)))
         guard painted != nil else { return base }
-        return HostedPresentation(content: .overlay(base, painted))
+        return HostedPresentation(content: .overlay(base, painted, alignment))
     }
 }
 
 extension ScrollView: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
-        HostedPresentation(content: .scroll(content.hostedPresentation(at: identity.child()), identity.scrollCoordinator))
+        HostedPresentation(content: .scroll(content.hostedPresentation(at: identity.child()), identity.scrollCoordinator, identity.scrollIndicatorVisibility))
     }
 }
 
@@ -868,7 +1012,8 @@ extension Toggle: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         guard let label = label as? Text else { return nil }
         return HostedPresentation(content: .button(.text(label), checked: isOn.wrappedValue,
-                                                   action: { isOn.wrappedValue.toggle() }))
+                                                   action: { isOn.wrappedValue.toggle() }),
+                                  hidesButtonTitle: labelHidden)
     }
 }
 
@@ -890,6 +1035,12 @@ extension ModifiedView: HostedView {
         switch modifier {
         case .environment(let type, let object):
             child.environment.objects[type] = object
+        case .environmentValue(let apply):
+            apply(&child.environment)
+        case .scrollIndicators(let visibility):
+            child.scrollIndicatorVisibility = visibility
+        case .font(let font):
+            child.font = font
         case .id(let id):
             child = identity.child(.key(id))
         case .foreground(let foreground):
@@ -925,15 +1076,24 @@ extension ModifiedView: HostedView {
             presentation.shortcut = shortcut
         case .onAppear(let action):
             identity.state?.onAppear(at: identity.path, action)
-        case .environment:
+        case .environment, .environmentValue, .scrollIndicators:
             break
+        case .help(let help):
+            presentation.help = help
         case .focused(let focus):
             _ = focus.isFocused() // Track the binding even when body only projects it.
             presentation.focus = focus
         case .tag(let tag):
             presentation.tag = tag
-        case .foreground, .foregroundColor:
+        case .foreground, .foregroundColor, .font:
             break
+        case .opacity(let opacity):
+            presentation.opacity *= min(1, max(0, opacity))
+        case .offset(let offset):
+            presentation.offset.x += offset.x
+            presentation.offset.y += offset.y
+        case .scale(let scale):
+            presentation.scale *= scale
         case .controlSize(let size):
             presentation.controlSize = size
         case .plainButton:
