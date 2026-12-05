@@ -18,6 +18,7 @@
 
 #include "cra/bridge.h"
 #include "cra/content_blocking.h"
+#include "extensions/common/extension_features.h"
 #include "cra/downloads.h"
 #include "cra/extension_install_prompt.h"
 #include "cra/fetch.h"
@@ -4426,7 +4427,7 @@ class RendererReuseOnExit : public content::RenderProcessHostObserver {
       // old version folders; Sparkle installs after Cra quits, so Cra doesn't need the clone's protection.
       "MacAppCodeSignClone";
   // CraEngineMain adds AperitifHelpers to this one.
-  std::vector<std::string> enabled = {"ForceWebRequestProxyForTest", "WebContentsDiscard", "InfiniteTabsFreezing",
+  std::vector<std::string> enabled = {extensions_features::kForceWebRequestProxyForTest.name, "WebContentsDiscard", "InfiniteTabsFreezing",
                                       "VideoPipForceTrustedForMediaPlaybackForTesting", "HideDelegatedFrameHostMac"};
   for (NSString* name in g_start_features) {
     enabled.push_back(UTF8(name));

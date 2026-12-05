@@ -22,6 +22,7 @@
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
+#include "base/scoped_add_feature_flags.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
@@ -44,6 +45,7 @@
 #include "content/public/common/content_switches.h"
 #include "cra/engine_lifecycle.h"
 #include "cra/content_blocking.h"
+#include "extensions/common/extension_features.h"
 #include "cra/windows/extension_startup_win.h"
 #include "cra/windows/profile_lock_win.h"
 #include "ui/base/ui_base_switches.h"
@@ -726,6 +728,9 @@ bool PrepareWindowsEngineStartup(base::CommandLine& command_line,
       command_line.AppendSwitchASCII(switches::kLoggingLevel, "1");
     }
   }
+  // Match Cra's Mac startup. The fallback must see subresource requests even
+  // before an extension has registered a network listener.
+  base::ScopedAddFeatureFlags(&command_line).EnableIfNotSet(extensions_features::kForceWebRequestProxyForTest);
   command_line.AppendSwitch(switches::kNoFirstRun);
   command_line.AppendSwitch(switches::kNoDefaultBrowserCheck);
   command_line.AppendSwitch(switches::kNoStartupWindow);
