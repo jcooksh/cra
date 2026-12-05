@@ -1,7 +1,9 @@
 import AppKit
-import Security
+import Foundation
 import Observation
-import UniformTypeIdentifiers
+#if os(macOS)
+import Security
+#endif
 
 /// The app icon picked in Settings ▸ General: the bundled Segments icon, one of the
 /// alternates in resources/app-icons, or an image of the user's own. Arc does the same
@@ -12,7 +14,7 @@ import UniformTypeIdentifiers
 @MainActor
 @Observable
 final class AppIconManager {
-    static let shared = AppIconManager()
+    static let shared = AppIconManager(defaults: .standard, customURL: AppPaths.file("AppIcon.png"))
 
     struct Option: Identifiable, Equatable {
         let id: String
@@ -46,24 +48,29 @@ final class AppIconManager {
         static let selected = "appIcon"
         static let customPath = "appIconCustomPath"
     }
+    #if os(macOS)
     private static var changedNotification: Notification.Name {
         Notification.Name((Bundle.main.bundleIdentifier ?? "dk.kildahl.cra") + ".appIconChanged")
     }
+    #endif
 
+    private let defaults: UserDefaults
+    private let customURL: URL
     private(set) var selectedID: String
     /// The user's own icon, kept even while a preset is selected.
     private(set) var customImage: NSImage?
 
-    private static var customURL: URL { AppPaths.file("AppIcon.png") }
-
-    private init() {
-        let stored = UserDefaults.standard.string(forKey: Keys.selected) ?? Self.defaultID
-        let custom = NSImage(contentsOf: Self.customURL)
+    init(defaults: UserDefaults, customURL: URL) {
+        self.defaults = defaults
+        self.customURL = customURL
+        let stored = defaults.string(forKey: Keys.selected) ?? Self.defaultID
+        let custom = NSImage(contentsOf: customURL)
         let known = Self.presets.contains { $0.id == stored } || (stored == Self.customID && custom != nil)
         selectedID = known ? stored : Self.defaultID
         customImage = custom
     }
 
+    #if os(macOS)
     /// The picked icon as the Dock tile gets it, nil while the Dock draws the bundle's own (Segments, in the
     /// system's icon style; AppIconBundle.dockImage). Chromium's download view draws it too (ChromiumDockTile).
     @ObservationIgnored private(set) var dockImage: NSImage?
@@ -75,15 +82,21 @@ final class AppIconManager {
     @ObservationIgnored private var gaveDockImage = false
     /// How often applicationIconImage was set this launch, for cra://debug?dockTile (sets=, #739).
     @ObservationIgnored private var applicationIconSets = 0
+    #endif
 
-    /// At start-up, before the Dock first draws the running app's tile. A Finder icon 0.1.54 or 0.1.55 put on
-    /// Cra.app comes off (#724).
+    /// Apply the selected icon before the first window is shown.
     func applyAtLaunch() {
+        #if os(macOS)
+        // A Finder icon 0.1.54 or 0.1.55 put on Cra.app comes off (#724).
         bundleIconStale = Self.hasFinderIcon(Bundle.main.bundleURL)
         setDockImage()
         applyToBundle()
+        #elseif os(Windows)
+        apply()
+        #endif
     }
 
+    #if os(macOS)
     /// Cra just came back to the Dock (Keep Cra in the menu bar, #231). macOS registers the app
     /// anew with the bundle's icon, so the ⌘-Tab switcher shows Segments until the icon is set
     /// again (GitHub #319).
@@ -91,6 +104,7 @@ final class AppIconManager {
         setDockImage()
         CraLog.note("app icon: \(selectedID) set again, back in the Dock")
     }
+    #endif
 
     func image(for id: String) -> NSImage? {
         // app-icons/segments.png (macOS 14, 15) and segments-glass.png (macOS 26, the Icon Composer icon) are the bundled
@@ -99,10 +113,16 @@ final class AppIconManager {
     }
 
     private func imageURL(for id: String) -> URL? {
-        id == Self.customID ? Self.customURL
-            : Bundle.main.url(forResource: AppIconBundle.previewName(for: id, defaultID: Self.defaultID,
+        if id == Self.customID { return customURL }
+        #if os(Windows)
+        guard Self.presets.contains(where: { $0.id == id }) else { return nil }
+        return Bundle.main.executableURL?.deletingLastPathComponent()
+            .appendingPathComponent("app-icons", isDirectory: true).appendingPathComponent("\(id).png")
+        #else
+        return Bundle.main.url(forResource: AppIconBundle.previewName(for: id, defaultID: Self.defaultID,
                                                                      macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion),
                               withExtension: "png", subdirectory: "app-icons")
+        #endif
     }
 
     /// `remember` false (cra://debug?appIcon=) shows the icon without writing the defaults, which a test
@@ -111,7 +131,7 @@ final class AppIconManager {
         guard id == Self.defaultID || id == Self.customID || Self.presets.contains(where: { $0.id == id }) else { return }
         guard id != Self.customID || customImage != nil else { return }
         selectedID = id
-        if remember { UserDefaults.standard.set(id, forKey: Keys.selected) }
+        if remember { defaults.set(id, forKey: Keys.selected) }
         apply()
     }
 
@@ -121,25 +141,36 @@ final class AppIconManager {
               let png = Self.iconPNG(from: source) else {
             throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: url.path])
         }
-        try png.write(to: Self.customURL, options: .atomic)
+        try png.write(to: customURL, options: .atomic)
         customImage = NSImage(data: png)
-        UserDefaults.standard.set(Self.customURL.path, forKey: Keys.customPath)
+        defaults.set(customURL.path, forKey: Keys.customPath)
         select(Self.customID)
     }
 
     func removeCustom() {
-        try? FileManager.default.removeItem(at: Self.customURL)
+        try? FileManager.default.removeItem(at: customURL)
         customImage = nil
-        UserDefaults.standard.removeObject(forKey: Keys.customPath)
-        if selectedID == Self.customID { select(Self.defaultID) } else { notifyDockTile() }
+        defaults.removeObject(forKey: Keys.customPath)
+        if selectedID == Self.customID {
+            select(Self.defaultID)
+        } else {
+            #if os(macOS)
+            notifyDockTile()
+            #endif
+        }
     }
 
     private func apply() {
+        #if os(macOS)
         setDockImage()
         notifyDockTile()
         applyToBundle()
+        #elseif os(Windows)
+        NSApp.applicationIconImage = image(for: selectedID)
+        #endif
     }
 
+    #if os(macOS)
     /// Cra.app's own changes, off the main thread and one after another (AppIconBundle).
     private static let bundleQueue = DispatchQueue(label: "dk.kildahl.cra.app-icon-bundle", qos: .utility)
 
@@ -233,6 +264,8 @@ final class AppIconManager {
         DistributedNotificationCenter.default().postNotificationName(Self.changedNotification, object: nil, userInfo: nil, deliverImmediately: true)
     }
 
+    #endif
+
     /// Apple's macOS icon grid: the tile is 824 of 1024 px, centred. The Dock fits the bundled
     /// AppIcon.icns (drawn edge to edge) into it by itself, but draws applicationIconImage and
     /// the plug-in's image as they are, so every alternate and custom icon is made on the grid.
@@ -292,6 +325,7 @@ final class AppIconManager {
                                width: CGFloat(maxX - minX + 1) / n, height: CGFloat(maxY - minY + 1) / n))
     }
 
+    #if os(macOS)
     /// What the Dock tile (and the ⌘-Tab switcher) gets while Cra runs, for
     /// cra://debug?dockTile (#319): "view=none" while the Dock draws the bundle's icon itself,
     /// else the tile's content view and whether its drawing is nearer the picked icon or the
@@ -327,6 +361,8 @@ final class AppIconManager {
         NSGraphicsContext.restoreGraphicsState()
         return Array(UnsafeBufferPointer(start: data, count: rep.bytesPerRow * px))
     }
+
+    #endif
 
     private static func bitmap(_ px: Int) -> NSBitmapImageRep? {
         NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8, samplesPerPixel: 4,

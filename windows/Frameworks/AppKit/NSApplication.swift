@@ -35,6 +35,48 @@ public final class NSApplication: NSObject {
     public static let shared = NSApplication()
     public weak var delegate: (any NSApplicationDelegate)?
 
+    #if os(Windows)
+    /// Sets the icon on existing and future HWNDs owned by the application thread.
+    public var applicationIconImage: NSImage? {
+        get { selectedIcon }
+        set {
+            if let image = newValue {
+                guard let large = Self.makeIcon(image, small: false) else { return }
+                guard let small = Self.makeIcon(image, small: true) else {
+                    craDestroyWindowIcon(large)
+                    return
+                }
+                craSetApplicationIcons(large, small)
+            } else {
+                craSetApplicationIcons(nil, nil)
+            }
+            selectedIcon = newValue
+        }
+    }
+
+    private var selectedIcon: NSImage?
+
+    private static func makeIcon(_ image: NSImage, small: Bool) -> UnsafeMutableRawPointer? {
+        let dimensions = craApplicationIconSize(small ? 1 : 0)
+        let width = Int(dimensions.width), height = Int(dimensions.height)
+        guard image.size.width > 0, image.size.height > 0,
+              let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+                                            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
+        let ratio = min(CGFloat(width) / image.size.width, CGFloat(height) / image.size.height)
+        let size = NSSize(width: image.size.width * ratio, height: image.size.height * ratio)
+        let origin = NSPoint(x: (CGFloat(width) - size.width) / 2, y: (CGFloat(height) - size.height) / 2)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        image.draw(in: NSRect(origin: origin, size: size))
+        guard let data = bitmap.bitmapData else { return nil }
+        return craCreateWindowIcon(data, dimensions.width, dimensions.height, UInt32(bitmap.bytesPerRow))
+    }
+    #endif
+
     private enum Termination {
         case idle, asking, waiting, accepted
     }

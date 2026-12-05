@@ -7,3 +7,5 @@ enum TestInput { TestMove, TestDown, TestDrag, TestUp, TestDoubleClick, TestHori
 void testSendInput(void *window, enum TestInput type, int x, int y);
 uint32_t testReadPixel(void *dc, int x, int y);
 void testDrawText(void *dc, const uint16_t *text, int x, int y, int fontHeight);
+uintptr_t testWindowIcon(void *window, int small);
+uint64_t testIconPixels(uintptr_t icon);

@@ -1028,7 +1028,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func leaveMenuBarForWindow() {
         guard NSApp.activationPolicy() != .regular else { return }
         NSApp.setActivationPolicy(.regular)
+        #if os(macOS)
         AppIconManager.shared.applyAfterReturningToDock()
+        #endif
         if NSApp.isHidden { NSApp.unhide(nil) }
     }
 
@@ -4167,12 +4169,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             if let label = dict["sync"] { CraLog.note("sync \(label): \(composition.sync.readout())"); return }
             // handoff=<label>: the page Handoff offers the user's iPhone now (#745).
             if let label = dict["handoff"] { CraLog.note("handoff \(label): \(handoff.offered?.absoluteString ?? "none")"); return }
+            #if os(macOS)
             if let label = dict["dockTile"] { CraLog.note("dock tile \(label): \(AppIconManager.shared.dockTileReadout())"); return }
+            #endif
             // appIcon=<id>: picks an icon without remembering it; bundleIcon=<label>: Finder's icon on the app.
             if let id = dict["appIcon"] { AppIconManager.shared.select(id, remember: false); return }
+            #if os(macOS)
             if let label = dict["bundleIcon"] { AppIconManager.shared.logBundleIcon(label); return }
+            #endif
             // bundleIconPut=<id>: that icon on Cra.app as 0.1.54 put it, for a launch to take off (#724).
+            #if os(macOS)
             if let id = dict["bundleIconPut"] { AppIconManager.shared.putBundleIconForTest(id); return }
+            #endif
             // How far the open downloads list's hover reaches below its rows, and what a press there hits (#575).
             // fakeScreenshot=<name>: a small picture in ~/Pictures carrying macOS's screen-capture mark, as
             // ⇧⌘4 leaves one, for Spotlight to find; fakeScreenshot=-<name> deletes it again.

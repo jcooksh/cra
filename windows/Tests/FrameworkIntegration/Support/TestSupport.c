@@ -51,3 +51,36 @@ void testDrawText(void *dc, const uint16_t *text, int x, int y, int fontHeight) 
     SelectObject(dc, previous);
     if (font) DeleteObject(font);
 }
+
+uintptr_t testWindowIcon(void *window, int small) {
+    return (uintptr_t)SendMessageW(window, WM_GETICON, small ? ICON_SMALL : ICON_BIG, 0);
+}
+
+uint64_t testIconPixels(uintptr_t icon) {
+    ICONINFO info = {0};
+    if (!icon || !GetIconInfo((HICON)icon, &info)) return 0;
+    uint64_t fingerprint = 0;
+    BITMAP bitmap;
+    if (info.hbmColor && GetObjectW(info.hbmColor, sizeof(bitmap), &bitmap) == sizeof(bitmap) &&
+        bitmap.bmWidth > 0 && bitmap.bmWidth <= 256 && bitmap.bmHeight > 0 && bitmap.bmHeight <= 256) {
+        BITMAPINFO format = {0};
+        format.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        format.bmiHeader.biWidth = bitmap.bmWidth;
+        format.bmiHeader.biHeight = -bitmap.bmHeight;
+        format.bmiHeader.biPlanes = 1;
+        format.bmiHeader.biBitCount = 32;
+        uint8_t pixels[256 * 256 * 4];
+        HDC dc = GetDC(NULL);
+        if (dc && GetDIBits(dc, info.hbmColor, 0, bitmap.bmHeight, pixels, &format, DIB_RGB_COLORS) == bitmap.bmHeight) {
+            fingerprint = 14695981039346656037ULL;
+            for (int i = 0; i < bitmap.bmWidth * bitmap.bmHeight * 4; ++i) {
+                fingerprint ^= pixels[i];
+                fingerprint *= 1099511628211ULL;
+            }
+        }
+        if (dc) ReleaseDC(NULL, dc);
+    }
+    if (info.hbmMask) DeleteObject(info.hbmMask);
+    if (info.hbmColor) DeleteObject(info.hbmColor);
+    return fingerprint;
+}

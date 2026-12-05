@@ -32,6 +32,13 @@ void craWindowShow(CraWindow *window, int maximized);
 void craWindowOrderFront(CraWindow *window, int activate);
 void craWindowHide(CraWindow *window);
 void craWindowSetTitle(CraWindow *window, const uint16_t *title);
+typedef struct { uint32_t width, height; } CraIconSize;
+CraIconSize craApplicationIconSize(int small);
+/* Top-down, premultiplied RGBA. Returns an owned HICON. */
+void *craCreateWindowIcon(const uint8_t *pixels, uint32_t width, uint32_t height, uint32_t stride);
+void craDestroyWindowIcon(void *icon);
+/* On the HWND owner thread, takes ownership of both icons and updates current/future windows. */
+void craSetApplicationIcons(void *large, void *small);
 void craWindowSetContentFrame(CraWindow *window, CraRect frame);
 typedef void (*CraLastWindowClosedCallback)(void);
 /* On the current UI thread, NULL restores the close-last-window quit used by raw hosts. */

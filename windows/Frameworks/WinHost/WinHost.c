@@ -14,13 +14,86 @@ struct CraWindow {
     void *context;
     BOOL tracking;
     BOOL creating;
+    CraWindow *next;
 };
 
 // Window lifetime and WM_QUIT belong to the thread that owns the HWNDs.
 static __declspec(thread) unsigned windowCount;
+static __declspec(thread) CraWindow *windows;
+static __declspec(thread) HICON applicationLargeIcon, applicationSmallIcon;
 static __declspec(thread) CraLastWindowClosedCallback lastWindowClosed;
 static const wchar_t className[] = L"CraFrameworkWindow";
 static const UINT_PTR timerID = 1;
+
+static void setWindowIcons(HWND hwnd, HICON large, HICON small) {
+    SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)large);
+    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)small);
+}
+
+CraIconSize craApplicationIconSize(int small) {
+    UINT dpi = GetDpiForSystem();
+    return (CraIconSize){
+        (uint32_t)GetSystemMetricsForDpi(small ? SM_CXSMICON : SM_CXICON, dpi),
+        (uint32_t)GetSystemMetricsForDpi(small ? SM_CYSMICON : SM_CYICON, dpi)
+    };
+}
+
+void *craCreateWindowIcon(const uint8_t *pixels, uint32_t width, uint32_t height, uint32_t stride) {
+    if (!pixels || !width || !height || width > 256 || height > 256 || stride < width * 4) return NULL;
+
+    BITMAPINFO bgra = {0};
+    bgra.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bgra.bmiHeader.biWidth = (LONG)width;
+    bgra.bmiHeader.biHeight = -(LONG)height;
+    bgra.bmiHeader.biPlanes = 1;
+    bgra.bmiHeader.biBitCount = 32;
+    struct { BITMAPINFOHEADER header; RGBQUAD palette[2]; } monochrome = {0};
+    monochrome.header = bgra.bmiHeader;
+    monochrome.header.biBitCount = 1;
+    monochrome.palette[1] = (RGBQUAD){255, 255, 255, 0};
+
+    void *colorBits = NULL, *maskBits = NULL;
+    HBITMAP color = CreateDIBSection(NULL, &bgra, DIB_RGB_COLORS, &colorBits, NULL, 0);
+    HBITMAP mask = CreateDIBSection(NULL, (const BITMAPINFO *)&monochrome, DIB_RGB_COLORS, &maskBits, NULL, 0);
+    HICON icon = NULL;
+    if (color && mask && colorBits && maskBits) {
+        const uint32_t maskStride = ((width + 31) / 32) * 4;
+        ZeroMemory(maskBits, maskStride * height);
+        for (uint32_t y = 0; y < height; ++y) {
+            const uint8_t *rgba = pixels + (size_t)y * stride;
+            uint8_t *dst = (uint8_t *)colorBits + y * width * 4;
+            uint8_t *maskRow = (uint8_t *)maskBits + y * maskStride;
+            for (uint32_t x = 0; x < width; ++x, rgba += 4, dst += 4) {
+                dst[0] = rgba[2];
+                dst[1] = rgba[1];
+                dst[2] = rgba[0];
+                dst[3] = rgba[3];
+                if (!rgba[3]) maskRow[x / 8] |= (uint8_t)(0x80 >> (x % 8));
+            }
+        }
+        ICONINFO info = {0};
+        info.fIcon = TRUE;
+        info.hbmMask = mask;
+        info.hbmColor = color;
+        icon = CreateIconIndirect(&info);
+    }
+    if (mask) DeleteObject(mask);
+    if (color) DeleteObject(color);
+    return icon;
+}
+
+void craDestroyWindowIcon(void *icon) { if (icon) DestroyIcon((HICON)icon); }
+
+void craSetApplicationIcons(void *large, void *small) {
+    HICON previousLarge = applicationLargeIcon, previousSmall = applicationSmallIcon;
+    applicationLargeIcon = (HICON)large;
+    applicationSmallIcon = (HICON)small;
+    for (CraWindow *window = windows; window; window = window->next) {
+        setWindowIcons(window->hwnd, applicationLargeIcon, applicationSmallIcon);
+    }
+    if (previousLarge != applicationLargeIcon) craDestroyWindowIcon(previousLarge);
+    if (previousSmall != applicationSmallIcon) craDestroyWindowIcon(previousSmall);
+}
 
 static CraHostEvent eventFor(HWND hwnd, enum CraEvent kind) {
     CraHostEvent e = {0};
@@ -166,6 +239,10 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         craDisplayLinkStopWindow(hwnd);
         CraHostEvent e = eventFor(hwnd, CraClosed);
         if (!w->creating) {
+            CraWindow **link = &windows;
+            while (*link && *link != w) link = &(*link)->next;
+            if (*link) *link = w->next;
+            if (applicationLargeIcon || applicationSmallIcon) setWindowIcons(hwnd, NULL, NULL);
             w->callback(w, &e, w->context);
             if (--windowCount == 0) {
                 if (lastWindowClosed) lastWindowClosed();
@@ -202,7 +279,11 @@ CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, vo
         NULL, NULL, wc.hInstance, w);
     if (!hwnd) { free(w); return NULL; }
     w->creating = FALSE;
+    w->next = windows;
+    windows = w;
     ++windowCount;
+    if (applicationLargeIcon || applicationSmallIcon)
+        setWindowIcons(hwnd, applicationLargeIcon, applicationSmallIcon);
     return w;
 }
 

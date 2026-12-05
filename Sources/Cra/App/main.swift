@@ -110,7 +110,9 @@ MainActor.assumeIsolated {
         #if os(macOS)
         ChromiumBluetoothCache.install()
         #endif
+        #if os(macOS)
         ChromiumDockTile.install()
+        #endif
         ChromiumHistorySwipe.install()
         ChromiumQuitCancel.install { delegate.quitWasCancelled() }
 

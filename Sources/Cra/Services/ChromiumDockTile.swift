@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import ObjectiveC
 
@@ -54,3 +55,4 @@ enum ChromiumDockTile {
         if !class_addMethod(view, drawSel, imp, drawTypes) { method_setImplementation(draw, imp) }
     }
 }
+#endif

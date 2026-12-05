@@ -213,6 +213,7 @@ $sourcePaths = @(
         'Sources/Cra/Services/CraLog.swift'
         'Sources/Cra/Services/Persistence.swift'
         'Sources/Cra/Services/AskOnPageDocument.swift'
+        'Sources/Cra/Services/AppIconManager.swift'
         'Sources/Cra/Services/CaptureAccess.swift'
         'Sources/Cra/Services/Scheduler.swift'
     }
@@ -230,9 +231,7 @@ if ($FullCore) { $coreArguments = @('-D', 'CRA_COMPLETE_CORE', $coreLibrary)
     $sources += Join-Path $test 'PersistenceChecks.swift'
     $sources += Join-Path $test 'DocumentTypeChecks.swift'
     $sources += Join-Path $test 'CaptureAccessChecks.swift'
-    $iconNormalization = Join-Path $work 'AppIconNormalization.windows.swift'
-    & $TranslatorExecutable --extract-app-icon-normalization (Join-Path $repo 'Sources/Cra/Services/AppIconManager.swift') $iconNormalization
-    $sources += $iconNormalization, (Join-Path $test 'IconPixelChecks.swift')
+    $sources += (Join-Path $test 'IconPixelChecks.swift'), (Join-Path $test 'WindowIconChecks.swift')
     $sources += $loopObserver, (Join-Path $test 'MainLoopChecks.swift')
     $sources += (Join-Path $repo 'Sources/Cra/UI/ReduceTransparency.swift'), (Join-Path $test 'DisplayAccessibilityChecks.swift')
     $coreArguments += (Join-Path $work 'os.obj'), (Join-Path $work 'AVFoundation.obj'), '-Xlinker', 'runtimeobject.lib'
@@ -260,7 +259,9 @@ foreach ($name in 'cra-mark@2x.png', 'cra-mark-mono.png') {
     Copy-Item -LiteralPath (Join-Path $repo "resources/brand/$name") -Destination $brand -Force
 }
 if ($FullCore) {
-    Copy-Item -LiteralPath (Join-Path $repo 'resources/app-icons/original.png') -Destination (Join-Path $brand 'original-app-icon.png') -Force
+    $icons = Join-Path $appOutput 'app-icons'
+    $null = New-Item -ItemType Directory -Path $icons -Force
+    Copy-Item -Path (Join-Path $repo 'resources/app-icons/*.png') -Destination $icons -Force
 }
 Copy-Item -LiteralPath (Join-Path $zlib 'LICENSE') -Destination (Join-Path $appOutput 'ZLIB-LICENSE.txt') -Force
 Copy-CraSwiftRuntime $swift $executable $appOutput
