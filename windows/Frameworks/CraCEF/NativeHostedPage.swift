@@ -44,6 +44,7 @@ struct NativeHostedPageAPI {
     typealias HistoryReply = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void
     typealias ReadHistory = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?, HistoryReply?) -> Int32
     typealias SetAudioMuted = @convention(c) (OpaquePointer?, Int32) -> Int32
+    typealias PrintPage = @convention(c) (OpaquePointer?) -> Int32
     typealias ZoomLevel = @convention(c) (OpaquePointer?) -> Double
     typealias SetZoomLevel = @convention(c) (OpaquePointer?, Double) -> Void
     typealias SetPageScale = @convention(c) (OpaquePointer?, Double) -> Int32
@@ -69,6 +70,7 @@ struct NativeHostedPageAPI {
     let setAudioMuted: SetAudioMuted?
     let audioMuted: AudioStatus?
     let isCapturingUserMedia: AudioStatus?
+    let printPage: PrintPage?
     let zoomLevel: ZoomLevel?
     let setZoomLevel: SetZoomLevel?
     let chromeZoomBubbleShowing: AudioStatus?
@@ -130,6 +132,7 @@ struct NativeHostedPageAPI {
         setAudioMuted = resolve("CraSetHostedAudioMuted", as: SetAudioMuted.self)
         audioMuted = resolve("CraHostedAudioMuted", as: AudioStatus.self)
         isCapturingUserMedia = resolve("CraHostedIsCapturingUserMedia", as: AudioStatus.self)
+        printPage = resolve("CraPrintHostedPage", as: PrintPage.self)
         zoomLevel = resolve("CraHostedPageZoomLevel", as: ZoomLevel.self)
         setZoomLevel = resolve("CraSetHostedPageZoomLevel", as: SetZoomLevel.self)
         chromeZoomBubbleShowing = resolve("CraHostedChromeZoomBubbleShowing", as: AudioStatus.self)

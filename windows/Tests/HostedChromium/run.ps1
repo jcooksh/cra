@@ -27,6 +27,7 @@ param(
     [switch] $Commands,
     [switch] $PageScript,
     [switch] $Zoom,
+    [switch] $Print,
     [switch] $IncognitoSession,
     [switch] $Translation,
     [switch] $Adoption,
@@ -64,6 +65,7 @@ if (!$OnDesktop) {
     if ($Commands) { $args += ' -Commands' }
     if ($PageScript) { $args += ' -PageScript' }
     if ($Zoom) { $args += ' -Zoom' }
+    if ($Print) { $args += ' -Print' }
     if ($IncognitoSession) { $args += ' -IncognitoSession' }
     if ($TabMenu) { $args += ' -TabMenu' }
     if ($History) { $args += ' -History' }
@@ -122,6 +124,7 @@ public static class CraRendererSandbox {
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr window);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window, int id);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
@@ -144,6 +147,22 @@ public static class CraRendererSandbox {
             return "Cra showed a startup error dialog.";
         }
         return null;
+    }
+
+    public static int CancelOwnedPrintDialog(uint browser, uint[] printProcesses, string ownerTitle) {
+        var owner = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "CraFrameworkWindow", ownerTitle);
+        GetWindowThreadProcessId(owner, out uint ownerPid);
+        if (owner == IntPtr.Zero || ownerPid != browser || !IsWindowVisible(owner)) return 0;
+        var dialog = IntPtr.Zero;
+        while ((dialog = FindWindowEx(IntPtr.Zero, dialog, "#32770", "Print")) != IntPtr.Zero) {
+            GetWindowThreadProcessId(dialog, out uint pid);
+            if (Array.IndexOf(printProcesses, pid) < 0 || !IsWindowVisible(dialog) ||
+                GetWindow(dialog, 4) != owner) continue; // GW_OWNER
+            var cancel = GetDlgItem(dialog, 2); // IDCANCEL
+            return cancel != IntPtr.Zero && IsWindowVisible(cancel) &&
+                PostMessage(cancel, 0x00F5, IntPtr.Zero, IntPtr.Zero) ? 1 : -1; // BM_CLICK
+        }
+        return 0;
     }
 
     public static string VerifyBrowserCommand(uint id, string command) {
@@ -271,6 +290,7 @@ try {
     if ($Commands) { $env:CRA_HOSTED_COMMAND_CHECK = '1' }
     if ($PageScript) { $env:CRA_HOSTED_PAGE_SCRIPT_CHECK = '1' }
     if ($Zoom) { $env:CRA_HOSTED_ZOOM_CHECK = '1' }
+    if ($Print) { $env:CRA_HOSTED_PRINT_CHECK = '1' }
     if ($IncognitoSession) { $env:CRA_HOSTED_INCOGNITO_SESSION_CHECK = '1' }
     if ($TabMenu) { $env:CRA_HOSTED_TAB_MENU_CHECK = '1' }
     if ($History) { $env:CRA_HOSTED_HISTORY_CHECK = '1' }
@@ -296,6 +316,7 @@ try {
     $tabMenuInvocations = 0
     $translationMenuInvoked = $false
     $confirmedCommands = @{}
+    $cancelledPrintPrompts = @{}
     while ((Get-Date) -lt $deadline) {
         if (!$browser) {
             $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($launcher.Id) AND Name = 'CraHost.exe'"
@@ -343,6 +364,23 @@ try {
             & powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -File (Join-Path $PSScriptRoot 'invoke-link-menu.ps1') `
                 -BrowserPid $browser.Id *> (Join-Path $result 'menu-automation.log')
             $linkMenuInvoked = $true
+        }
+        if ($Print -and $browser -and !$browser.HasExited) {
+            foreach ($key in 'regular', 'little') {
+                if ($cancelledPrintPrompts.ContainsKey($key) -or !(Test-Path -LiteralPath (Join-Path $result "print-$key.request"))) { continue }
+                $printProcesses = @([uint32]$browser.Id)
+                $printProcesses += @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($browser.Id) AND Name = 'CraHost.exe'" |
+                    Where-Object { $_.ExecutablePath -ieq $hostPath -and $_.CommandLine -match '(?:^|\s|")--utility-sub-type=printing\.mojom\.PrintBackendService(?:\s|")' } |
+                    ForEach-Object { [uint32]$_.ProcessId })
+                $owner = if ($key -eq 'regular') { 'Cra hosted Chromium component verification' } else { 'Cra hosted print little window' }
+                $cancel = [CraRendererSandbox]::CancelOwnedPrintDialog([uint32]$browser.Id, [uint32[]]$printProcesses, $owner)
+                if ($cancel -lt 0) { throw "The verified $key system print dialog had no usable Cancel button." }
+                if ($cancel -gt 0) {
+                    $cancelledPrintPrompts[$key] = $true
+                    Add-Content -LiteralPath (Join-Path $result 'supervisor.log') -Value "PASS Native Print dialog owned by $owner received Cancel"
+                    Set-Content -LiteralPath (Join-Path $result "print-$key.pass") -Value 'cancel sent' -Encoding ascii -NoNewline
+                }
+            }
         }
         if ($Commands -and $browser -and !$browser.HasExited) {
             foreach ($command in 'task-manager', 'cast') {
@@ -413,6 +451,9 @@ try {
     }
     if ($IncognitoSession -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Private pages shared session storage' -Quiet)) {
         throw 'Private profile session lifetime verification failed.'
+    }
+    if ($Print -and ($cancelledPrintPrompts.Count -ne 2 -or !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Original Print opened' -Quiet))) {
+        throw 'Both selected documents must open and cancel their owned system print dialog.'
     }
     if ($Zoom -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Ctrl+Plus, native View Zoom In, and Ctrl+0' -Quiet)) {
         throw 'The native zoom shortcuts, View menu and renderer scale checks did not pass.'

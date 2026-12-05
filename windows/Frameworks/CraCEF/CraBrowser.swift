@@ -345,6 +345,12 @@ public final class CraBrowser: NSObject {
         return name.withCString { run(native.page, $0, name.utf8.count) != 0 }
     }
 
+    public func print() {
+        guard !closing, !isClosed, !isSpare, !NativeHostedPages.stopping,
+              let native else { return }
+        _ = native.api.printPage?(native.page)
+    }
+
     public func zoomLevel() -> Double {
         guard let native else { return 0 }
         return native.api.zoomLevel?(native.page) ?? 0

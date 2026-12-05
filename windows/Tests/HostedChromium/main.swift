@@ -50,7 +50,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, editing, commands, pageScript, zoom, adoption, relaunch, updating, quitting }
+    enum Phase { case first, privacy, incognitoSession, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, tabMenu, history, websiteRules, installedWebApps, translation, appearance, editing, commands, pageScript, zoom, printing, adoption, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -96,6 +96,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var editingVerified = false
     private var commandsVerified = false
     private var zoomVerified = false
+    private var printingVerified = false
     private var zoomLabels: [String] = []
     private var incognitoSessionVerified = false
     private var pageScriptVerified = false
@@ -359,12 +360,17 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 phase = .quitting
                 quit()
             }
-        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .adoption, .updating, .quitting: break
+        case .incognitoSession, .finding, .screenshot, .fetching, .appearance, .editing, .history, .websiteRules, .installedWebApps, .commands, .pageScript, .zoom, .printing, .adoption, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
 
     private func completeChecks() {
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_PRINT_CHECK"] == "1", !printingVerified, let browser {
+            phase = .printing
+            Task { await verifyPrinting(browser) }
+            return
+        }
         if ProcessInfo.processInfo.environment["CRA_HOSTED_ZOOM_CHECK"] == "1", !zoomVerified, let browser {
             phase = .zoom
             Task { await verifyZoom(browser) }
@@ -713,6 +719,59 @@ private final class HostedChromiumTest: CraBrowserDelegate {
         guard inMenu(), sendZoomKey(owner: address, VK_DOWN) else { return false }
         try? await Task.sleep(for: .milliseconds(120))
         return sendZoomKey(owner: address, VK_RETURN)
+    }
+
+    private func verifyPrinting(_ regular: CraBrowser) async {
+        func wait(until predicate: () -> Bool) async -> Bool {
+            let end = Date().addingTimeInterval(10)
+            while !failed && Date() < end {
+                if predicate() { return true }
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+            return false
+        }
+        func verifiedDialog(for page: CraBrowser, key: String) async -> Bool {
+            page.executeJavaScript("""
+                addEventListener('beforeprint', () => { document.title = 'Cra print document \(key)' }, { once: true });
+                document.title = 'Cra print document ready \(key)';
+                """)
+            guard await wait(until: { page.currentTitle == "Cra print document ready \(key)" }) else { return false }
+            page.setFocused(true)
+            write("open and cancel", to: "print-\(key).request")
+            page.print()
+            return await wait {
+                page.currentTitle == "Cra print document \(key)" &&
+                    FileManager.default.fileExists(atPath: root.appendingPathComponent("print-\(key).pass").path)
+            }
+        }
+
+        guard await verifiedDialog(for: regular, key: "regular") else {
+            fail("The regular page did not open and cancel its owned system print dialog")
+            return
+        }
+        let little = NSWindow(contentRect: CGRect(x: 130, y: 130, width: 540, height: 420),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        let littleHost = PlatformWindow(window: little)
+        let holder = NSView(frame: CGRect(x: 0, y: 0, width: 540, height: 420))
+        little.contentView = holder
+        let selected = CraBrowser(frame: holder.bounds, url: second.absoluteString, delegate: self,
+                                  incognito: true, profilePath: nil)
+        holder.addSubview(selected.containerView)
+        selected.containerView.autoresizingMask = [.width, .height]
+        defer {
+            selected.close()
+            littleHost.close()
+        }
+        guard littleHost.open(title: "Cra hosted print little window"),
+              await wait(until: { selected.currentTitle == "Cra DOM second" }),
+              await verifiedDialog(for: selected, key: "little"),
+              regular.currentTitle == "Cra print document regular" else {
+            fail("The separate little-window page did not open and cancel its owned system print dialog")
+            return
+        }
+        note("PASS Original Print opened cancelable Windows system dialogs for both selected documents and their actual owners")
+        printingVerified = true
+        completeChecks()
     }
 
     private func verifyZoom(_ browser: CraBrowser) async {

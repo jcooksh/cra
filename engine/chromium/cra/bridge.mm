@@ -67,6 +67,7 @@
 #include "chrome/grit/generated_resources.h"
 #include "cra/chrome_command.h"
 #include "cra/page_menu_labels.h"
+#include "cra/page_print.h"
 #include "cra/protocol_handler_sites.h"
 #include "components/renderer_context_menu/render_view_context_menu_base.h"
 #include "content/public/browser/context_menu_params.h"
@@ -76,7 +77,6 @@
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
-#include "chrome/browser/printing/print_view_manager_common.h"
 #include "chrome/browser/devtools/chrome_devtools_manager_delegate.h"
 #include "chrome/browser/devtools/devtools_toggle_action.h"
 #include "chrome/browser/devtools/devtools_window.h"
@@ -3815,9 +3815,7 @@ static TabSharingInfoBarDelegate* ShareInsteadBar(content::WebContents* contents
 
 // The system print dialog, as CEF's Print: Chrome's print preview would hang off its never-shown window.
 - (void)print {
-  if (_contents) {
-    printing::StartPrint(_contents, /*print_preview_disabled=*/true, /*has_selection=*/false);
-  }
+  cra::PrintPage(_contents);
 }
 // One of Chrome's commands by its IDC name, run for this page by its Browser (Chrome's active tab follows it).
 - (BOOL)runChromeCommand:(NSString*)name {

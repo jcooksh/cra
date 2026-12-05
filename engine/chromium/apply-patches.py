@@ -103,6 +103,7 @@ WINDOWS_SOURCES = {
     "cra/history_search.cc": "cra/history_search.cc",
     "cra/history_search.h": "cra/history_search.h",
     "cra/page_menu_labels.h": "cra/page_menu_labels.h",
+    "cra/page_print.h": "cra/page_print.h",
     "cra/page_translate.h": "cra/page_translate.h",
     "cra/page_history.cc": "cra/page_history.cc",
     "cra/page_history.h": "cra/page_history.h",

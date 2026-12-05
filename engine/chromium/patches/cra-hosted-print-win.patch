@@ -1,0 +1,57 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -456,6 +456,8 @@
+       "//cra/windows/hosted_plugin_fetch.h",
+       "//cra/windows/hosted_translate_win.cc",
+       "//cra/windows/hosted_translate_win.h",
++      "//cra/windows/hosted_page_print_win.cc",
++      "//cra/windows/hosted_page_print_win.h",
+       "//cra/windows/hosted_page_zoom_win.cc",
+       "//cra/windows/hosted_page_zoom_win.h",
+       "//cra/web_app_registry.cc",
+@@ -504,6 +506,7 @@
+       "//chrome/browser/devtools:devtools",
+       "//chrome/browser/media/webrtc:webrtc",
+       "//chrome/browser/profiles:profile_util",
++      "//chrome/browser/printing:printing",
+       "//chrome/browser/themes",
+       "//chrome/browser/translate",
+       "//chrome/browser/ui:browser_commands",
+diff --git a/chrome/browser/printing/print_backend_service_manager.cc b/chrome/browser/printing/print_backend_service_manager.cc
+--- a/chrome/browser/printing/print_backend_service_manager.cc
++++ b/chrome/browser/printing/print_backend_service_manager.cc
+@@ -41,6 +41,8 @@
+ #endif
+
+ #if BUILDFLAG(IS_WIN)
++#include <windows.h>
++
+ #include "base/win/win_util.h"
+ #include "printing/backend/win_helper.h"
+ #include "printing/printed_page_win.h"
+@@ -89,7 +91,23 @@
+ // to support modal dialogs from OOP.
+ uint32_t NativeViewToUint(gfx::NativeView view) {
+ #if BUILDFLAG(IS_WIN)
+-  return base::win::HandleToUint32(views::HWNDForNativeView(view));
++  HWND window = views::HWNDForNativeView(view);
++  // A hosted page's Aura root lives in a child HWND. Use the actual
++  // app window as the system dialog's owner so Win32 modality and
++  // foreground activation apply to the visible window.
++  if (window && (::GetWindowLongPtrW(window, GWL_STYLE) & WS_CHILD)) {
++    const HWND owner = ::GetAncestor(window, GA_ROOT);
++    DWORD process = 0;
++    wchar_t class_name[32] = {};
++    if (::GetWindowThreadProcessId(window, nullptr) == ::GetCurrentThreadId() &&
++        ::GetWindowThreadProcessId(owner, &process) == ::GetCurrentThreadId() &&
++        process == ::GetCurrentProcessId() && ::IsWindowVisible(owner) &&
++        ::GetClassNameW(owner, class_name, 32) &&
++        std::wstring_view(class_name) == L"CraFrameworkWindow") {
++      window = owner;
++    }
++  }
++  return base::win::HandleToUint32(window);
+ #else
+   NOTREACHED();
+ #endif

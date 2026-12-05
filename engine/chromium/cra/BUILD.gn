@@ -31,6 +31,7 @@ source_set("core") {
     "page_menu_labels.h",
     "page_history.cc",
     "page_history.h",
+    "page_print.h",
     "page_protocol.h",
     "page_protocol.mm",
     "page_translate.h",
