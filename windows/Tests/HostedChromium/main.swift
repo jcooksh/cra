@@ -47,7 +47,7 @@ func runCraApplication(arguments: [String], launchURLs: [URL]) {
 
 @MainActor
 private final class HostedChromiumTest: CraBrowserDelegate {
-    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, translation, appearance, relaunch, updating, quitting }
+    enum Phase { case first, privacy, finding, screenshot, second, returning, sandbox, fetching, fullscreen, linkMenu, translation, appearance, editing, relaunch, updating, quitting }
     let root: URL
     let first: URL
     let second: URL
@@ -85,6 +85,7 @@ private final class HostedChromiumTest: CraBrowserDelegate {
     private var fullscreenVerified = false
     private var linkMenuStarted = false
     private var linkMenuVerified = false
+    private var editingVerified = false
     private var appearanceVerified = false
     private var changedAppearance: [Int] = []
     private var checkAppearance: Bool { ProcessInfo.processInfo.environment["CRA_HOSTED_APPEARANCE_CHECK"] == "1" }
@@ -307,12 +308,17 @@ private final class HostedChromiumTest: CraBrowserDelegate {
                 phase = .quitting
                 quit()
             }
-        case .finding, .screenshot, .fetching, .appearance, .updating, .quitting: break
+        case .finding, .screenshot, .fetching, .appearance, .editing, .updating, .quitting: break
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.tick() }
     }
 
     private func completeChecks() {
+        if ProcessInfo.processInfo.environment["CRA_HOSTED_EDIT_CHECK"] == "1", !editingVerified, let browser {
+            phase = .editing
+            Task { await verifyEditing(browser) }
+            return
+        }
         if checkAppearance, !appearanceVerified, let browser {
             phase = .appearance
             Task { await verifyAppearance(browser) }
@@ -343,6 +349,63 @@ private final class HostedChromiumTest: CraBrowserDelegate {
             quit()
         }
         #endif
+    }
+
+    private func verifyEditing(_ browser: CraBrowser) async {
+        func evaluate(_ expression: String) async -> Bool {
+            guard let data = try? JSONSerialization.data(withJSONObject: ["expression": expression, "returnByValue": true]),
+                  let params = String(data: data, encoding: .utf8) else { return false }
+            return await withCheckedContinuation { continuation in
+                browser.evaluate(inIsolatedWorld: "cra", params: params) { result, error in
+                    continuation.resume(returning: error == nil && result?.contains("cra-edit-pass") == true)
+                }
+            }
+        }
+        func matches(_ predicate: String) async -> Bool {
+            for _ in 0..<20 {
+                if await evaluate("(\(predicate)) ? 'cra-edit-pass' : 'cra-edit-wait'") { return true }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            return false
+        }
+        func send(_ name: String, to target: AnyObject? = nil) -> Bool {
+            NSApp.sendAction(NSSelectorFromString(name), to: target, from: nil)
+        }
+
+        browser.setFocused(true)
+        let setup = "const e=document.createElement('textarea');e.id='cra-edit-test';e.value='shared source';document.body.append(e);e.focus();'cra-edit-pass'"
+        let editor = "document.getElementById('cra-edit-test')"
+        guard await evaluate(setup), window.firstResponder === browser.containerView,
+              send("selectAll:"), await matches("\(editor).selectionStart === 0 && \(editor).selectionEnd === 13"),
+              send("delete:"), await matches("\(editor).value === ''"),
+              send("undo:"), await matches("\(editor).value === 'shared source'"),
+              send("redo:"), await matches("\(editor).value === ''") else {
+            fail("The Edit menu responder chain did not select, delete, undo and redo in the focused Blink textarea")
+            return
+        }
+        // Do not read or replace the user's clipboard. Observe only the real paste
+        // event, cancel its default action before it inserts any data into the DOM.
+        let pasteEvent = "document.addEventListener('paste',e=>{e.preventDefault();document.body.dataset.craPasted='seen'},{once:true});'cra-edit-pass'"
+        guard await evaluate(pasteEvent), send("pasteAndMatchStyle:", to: window.firstResponder),
+              await matches("document.body.dataset.craPasted === 'seen'") else {
+            fail("Chromium did not dispatch a user paste from Cra’s Paste and Match Style action")
+            return
+        }
+        let field = NSTextField(frame: NSRect(x: 5, y: 5, width: 200, height: 32))
+        field.isEditable = true
+        field.stringValue = "native field"
+        outer.addSubview(field)
+        defer { field.removeFromSuperview() }
+        guard window.makeFirstResponder(field), let nativeEditor = field.currentEditor(),
+              window.firstResponder === nativeEditor, !send("pasteAndMatchStyle:", to: browser.containerView),
+              send("selectAll:"), nativeEditor.selectedRange == NSRange(location: 0, length: 12),
+              send("delete:"), field.stringValue.isEmpty, await matches("\(editor).value === ''") else {
+            fail("Moving focus to a native field did not isolate its edit commands from the web page")
+            return
+        }
+        editingVerified = true
+        note("PASS Original edit actions reached the focused Blink textarea and native field, including plain paste and undo")
+        completeChecks()
     }
 
     private func verifyAppearance(_ browser: CraBrowser) async {

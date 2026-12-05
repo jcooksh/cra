@@ -19,6 +19,7 @@ param(
     [switch] $Fullscreen,
     [switch] $LinkMenu,
     [switch] $Appearance,
+    [switch] $Editing,
     [switch] $Translation,
     [switch] $OnDesktop
 )
@@ -50,6 +51,7 @@ if (!$OnDesktop) {
     if ($Fullscreen) { $args += ' -Fullscreen' }
     if ($LinkMenu) { $args += ' -LinkMenu' }
     if ($Appearance) { $args += ' -Appearance' }
+    if ($Editing) { $args += ' -Editing' }
     if ($Translation) { $args += ' -Translation' }
     if ($ProfileLoads -and !$Privacy) { $args += ' -ProfileLoads' }
     $action = New-ScheduledTaskAction -Execute $pwsh -Argument $args -WorkingDirectory $app
@@ -214,6 +216,7 @@ try {
     if ($Fullscreen) { $env:CRA_HOSTED_FULLSCREEN_CHECK = '1' }
     if ($LinkMenu) { $env:CRA_HOSTED_LINK_MENU_CHECK = '1' }
     if ($Appearance) { $env:CRA_HOSTED_APPEARANCE_CHECK = '1' }
+    if ($Editing) { $env:CRA_HOSTED_EDIT_CHECK = '1' }
     if ($Translation) {
         $env:CRA_HOSTED_TRANSLATION_CHECK = '1'
         # Chromium suppresses the menu without a configured key. This fixture
@@ -303,6 +306,9 @@ try {
     }
     if ($LinkMenu -and (!$linkMenuInvoked -or !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Native Chromium Little Window context action' -Quiet))) {
         throw 'The owned Chromium menu selection did not reach the original delegate.'
+    }
+    if ($Editing -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Original edit actions reached' -Quiet)) {
+        throw 'The responder-chain edit commands did not pass on the visible browser and text field.'
     }
     if ($Appearance -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Website appearance changed Blink' -Quiet)) {
         throw 'The native website appearance media query and profile round trip did not pass.'
