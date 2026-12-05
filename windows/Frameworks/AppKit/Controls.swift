@@ -131,13 +131,32 @@ open class NSControl: NSView {
 }
 
 open class NSTextField: NSControl {
-    public var stringValue = "" {
-        didSet {
-            guard stringValue != oldValue else { return }
-            needsDisplay = true
-            nativeEditor?.setText(stringValue)
-        }
+    private var text = ""
+    private(set) var attributedLabel: NSAttributedString?
+
+    public var stringValue: String {
+        get { text }
+        set { setLabel(newValue, attributes: nil) }
     }
+
+    public var attributedStringValue: NSAttributedString {
+        get {
+            attributedLabel ?? NSAttributedString(string: text, attributes: [
+                .font: resolvedFont, .foregroundColor: textColor ?? .labelColor
+            ])
+        }
+        set { setLabel(newValue.string, attributes: NSAttributedString(attributedString: newValue)) }
+    }
+
+    private func setLabel(_ value: String, attributes: NSAttributedString?) {
+        let textChanged = value != text
+        guard textChanged || attributedLabel != nil || attributes != nil else { return }
+        attributedLabel = attributes
+        text = value
+        needsDisplay = true
+        if textChanged { nativeEditor?.setText(value) }
+    }
+
     public var font: NSFont? { didSet { needsDisplay = true; nativeEditor?.updateOptions() } }
     public var isEditable = false { didSet { refreshNativeEditor() } }
     public var isSelectable = false { didSet { refreshNativeEditor() } }
@@ -238,7 +257,11 @@ open class NSTextField: NSControl {
     open override var fittingSize: NSSize { fittingSize(proposedWidth: nil) }
 
     public func fittingSize(proposedWidth: CGFloat?) -> NSSize {
-        measured(stringValue, using: resolvedFont, wrapWidth: wraps ? proposedWidth : nil)
+        if let attributedLabel {
+            let size = NativeAttributedLine(attributedLabel, defaultFont: resolvedFont, defaultColor: textColor ?? .labelColor).size
+            if !attributedLabel.string.isEmpty { return size }
+        }
+        return measured(stringValue, using: resolvedFont, wrapWidth: wraps ? proposedWidth : nil)
     }
 
     open override func hitTest(_ point: NSPoint) -> NSView? {
@@ -364,6 +387,11 @@ public extension NSWindow {
                   (view as? NSTextField)?.nativeEditor?.isPlaced != true,
                   (view as? NSButton)?.imagePosition != .imageOnly else { return }
             let appearance = control.controlAppearance
+            if let value = (view as? NSTextField)?.attributedLabel {
+                NativeAttributedLine(value, defaultFont: appearance.font, defaultColor: appearance.color, scale: scale)
+                    .draw(in: dc, frame: pixels(frame), clip: pixels(clip), truncateTail: appearance.truncate)
+                return
+            }
             let text = Array(appearance.text.utf16) + [0]
             text.withUnsafeBufferPointer {
                 craPaintControl(dc, pixels(frame), pixels(clip), $0.baseAddress, Int32((appearance.font.pointSize * scale).rounded()),

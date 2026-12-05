@@ -2,16 +2,21 @@
 #define NOMINMAX
 #include <windows.h>
 #include <cwchar>
+#include <vector>
 
 #include "include/CraControls.h"
 
 namespace {
 RECT rect(CraControlRect r) { return RECT{r.x, r.y, r.x + r.width, r.y + r.height}; }
 
-HFONT labelFont(int pixels, bool bold) {
-    return CreateFontW(-pixels, 0, 0, 0, bold ? FW_SEMIBOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+HFONT attributedFont(int pixels, int weight, bool monospaced) {
+    return CreateFontW(-pixels, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                       DEFAULT_PITCH, L"Segoe UI");
+                       DEFAULT_PITCH, monospaced ? L"Consolas" : L"Segoe UI");
+}
+
+HFONT labelFont(int pixels, bool bold) {
+    return attributedFont(pixels, bold ? FW_SEMIBOLD : FW_NORMAL, false);
 }
 
 COLORREF colour(uint32_t rgb) {
@@ -120,6 +125,134 @@ void craPaintControl(void *rawDC, CraControlRect frame, CraControlRect clip, con
                 }
                 DeleteObject(font);
             }
+        }
+    }
+    RestoreDC(dc, state);
+}
+
+
+namespace {
+struct SizedRun {
+    HFONT font = nullptr;
+    int width = 0;
+};
+
+struct AttributedSize {
+    int width = 0;
+    int ascent = 0;
+    int descent = 0;
+};
+
+class AttributedLine {
+public:
+    AttributedLine(HDC dc, const wchar_t *s, const CraAttributedRun *runs, uint32_t count) {
+        sized_.reserve(count);
+        for (uint32_t i = 0; i < count; ++i) {
+            const auto &run = runs[i];
+            SizedRun sized{attributedFont(run.fontPixels, run.weight, run.monospaced != 0)};
+            if (sized.font) {
+                HGDIOBJ previous = SelectObject(dc, sized.font);
+                if (previous && previous != HGDI_ERROR) {
+                    SIZE extent{};
+                    TEXTMETRICW metric{};
+                    if (GetTextExtentPoint32W(dc, s + run.offset, run.length, &extent) && GetTextMetricsW(dc, &metric)) {
+                        sized.width = extent.cx;
+                        size_.width += extent.cx;
+                        if (metric.tmAscent > size_.ascent) size_.ascent = metric.tmAscent;
+                        if (metric.tmDescent > size_.descent) size_.descent = metric.tmDescent;
+                    }
+                    SelectObject(dc, previous);
+                }
+            }
+            sized_.push_back(sized);
+        }
+    }
+
+    AttributedLine(const AttributedLine &) = delete;
+    AttributedLine &operator=(const AttributedLine &) = delete;
+
+    ~AttributedLine() {
+        for (const auto &sized : sized_) if (sized.font) DeleteObject(sized.font);
+    }
+
+    const AttributedSize &size() const { return size_; }
+    const SizedRun &operator[](uint32_t i) const { return sized_[i]; }
+
+private:
+    std::vector<SizedRun> sized_;
+    AttributedSize size_;
+};
+
+COLORREF blendedText(uint32_t argb, COLORREF background) {
+    const unsigned alpha = argb >> 24;
+    const unsigned inverse = 255 - alpha;
+    const unsigned red = ((((argb >> 16) & 255) * alpha) + GetRValue(background) * inverse + 127) / 255;
+    const unsigned green = ((((argb >> 8) & 255) * alpha) + GetGValue(background) * inverse + 127) / 255;
+    const unsigned blue = (((argb & 255) * alpha) + GetBValue(background) * inverse + 127) / 255;
+    return RGB(red, green, blue);
+}
+} // namespace
+
+CraLabelSize craMeasureAttributedLabel(const uint16_t *s, const CraAttributedRun *runs, uint32_t count) {
+    if (!s || !runs || !count) return CraLabelSize{};
+    HDC dc = GetDC(nullptr);
+    if (!dc) return CraLabelSize{};
+    const AttributedLine line(dc, reinterpret_cast<const wchar_t *>(s), runs, count);
+    ReleaseDC(nullptr, dc);
+    return CraLabelSize{line.size().width, line.size().ascent + line.size().descent};
+}
+
+void craPaintAttributedLabel(void *rawDC, CraControlRect frame, CraControlRect clip, const uint16_t *s,
+                             const CraAttributedRun *runs, uint32_t count, int32_t truncateTail) {
+    if (!rawDC || !s || !runs || !count || frame.width <= 0 || frame.height <= 0 ||
+        clip.width <= 0 || clip.height <= 0) return;
+    HDC dc = static_cast<HDC>(rawDC);
+    const int state = SaveDC(dc);
+    if (!state) return;
+    const RECT clipping = rect(clip);
+    const RECT bounds = rect(frame);
+    if (IntersectClipRect(dc, clipping.left, clipping.top, clipping.right, clipping.bottom) != ERROR &&
+        IntersectClipRect(dc, bounds.left, bounds.top, bounds.right, bounds.bottom) != ERROR) {
+        const auto *text = reinterpret_cast<const wchar_t *>(s);
+        const AttributedLine line(dc, text, runs, count);
+        const auto &size = line.size();
+        const bool shortened = truncateTail && size.width > frame.width;
+        const int y = bounds.top + (frame.height - size.ascent - size.descent) / 2 + size.ascent;
+        int x = bounds.left;
+        SetBkMode(dc, TRANSPARENT);
+        SetTextAlign(dc, TA_LEFT | TA_BASELINE | TA_NOUPDATECP);
+        const COLORREF sample = GetPixel(dc, bounds.left, bounds.top);
+        const COLORREF background = sample == CLR_INVALID ? GetSysColor(COLOR_WINDOW) : sample;
+        for (uint32_t i = 0; i < count && x < bounds.right; ++i) {
+            const auto &run = runs[i];
+            const auto &sized = line[i];
+            if (!sized.font) continue;
+            HGDIOBJ previous = SelectObject(dc, sized.font);
+            if (!previous || previous == HGDI_ERROR) continue;
+            SetTextColor(dc, blendedText(run.foregroundARGB, background));
+            const auto *part = text + run.offset;
+            SIZE ellipsis{};
+            const bool canEllipsize = shortened && GetTextExtentPoint32W(dc, L"\x2026", 1, &ellipsis);
+            const int available = bounds.right - x;
+            if (canEllipsize && sized.width > available - ellipsis.cx) {
+                int fit = 0;
+                SIZE unused{};
+                if (available > ellipsis.cx &&
+                    GetTextExtentExPointW(dc, part, run.length, available - ellipsis.cx, &fit, nullptr, &unused)) {
+                    if (fit > 0 && fit < run.length && IS_HIGH_SURROGATE(part[fit - 1])) --fit;
+                    if (fit > 0) {
+                        TextOutW(dc, x, y, part, fit);
+                        SIZE prefix{};
+                        if (GetTextExtentPoint32W(dc, part, fit, &prefix)) x += prefix.cx;
+                    }
+                }
+                TextOutW(dc, x, y, L"\x2026", 1);
+                SelectObject(dc, previous);
+                break;
+            }
+            TextOutW(dc, x, y, part, run.length);
+            SelectObject(dc, previous);
+            x += sized.width;
         }
     }
     RestoreDC(dc, state);

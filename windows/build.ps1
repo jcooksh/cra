@@ -417,7 +417,8 @@ if ($IncludeTranslatedControls) {
 
     $commandWork = Join-Path $work 'command-editor'
     $null = New-Item -ItemType Directory -Path $commandWork -Force
-    $commandCore = @('SidebarAddressPanel', 'CommandBarSelectionKeys', 'KeyChord', 'TypingUndoSteps' |
+    $commandCore = @('SidebarAddressPanel', 'CommandBarSelectionKeys', 'KeyChord', 'TypingUndoSteps',
+        'ChromePageAddress', 'IDNDisplay', 'FaviconInk', 'CommandBarSpaceRow' |
         ForEach-Object { Join-Path $repo "Packages/CraCore/Sources/CraCore/$_.swift" })
     $commandCoreObject = Join-Path $commandWork 'CraCore.obj'
     & $swift @common -parse-as-library -static -whole-module-optimization -emit-object -emit-module -module-name CraCore `
@@ -430,6 +431,15 @@ if ($IncludeTranslatedControls) {
         -o $commandProof @commandSource $commandCoreObject @objects @frameworkObjects @system
     Copy-CraSwiftRuntime $swift $commandProof $appOutput
     Write-Host "Built $commandProof from the original Command field and typing history."
+
+    $commandRows = @('UI/CommandBar/CommandBarRowView', 'Services/Suggestion', 'UI/Sidebar/List/SidebarText' |
+        ForEach-Object { Join-Path $repo "Sources/Cra/$_.swift" })
+    $commandRows += Join-Path $PSScriptRoot 'Tests/OriginalCommandRows/main.swift'
+    $rowsProof = Join-Path $appOutput 'CraOriginalCommandRowsTests.exe'
+    & $swift -I $commandWork @common -whole-module-optimization -emit-executable -module-name CraOriginalCommandRowsTests `
+        -o $rowsProof @commandRows $commandCoreObject @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $rowsProof $appOutput
+    Write-Host "Built $rowsProof from the original Command suggestion rows."
 
     $menuCheck = Join-Path $PSScriptRoot 'Tests/MenuInteraction'
     $menuSupport = Join-Path $menuCheck 'Native'

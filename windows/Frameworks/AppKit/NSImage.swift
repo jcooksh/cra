@@ -57,6 +57,13 @@ public final class NSImage {
                        windowsBGRA: pixels)
     }
 
+    @_spi(WindowsDrawing) public func templateImage() -> NSImage? {
+        guard let pixels else { return nil }
+        let image = NSImage(pixels: pixels, size: size)
+        image.isTemplate = true
+        return image
+    }
+
     public func gaussianBlurredImage(width: UInt32, sigma: Float) -> NSImage? {
         guard let pixels else { return nil }
         var bitmap = CraImagePixels()
@@ -102,6 +109,17 @@ public final class NSImage {
                 path.move(to: point(-arm, -arm * direction / 2))
                 path.addLine(to: point(0, arm * direction / 2))
                 path.addLine(to: point(arm, -arm * direction / 2))
+            case "arrow.right":
+                path.move(to: point(-side * 0.35, 0))
+                path.addLine(to: point(side * 0.36, 0))
+                path.move(to: point(side * 0.10, side * 0.25))
+                path.addLine(to: point(side * 0.36, 0))
+                path.addLine(to: point(side * 0.10, -side * 0.25))
+            case "globe":
+                path.addEllipse(in: rect.insetBy(dx: side * 0.12, dy: side * 0.12))
+                path.addEllipse(in: rect.insetBy(dx: side * 0.3, dy: side * 0.12))
+                path.move(to: point(-side * 0.38, 0))
+                path.addLine(to: point(side * 0.38, 0))
             case "magnifyingglass":
                 let circle = NSRect(x: rect.midX - side * 0.37, y: rect.midY - side * 0.18,
                                     width: side * 0.55, height: side * 0.55)
@@ -150,7 +168,7 @@ public final class NSImage {
     }
 
     public convenience init?(systemSymbolName: String, accessibilityDescription: String?) {
-        guard ["xmark", "chevron.up", "chevron.down", "magnifyingglass"].contains(systemSymbolName) else { return nil }
+        guard ["xmark", "chevron.up", "chevron.down", "magnifyingglass", "arrow.right", "globe"].contains(systemSymbolName) else { return nil }
         self.init(symbolName: systemSymbolName, description: accessibilityDescription, size: 12, bold: false)
     }
 

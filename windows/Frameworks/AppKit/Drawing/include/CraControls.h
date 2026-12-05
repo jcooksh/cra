@@ -31,6 +31,14 @@ enum CraControlButton {
     CraCheckbox,
     CraCheckedCheckbox
 };
+typedef struct {
+    int32_t offset, length;
+    int32_t fontPixels, weight, monospaced;
+    uint32_t foregroundARGB;
+} CraAttributedRun;
+CraLabelSize craMeasureAttributedLabel(const uint16_t *text, const CraAttributedRun *runs, uint32_t count);
+void craPaintAttributedLabel(void *dc, CraControlRect frame, CraControlRect clip, const uint16_t *text,
+                             const CraAttributedRun *runs, uint32_t count, int32_t truncateTail);
 void craPaintControl(void *dc, CraControlRect frame, CraControlRect clip, const uint16_t *text,
                      int32_t fontPixels, uint32_t foregroundRGB, int32_t truncate,
                      int32_t centered, enum CraControlButton button, int32_t pressed, int32_t closeIcon,
