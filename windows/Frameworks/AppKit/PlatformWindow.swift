@@ -61,6 +61,7 @@ public final class PlatformWindow {
                 let app = NSApplication.shared
                 app.hostedWindows[handle] = window
                 if let panel = window as? NSPanel { configure(panel: panel) }
+                updateCaption()
                 updateWindowActivation(app.isActive)
                 setApplicationMenu(app.mainMenu)
             }
@@ -112,6 +113,12 @@ public final class PlatformWindow {
         if panel.becomesKeyOnlyIfNeeded { options |= CraPanelOnlyKeyIfNeeded.rawValue }
         if panel.isFloatingPanel { options |= CraPanelFloating.rawValue }
         craWindowConfigurePanel(host, UInt32(options))
+    }
+
+    func updateCaption() {
+        guard let host else { return }
+        craWindowConfigureCaption(host, UInt32(window.styleMask.rawValue & 0xf),
+                                  window.hiddenCaptionControls, window.disabledCaptionControls)
     }
 
     func updateWindowActivation(_ active: Bool) {

@@ -60,9 +60,8 @@ public extension NSWindow {
     /// Cra's in-content title area performs the same action as the Windows
     /// caption of a resizable window.
     func performWindowsTitleBarDoubleClick() {
-        guard let handle = placementHandle, isVisible, styleMask.contains(.resizable),
-              !styleMask.contains(.fullScreen) else { return }
-        _ = ShowWindow(handle, IsZoomed(handle) ? SW_RESTORE : SW_MAXIMIZE)
+        guard isVisible, !styleMask.contains(.fullScreen) else { return }
+        performZoom(nil)
     }
 
     /// Hand a live left-button drag to the system's caption move loop.

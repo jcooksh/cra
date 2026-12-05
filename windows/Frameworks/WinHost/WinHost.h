@@ -55,6 +55,14 @@ enum CraPanelOptions {
     CraPanelOnlyKeyIfNeeded = 1 << 6, CraPanelFloating = 1 << 7
 };
 void craWindowConfigurePanel(CraWindow *window, unsigned options);
+enum CraCaptionControl { CraCaptionClose = 0, CraCaptionMinimize = 1, CraCaptionZoom = 2 };
+typedef struct {
+    CraRect frame;               /* Client-relative points, lower-left origin. */
+    int visible, enabled;
+} CraCaptionControlInfo;
+void craWindowConfigureCaption(CraWindow *window, unsigned style, unsigned hidden, unsigned disabled);
+int craWindowCaptionControl(void *window, unsigned control, CraCaptionControlInfo *information);
+void craWindowPerformCaptionAction(void *window, unsigned control);
 void craWindowSetActivationSuppressed(CraWindow *window, int suppressed);
 typedef struct { uint32_t width, height; } CraIconSize;
 CraIconSize craApplicationIconSize(int smallIcon);

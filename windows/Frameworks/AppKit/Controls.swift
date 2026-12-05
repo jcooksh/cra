@@ -165,7 +165,7 @@ open class NSButton: NSControl {
         bounds.contains(convert(event.locationInWindow, from: nil))
     }
 
-    public func performClick(_ sender: Any?) {
+    open func performClick(_ sender: Any?) {
         guard isEnabled, let target else { return }
         action?.perform(on: target, sender: self)
     }

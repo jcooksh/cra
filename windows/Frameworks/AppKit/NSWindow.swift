@@ -8,6 +8,8 @@ open class NSWindow: NSResponder {
     public static let willCloseNotification = Notification.Name("NSWindowWillCloseNotification")
     public static let didBecomeKeyNotification = Notification.Name("NSWindowDidBecomeKeyNotification")
     public static let didResignKeyNotification = Notification.Name("NSWindowDidResignKeyNotification")
+    public static let didMiniaturizeNotification = Notification.Name("NSWindowDidMiniaturizeNotification")
+    public static let didDeminiaturizeNotification = Notification.Name("NSWindowDidDeminiaturizeNotification")
     public weak var delegate: (any NSWindowDelegate)?
     public internal(set) weak var windowController: NSWindowController?
 
@@ -110,6 +112,9 @@ open class NSWindow: NSResponder {
     public private(set) var isVisible = false
     public private(set) var isKeyWindow = false
     #if os(Windows)
+    private var reportedMiniaturized = false
+    #endif
+    #if os(Windows)
     var savedPlacementScreen: NSScreen?
     #endif
     var displayHandle: UnsafeMutableRawPointer? {
@@ -138,7 +143,55 @@ open class NSWindow: NSResponder {
         }
     }
     public var styleMask: StyleMask {
-        didSet { if let panel = self as? NSPanel { platformHost?.configure(panel: panel) } }
+        didSet {
+            if let panel = self as? NSPanel { platformHost?.configure(panel: panel) }
+            platformHost?.updateCaption()
+        }
+    }
+
+    public enum ButtonType: UInt32 {
+        case closeButton, miniaturizeButton, zoomButton
+    }
+
+    private var captionButtons: [ButtonType: WindowsCaptionButton] = [:]
+    var hiddenCaptionControls: UInt32 = 0
+    var disabledCaptionControls: UInt32 = 0
+
+    func supportsCaptionAction(_ type: ButtonType) -> Bool {
+        let required: StyleMask
+        switch type {
+        case .closeButton: required = .closable
+        case .miniaturizeButton: required = .miniaturizable
+        case .zoomButton: required = .resizable
+        }
+        return styleMask.contains(required)
+    }
+
+    /// The standard button is backed by the HWND caption. Its geometry is
+    /// relative to the client area, and it has no AppKit superview.
+    open func standardWindowButton(_ button: ButtonType) -> NSButton? {
+        guard styleMask.contains(.titled), supportsCaptionAction(button) else { return nil }
+        if let existing = captionButtons[button] {
+            existing.refreshFrame()
+            return existing
+        }
+        let native = WindowsCaptionButton(window: self, type: button)
+        captionButtons[button] = native
+        return native
+    }
+
+    open func performClose(_ sender: Any?) { performNativeCaptionAction(.closeButton) }
+    open func performMiniaturize(_ sender: Any?) { performNativeCaptionAction(.miniaturizeButton) }
+    open func performZoom(_ sender: Any?) { performNativeCaptionAction(.zoomButton) }
+
+    open func miniaturize(_ sender: Any?) { performMiniaturize(sender) }
+    open func zoom(_ sender: Any?) { performZoom(sender) }
+
+    open func layoutIfNeeded() { contentView?.layoutSubtreeIfNeeded() }
+
+    private func performNativeCaptionAction(_ button: ButtonType) {
+        guard let nativeWindowHandle else { return }
+        craWindowPerformCaptionAction(nativeWindowHandle, button.rawValue)
     }
     open var hidesOnDeactivate = false {
         didSet {
@@ -205,6 +258,10 @@ open class NSWindow: NSResponder {
         get { content }
         set {
             guard newValue !== content else { return }
+            if let caption = newValue as? WindowsCaptionButton {
+                caption.reportUnsupportedLayout()
+                return
+            }
             resetPointer()
             content?.attach(to: nil)
             newValue?.removeFromSuperview()
@@ -243,6 +300,18 @@ open class NSWindow: NSResponder {
         self.isKeyWindow = isKeyWindow
         if lostInput { resetPointer() }
         if visibilityChanged { updatePlatformPresentation() }
+        #if os(Windows)
+        if nativeWindowHandle == nil {
+            reportedMiniaturized = false
+        } else {
+            let minimized = isMiniaturized
+            if minimized != reportedMiniaturized {
+                reportedMiniaturized = minimized
+                let name = minimized ? Self.didMiniaturizeNotification : Self.didDeminiaturizeNotification
+                NotificationCenter.default.post(name: name, object: self)
+            }
+        }
+        #endif
         if keyChanged {
             let name = isKeyWindow ? Self.didBecomeKeyNotification : Self.didResignKeyNotification
             let notification = Notification(name: name, object: self)

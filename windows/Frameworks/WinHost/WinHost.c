@@ -3,6 +3,7 @@
 #define _UNICODE
 #include <windows.h>
 #include <windowsx.h>
+#include <oleacc.h>
 #include <stdlib.h>
 #include <math.h>
 #include <limits.h>
@@ -22,6 +23,8 @@ struct CraWindow {
     HWND attachedParent;
     int attachedOrder;
     BOOL panel;
+    BOOL captionConfigured;
+    unsigned captionStyle, captionHidden, captionDisabled;
     unsigned panelOptions;
     BOOL activationSuppressed;
     BOOL requestedVisible;
@@ -417,6 +420,21 @@ static int routeWindowKey(CraWindow *window, UINT message, UINT key, LPARAM deta
     return window->callback(window, &event, window->context);
 }
 
+static unsigned captionCapabilities(CraWindow *window) {
+    if (!window->captionConfigured && !window->panel) return 7;
+    const unsigned style = window->captionConfigured ? window->captionStyle : window->panelOptions;
+    unsigned capabilities = 0;
+    if (style & CraPanelClosable) capabilities |= 1u << CraCaptionClose;
+    if (style & CraPanelMinimizable) capabilities |= 1u << CraCaptionMinimize;
+    if (style & CraPanelResizable) capabilities |= 1u << CraCaptionZoom;
+    return capabilities;
+}
+
+static BOOL allowsCaptionAction(CraWindow *window, unsigned control) {
+    const unsigned mask = 1u << control;
+    return !window->closing && (captionCapabilities(window) & ~window->captionDisabled & mask);
+}
+
 static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     CraWindow *w = (CraWindow *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if (msg == WM_NCCREATE) {
@@ -604,9 +622,22 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (craDisplayLinkDispatch(hwnd, wp)) return 0;
         break;
+    case WM_SYSCOMMAND:
+        switch (wp & 0xfff0) {
+        case SC_CLOSE:
+            if (!allowsCaptionAction(w, CraCaptionClose)) return 0;
+            break;
+        case SC_MINIMIZE:
+            if (!allowsCaptionAction(w, CraCaptionMinimize)) return 0;
+            break;
+        case SC_MAXIMIZE:
+            if (!allowsCaptionAction(w, CraCaptionZoom)) return 0;
+            break;
+        }
+        break;
     case WM_CLOSE:
     case closeFromApp: {
-        if (w->creating || w->closing) return 0;
+        if (w->creating || w->closing || (msg == WM_CLOSE && !allowsCaptionAction(w, CraCaptionClose))) return 0;
         w->closing = TRUE;
         if (msg == WM_CLOSE) {
             CraHostEvent request = eventFor(hwnd, CraCloseRequested);
@@ -672,33 +703,38 @@ CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, vo
     return w;
 }
 
-void craWindowConfigurePanel(CraWindow *w, unsigned options) {
-    if (!w || w->closing || (w->panel && w->panelOptions == options)) return;
-    w->panel = TRUE;
-    w->panelOptions = options;
+static void applyWindowChrome(CraWindow *w) {
     HWND hwnd = w->hwnd;
+    const unsigned options = w->captionConfigured ? w->captionStyle : w->panelOptions;
     const DWORD oldStyle = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE);
     const DWORD oldExtended = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     DWORD style = oldStyle & (WS_VISIBLE | WS_DISABLED | WS_MINIMIZE | WS_MAXIMIZE);
     style |= WS_CLIPCHILDREN;
+    if (options & CraPanelResizable) style |= WS_THICKFRAME;
+    const unsigned shown = captionCapabilities(w) & ~w->captionHidden;
+    const unsigned active = shown & ~w->captionDisabled;
     if (options & CraPanelTitled) {
         style |= WS_CAPTION;
-        if (options & (CraPanelClosable | CraPanelMinimizable)) style |= WS_SYSMENU;
+        if (shown) style |= WS_SYSMENU;
+        if (active & (1u << CraCaptionMinimize)) style |= WS_MINIMIZEBOX;
+        if (active & (1u << CraCaptionZoom)) style |= WS_MAXIMIZEBOX;
     } else {
         style |= WS_POPUP;
     }
-    if (options & CraPanelMinimizable) style |= WS_MINIMIZEBOX;
-    if (options & CraPanelResizable) style |= WS_THICKFRAME | WS_MAXIMIZEBOX;
-    DWORD extended = oldExtended | WS_EX_TOOLWINDOW;
-    if ((options & CraPanelNonactivating) || !(options & CraPanelCanBecomeKey))
-        extended |= WS_EX_NOACTIVATE;
-    else
-        extended &= ~WS_EX_NOACTIVATE;
+    DWORD extended = oldExtended;
+    if (w->panel) {
+        extended |= WS_EX_TOOLWINDOW;
+        if ((w->panelOptions & CraPanelNonactivating) || !(w->panelOptions & CraPanelCanBecomeKey))
+            extended |= WS_EX_NOACTIVATE;
+        else
+            extended &= ~WS_EX_NOACTIVATE;
+    }
 
     if (style != oldStyle || extended != oldExtended) {
         RECT client = {0};
         POINT origin = {0};
-        BOOL preserve = GetClientRect(hwnd, &client) && ClientToScreen(hwnd, &origin);
+        BOOL preserve = !IsIconic(hwnd) && !IsZoomed(hwnd) &&
+                        GetClientRect(hwnd, &client) && ClientToScreen(hwnd, &origin);
         SetWindowLongPtrW(hwnd, GWL_STYLE, style);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, extended);
         UINT flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
@@ -709,7 +745,77 @@ void craWindowConfigurePanel(CraWindow *w, unsigned options) {
         SetWindowPos(hwnd, NULL, origin.x + client.left, origin.y + client.top,
                      client.right - client.left, client.bottom - client.top, flags);
     }
-    if (findApplicationWindow(hwnd) == w) updatePanelLevel(w);
+    if (findApplicationWindow(hwnd) != w) return;
+    HMENU systemMenu = GetSystemMenu(hwnd, FALSE);
+    if (systemMenu) {
+        const BOOL closeAllowed = (active & (1u << CraCaptionClose)) != 0;
+        const UINT previous = EnableMenuItem(systemMenu, SC_CLOSE, MF_BYCOMMAND | (closeAllowed ? MF_ENABLED : MF_GRAYED));
+        if (previous != (UINT)-1 && (!!(previous & (MF_DISABLED | MF_GRAYED)) == closeAllowed)) DrawMenuBar(hwnd);
+    }
+    if (findApplicationWindow(hwnd) == w && w->panel) updatePanelLevel(w);
+}
+
+void craWindowConfigurePanel(CraWindow *w, unsigned options) {
+    if (!w || w->closing || (w->panel && w->panelOptions == options)) return;
+    w->panel = TRUE;
+    w->panelOptions = options;
+    applyWindowChrome(w);
+}
+
+void craWindowConfigureCaption(CraWindow *w, unsigned style, unsigned hidden, unsigned disabled) {
+    if (!w || w->closing) return;
+    if (w->captionConfigured && w->captionStyle == style &&
+        w->captionHidden == hidden && w->captionDisabled == disabled) return;
+    w->captionConfigured = TRUE;
+    w->captionStyle = style;
+    w->captionHidden = hidden;
+    w->captionDisabled = disabled;
+    applyWindowChrome(w);
+}
+
+int craWindowCaptionControl(void *window, unsigned control, CraCaptionControlInfo *information) {
+    if (!information || control > CraCaptionZoom) return 0;
+    HWND hwnd = (HWND)window;
+    CraWindow *w = findApplicationWindow(hwnd);
+    if (!w) return 0;
+    const unsigned indices[] = {5, 2, 3};
+    const unsigned index = indices[control];
+    TITLEBARINFOEX title = {.cbSize = sizeof(title)};
+    SendMessageW(hwnd, WM_GETTITLEBARINFOEX, 0, (LPARAM)&title);
+    if (findApplicationWindow(hwnd) != w) return 0;
+    const DWORD style = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE);
+    const RECT controlRect = title.rgrect[index];
+    const DWORD state = title.rgstate[index];
+    information->frame = (CraRect){0};
+    information->visible = (style & WS_CAPTION) == WS_CAPTION && (style & WS_SYSMENU) &&
+        !IsRectEmpty(&controlRect) && !(state & (STATE_SYSTEM_INVISIBLE | STATE_SYSTEM_OFFSCREEN));
+    information->enabled = allowsCaptionAction(w, control) &&
+        (!information->visible || !(state & STATE_SYSTEM_UNAVAILABLE));
+    if (information->visible) {
+        RECT client;
+        POINT bottomLeft = {controlRect.left, controlRect.bottom};
+        const double scale = GetDpiForWindow(hwnd) / 96.0;
+        if (scale > 0 && GetClientRect(hwnd, &client) && ScreenToClient(hwnd, &bottomLeft)) {
+            information->frame = (CraRect){
+                bottomLeft.x / scale, (client.bottom - bottomLeft.y) / scale,
+                (controlRect.right - controlRect.left) / scale,
+                (controlRect.bottom - controlRect.top) / scale
+            };
+        }
+    }
+    return 1;
+}
+
+void craWindowPerformCaptionAction(void *window, unsigned control) {
+    if (control > CraCaptionZoom) return;
+    HWND hwnd = (HWND)window;
+    CraWindow *w = findApplicationWindow(hwnd);
+    if (!w || !allowsCaptionAction(w, control) || !IsWindowEnabled(hwnd)) return;
+    switch (control) {
+    case CraCaptionClose: SendMessageW(hwnd, WM_CLOSE, 0, 0); break;
+    case CraCaptionMinimize: ShowWindow(hwnd, SW_MINIMIZE); break;
+    case CraCaptionZoom: ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE); break;
+    }
 }
 
 void craWindowSetActivationSuppressed(CraWindow *w, int suppressed) {

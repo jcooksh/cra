@@ -181,6 +181,10 @@ open class NSView: NSResponder {
 
     public func addSubview(_ view: NSView, positioned place: NSWindowOrderingMode, relativeTo sibling: NSView?) {
         guard self !== view, !isDescendant(of: view), sibling !== view else { return }
+        if let caption = view as? WindowsCaptionButton {
+            caption.reportUnsupportedLayout()
+            return
+        }
         if place == .out {
             if view.superview === self { view.removeFromSuperview() }
             return
