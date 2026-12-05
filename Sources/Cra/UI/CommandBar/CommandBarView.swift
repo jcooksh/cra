@@ -68,9 +68,14 @@ final class CommandBarView: NSView {
     private var splash: NSPanel?
     private var innerSplash: NSView?
     /// Arc's shadow round the bar (#1049), in a panel of its own below the bar's: it spreads ~130 pt past the bar.
+    #if os(Windows)
+    private var windowsShadow: WindowsWindowShadow?
+    private weak var shadowOwner: NSWindow?
+    #else
     private var shadowPanel: NSPanel?
     private let shadowLayer = CALayer()
     private let shadowCut = CAShapeLayer()
+    #endif
     nonisolated(unsafe) private var keyObserver: NSObjectProtocol?
     /// The site's colour the bar holds while its search is on (#457), nil while it keeps its own.
     private var shownFill: RGB?
@@ -125,11 +130,13 @@ final class CommandBarView: NSView {
         for v in [material, tint, leadingIcon, text.field, info, closeTile, pill, hint, keycap, divider, list, notice] as [NSView] { addSubview(v) }
         layer?.addSublayer(border)
         border.zPosition = 10
+        #if os(macOS)
         shadowLayer.shadowColor = NSColor.black.cgColor
         shadowLayer.shadowOpacity = Float(CommandBarShadow.layerOpacity)
         shadowLayer.shadowRadius = CGFloat(CommandBarShadow.layerRadius)
         shadowLayer.shadowOffset = CGSize(width: 0, height: -CGFloat(CommandBarShadow.drop))
         shadowCut.fillRule = .evenOdd
+        #endif
         sync()
     }
 
@@ -189,7 +196,11 @@ final class CommandBarView: NSView {
     /// Colours turned into CGColors resolve against the current drawing appearance, which is the
     /// app's (macOS') unless set: a light bar on a dark Mac got white fills and hints.
     private func apply() {
+        #if os(Windows)
+        applyResolved()
+        #else
         effectiveAppearance.performAsCurrentDrawingAppearance { applyResolved() }
+        #endif
     }
 
     private func applyResolved() {
@@ -348,7 +359,7 @@ final class CommandBarView: NSView {
         defer { syncShadow() }
         let radius = CGFloat(SidebarAddressPanel.cornerRadius)
         let top: CGFloat = card?.top ?? developer?.topRadius ?? (compact ? radius : attached ? 10 : 12)
-        let path = Self.path(b, top: top, bottom: card?.bottom ?? (developer != nil ? CGFloat(DeveloperBarPanel.bottomRadius) : compact ? radius : 12))
+        let path = CommandBarPanelShape.path(b, top: top, bottom: card?.bottom ?? (developer != nil ? CGFloat(DeveloperBarPanel.bottomRadius) : compact ? radius : 12))
         shape.frame = b
         shape.path = path
         border.frame = b
@@ -463,6 +474,21 @@ final class CommandBarView: NSView {
     /// 24 pt down, cut out under the bar so its glass stays clear. The address panel from the sidebar, the bar
     /// hanging from the toolbar, the developer bar and the Little Window's card keep the system's shadow alone.
     private func syncShadow() {
+        #if os(Windows)
+        guard let window, window.isVisible, controller.isOpen, card == nil, developer == nil, !compact, !attached else {
+            windowsShadow?.close()
+            windowsShadow = nil
+            shadowOwner = nil
+            return
+        }
+        if shadowOwner !== window || windowsShadow == nil {
+            windowsShadow?.close()
+            shadowOwner = window
+            windowsShadow = WindowsWindowShadow(owner: window, margin: CGFloat(CommandBarShadow.margin), cornerRadius: 12,
+                                                radius: CGFloat(CommandBarShadow.sigma), drop: CGFloat(CommandBarShadow.drop),
+                                                opacity: CGFloat(CommandBarShadow.opacity))
+        }
+        #else
         guard let window, window.isVisible, controller.isOpen, card == nil, developer == nil, !compact, !attached else {
             if let p = shadowPanel {
                 p.parent?.removeChildWindow(p)
@@ -504,17 +530,27 @@ final class CommandBarView: NSView {
         shadowCut.frame = bounds
         shadowCut.path = cut
         CATransaction.commit()
+        #endif
     }
 
     /// cra://debug?commandBarShadow= (#1049): the shadow panel round the open bar, nil without one.
     var shadowReadout: String? {
+        #if os(Windows)
+        guard let shadow = windowsShadow, shadow.isVisible else { return nil }
+        let m = CommandBarShadow.margin
+        return String(format: "margin=%.0f,%.0f,%.0f,%.0f opacity=%.2f radius=%.0f drop=%.0f below=%d",
+                      m, m, m, m, CommandBarShadow.opacity, CommandBarShadow.sigma, CommandBarShadow.drop,
+                      shadow.isBehindOwner ? 1 : 0)
+        #else
         guard let p = shadowPanel, p.isVisible, let w = window else { return nil }
         return String(format: "margin=%.0f,%.0f,%.0f,%.0f opacity=%.2f radius=%.0f drop=%.0f below=%d",
                       w.frame.minX - p.frame.minX, p.frame.maxX - w.frame.maxX, w.frame.minY - p.frame.minY, p.frame.maxY - w.frame.maxY,
                       shadowLayer.shadowOpacity, shadowLayer.shadowRadius, -shadowLayer.shadowOffset.height,
                       Self.isBehind(p.windowNumber, w.windowNumber) ? 1 : 0)
+        #endif
     }
 
+    #if os(macOS)
     /// The window server's front-to-back order: `a` on screen, somewhere behind `b`.
     private static func isBehind(_ a: Int, _ b: Int) -> Bool {
         let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
@@ -522,6 +558,7 @@ final class CommandBarView: NSView {
         guard let ia = list.firstIndex(of: a), let ib = list.firstIndex(of: b) else { return false }
         return ia > ib
     }
+    #endif
 
     // MARK: Entering a scope (Arc's CommandBarContainer, 1.171)
 
@@ -609,22 +646,7 @@ final class CommandBarView: NSView {
         (0.57, 0.185), (0.69, 0.107), (0.75, 0.078), (0.87, 0.06), (0.93, 0.026), (1, 0),
     ]
 
-    /// UnevenRoundedRectangle: smaller top corners while the bar hangs from the toolbar.
-    private static func path(_ r: CGRect, top: CGFloat, bottom: CGFloat) -> CGPath {
-        let p = CGMutablePath()
-        // Flipped view: minY is the top edge.
-        p.move(to: CGPoint(x: r.minX + top, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX - top, y: r.minY))
-        p.addArc(tangent1End: CGPoint(x: r.maxX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.minY + top), radius: top)
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - bottom))
-        p.addArc(tangent1End: CGPoint(x: r.maxX, y: r.maxY), tangent2End: CGPoint(x: r.maxX - bottom, y: r.maxY), radius: bottom)
-        p.addLine(to: CGPoint(x: r.minX + bottom, y: r.maxY))
-        p.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.maxY - bottom), radius: bottom)
-        p.addLine(to: CGPoint(x: r.minX, y: r.minY + top))
-        p.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.minX + top, y: r.minY), radius: top)
-        p.closeSubpath()
-        return p
-    }
+
 }
 
 /// The card ⌥⌘N opens (#337), as the Little Window lays it out: the bar's corners (the window's at

@@ -189,6 +189,13 @@ void craTextEditSetOptions(CraTextEdit *edit, const CraTextEditOptions *options)
 void craTextEditSelection(CraTextEdit *edit, uint32_t *start, uint32_t *end);
 void craTextEditSetSelection(CraTextEdit *edit, uint32_t start, uint32_t end);
 void craTextEditSelectAllAtStart(CraTextEdit *edit);
+/* A separate nonactivating per-pixel-alpha shadow, immediately below its host. */
+void *craWindowShadowCreate(void *host);
+int craWindowShadowPresent(void *shadow, void *host, const uint8_t *pixels,
+                           uint32_t sourceWidth, uint32_t sourceHeight, int32_t margin);
+int craWindowShadowMove(void *shadow, void *host, int32_t margin);
+void craWindowShadowClose(void *shadow);
+int craWindowShadowIsBehind(void *shadow, void *host);
 void craPaintLayer(void *dc, CraRect rect, CraRect clip, double radius,
                    uint32_t fillARGB, uint32_t borderARGB, double borderWidth);
 #ifdef __cplusplus

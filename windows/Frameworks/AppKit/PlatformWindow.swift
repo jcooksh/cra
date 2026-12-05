@@ -19,6 +19,14 @@ public final class PlatformWindow {
     private var pressed = false
     private var pressedSecondary: Set<Int> = []
     private var applicationMenu: WindowsApplicationMenu?
+    private struct WindowMask {
+        let path: CGPath
+        let frame: NSRect
+        let bounds: NSRect
+        let scale: CGFloat
+        let rule: CGPathFillRule
+    }
+    private var windowMask: WindowMask?
 
     public init(window: NSWindow) {
         self.window = window
@@ -210,6 +218,29 @@ public final class PlatformWindow {
         NSApplication.shared.withCurrentEvent(event) { didScroll?(event) }
     }
 
+    private func updateWindowMask() {
+        guard let hwnd = handle?.assumingMemoryBound(to: HWND__.self) else { return }
+        // Borderless panels map their content directly onto the window region.
+        // Titled and resizable windows keep their nonclient chrome.
+        guard window is NSPanel, !window.styleMask.contains(.titled), !window.styleMask.contains(.resizable),
+              let view = window.contentView, let shape = view.layer?.mask as? CAShapeLayer,
+              let path = shape.path, !shape.isHidden, shape.opacity == 1, shape.fillColor?.alpha == 1 else {
+            if windowMask != nil {
+                windowMask = nil
+                _ = SetWindowRgn(hwnd, nil, true)
+            }
+            return
+        }
+        if let mask = windowMask, mask.path === path, mask.frame == shape.frame, mask.bounds == view.bounds,
+           mask.scale == scale, mask.rule == shape.fillRule { return }
+        guard let region = NSGraphicsContext.maskRegion(shape, of: view, windowHeight: size.height, scale: scale) else { return }
+        windowMask = WindowMask(path: path, frame: shape.frame, bounds: view.bounds, scale: scale, rule: shape.fillRule)
+        if SetWindowRgn(hwnd, region, true) == 0 {
+            windowMask = nil
+            _ = DeleteObject(region)
+        }
+    }
+
     @MainActor private func receive(_ native: OpaquePointer, _ e: CraHostEvent) -> Int32 {
         let point = NSPoint(x: e.x, y: e.y)
         let modifiers = NSEvent.ModifierFlags(rawValue: UInt(e.keyModifiers))
@@ -267,6 +298,8 @@ public final class PlatformWindow {
         #endif
         case CraPaint:
             guard let dc = e.dc else { break }
+            window.layoutIfNeeded()
+            updateWindowMask()
             func pixels(_ r: CGRect) -> CraRect {
                 CraRect(x: Double(r.minX * scale), y: Double((size.height - r.maxY) * scale),
                         width: Double(r.width * scale), height: Double(r.height * scale))
@@ -376,6 +409,7 @@ public final class PlatformWindow {
                 }
             }
             handle = nil
+            windowMask = nil
             window.displayHandle = nil
             window.platformHost = nil
             window.updatePlatformState(isVisible: false, isKeyWindow: false)

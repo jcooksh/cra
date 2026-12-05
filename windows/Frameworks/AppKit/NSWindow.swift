@@ -354,11 +354,13 @@ open class NSWindow: NSResponder {
 
     /// The platform passes client geometry in logical points, with a lower-left origin in screen space.
     public func updatePlatformGeometry(contentFrameInScreen: NSRect, backingScaleFactor: CGFloat) {
+        let previousFrame = frame
         let oldSize = frame.size
         let oldScale = self.backingScaleFactor
         frame = contentFrameInScreen
         self.backingScaleFactor = backingScaleFactor.isFinite && backingScaleFactor > 0 ? backingScaleFactor : 1
         if oldSize != frame.size { sizeContentView() }
+        if previousFrame != frame || oldScale != self.backingScaleFactor { updatePlatformPresentation() }
         if oldSize != frame.size || oldScale != self.backingScaleFactor {
             invalidateContents(NSRect(origin: .zero, size: frame.size))
         }
@@ -687,7 +689,11 @@ open class NSWindow: NSResponder {
                       _ draw: (NSViewLayerSnapshot) -> Void) {
         render(draw, views: { view, clip, opacity in
             NSGraphicsContext.paint(view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
-        }, materials: materials)
+        }, materials: materials, sublayers: { view, layer, clip, opacity in
+            NSGraphicsContext.paint(layer, of: view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
+        }, pushMask: { view, mask in
+            NSGraphicsContext.pushMask(mask, of: view, in: dc, windowHeight: windowHeight, scale: scale)
+        }, popMask: { NSGraphicsContext.popMask($0, in: dc) })
     }
     #endif
 
@@ -695,16 +701,27 @@ open class NSWindow: NSResponder {
         render({ _ in }, controls: draw)
     }
 
+    func renderControls(in dc: UnsafeMutableRawPointer, windowHeight: CGFloat, scale: CGFloat,
+                        _ draw: @escaping (NSView, NSRect, NSRect, CGFloat) -> Void) {
+        render({ _ in }, controls: draw, pushMask: { view, mask in
+            NSGraphicsContext.pushMask(mask, of: view, in: dc, windowHeight: windowHeight, scale: scale)
+        }, popMask: { NSGraphicsContext.popMask($0, in: dc) })
+    }
+
     private func render(_ draw: (NSViewLayerSnapshot) -> Void,
                         controls: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
                         views: ((NSView, NSRect, CGFloat) -> Void)? = nil,
-                        materials: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil) {
+                        materials: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
+                        sublayers: ((NSView, CALayer, NSRect, CGFloat) -> Void)? = nil,
+                        pushMask: ((NSView, CAShapeLayer) -> Int32?)? = nil,
+                        popMask: ((Int32) -> Void)? = nil) {
         guard let content else { return }
         content.layoutSubtreeIfNeeded()
         updatePlatformPresentation()
         let clip = frame.isEmpty ? content.convert(content.bounds, to: nil) : NSRect(origin: .zero, size: frame.size)
         if content.render(at: ProcessInfo.processInfo.systemUptime, clip: clip, opacity: 1, drawLayer: draw,
-                          drawControl: controls, drawView: views, drawMaterial: materials) {
+                          drawControl: controls, drawView: views, drawMaterial: materials,
+                          drawSublayer: sublayers, pushLayerMask: pushMask, popLayerMask: popMask) {
             invalidateContents(clip)
         }
     }

@@ -36,17 +36,83 @@ public struct NSColor: Equatable, Sendable {
     }
 }
 
-public final class CALayer {
+open class CALayer {
     public enum CornerCurve { case circular, continuous }
-    public var backgroundColor: CGColor? { didSet { changed?() } }
-    public var borderColor: CGColor? { didSet { changed?() } }
-    public var borderWidth: CGFloat = 0 { didSet { changed?() } }
-    public var cornerRadius: CGFloat = 0 { didSet { changed?() } }
-    public var cornerCurve: CornerCurve = .circular { didSet { changed?() } }
-    public var masksToBounds = false { didSet { changed?() } }
+    public var backgroundColor: CGColor? { didSet { invalidate() } }
+    public var borderColor: CGColor? { didSet { invalidate() } }
+    public var borderWidth: CGFloat = 0 { didSet { invalidate() } }
+    public var cornerRadius: CGFloat = 0 { didSet { invalidate() } }
+    public var cornerCurve: CornerCurve = .circular { didSet { invalidate() } }
+    public var masksToBounds = false { didSet { invalidate() } }
+    public var frame: CGRect = .zero { didSet { if frame != oldValue { invalidate() } } }
+    public var bounds: CGRect { CGRect(origin: .zero, size: frame.size) }
+    public var zPosition: CGFloat = 0 { didSet { invalidate() } }
+    public var opacity: Float = 1 { didSet { invalidate() } }
+    public var isHidden = false { didSet { invalidate() } }
+    public private(set) weak var superlayer: CALayer?
+    public private(set) var sublayers: [CALayer] = []
+    private weak var maskOwner: CALayer?
+    private var maskingLayer: CALayer?
+    public var mask: CALayer? {
+        get { maskingLayer }
+        set {
+            if let newValue, !canAdopt(newValue) { return }
+            maskingLayer?.maskOwner = nil
+            newValue?.removeFromSuperlayer()
+            newValue?.maskOwner?.mask = nil
+            maskingLayer = newValue
+            newValue?.maskOwner = self
+            invalidate()
+        }
+    }
+
     var changed: (() -> Void)?
 
     public init() {}
+
+    public func addSublayer(_ layer: CALayer) {
+        guard canAdopt(layer) else { return }
+        layer.removeFromSuperlayer()
+        layer.maskOwner?.mask = nil
+        layer.superlayer = self
+        sublayers.append(layer)
+        invalidate()
+    }
+
+    public func removeFromSuperlayer() {
+        guard let parent = superlayer else { return }
+        superlayer = nil
+        parent.sublayers.removeAll { $0 === self }
+        parent.invalidate()
+    }
+
+    private func canAdopt(_ layer: CALayer) -> Bool {
+        var ancestor: CALayer? = self
+        while let node = ancestor {
+            if node === layer { return false }
+            ancestor = node.superlayer ?? node.maskOwner
+        }
+        return true
+    }
+
+    func invalidate() {
+        changed?()
+        (superlayer ?? maskOwner)?.invalidate()
+    }
+
+    var orderedSublayers: [CALayer] {
+        sublayers.enumerated().sorted { a, b in
+            a.element.zPosition == b.element.zPosition ? a.offset < b.offset : a.element.zPosition < b.element.zPosition
+        }.map(\.element)
+    }
+}
+
+public final class CAShapeLayer: CALayer {
+    public var path: CGPath? { didSet { invalidate() } }
+    public var fillColor: CGColor? = NSColor.black.cgColor { didSet { invalidate() } }
+    public var strokeColor: CGColor? { didSet { invalidate() } }
+    public var fillRule: CGPathFillRule = .winding { didSet { invalidate() } }
+    public var lineWidth: CGFloat = 1 { didSet { invalidate() } }
 }
 
 public struct NSViewLayerSnapshot {

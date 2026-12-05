@@ -55,3 +55,131 @@ void craPaintLayer(void *dc, CraRect rect, CraRect clip, double radius,
         g.DrawPath(&pen, &path);
     }
 }
+
+
+namespace {
+LRESULT CALLBACK shadowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (message == WM_NCHITTEST) return HTTRANSPARENT;
+    if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    return DefWindowProcW(window, message, wparam, lparam);
+}
+
+struct ShadowPixels {
+    HDC dc = nullptr;
+    HBITMAP bitmap = nullptr;
+    HGDIOBJ previous = nullptr;
+    uint8_t *bits = nullptr;
+
+    ShadowPixels(int width, int height) {
+        dc = CreateCompatibleDC(nullptr);
+        if (!dc) return;
+        BITMAPINFO info{};
+        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = width;
+        info.bmiHeader.biHeight = -height;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        void *data = nullptr;
+        bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &data, nullptr, 0);
+        if (!bitmap) return;
+        previous = SelectObject(dc, bitmap);
+        if (previous && previous != HGDI_ERROR) bits = static_cast<uint8_t *>(data);
+    }
+
+    ~ShadowPixels() {
+        if (previous && previous != HGDI_ERROR) SelectObject(dc, previous);
+        if (bitmap) DeleteObject(bitmap);
+        if (dc) DeleteDC(dc);
+    }
+};
+
+void stretchShadow(uint8_t *output, int width, int height, const uint8_t *input, int sourceWidth, int sourceHeight) {
+    const int64_t xStep = (int64_t(sourceWidth - 1) << 16) / std::max(1, width - 1);
+    const int64_t yStep = (int64_t(sourceHeight - 1) << 16) / std::max(1, height - 1);
+    for (int row = 0; row < height; ++row) {
+        const int y = int(row * yStep >> 16);
+        const int fy = int((row * yStep >> 8) & 255);
+        const auto *top = input + y * sourceWidth * 4;
+        const auto *bottom = y + 1 < sourceHeight ? top + sourceWidth * 4 : top;
+        for (int col = 0; col < width; ++col) {
+            const int x = int(col * xStep >> 16);
+            const int fx = int((col * xStep >> 8) & 255);
+            const int right = x + 1 < sourceWidth ? x + 1 : x;
+            for (int channel = 0; channel < 4; ++channel) {
+                const int first = (256 - fx) * top[x * 4 + channel] + fx * top[right * 4 + channel];
+                const int second = (256 - fx) * bottom[x * 4 + channel] + fx * bottom[right * 4 + channel];
+                *output++ = uint8_t(((256 - fy) * first + fy * second + 32768) >> 16);
+            }
+        }
+    }
+}
+} // namespace
+
+void *craWindowShadowCreate(void *rawHost) {
+    const HWND host = static_cast<HWND>(rawHost);
+    if (!host || GetWindowThreadProcessId(host, nullptr) != GetCurrentThreadId()) return nullptr;
+    static const wchar_t name[] = L"CraPaletteDropShadow";
+    HINSTANCE instance = GetModuleHandleW(nullptr);
+    WNDCLASSW descriptor{};
+    descriptor.lpfnWndProc = shadowProc;
+    descriptor.hInstance = instance;
+    descriptor.lpszClassName = name;
+    if (!RegisterClassW(&descriptor) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return nullptr;
+    // Windows always puts an owned popup above its owner. Position this
+    // utility popup directly behind the host explicitly instead.
+    return CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT,
+                            name, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
+}
+
+int craWindowShadowPresent(void *rawShadow, void *rawHost, const uint8_t *pixels,
+                           uint32_t sourceWidth, uint32_t sourceHeight, int32_t margin) {
+    HWND shadow = static_cast<HWND>(rawShadow);
+    HWND host = static_cast<HWND>(rawHost);
+    if (!shadow || !host || !pixels || !sourceWidth || !sourceHeight ||
+        sourceWidth > 512 || sourceHeight > 512 || margin < 0 || margin > 1536 ||
+        GetWindowThreadProcessId(host, nullptr) != GetCurrentThreadId() ||
+        GetWindowThreadProcessId(shadow, nullptr) != GetCurrentThreadId()) return 0;
+    RECT frame{};
+    if (!IsWindowVisible(host) || IsIconic(host) || !GetWindowRect(host, &frame)) {
+        ShowWindow(shadow, SW_HIDE);
+        return 0;
+    }
+    const int width = frame.right - frame.left + margin * 2;
+    const int height = frame.bottom - frame.top + margin * 2;
+    if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return 0;
+    ShadowPixels backing(width, height);
+    if (!backing.bits) return 0;
+    stretchShadow(backing.bits, width, height, pixels, int(sourceWidth), int(sourceHeight));
+    POINT location{frame.left - margin, frame.top - margin};
+    POINT zero{};
+    SIZE size{width, height};
+    BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    if (!UpdateLayeredWindow(shadow, nullptr, &location, &size, backing.dc, &zero, 0, &blend, ULW_ALPHA)) return 0;
+    return SetWindowPos(shadow, host, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW) != 0;
+}
+
+int craWindowShadowMove(void *rawShadow, void *rawHost, int32_t margin) {
+    HWND shadow = static_cast<HWND>(rawShadow);
+    HWND host = static_cast<HWND>(rawHost);
+    if (!shadow || !host) return 0;
+    RECT frame{};
+    if (!IsWindowVisible(host) || IsIconic(host) || !GetWindowRect(host, &frame)) {
+        ShowWindow(shadow, SW_HIDE);
+        return 0;
+    }
+    return SetWindowPos(shadow, host, frame.left - margin, frame.top - margin, 0, 0,
+                        SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW) != 0;
+}
+
+void craWindowShadowClose(void *shadow) {
+    if (shadow) DestroyWindow(static_cast<HWND>(shadow));
+}
+
+int craWindowShadowIsBehind(void *shadow, void *host) {
+    if (!shadow || !host || !IsWindowVisible(static_cast<HWND>(shadow))) return 0;
+    for (HWND next = GetWindow(static_cast<HWND>(host), GW_HWNDNEXT); next; next = GetWindow(next, GW_HWNDNEXT)) {
+        if (next == shadow) return 1;
+    }
+    return 0;
+}

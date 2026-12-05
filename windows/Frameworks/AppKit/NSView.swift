@@ -64,6 +64,7 @@ open class NSView: NSResponder {
             layer?.changed = { [weak self] in
                 if let self { self.setNeedsDisplay(self.bounds) }
             }
+            layer?.frame = bounds
             setNeedsDisplay(bounds)
         }
     }
@@ -116,6 +117,7 @@ open class NSView: NSResponder {
                 if autoresizesSubviews { resizeSubviews(withOldSize: oldBounds.size) }
                 needsLayout = true
             }
+            layer?.frame = bounds
             geometryChanged(oldArea: oldArea)
         }
     }
@@ -129,6 +131,7 @@ open class NSView: NSResponder {
             boundsRect = newValue
             if old.size != newValue.size && autoresizesSubviews { resizeSubviews(withOldSize: old.size) }
             needsLayout = true
+            layer?.frame = bounds
             geometryChanged(oldArea: oldArea)
         }
     }
@@ -458,12 +461,22 @@ open class NSView: NSResponder {
                 drawLayer: (NSViewLayerSnapshot) -> Void,
                 drawControl: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
                 drawView: ((NSView, NSRect, CGFloat) -> Void)? = nil,
-                drawMaterial: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil) -> Bool {
+                drawMaterial: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
+                drawSublayer: ((NSView, CALayer, NSRect, CGFloat) -> Void)? = nil,
+                pushLayerMask: ((NSView, CAShapeLayer) -> Int32?)? = nil,
+                popLayerMask: ((Int32) -> Void)? = nil) -> Bool {
         guard !isHidden, !clip.isEmpty else { return false }
         let opacity = opacity * presentationAlpha(at: now)
         let rect = convert(bounds, to: nil)
         let intersection = rect.intersection(clip)
         let layer = self.layer
+        var maskState: Int32?
+        if let mask = layer?.mask as? CAShapeLayer, let pushLayerMask {
+            guard let state = pushLayerMask(self, mask) else { return false }
+            maskState = state
+        }
+        defer { if let maskState { popLayerMask?(maskState) } }
+        var animating = fade != nil
         if !intersection.isEmpty, opacity > 0 {
             drawMaterial?(self, rect, intersection, opacity)
             if let layer, layer.backgroundColor != nil || layer.borderColor != nil {
@@ -471,17 +484,23 @@ open class NSView: NSResponder {
                                              border: layer.borderColor.map(NSColor.init(cgColor:)), borderWidth: layer.borderWidth,
                                              cornerRadius: layer.cornerRadius, opacity: opacity))
             }
+            for sublayer in layer?.orderedSublayers ?? [] where sublayer.zPosition < 0 {
+                drawSublayer?(self, sublayer, intersection, opacity)
+            }
             dirty = false
             if let drawControl { drawControl(self, rect, clip, opacity) }
             else if let drawView { drawView(self, intersection, opacity) }
             else { MainActor.assumeIsolated { draw(convert(intersection, from: nil)) } }
         }
         let childClip = clipsToBounds || layer?.masksToBounds == true ? intersection : clip
-        var animating = fade != nil
         if opacity > 0 {
             for child in subviews {
                 if child.render(at: now, clip: childClip, opacity: opacity, drawLayer: drawLayer,
-                                drawControl: drawControl, drawView: drawView, drawMaterial: drawMaterial) { animating = true }
+                                drawControl: drawControl, drawView: drawView, drawMaterial: drawMaterial,
+                                drawSublayer: drawSublayer, pushLayerMask: pushLayerMask, popLayerMask: popLayerMask) { animating = true }
+            }
+            for sublayer in layer?.orderedSublayers ?? [] where sublayer.zPosition >= 0 {
+                drawSublayer?(self, sublayer, intersection, opacity)
             }
         }
         return animating

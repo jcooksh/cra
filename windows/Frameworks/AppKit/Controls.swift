@@ -382,7 +382,7 @@ public extension NSWindow {
                            width: Int32((rect.width * scale).rounded()), height: Int32((rect.height * scale).rounded()))
         }
 
-        renderControls { view, frame, clip, opacity in
+        renderControls(in: dc, windowHeight: windowHeight, scale: scale) { view, frame, clip, opacity in
             guard opacity > 0, let control = view as? any NativeControlDrawing,
                   (view as? NSTextField)?.nativeEditor?.isPlaced != true,
                   (view as? NSButton)?.imagePosition != .imageOnly else { return }

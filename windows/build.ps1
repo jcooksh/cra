@@ -418,7 +418,7 @@ if ($IncludeTranslatedControls) {
     $commandWork = Join-Path $work 'command-editor'
     $null = New-Item -ItemType Directory -Path $commandWork -Force
     $commandCore = @('SidebarAddressPanel', 'CommandBarSelectionKeys', 'KeyChord', 'TypingUndoSteps',
-        'ChromePageAddress', 'IDNDisplay', 'FaviconInk', 'CommandBarSpaceRow' |
+        'ChromePageAddress', 'IDNDisplay', 'FaviconInk', 'CommandBarSpaceRow', 'CommandBarShadow' |
         ForEach-Object { Join-Path $repo "Packages/CraCore/Sources/CraCore/$_.swift" })
     $commandCoreObject = Join-Path $commandWork 'CraCore.obj'
     & $swift @common -parse-as-library -static -whole-module-optimization -emit-object -emit-module -module-name CraCore `
@@ -440,6 +440,14 @@ if ($IncludeTranslatedControls) {
         -o $rowsProof @commandRows $commandCoreObject @objects @frameworkObjects @system
     Copy-CraSwiftRuntime $swift $rowsProof $appOutput
     Write-Host "Built $rowsProof from the original Command suggestion rows."
+
+    $shapeSource = Join-Path $repo 'Sources/Cra/UI/CommandBar/CommandBarPanelShape.swift'
+    $shapeTest = Join-Path $PSScriptRoot 'Tests/CommandBarLayers/main.swift'
+    $shapeProof = Join-Path $appOutput 'CraCommandBarLayersTests.exe'
+    & $swift -I $commandWork @common -whole-module-optimization -emit-executable -module-name CraCommandBarLayersTests `
+        -o $shapeProof $shapeSource $shapeTest $commandCoreObject @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $shapeProof $appOutput
+    Write-Host "Built $shapeProof for the original Command palette mask, border and shadow."
 
     $menuCheck = Join-Path $PSScriptRoot 'Tests/MenuInteraction'
     $menuSupport = Join-Path $menuCheck 'Native'

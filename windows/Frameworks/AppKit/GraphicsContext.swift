@@ -1,5 +1,8 @@
 @_exported import CoreGraphics
 import Foundation
+#if os(Windows)
+import WinSDK
+#endif
 
 public typealias NSImageInterpolation = CGInterpolationQuality
 
@@ -58,19 +61,8 @@ public final class NSGraphicsContext {
 
     static func paint(_ view: NSView, in dc: UnsafeMutableRawPointer, clip: NSRect, opacity: CGFloat,
                       windowHeight: CGFloat, scale: CGFloat) {
-        func windowPixels(_ point: NSPoint) -> NSPoint {
-            NSPoint(x: point.x * scale, y: (windowHeight - point.y) * scale)
-        }
-        func viewPixels(_ point: NSPoint) -> NSPoint { windowPixels(view.convert(point, to: nil)) }
-
-        let origin = viewPixels(.zero)
-        let x = viewPixels(NSPoint(x: 1, y: 0))
-        let y = viewPixels(NSPoint(x: 0, y: 1))
-        let transform = CGAffineTransform(a: x.x - origin.x, b: x.y - origin.y,
-                                          c: y.x - origin.x, d: y.y - origin.y,
-                                          tx: origin.x, ty: origin.y)
-        let top = windowPixels(NSPoint(x: clip.minX, y: clip.maxY))
-        let deviceClip = CGRect(origin: top, size: CGSize(width: clip.width * scale, height: clip.height * scale))
+        let transform = deviceTransform(of: view, windowHeight: windowHeight, scale: scale)
+        let deviceClip = deviceClip(clip, windowHeight: windowHeight, scale: scale)
         let dirty = view.convert(clip, from: nil)
         WindowsCoreGraphics.draw(in: dc, clip: deviceClip, transform: transform) { ctx in
             MainActor.assumeIsolated {
@@ -86,6 +78,101 @@ public final class NSGraphicsContext {
                 }
             }
         }
+    }
+    static func paint(_ layer: CALayer, of view: NSView, in dc: UnsafeMutableRawPointer, clip: NSRect,
+                      opacity: CGFloat, windowHeight: CGFloat, scale: CGFloat) {
+        let clip = deviceClip(clip, windowHeight: windowHeight, scale: scale)
+        let transform = deviceTransform(of: view, windowHeight: windowHeight, scale: scale)
+        WindowsCoreGraphics.draw(in: dc, clip: clip, transform: transform) {
+            paintLayers(layer, in: $0, opacity: opacity)
+        }
+    }
+
+    private static func paintLayers(_ layer: CALayer, in context: CGContext, opacity: CGFloat) {
+        guard !layer.isHidden, layer.opacity.isFinite, opacity > 0 else { return }
+        let opacity = opacity * CGFloat(max(0, min(1, layer.opacity)))
+        guard opacity > 0 else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.translateBy(x: layer.frame.minX, y: layer.frame.minY)
+        context.setAlpha(opacity)
+        if layer.masksToBounds { context.clip(to: layer.bounds) }
+        if let fill = layer.backgroundColor {
+            context.setFillColor(fill)
+            context.fill(layer.bounds)
+        }
+        if let shape = layer as? CAShapeLayer, let path = shape.path {
+            if let fill = shape.fillColor {
+                context.setFillColor(fill)
+                context.addPath(path)
+                context.fillPath(using: shape.fillRule)
+            }
+            if let stroke = shape.strokeColor, shape.lineWidth.isFinite, shape.lineWidth > 0 {
+                context.setStrokeColor(stroke)
+                context.setLineWidth(shape.lineWidth)
+                context.addPath(path)
+                context.strokePath()
+            }
+        }
+        for child in layer.orderedSublayers { paintLayers(child, in: context, opacity: opacity) }
+    }
+
+    static func maskRegion(_ mask: CAShapeLayer, of view: NSView, windowHeight: CGFloat, scale: CGFloat) -> HRGN? {
+        let transform = CGAffineTransform(translationX: mask.frame.minX, y: mask.frame.minY)
+            .concatenating(deviceTransform(of: view, windowHeight: windowHeight, scale: scale))
+        let outlines: [[CGPoint]]
+        if let path = mask.path, !mask.isHidden, mask.opacity > 0, (mask.fillColor?.alpha ?? 0) > 0 {
+            outlines = path.flattened(tolerance: 0.2, transform: transform).filter { $0.count >= 3 }
+        } else {
+            outlines = []
+        }
+        var points: [POINT] = []
+        var sizes: [Int32] = []
+        for outline in outlines {
+            guard let count = Int32(exactly: outline.count), outline.allSatisfy({
+                abs($0.x) < CGFloat(Int32.max) && abs($0.y) < CGFloat(Int32.max)
+            }) else { return nil }
+            sizes.append(count)
+            points += outline.map { POINT(x: Int32($0.x.rounded()), y: Int32($0.y.rounded())) }
+        }
+        guard let count = Int32(exactly: sizes.count) else { return nil }
+        return points.isEmpty ? CreateRectRgn(0, 0, 0, 0) :
+            CreatePolyPolygonRgn(&points, &sizes, count, mask.fillRule == .evenOdd ? ALTERNATE : WINDING)
+    }
+
+    static func pushMask(_ mask: CAShapeLayer, of view: NSView, in dc: UnsafeMutableRawPointer,
+                         windowHeight: CGFloat, scale: CGFloat) -> Int32? {
+        guard let region = maskRegion(mask, of: view, windowHeight: windowHeight, scale: scale) else { return nil }
+        defer { _ = DeleteObject(region) }
+        let native = dc.assumingMemoryBound(to: HDC__.self)
+        let saved = SaveDC(native)
+        guard saved != 0 else { return nil }
+        guard ExtSelectClipRgn(native, region, RGN_AND) != ERROR else {
+            _ = RestoreDC(native, saved)
+            return nil
+        }
+        return saved
+    }
+
+    static func popMask(_ state: Int32, in dc: UnsafeMutableRawPointer) {
+        _ = RestoreDC(dc.assumingMemoryBound(to: HDC__.self), state)
+    }
+
+    private static func deviceClip(_ clip: NSRect, windowHeight: CGFloat, scale: CGFloat) -> CGRect {
+        CGRect(x: clip.minX * scale, y: (windowHeight - clip.maxY) * scale,
+               width: clip.width * scale, height: clip.height * scale)
+    }
+
+    private static func deviceTransform(of view: NSView, windowHeight: CGFloat, scale: CGFloat) -> CGAffineTransform {
+        func pixels(_ point: NSPoint) -> NSPoint {
+            let logical = view.convert(point, to: nil)
+            return NSPoint(x: logical.x * scale, y: (windowHeight - logical.y) * scale)
+        }
+        let origin = pixels(.zero)
+        let x = pixels(NSPoint(x: 1, y: 0))
+        let y = pixels(NSPoint(x: 0, y: 1))
+        return CGAffineTransform(a: x.x - origin.x, b: x.y - origin.y, c: y.x - origin.x,
+                                 d: y.y - origin.y, tx: origin.x, ty: origin.y)
     }
     #endif
 }
