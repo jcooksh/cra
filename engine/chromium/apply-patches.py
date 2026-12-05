@@ -89,6 +89,8 @@ WINDOWS_SOURCES = {
     "cra/hosted_browser.h": "cra/hosted_browser.h",
     "cra/windows/engine_startup_win.cc": "cra/windows/engine_startup_win.cc",
     "cra/windows/engine_startup_win.h": "cra/windows/engine_startup_win.h",
+    "cra/windows/history_swipe_win.cc": "cra/windows/history_swipe_win.cc",
+    "cra/windows/history_swipe_win.h": "cra/windows/history_swipe_win.h",
     "cra/windows/hosted_web_contents.cc": "cra/windows/hosted_web_contents.cc",
     "cra/windows/hosted_web_contents.h": "cra/windows/hosted_web_contents.h",
 }

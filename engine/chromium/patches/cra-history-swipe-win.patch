@@ -1,0 +1,250 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -431,6 +431,8 @@
+       "//cra/engine_lifecycle.h",
+       "//cra/windows/engine_startup_win.cc",
+       "//cra/windows/engine_startup_win.h",
++      "//cra/windows/history_swipe_win.cc",
++      "//cra/windows/history_swipe_win.h",
+       "//base/win/dllmain.cc",
+       "app/chrome_main.cc",
+       "app/chrome_main.h",
+@@ -466,12 +468,14 @@
+       "//components/policy:generated",
+       "//components/webapps/isolated_web_apps:scheme",
+       "//content/public/app",
++      "//content/public/browser",
+       "//crypto",
+       "//net:net_resources",
+       "//sandbox/win:sandbox",
+       "//third_party/cld_3/src/src:cld_3",
+       "//third_party/wtl",
+       "//ui/views",
++      "//ui/views/controls/webview:webview",
+     ]
+
+     configs += [ "//build/config/win:delayloads" ]
+diff --git a/content/browser/web_contents/aura/gesture_nav_simple.cc b/content/browser/web_contents/aura/gesture_nav_simple.cc
+--- a/content/browser/web_contents/aura/gesture_nav_simple.cc
++++ b/content/browser/web_contents/aura/gesture_nav_simple.cc
+@@ -34,6 +34,16 @@
+ #include "ui/gfx/shadow_value.h"
+ #include "ui/gfx/skia_paint_util.h"
+
++#if BUILDFLAG(IS_WIN)
++#include <memory>
++
++#include "base/functional/bind.h"
++#include "base/memory/weak_ptr.h"
++#include "base/supports_user_data.h"
++#include "base/task/sequenced_task_runner.h"
++#include "content/public/browser/cra_history_swipe.h"
++#endif
++
+ namespace content {
+
+ namespace {
+@@ -89,10 +99,72 @@
+          controller->CanGoForward();
+ }
+
++bool IsBackOverscroll(OverscrollMode mode) {
++  return mode == (base::i18n::IsRTL() ? OVERSCROLL_WEST : OVERSCROLL_EAST);
++}
++
+ bool ShouldNavigateBack(NavigationController* controller, OverscrollMode mode) {
+-  return mode == (base::i18n::IsRTL() ? OVERSCROLL_WEST : OVERSCROLL_EAST) &&
+-         controller->CanGoBack();
+-}
++  return IsBackOverscroll(mode) && controller->CanGoBack();
++}
++
++#if BUILDFLAG(IS_WIN)
++const int kCraHistorySwipeKey = 0;
++
++class CraHistorySwipeData final : public base::SupportsUserData::Data {
++ public:
++  explicit CraHistorySwipeData(base::RepeatingCallback<bool(bool)> handler);
++  ~CraHistorySwipeData() override;
++
++  static CraHistorySwipeData* Get(WebContents& page);
++  bool CanClose() const;
++  bool PostClose(WebContents& page);
++
++ private:
++  void Close(base::WeakPtr<WebContents> page);
++
++  const base::RepeatingCallback<bool(bool)> handler_;
++  base::WeakPtrFactory<CraHistorySwipeData> weak_factory_{this};
++};
++
++CraHistorySwipeData::CraHistorySwipeData(
++    base::RepeatingCallback<bool(bool)> handler)
++    : handler_(std::move(handler)) {}
++
++CraHistorySwipeData::~CraHistorySwipeData() = default;
++
++CraHistorySwipeData* CraHistorySwipeData::Get(WebContents& page) {
++  return static_cast<CraHistorySwipeData*>(page.GetUserData(&kCraHistorySwipeKey));
++}
++
++bool CraHistorySwipeData::CanClose() const {
++  return handler_.Run(false);
++}
++
++bool CraHistorySwipeData::PostClose(WebContents& page) {
++  return base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&CraHistorySwipeData::Close,
++                                weak_factory_.GetWeakPtr(), page.GetWeakPtr()));
++}
++
++void CraHistorySwipeData::Close(base::WeakPtr<WebContents> page) {
++  if (!page || page->GetController().CanGoBack()) {
++    return;
++  }
++  // The close can destroy the WebContents and its data.
++  auto handler = handler_;
++  handler.Run(true);
++}
++
++bool CanCloseCraPage(WebContents& page) {
++  const auto* swipe = CraHistorySwipeData::Get(page);
++  return swipe && swipe->CanClose();
++}
++
++bool PostCloseCraPage(WebContents& page) {
++  auto* swipe = CraHistorySwipeData::Get(page);
++  return swipe && swipe->CanClose() && swipe->PostClose(page);
++}
++#endif  // BUILDFLAG(IS_WIN)
+
+ // Records user action for the cancelled overscroll.
+ void RecordGestureOverscrollCancelled(OverscrollMode mode) {
+@@ -409,6 +481,20 @@
+
+ GestureNavSimple::~GestureNavSimple() {}
+
++#if BUILDFLAG(IS_WIN)
++void SetCraHistorySwipeHandler(
++    WebContents& web_contents,
++    base::RepeatingCallback<bool(bool perform)> handler) {
++  if (handler) {
++    web_contents.SetUserData(
++        &kCraHistorySwipeKey,
++        std::make_unique<CraHistorySwipeData>(std::move(handler)));
++  } else {
++    web_contents.RemoveUserData(&kCraHistorySwipeKey);
++  }
++}
++#endif  // BUILDFLAG(IS_WIN)
++
+ void GestureNavSimple::OnAffordanceAnimationEnded() {
+   affordance_ = nullptr;
+ }
+@@ -443,6 +529,9 @@
+   DCHECK_EQ(mode_, overscroll_mode);
+
+   mode_ = OVERSCROLL_NONE;
++#if BUILDFLAG(IS_WIN)
++  const bool cra_back_candidate = std::exchange(cra_back_candidate_, false);
++#endif
+   if (!affordance_ || affordance_->IsFinishing()) {
+     return;
+   }
+@@ -457,6 +546,11 @@
+     controller.GoBack();
+     RecordAction(base::UserMetricsAction("Overscroll_Navigated.Back"));
+   } else {
++#if BUILDFLAG(IS_WIN)
++    if (cra_back_candidate && PostCloseCraPage(*web_contents_)) {
++      return;
++    }
++#endif
+     RecordGestureOverscrollCancelled(overscroll_mode);
+   }
+ }
+@@ -491,8 +585,16 @@
+   mode_ = new_mode;
+
+   NavigationControllerImpl& controller = web_contents_->GetController();
+-  if (!ShouldNavigateForward(&controller, mode_) &&
+-      !ShouldNavigateBack(&controller, mode_)) {
++  const bool navigate_back = ShouldNavigateBack(&controller, mode_);
++  bool can_navigate =
++      navigate_back || ShouldNavigateForward(&controller, mode_);
++#if BUILDFLAG(IS_WIN)
++  cra_back_candidate_ =
++      !navigate_back && source == OverscrollSource::TOUCHPAD &&
++      IsBackOverscroll(mode_) && CanCloseCraPage(*web_contents_);
++  can_navigate |= cra_back_candidate_;
++#endif
++  if (!can_navigate) {
+     // If there is an overscroll in progress - record its cancellation.
+     if (affordance_ && !affordance_->IsFinishing()) {
+       RecordGestureOverscrollCancelled(old_mode);
+@@ -503,7 +605,7 @@
+
+   CHECK_NE(OverscrollSource::NONE, source, base::NotFatalUntil::M158);
+
+-  if (ShouldNavigateBack(&controller, mode_)) {
++  if (navigate_back) {
+     web_contents_->BackNavigationLikely(
+         preloading_predictor::kBackGestureNavigation,
+         ui::mojom::WindowOpenDisposition::kCurrentTab);
+diff --git a/content/browser/web_contents/aura/gesture_nav_simple.h b/content/browser/web_contents/aura/gesture_nav_simple.h
+--- a/content/browser/web_contents/aura/gesture_nav_simple.h
++++ b/content/browser/web_contents/aura/gesture_nav_simple.h
+@@ -8,6 +8,7 @@
+ #include <memory>
+
+ #include "base/memory/raw_ptr.h"
++#include "build/build_config.h"
+ #include "content/browser/renderer_host/overscroll_controller_delegate.h"
+ #include "content/common/content_export.h"
+
+@@ -47,6 +48,9 @@
+   raw_ptr<WebContentsImpl> web_contents_ = nullptr;
+
+   OverscrollMode mode_ = OVERSCROLL_NONE;
++#if BUILDFLAG(IS_WIN)
++  bool cra_back_candidate_ = false;
++#endif
+   std::unique_ptr<Affordance> affordance_;
+   float completion_threshold_ = 0.f;
+
+diff --git a/content/public/browser/BUILD.gn b/content/public/browser/BUILD.gn
+--- a/content/public/browser/BUILD.gn
++++ b/content/public/browser/BUILD.gn
+@@ -130,6 +130,7 @@
+     "cors_origin_pattern_setter.cc",
+     "cors_origin_pattern_setter.h",
+     "cpu_performance.h",
++    "cra_history_swipe.h",
+     "cross_device_request_info.h",
+     "dedicated_worker_creator.h",
+     "dedicated_worker_service.h",
+diff --git a/content/public/browser/cra_history_swipe.h b/content/public/browser/cra_history_swipe.h
+new file mode 100644
+--- /dev/null
++++ b/content/public/browser/cra_history_swipe.h
+@@ -0,0 +1,19 @@
++#ifndef CONTENT_PUBLIC_BROWSER_CRA_HISTORY_SWIPE_H_
++#define CONTENT_PUBLIC_BROWSER_CRA_HISTORY_SWIPE_H_
++
++#include "base/functional/callback_forward.h"
++#include "content/common/content_export.h"
++
++namespace content {
++
++class WebContents;
++
++// Installs the owning app's test/commit callback for missing back history.
++// The callback is scoped to the page. An empty callback removes it.
++CONTENT_EXPORT void SetCraHistorySwipeHandler(
++    WebContents& web_contents,
++    base::RepeatingCallback<bool(bool perform)> handler);
++
++}  // namespace content
++
++#endif  // CONTENT_PUBLIC_BROWSER_CRA_HISTORY_SWIPE_H_
