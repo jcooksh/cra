@@ -1,5 +1,7 @@
 import AppKit
+#if os(macOS)
 import ObjectiveC
+#endif
 
 /// What decides a drag over a page before the page does: the window that shows it.
 @MainActor
@@ -9,8 +11,12 @@ protocol PageDropTarget: AnyObject {
     /// Cra let go of the drag: it left, moved back onto the page's own part, or ended.
     func pageDragExited()
     func pageDragPerform(_ info: NSDraggingInfo) -> Bool
+    #if os(Windows)
+    func pageLinkDropped(url: String, title: String, inWindow point: NSPoint) -> Bool
+    #endif
 }
 
+#if os(macOS)
 /// A tab or a link dragged over a page can make a split, as in Arc (`SplitViewController` is the
 /// drop destination over the window's contents, GitHub #419). Chromium's page view
 /// (WebContentsViewCocoa) is the destination there, so its dragging methods ask the window first:
@@ -133,3 +139,14 @@ enum PageDropRouter {
         }
     }
 }
+#elseif os(Windows)
+@MainActor
+enum PageDropRouter {
+    static func routeLink(on page: NSView, url: String, title: String, inWindow point: NSPoint) -> Bool {
+        guard let window = page.window, window.isVisible, !page.isHiddenOrHasHiddenAncestor,
+              let owner = window.windowController as? MainWindowController else { return false }
+        let target: PageDropTarget = owner.splitDrop
+        return target.pageLinkDropped(url: url, title: title, inWindow: point)
+    }
+}
+#endif

@@ -103,6 +103,18 @@ __declspec(dllexport) int __cdecl CraObserveHostedWebContents(
     void* context,
     CraPageObserver callback);
 
+// Only a Chromium-approved HTTP(S) drop. Coordinates are in page DIPs from
+// the top left. The callback must defer mutations to the browser or its views.
+typedef int(__cdecl* CraPageLinkDrop)(void* context,
+                                    const char* url_utf8,
+                                    const char* title_utf8,
+                                    float x,
+                                    float y);
+__declspec(dllexport) int __cdecl CraSetHostedPageLinkDropHandler(
+    CraWindowsPage* page,
+    void* context,
+    CraPageLinkDrop callback);
+
 // Requests a normal Chromium tab close, including any beforeunload prompt.
 __declspec(dllexport) void __cdecl CraCloseHostedWebContents(CraWindowsPage* page);
 

@@ -27,6 +27,7 @@
 #include "chrome/browser/ui/unload_controller.h"
 #include "chrome/common/chrome_constants.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/cra_approved_link_drop.h"
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
@@ -42,6 +43,7 @@
 #include "net/base/net_errors.h"
 #include "net/cert/x509_util.h"
 #include "ui/base/page_transition_types.h"
+#include "ui/gfx/geometry/point_f.h"
 #include "ui/views/controls/webview/cra_hosted_page.h"
 #include "url/gurl.h"
 
@@ -90,7 +92,11 @@ struct CraWindowsPage final : public content::WebContentsObserver {
 CraWindowsPage::CraWindowsPage(content::WebContents* page)
     : content::WebContentsObserver(page), contents(page->GetWeakPtr()) {}
 
-CraWindowsPage::~CraWindowsPage() = default;
+CraWindowsPage::~CraWindowsPage() {
+  if (contents) {
+    content::SetCraApprovedLinkDropHandler(contents.get(), {});
+  }
+}
 
 void CraWindowsPage::SetObserver(void* context, CraPageObserver callback) {
   weak_factory_.InvalidateWeakPtrs();
@@ -487,6 +493,28 @@ int __cdecl CraObserveHostedWebContents(CraWindowsPage* page,
     return 0;
   }
   page->SetObserver(context, callback);
+  return 1;
+}
+
+int __cdecl CraSetHostedPageLinkDropHandler(CraWindowsPage* page,
+                                            void* context,
+                                            CraPageLinkDrop callback) {
+  auto* contents =
+      static_cast<content::WebContents*>(CraGetHostedWebContents(page));
+  if (!contents || contents->IsBeingDestroyed()) {
+    return 0;
+  }
+  if (!callback) {
+    content::SetCraApprovedLinkDropHandler(contents, {});
+    return 1;
+  }
+  content::SetCraApprovedLinkDropHandler(contents, base::BindRepeating(
+      [](void* context, CraPageLinkDrop callback, const GURL& url,
+         const std::u16string& title, const gfx::PointF& point) {
+        const std::string title_utf8 = base::UTF16ToUTF8(title);
+        return callback(context, url.spec().c_str(), title_utf8.c_str(),
+                        point.x(), point.y()) != 0;
+      }, context, callback));
   return 1;
 }
 

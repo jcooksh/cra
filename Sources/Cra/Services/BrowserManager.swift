@@ -1372,6 +1372,13 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         }
     }
 
+    #if os(Windows)
+    func browser(_ browser: CraBrowser, acceptsDroppedLink url: String, title: String, at point: NSPoint) -> Bool {
+        guard let id = tabID(of: browser), visibleTabIDs.contains(id) else { return false }
+        return PageDropRouter.routeLink(on: browser.containerView, url: url, title: title, inWindow: point)
+    }
+    #endif
+
     func browser(_ browser: CraBrowser, didChangePictureInPicturePlayback playing: Bool) {
         #if os(macOS)
         PictureInPictureChrome.shared.isPlaying = playing

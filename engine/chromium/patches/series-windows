@@ -10,3 +10,4 @@ cra-extension-startup-win.patch
 cra-download-destination-win.patch
 cra-filter-native-messaging-win.patch
 cra-filter-demand-win.patch
+cra-page-link-drop-win.patch

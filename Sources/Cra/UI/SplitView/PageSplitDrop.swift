@@ -53,11 +53,7 @@ final class PageSplitDrop: PageDropTarget {
             }
         }
         let point = shell.contentContainer.convert(info.draggingLocation, from: nil)
-        let layout = shell.dropLayout
-        guard let proposal = SplitDropProposal.propose(at: point, ids: layout.ids, frames: shell.dropBaseFrames, orientation: layout.orientation,
-                                                       area: layout.area, region: layout.frames[ShellView.dropRegionID], current: current,
-                                                       sidebarSide: owner.sidebarDocked, sidebarOn: shell.sidebarSide, link: payload.isLink,
-                                                       paneLimit: store.splitPaneLimit) else { return clear(info) }
+        guard let proposal = splitProposal(at: point, link: payload.isLink, owner: owner, shell: shell) else { return clear(info) }
         if let swapTo {
             swapped = swapTo
             store.selectTab(swapTo.shown, window: owner.windowID)
@@ -98,6 +94,36 @@ final class PageSplitDrop: PageDropTarget {
         owner.refresh()
         return true
     }
+
+    private func splitProposal(at point: NSPoint, link: Bool, owner: MainWindowController, shell: ShellView) -> SplitDropProposal.Target? {
+        let layout = shell.dropLayout
+        return SplitDropProposal.propose(at: point, ids: layout.ids, frames: shell.dropBaseFrames, orientation: layout.orientation,
+                                         area: layout.area, region: layout.frames[ShellView.dropRegionID], current: current,
+                                         sidebarSide: owner.sidebarDocked, sidebarOn: shell.sidebarSide, link: link,
+                                         paneLimit: owner.store.splitPaneLimit)
+    }
+
+    #if os(Windows)
+    func pageLinkDropped(url: String, title: String, inWindow point: NSPoint) -> Bool {
+        guard let owner, let shell = owner.shell,
+              let link = SidebarLinkDrop.tab(from: [.init(url: url, name: title)]) else { return false }
+        let local = shell.contentContainer.convert(point, from: nil)
+        guard let proposal = splitProposal(at: local, link: true, owner: owner, shell: shell) else { return false }
+        let panes = shell.dropLayout.ids
+        // Leave the Chromium drop stack before changing the split or its views.
+        DispatchQueue.main.async { [weak self, weak owner] in
+            guard let self, let owner, owner.window?.isVisible == true, let shell = owner.shell,
+                  shell.dropLayout.ids == panes,
+                  self.splitProposal(at: shell.contentContainer.convert(point, from: nil), link: true,
+                                     owner: owner, shell: shell) == proposal else { return }
+            if Self.drop(.link(link), at: proposal, panes: panes, splitOrientation: shell.splitOrientation,
+                         store: owner.store, window: owner.windowID) != nil {
+                owner.refresh()
+            }
+        }
+        return true
+    }
+    #endif
 
     // MARK: Dropping
 

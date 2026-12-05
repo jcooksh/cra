@@ -16,6 +16,7 @@ public protocol CraBrowserDelegate: AnyObject {
     func browserDidClose(_ browser: CraBrowser)
     func browser(_ browser: CraBrowser, didChangePictureInPicture active: Bool)
     func browser(_ browser: CraBrowser, didChangePictureInPicturePlayback playing: Bool)
+    func browser(_ browser: CraBrowser, acceptsDroppedLink url: String, title: String, at point: NSPoint) -> Bool
 }
 
 public extension CraBrowserDelegate {
@@ -23,6 +24,7 @@ public extension CraBrowserDelegate {
     func browser(_ browser: CraBrowser, didChangePictureInPicturePlayback playing: Bool) {}
     func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo) {}
     func browser(_ browser: CraBrowser, didRestoreHistoryEntries count: Int, error: String?) {}
+    func browser(_ browser: CraBrowser, acceptsDroppedLink url: String, title: String, at point: NSPoint) -> Bool { false }
 }
 
 enum NativeVideoPictureInPictureState: Int32 {
@@ -394,6 +396,7 @@ public final class CraBrowser: NSObject {
         }
         isCreated = true
         if !isSpare { api.downloads.watch(page, token: token) }
+        _ = api.setLinkDrop?(page, UnsafeMutableRawPointer(bitPattern: token), NativeHostedPages.linkDrop)
         releaseHistoryBinding = NativeHostedPages.historyBinding?(view, contents, api.module)
         view.startViewportUpdates { [weak self] in self?.syncViewport() }
     }
@@ -406,6 +409,7 @@ public final class CraBrowser: NSObject {
         let contents = native.api.contents(native.page)
         if let contents {
             _ = native.api.observe(native.page, nil, nil)
+            _ = native.api.setLinkDrop?(native.page, nil, nil)
             releaseHistoryBinding?(true)
             _ = native.api.detach(contents)
         } else {
@@ -415,6 +419,15 @@ public final class CraBrowser: NSObject {
         view.stopViewportUpdates()
         native.api.release(native.page)
         reportClose()
+    }
+
+    func routeNativeLinkDrop(url: String, title: String, x: Float, y: Float) -> Bool {
+        guard native != nil, viewportVisible, !isSpare, !closing, !isClosed else { return false }
+        let bounds = view.bounds
+        let point = NSPoint(x: bounds.minX + CGFloat(x),
+                            y: view.isFlipped ? bounds.minY + CGFloat(y) : bounds.maxY - CGFloat(y))
+        guard bounds.contains(point) else { return false }
+        return delegate?.browser(self, acceptsDroppedLink: url, title: title, at: view.convert(point, to: nil)) ?? false
     }
 
     func receiveNative(_ event: NativeHostedPageEvent) {

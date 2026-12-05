@@ -30,6 +30,8 @@ struct NativeHostedPageAPI {
     typealias CloseVideoPictureInPicture = @convention(c) (OpaquePointer?, Int32) -> Void
     typealias Observer = @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?, Int32, Int32, Int32) -> Void
     typealias Observe = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?, Observer?) -> Int32
+    typealias LinkDrop = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, UnsafePointer<CChar>?, Float, Float) -> Int32
+    typealias SetLinkDrop = @convention(c) (OpaquePointer?, UnsafeMutableRawPointer?, LinkDrop?) -> Int32
     typealias Attach = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, Int32, Int32, Int32, Int32) -> Int32
     typealias Resize = @convention(c) (UnsafeMutableRawPointer?, Int32, Int32, Int32, Int32) -> Int32
     typealias Show = @convention(c) (UnsafeMutableRawPointer?, Int32) -> Int32
@@ -53,6 +55,7 @@ struct NativeHostedPageAPI {
     let closeVideoPictureInPicture: CloseVideoPictureInPicture?
     let release: Close
     let observe: Observe
+    let setLinkDrop: SetLinkDrop?
     let attach: Attach
     let resize: Resize
     let show: Show
@@ -93,6 +96,7 @@ struct NativeHostedPageAPI {
         closeVideoPictureInPicture = resolve("CraCloseHostedVideoPictureInPicture", as: CloseVideoPictureInPicture.self)
         self.release = release
         self.observe = observe
+        setLinkDrop = resolve("CraSetHostedPageLinkDropHandler", as: SetLinkDrop.self)
         self.attach = attach
         self.resize = resize
         self.show = show
@@ -156,6 +160,15 @@ enum NativeHostedPages {
     static var nextToken: UInt = 0
     static var historyBinding: CraCEFRuntime.NativeHistoryBinding?
     static var stopping = false
+
+    static let linkDrop: NativeHostedPageAPI.LinkDrop = { cookie, url, title, x, y in
+        guard let cookie, let url else { return 0 }
+        return MainActor.assumeIsolated {
+            running[UInt(bitPattern: cookie)]?.routeNativeLinkDrop(url: String(cString: url),
+                                                                  title: title.map { String(cString: $0) } ?? "",
+                                                                  x: x, y: y) == true ? 1 : 0
+        }
+    }
 
     static let observer: NativeHostedPageAPI.Observer = { cookie, kind, url, title, back, forward, status in
         guard let cookie, let kind = NativeHostedPageEvent.Kind(rawValue: kind) else { return }

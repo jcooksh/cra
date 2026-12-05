@@ -1,0 +1,139 @@
+diff --git a/content/browser/web_contents/web_contents_view_aura.cc b/content/browser/web_contents/web_contents_view_aura.cc
+--- a/content/browser/web_contents/web_contents_view_aura.cc
++++ b/content/browser/web_contents/web_contents_view_aura.cc
+@@ -17,11 +17,13 @@
+ #include "base/files/file_path.h"
+ #include "base/files/file_util.h"
+ #include "base/functional/bind.h"
++#include "base/functional/callback.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/no_destructor.h"
+ #include "base/notimplemented.h"
++#include "base/supports_user_data.h"
+ #include "base/task/current_thread.h"
+ #include "base/task/thread_pool.h"
+ #include "build/build_config.h"
+@@ -52,6 +54,9 @@
+ #include "content/public/browser/render_widget_host_view.h"
+ #include "content/public/browser/user_browser_context.h"
+ #include "content/public/browser/web_contents_delegate.h"
++#if BUILDFLAG(IS_WIN)
++#include "content/public/browser/cra_approved_link_drop.h"
++#endif
+ #include "content/public/browser/web_contents_observer.h"
+ #include "content/public/browser/web_contents_view_delegate.h"
+ #include "content/public/browser/web_drag_dest_delegate.h"
+@@ -386,7 +391,54 @@
+   return GetUserBrowserContext(web_contents)->IsOffTheRecord();
+ }
+ 
++#if BUILDFLAG(IS_WIN)
++const char kCraApprovedLinkDropKey[] = "cra-approved-link-drop";
++
++class CraApprovedLinkDropData final : public base::SupportsUserData::Data {
++ public:
++  explicit CraApprovedLinkDropData(CraApprovedLinkDropHandler handler)
++      : handler(std::move(handler)) {}
++
++  CraApprovedLinkDropHandler handler;
++};
++
++bool MaybeConsumeCraApprovedLink(WebContentsImpl& contents,
++                                 const DropData& drop,
++                                 const gfx::PointF& point) {
++  const auto* data = static_cast<CraApprovedLinkDropData*>(
++      contents.GetUserData(kCraApprovedLinkDropKey));
++  // When a configured enterprise scanner declines to classify the page as a
++  // consumer, Chromium may decline to scan the drop. Leave that case to Chrome.
++  if (!data || !drop.document_is_handling_drag || drop.is_from_privileged ||
++      drop.url_infos.size() != 1 || !drop.filenames.empty() ||
++      !drop.file_system_files.empty() || !drop.file_contents.empty() ||
++      drop.download_metadata) {
++    return false;
++  }
++  const auto& link = drop.url_infos.front();
++  if (!link.url.SchemeIsHTTPOrHTTPS() || link.url.has_username() ||
++      link.url.has_password()) {
++    return false;
++  }
++  auto handler = data->handler;
++  return handler.Run(link.url, link.title, point);
++}
++#endif  // BUILDFLAG(IS_WIN)
++
+ }  // namespace
++
++#if BUILDFLAG(IS_WIN)
++void SetCraApprovedLinkDropHandler(WebContents* contents,
++                                  CraApprovedLinkDropHandler handler) {
++  if (handler) {
++    contents->SetUserData(kCraApprovedLinkDropKey,
++                          std::make_unique<CraApprovedLinkDropData>(
++                              std::move(handler)));
++  } else {
++    contents->RemoveUserData(kCraApprovedLinkDropKey);
++  }
++}
++#endif  // BUILDFLAG(IS_WIN)
+ 
+ WebContentsViewAura::DropMetadata::DropMetadata(
+     const ui::DropTargetEvent& event) {
+@@ -1954,6 +2006,17 @@
+ }
+ 
+ void WebContentsViewAura::CompleteDrop(OnPerformingDropContext drop_context) {
++#if BUILDFLAG(IS_WIN)
++  if (delegate_ && drop_context.drag_session_id == drag_session_id_ &&
++      !web_contents_->ShouldIgnoreInputEvents() &&
++      (drop_context.drop_metadata.source_operations &
++       (ui::DragDropTypes::DRAG_COPY | ui::DragDropTypes::DRAG_LINK)) &&
++      MaybeConsumeCraApprovedLink(*web_contents_, *drop_context.drop_data,
++                                  drop_context.drop_metadata.localized_location)) {
++    CompleteDragExit();
++    return;
++  }
++#endif
+   web_contents_->Focus();
+ 
+   dropped_in_this_web_contents_ = true;
+diff --git a/content/public/browser/cra_approved_link_drop.h b/content/public/browser/cra_approved_link_drop.h
+new file mode 100644
+--- /dev/null
++++ b/content/public/browser/cra_approved_link_drop.h
+@@ -0,0 +1,34 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CONTENT_PUBLIC_BROWSER_CRA_APPROVED_LINK_DROP_H_
++#define CONTENT_PUBLIC_BROWSER_CRA_APPROVED_LINK_DROP_H_
++
++#include <string>
++
++#include "base/functional/callback_forward.h"
++#include "content/common/content_export.h"
++
++class GURL;
++namespace gfx {
++class PointF;
++}
++
++namespace content {
++class WebContents;
++
++// Point is in the page's view, in top-left DIPs. Invoked on the browser UI
++// thread, after the renderer target and Chrome's drop checks have succeeded.
++// Return true to consume the drop. The handler must defer changes to the page
++// or its host until after Chromium exits the ongoing drag callback.
++using CraApprovedLinkDropHandler = base::RepeatingCallback<
++    bool(const GURL&, const std::u16string&, const gfx::PointF&)>;
++
++CONTENT_EXPORT void SetCraApprovedLinkDropHandler(
++    WebContents* contents,
++    CraApprovedLinkDropHandler handler);
++
++}  // namespace content
++
++#endif  // CONTENT_PUBLIC_BROWSER_CRA_APPROVED_LINK_DROP_H_
