@@ -105,6 +105,9 @@ if ($CheckApplication) {
             '-I', (Join-Path $frameworks 'CraCEF/Transport/include'), '-I', (Join-Path $frameworks 'Carbon/Native'),
             '-I', (Join-Path $frameworks 'IOKitPowerSources/Native'), '-I', $security)
         $PSNativeCommandUseErrorActionPreference = $true
+        . (Join-Path $PSScriptRoot 'CryptoCompatibility.ps1')
+        $cryptoModules = Build-CraCryptoCompatibility -Compiler $swift -ScratchDirectory (Join-Path $work 'crypto')
+        $common += '-I', $cryptoModules, '-module-alias', 'CryptoKit=Crypto'
         . (Join-Path $PSScriptRoot 'SecurityCompatibility.ps1')
         $null = Build-CraSecurityCompatibility -Compiler $swift -CompilerFlags $common -IntermediateDirectory $work
         Build-Framework 'Carbon'
