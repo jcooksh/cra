@@ -11,20 +11,28 @@ public enum NSImageAlignment {
 }
 
 open class NSImageView: NSControl {
-    public var image: NSImage? { didSet { needsDisplay = true } }
+    public var image: NSImage? { didSet { updateSymbol() } }
+    public var symbolConfiguration: NSImage.SymbolConfiguration? { didSet { updateSymbol() } }
     public var imageScaling: NSImageScaling = .scaleProportionallyDown { didSet { needsDisplay = true } }
     public var imageAlignment: NSImageAlignment = .alignCenter { didSet { needsDisplay = true } }
     public var contentTintColor: NSColor? { didSet { needsDisplay = true } }
+    private var configuredSymbol: NSImage?
+    private var displayedImage: NSImage? { configuredSymbol ?? image }
 
     public convenience init(image: NSImage) {
         self.init(frame: NSRect(origin: .zero, size: image.size))
         self.image = image
     }
 
-    open override var fittingSize: NSSize { image?.size ?? .zero }
+    open override var fittingSize: NSSize { displayedImage?.size ?? .zero }
+
+    private func updateSymbol() {
+        configuredSymbol = symbolConfiguration.flatMap { image?.withSymbolConfiguration($0) }
+        needsDisplay = true
+    }
 
     @MainActor open override func draw(_ dirtyRect: NSRect) {
-        guard let image, image.size.width > 0, image.size.height > 0,
+        guard let image = displayedImage, image.size.width > 0, image.size.height > 0,
               !bounds.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
         let size = destinationSize(for: image.size)
         var x = bounds.midX - size.width / 2
