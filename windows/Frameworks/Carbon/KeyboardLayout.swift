@@ -42,6 +42,9 @@ public func TISGetInputSourceProperty(_ source: TISInputSource, _ name: String) 
 
 public func LMGetKbdType() -> UInt8 { 0 }
 
+/// Windows has no system-wide HIToolbox secure event input mode.
+public func IsSecureEventInputEnabled() -> Bool { false }
+
 public func UCKeyTranslate(_ layout: UnsafePointer<UCKeyboardLayout>, _ code: UInt16, _ action: UInt16,
                            _ modifiers: UInt32, _ keyboardType: UInt32, _ options: OptionBits,
                            _ dead: UnsafeMutablePointer<UInt32>, _ capacity: Int,

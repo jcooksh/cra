@@ -46,8 +46,16 @@ uintptr_t craCarbonCurrentLayout(void) {
 
 static UINT virtualKey(uint32_t code, HKL layout) {
     switch (code) {
+        case kVK_Return: return VK_RETURN;
         case kVK_Tab: return VK_TAB;
+        case kVK_Space: return VK_SPACE;
         case kVK_Delete: return VK_BACK;
+        case kVK_Escape: return VK_ESCAPE;
+        case kVK_Home: return VK_HOME;
+        case kVK_PageUp: return VK_PRIOR;
+        case kVK_ForwardDelete: return VK_DELETE;
+        case kVK_End: return VK_END;
+        case kVK_PageDown: return VK_NEXT;
         case kVK_LeftArrow: return VK_LEFT;
         case kVK_RightArrow: return VK_RIGHT;
         case kVK_DownArrow: return VK_DOWN;

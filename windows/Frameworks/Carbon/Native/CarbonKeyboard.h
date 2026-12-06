@@ -27,8 +27,12 @@ enum {
     craCarbonNoErr = 0, eventNotHandledErr = -9874, kEventClassKeyboard = 0x6b657962,
     kEventHotKeyPressed = 6, kEventParamDirectObject = 0x2d2d2d2d, typeEventHotKeyID = 0x686b6964,
     kUCKeyActionDown = 0, kUCKeyTranslateNoDeadKeysBit = 0, shiftKey = 1 << 9,
-    kVK_Tab = 48, kVK_Delete = 51, kVK_LeftArrow = 123, kVK_RightArrow = 124,
-    kVK_DownArrow = 125, kVK_UpArrow = 126,
+    kVK_Return = 0x24, kVK_Tab = 0x30, kVK_Space = 0x31, kVK_Delete = 0x33, kVK_Escape = 0x35,
+    kVK_RightCommand = 0x36, kVK_Command = 0x37, kVK_Shift = 0x38, kVK_CapsLock = 0x39,
+    kVK_Option = 0x3A, kVK_Control = 0x3B, kVK_RightShift = 0x3C, kVK_RightOption = 0x3D,
+    kVK_RightControl = 0x3E, kVK_Function = 0x3F,
+    kVK_Home = 0x73, kVK_PageUp = 0x74, kVK_ForwardDelete = 0x75, kVK_End = 0x77, kVK_PageDown = 0x79,
+    kVK_LeftArrow = 0x7B, kVK_RightArrow = 0x7C, kVK_DownArrow = 0x7D, kVK_UpArrow = 0x7E,
     kVK_F1 = 122, kVK_F2 = 120, kVK_F3 = 99, kVK_F4 = 118, kVK_F5 = 96, kVK_F6 = 97,
     kVK_F7 = 98, kVK_F8 = 100, kVK_F9 = 101, kVK_F10 = 109, kVK_F11 = 103, kVK_F12 = 111
 };

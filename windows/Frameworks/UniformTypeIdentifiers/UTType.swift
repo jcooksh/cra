@@ -147,18 +147,26 @@ public struct UTType: Hashable, Sendable {
         }
     }
 
-    public static let data = UTType("public.data", mimeTypes: ["application/octet-stream"])
+    public static let item = UTType("public.item")
+    public static let content = UTType("public.content")
+    public static let data = UTType("public.data", .item, mimeTypes: ["application/octet-stream"])
+    public static let text = UTType("public.text", .data)
+    public static let plainText = UTType("public.plain-text", .text, extensions: ["txt", "text"], mimeTypes: ["text/plain"])
+    public static let utf8PlainText = UTType("public.utf8-plain-text", .plainText)
+    public static let json = UTType("public.json", .text, extensions: ["json"], mimeTypes: ["application/json"])
+    public static let url = UTType("public.url", .data)
+    public static let fileURL = UTType("public.file-url", .url)
     public static let image = UTType("public.image", .data)
     public static let movie = UTType("public.movie", .data)
     public static let audio = UTType("public.audio", .data)
     public static let archive = UTType("public.archive", .data)
     public static let diskImage = UTType("public.disk-image", .archive)
-    public static let folder = UTType("public.folder")
+    public static let folder = UTType("public.folder", .item)
     public static let zip = UTType("public.zip-archive", .archive, extensions: ["zip"],
                                    mimeTypes: ["application/zip", "application/x-zip-compressed"])
     public static let pdf = UTType("com.adobe.pdf", .data, extensions: ["pdf"], mimeTypes: ["application/pdf"])
-    public static let html = UTType("public.html", .data, extensions: ["html", "htm", "shtml", "shtm"], mimeTypes: ["text/html"])
-    public static let commaSeparatedText = UTType("public.comma-separated-values-text", .data, extensions: ["csv"],
+    public static let html = UTType("public.html", .text, extensions: ["html", "htm", "shtml", "shtm"], mimeTypes: ["text/html"])
+    public static let commaSeparatedText = UTType("public.comma-separated-values-text", .plainText, extensions: ["csv"],
                                                   mimeTypes: ["text/csv", "text/comma-separated-values"])
     public static let png = UTType("public.png", .image, extensions: ["png"], mimeTypes: ["image/png"])
     public static let svg = UTType("public.svg-image", .image, extensions: ["svg", "svgz"], mimeTypes: ["image/svg+xml"])
@@ -166,7 +174,8 @@ public struct UTType: Hashable, Sendable {
     public static let heic = UTType("public.heic", .image, extensions: ["heic"], mimeTypes: ["image/heic"])
 
     private static let types: [UTType] = [
-        .data, .image, .movie, .audio, .archive, .diskImage, .folder, .zip, .pdf, .html, .commaSeparatedText, .png, .svg, .jpeg, .heic,
+        .item, .content, .data, .text, .plainText, .utf8PlainText, .json, .url, .fileURL,
+        .image, .movie, .audio, .archive, .diskImage, .folder, .zip, .pdf, .html, .commaSeparatedText, .png, .svg, .jpeg, .heic,
         UTType("public.avif", .image, extensions: ["avif"], mimeTypes: ["image/avif"]),
         UTType("com.microsoft.bmp", .image, extensions: ["bmp", "dib"], mimeTypes: ["image/bmp"]),
         UTType("com.compuserve.gif", .image, extensions: ["gif"], mimeTypes: ["image/gif"]),
@@ -203,8 +212,7 @@ public struct UTType: Hashable, Sendable {
         UTType("com.apple.disk-image-udif", .diskImage, extensions: ["dmg", "img"], mimeTypes: ["application/x-apple-diskimage"]),
         UTType("public.iso-image", .diskImage, extensions: ["iso"], mimeTypes: ["application/x-iso9660-image"]),
         UTType("org.chromium.extension", .data, extensions: ["crx"], mimeTypes: ["application/x-chrome-extension"]),
-        UTType("public.xhtml", .data, extensions: ["xhtml", "xht"], mimeTypes: ["application/xhtml+xml"]),
-        UTType("public.plain-text", .data, extensions: ["txt", "text"], mimeTypes: ["text/plain"]),
+        UTType("public.xhtml", .text, extensions: ["xhtml", "xht"], mimeTypes: ["application/xhtml+xml"]),
     ]
 
     private static let byIdentifier = Dictionary(uniqueKeysWithValues: types.map { ($0.identifier, $0) })

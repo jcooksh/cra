@@ -1,5 +1,8 @@
 import CraAuthenticode
 import Foundation
+#if canImport(CoreFoundation)
+@_exported import CoreFoundation
+#endif
 
 public struct SecCSFlags: OptionSet {
     public let rawValue: UInt32
@@ -10,12 +13,37 @@ public struct SecCSFlags: OptionSet {
 }
 
 public let errSecSuccess: Int32 = 0
+public let errSecUnimplemented: Int32 = -4
+public let errSecDuplicateItem: Int32 = -25299
+public let errSecItemNotFound: Int32 = -25300
+
 public let kSecCSDoNotValidateResources: UInt32 = 1 << 2
 public let kSecCSSigningInformation: UInt32 = 1 << 1
 public let kSecCodeInfoTeamIdentifier = "teamid"
+public let kSecCodeInfoIdentifier = "identifier"
+public let kSecGuestAttributePid = "pid"
+
+public let kSecClass = "class"
+public let kSecClassGenericPassword = "genp"
+public let kSecAttrService = "svce"
+public let kSecAttrAccount = "acct"
+public let kSecAttrLabel = "labl"
+public let kSecValueData = "v_Data"
+public let kSecReturnData = "r_Data"
+public let kSecMatchLimit = "m_Limit"
+public let kSecMatchLimitOne = "m_LimitOne"
+public let kSecMatchLimitAll = "m_LimitAll"
 
 private let errSecParam: Int32 = -50
 private let errSecCSSignatureFailed: Int32 = -67061
+
+public struct SecCode {
+    fileprivate let pid: Int32?
+
+    fileprivate init(pid: Int32? = nil) {
+        self.pid = pid
+    }
+}
 
 public struct SecStaticCode {
     fileprivate let executable: URL
@@ -31,6 +59,45 @@ public struct SecStaticCode {
         guard verified else { return nil }
         return "authenticode-sha256:" + hash.map { String(format: "%02x", $0) }.joined()
     }
+}
+
+public func SecItemCopyMatching(
+    _ query: [String: Any], _ result: UnsafeMutablePointer<AnyObject?>?
+) -> Int32 {
+    result?.pointee = nil
+    return errSecItemNotFound
+}
+
+public func SecItemAdd(
+    _ attributes: [String: Any], _ result: UnsafeMutablePointer<AnyObject?>?
+) -> Int32 {
+    result?.pointee = nil
+    return errSecUnimplemented
+}
+
+public func SecItemDelete(_ query: [String: Any]) -> Int32 {
+    errSecItemNotFound
+}
+
+public func SecCodeCopySelf(
+    _ flags: SecCSFlags, _ selfCode: inout SecCode?
+) -> Int32 {
+    selfCode = nil
+    return errSecUnimplemented
+}
+
+public func SecCodeCopyGuestWithAttributes(
+    _ host: SecCode?, _ attributes: [String: Any]?, _ flags: SecCSFlags, _ guest: inout SecCode?
+) -> Int32 {
+    guest = nil
+    return errSecUnimplemented
+}
+
+public func SecCodeCopyStaticCode(
+    _ code: SecCode, _ flags: SecCSFlags, _ staticCode: inout SecStaticCode?
+) -> Int32 {
+    staticCode = nil
+    return errSecUnimplemented
 }
 
 public func SecStaticCodeCreateWithPath(
