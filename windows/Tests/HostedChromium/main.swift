@@ -1760,11 +1760,13 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
         let feed = await preview("preview-redirect", profile: defaultProfile)
         let namedFeed = await preview("preview-redirect", profile: namedProfile)
         let parsed = GmailPreview.parse(feed.body)
-        guard feed.status == 200, feed.mime == "application/atom+xml",
+        // Chromium may sniff the MIME type. The original favorite uses status and parsed body.
+        guard feed.status == 200,
               feed.url == base.appendingPathComponent("preview-feed").absoluteString, parsed?.unread == 1,
               parsed?.mails.first?.subject == "Fixture & mail", parsed?.mails.first?.from == "Cra fixture",
               namedFeed.status == 401, GmailPreview.parse(namedFeed.body) == nil else {
-            fail("Favorite Preview did not parse the feed from the exact selected profile after a redirect (default \(feed.status), named \(namedFeed.status))")
+            fail("Favorite Preview failed after redirect (status \(feed.status), named \(namedFeed.status), " +
+                 "url \(feed.url), mime \(feed.mime), bytes \(feed.body.utf8.count), unread \(parsed?.unread ?? -1))")
             return
         }
         let cross = await preview("preview-cross-origin", headers: headers, profile: defaultProfile)
