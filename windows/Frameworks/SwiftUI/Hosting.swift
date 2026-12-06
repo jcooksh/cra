@@ -703,7 +703,7 @@ private final class HostedMount {
         }
         view?.toolTip = description?.help
         if let rows = description?.contextMenuRows, !rows.isEmpty, !isDisabled {
-            view?.hostedContextMenu = { makeHostedMenu(rows) }
+            view?.hostedContextMenu = { @MainActor in makeHostedMenu(rows) }
         } else {
             view?.hostedContextMenu = nil
         }
