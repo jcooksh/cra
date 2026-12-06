@@ -623,6 +623,9 @@ private final class HostedMount {
         case .background(let base, let accessory):
             renderLayered(base, accessory: accessory, behind: true, alignment: .center, parent: parent,
                           disabled: isDisabled, animation: animation)
+        case .mask(let base, let accessory, let alignment):
+            renderLayered(base, accessory: accessory, behind: false, alignment: alignment, parent: parent,
+                          disabled: isDisabled, animation: animation, masking: true)
         case .shape(let shape):
             let view = self.view as? HostingShapeView ?? HostingShapeView()
             MainActor.assumeIsolated { view.update(shape, animation: animation) }
@@ -789,10 +792,11 @@ private final class HostedMount {
     }
 
     private func renderLayered(_ content: HostedPresentation?, accessory: HostedPresentation?, behind: Bool, alignment: Alignment,
-                               parent: NSView, disabled: Bool, animation: Animation?) {
+                               parent: NSView, disabled: Bool, animation: Animation?, masking: Bool = false) {
         let view = self.view as? HostingOverlayView ?? HostingOverlayView()
         mount(view, in: parent)
-        view.render(content, accessory: accessory, behind: behind, alignment: alignment, disabled: disabled, animation: animation)
+        view.render(content, accessory: accessory, behind: behind, alignment: alignment, disabled: disabled,
+                    animation: animation, masking: masking)
     }
 
     private func renderStack(_ stack: HostedStack, children: [HostedChild], parent: NSView, disabled: Bool, animation: Animation?) {
@@ -880,13 +884,19 @@ private final class HostingOverlayView: NSView, HostingMountContainer {
     private var alignment = Alignment.center
 
     func render(_ content: HostedPresentation?, accessory: HostedPresentation?, behind: Bool, alignment: Alignment,
-                disabled: Bool, animation: Animation?) {
+                disabled: Bool, animation: Animation?, masking: Bool) {
         drawsBehind = behind
         self.alignment = alignment
+        if masking != (hostedOpacityMask != nil) {
+            overlay.unmount()
+            hostedOpacityMask = masking ? NSView(frame: .zero) : nil
+        }
         base.render(content, in: self, disabled: disabled)
-        overlay.render(accessory, in: self, disabled: disabled, removalAnimation: animation)
-        let front = behind ? base.view : overlay.view
-        if let front, subviews.last !== front { addSubview(front) }
+        overlay.render(accessory, in: hostedOpacityMask ?? self, disabled: disabled, removalAnimation: animation)
+        if !masking {
+            let front = behind ? base.view : overlay.view
+            if let front, subviews.last !== front { addSubview(front) }
+        }
         needsLayout = true
     }
 
@@ -902,12 +912,16 @@ private final class HostingOverlayView: NSView, HostingMountContainer {
     func expands(horizontal: Bool) -> Bool { base.expands(horizontal: horizontal) }
 
     func view(withID id: AnyHashable) -> NSView? {
-        overlay.view(withID: id) ?? base.view(withID: id)
+        (hostedOpacityMask == nil ? overlay.view(withID: id) : nil) ?? base.view(withID: id)
     }
 
     override func layout() {
         super.layout()
         base.place(in: bounds)
+        if let mask = hostedOpacityMask {
+            mask.frame = bounds
+            mask.bounds = bounds
+        }
         if drawsBehind {
             overlay.place(in: bounds)
             return

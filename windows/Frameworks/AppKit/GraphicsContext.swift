@@ -180,11 +180,36 @@ public final class NSGraphicsContext {
         return extent
     }
 
+    static func paintMaskedView(_ view: NSView, mask: NSView, in dc: UnsafeMutableRawPointer,
+                                clip: CGRect, opacity: CGFloat, windowHeight: CGFloat, scale: CGFloat) {
+        guard let image = maskedViewBitmap(view, mask: mask, in: clip, scale: scale) else { return }
+        let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: -scale, tx: 0, ty: windowHeight * scale)
+        WindowsCoreGraphics.draw(in: dc, clip: clip.applying(transform), transform: transform) { context in
+            context.setAlpha(opacity)
+            context.draw(image, in: clip)
+        }
+    }
+
+    private static func maskedViewBitmap(_ view: NSView, mask: NSView, in source: CGRect, scale: CGFloat) -> CGImage? {
+        guard let ownerTransform = view.backingGeometry()?.transform,
+              let maskTransform = mask.backingGeometry()?.transform else { return nil }
+        let placement = maskTransform.inverted().concatenating(ownerTransform)
+        mask.layoutSubtreeIfNeeded()
+        guard let coverage = renderViewBitmap(mask, in: source, scale: scale, windowTransform: placement,
+                                              rounding: .up, drawControl: paintCachedNativeControl),
+              let content = renderViewBitmap(view, in: source, scale: scale, includesOwnOpacity: false,
+                                             bypassesOwnOpacityMask: true, rounding: .up,
+                                             drawControl: paintCachedNativeControl),
+              let pixels = applyingAlphaMask(coverage, to: content) else { return nil }
+        return CGImage(width: content.width, height: content.height, alphaInfo: content.alphaInfo, windowsBGRA: pixels)
+    }
+
     /// Draws the subtree into a crop in the destination's point space. The transform
     /// maps window coordinates to that space, which lets a cache use view coordinates.
     static func renderViewBitmap(_ view: NSView, in source: CGRect, scale: CGFloat,
                                  windowTransform: CGAffineTransform = .identity,
-                                 includesOwnOpacity: Bool = true, rounding: FloatingPointRoundingRule = .down,
+                                 includesOwnOpacity: Bool = true, bypassesOwnOpacityMask: Bool = false,
+                                 rounding: FloatingPointRoundingRule = .down,
                                  drawControl: (@MainActor (NSView, CGContext, CGFloat) -> Void)? = nil) -> CGImage? {
         let determinant = windowTransform.a * windowTransform.d - windowTransform.b * windowTransform.c
         guard determinant.isFinite, determinant != 0 else { return nil }
@@ -210,7 +235,8 @@ public final class NSGraphicsContext {
         }
 
         MainActor.assumeIsolated {
-            view.render(clip: visible, opacity: 1, includesOwnOpacity: includesOwnOpacity, drawLayer: { layer in
+            view.render(clip: visible, opacity: 1, includesOwnOpacity: includesOwnOpacity,
+                        bypassesOwnOpacityMask: bypassesOwnOpacityMask, drawLayer: { layer in
                 context.saveGState()
                 context.clip(to: layer.clip)
                 context.setAlpha(layer.opacity)
@@ -239,6 +265,12 @@ public final class NSGraphicsContext {
                 context.setFillColor(material.materialColor(highContrast: false).cgColor)
                 context.setAlpha(opacity)
                 context.fill(rect)
+                context.restoreGState()
+            }, drawMaskedSubtree: { item, mask, clip, opacity in
+                guard let image = maskedViewBitmap(item, mask: mask, in: clip, scale: max(xScale, yScale)) else { return }
+                context.saveGState()
+                context.setAlpha(opacity)
+                context.draw(image, in: clip)
                 context.restoreGState()
             }, drawSublayer: { owner, layer, clip, opacity in
                 paint(clip, relativeTo: owner) { _ in
@@ -385,7 +417,12 @@ public final class NSGraphicsContext {
         paintLayers(mask, in: coverage, opacity: 1, flipped: flipped, castsShadows: false)
         guard let maskImage = coverage.makeImage() else { return }
         paintLayerBody(layer, bounds: bounds, opacity: 1, flipped: flipped, castsShadows: castsShadows, context: content)
-        guard let image = content.makeImage() else { return }
+        guard let image = content.makeImage(), let pixels = applyingAlphaMask(maskImage, to: image) else { return }
+        drawLayerPixels(pixels, size: size, bounds: bounds, flipped: flipped, opacity: opacity, context: context)
+    }
+
+    private static func applyingAlphaMask(_ maskImage: CGImage, to image: CGImage) -> Data? {
+        guard maskImage.width == image.width, maskImage.height == image.height else { return nil }
         var pixels = image.windowsBGRA
         maskImage.windowsBGRA.withUnsafeBytes { (mask: UnsafeRawBufferPointer) in
             pixels.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) in
@@ -397,7 +434,7 @@ public final class NSGraphicsContext {
                 }
             }
         }
-        drawLayerPixels(pixels, size: size, bounds: bounds, flipped: flipped, opacity: opacity, context: context)
+        return pixels
     }
 
     private static func shadowSource(_ layer: CALayer, bounds: CGRect) -> CGRect {

@@ -635,6 +635,11 @@ open class NSView: NSResponder {
         return (transform.concatenating(parent.0), changed || frame != frameRect || parent.1)
     }
 
+    /// A detached view provides per-pixel alpha for this view and its descendants.
+    @_spi(WindowsHosting) public var hostedOpacityMask: NSView? {
+        didSet { if hostedOpacityMask !== oldValue { setNeedsDisplay(bounds) } }
+    }
+
     @_spi(WindowsHosting) public var hostedTap: ((Int) -> Void)?
     @_spi(WindowsHosting) public var participatesInHitTesting = true
     @_spi(WindowsHosting) public var hitTestRegion: ((_ point: CGPoint) -> Bool)?
@@ -787,12 +792,13 @@ open class NSView: NSResponder {
     }
 
     func render(clip: NSRect, opacity: CGFloat, includesOwnOpacity: Bool = true,
-                drawLayer: (NSViewLayerSnapshot) -> Void,
+                bypassesOwnOpacityMask: Bool = false, drawLayer: (NSViewLayerSnapshot) -> Void,
                 drawBacking: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                 drawControl: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
                 drawView: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                 drawMaterial: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
                 drawShadow: ((NSView, NSRect, CGFloat) -> Void)? = nil,
+                drawMaskedSubtree: ((NSView, NSView, NSRect, CGFloat) -> Void)? = nil,
                 drawSublayer: ((NSView, CALayer, NSRect, CGFloat) -> Void)? = nil,
                 pushLayerMask: ((NSView, CALayer) -> Int32?)? = nil,
                 pushBoundsClip: ((NSView) -> Int32?)? = nil,
@@ -811,6 +817,10 @@ open class NSView: NSResponder {
         let layoutBounds = usesPresentation ? drawnBounds : bounds
         let rect = visualRect(layoutBounds)
         let intersection = rect.intersection(clip)
+        if let mask = hostedOpacityMask, !bypassesOwnOpacityMask {
+            if opacity > 0, !intersection.isEmpty { drawMaskedSubtree?(self, mask, intersection, opacity) }
+            return
+        }
         let layer = self.layer
         if shadow != nil, opacity > 0 { drawShadow?(self, clip, opacity) }
         func sublayerClip(_ sublayer: CALayer) -> CGRect {
@@ -864,7 +874,8 @@ open class NSView: NSResponder {
             for child in subviews {
                 child.render(clip: childClip, opacity: opacity, drawLayer: drawLayer, drawBacking: drawBacking,
                              drawControl: drawControl, drawView: drawView, drawMaterial: drawMaterial,
-                             drawShadow: drawShadow, drawSublayer: drawSublayer, pushLayerMask: pushLayerMask,
+                             drawShadow: drawShadow, drawMaskedSubtree: drawMaskedSubtree,
+                             drawSublayer: drawSublayer, pushLayerMask: pushLayerMask,
                              pushBoundsClip: pushBoundsClip, popLayerMask: popLayerMask)
             }
             for sublayer in layer?.orderedSublayers ?? [] where sublayer.zPosition >= 0 {

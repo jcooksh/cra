@@ -32,17 +32,55 @@ private final class GridChecks: NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         window.title = "Cra onboarding pinned tabs"
         window.backgroundColor = .white
-        window.contentView = NSHostingView(rootView: OnboardingFixture(candidates: sites) { [weak self] selection in
-            self?.submitted = selection
-        })
+        let preview = ZStack {
+            Color(red: 1, green: 0, blue: 0)
+            Text("Cra").font(.system(size: 31, weight: .bold)).foregroundStyle(Color(red: 0, green: 0, blue: 1))
+        }.frame(width: 150, height: 100).mask(ScrollFade())
+        window.contentView = NSHostingView(rootView: preview)
         window.makeKeyAndOrderFront(nil)
         later {
             guard let hwnd = self.foreground() else { return self.fail("the fixture owns the foreground") }
             let scale = self.window.backingScaleFactor
             guard SetWindowPos(hwnd, nil, 32, 48, Int32(520 * scale), Int32(620 * scale), UINT(SWP_NOZORDER | SWP_NOACTIVATE))
             else { return self.fail("the fixture displays within the primary work area") }
-            self.later { self.verifyGrid() }
+            self.later {
+                self.verifyMask(hwnd: hwnd)
+                self.showPinnedTabs()
+            }
         }
+    }
+
+    private func showPinnedTabs() {
+        window.contentView = NSHostingView(rootView: OnboardingFixture(candidates: sites) { [weak self] selection in
+            self?.submitted = selection
+        })
+        later { self.verifyGrid() }
+    }
+
+    private func verifyMask(hwnd: HWND) {
+        guard let bounds = window.contentView?.bounds, let dc = GetDC(hwnd) else {
+            return expect(false, "the original list fade has a visible Windows client area")
+        }
+        defer { _ = ReleaseDC(hwnd, dc) }
+        let scale = window.backingScaleFactor
+        let centerX = bounds.midX * scale
+        let centerY = bounds.midY * scale
+        func sample(_ x: CGFloat, _ y: CGFloat) -> (red: UInt32, green: UInt32, blue: UInt32)? {
+            let color = GetPixel(dc, Int32((centerX + x * scale).rounded()), Int32((centerY + y * scale).rounded()))
+            guard color != CLR_INVALID else { return nil }
+            return (color & 255, color >> 8 & 255, color >> 16 & 255)
+        }
+        guard let top = sample(-60, -48), let center = sample(-60, 0), let bottom = sample(-60, 47),
+              let outside = sample(-78, 0) else { return expect(false, "all mask sampling points are visible") }
+        let nativeTextDrawn = (-32...32).contains { x in
+            (-20...20).contains { y in
+                guard let pixel = sample(CGFloat(x), CGFloat(y)) else { return false }
+                return pixel.blue > 150 && pixel.red < 100
+            }
+        }
+        expect((90...248).contains(top.green) && center.red > 170 && center.green < 100 && center.blue < 100 &&
+               (90...248).contains(bottom.green) && outside.green > 245 && nativeTextDrawn,
+               "the original ScrollFade blends both edges and preserves the visible native text (\(top), \(center), \(bottom), \(outside))")
     }
 
     private func verifyGrid() {
@@ -226,7 +264,7 @@ private final class GridChecks: NSApplicationDelegate {
 
     private func finish() {
         if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
-        let passed = evidence.count == 6 && evidence.allSatisfy { $0.hasPrefix("PASS ") }
+        let passed = evidence.count == 7 && evidence.allSatisfy { $0.hasPrefix("PASS ") }
         if passed { evidence.append("PASS framework integration finished") }
         let output = evidence.joined(separator: "\n") + "\n"
         print(output)

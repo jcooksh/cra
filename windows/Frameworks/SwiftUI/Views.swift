@@ -132,6 +132,22 @@ public struct OverlayView<Content: View, Overlay: View>: View {
     public var body: Never { fatalError("OverlayView is rendered by its host") }
 }
 
+public struct MaskedView<Content: View, Mask: View>: View {
+    let content: Content
+    let mask: Mask
+    let alignment: Alignment
+
+    public var body: Never { fatalError("MaskedView is rendered by its host") }
+}
+
+public extension View {
+    func mask<Mask: View>(_ mask: Mask) -> MaskedView<Self, Mask> { self.mask { mask } }
+
+    func mask<Mask: View>(alignment: Alignment = .center, @ViewBuilder content: () -> Mask) -> MaskedView<Self, Mask> {
+        MaskedView(content: self, mask: content(), alignment: alignment)
+    }
+}
+
 public extension View {
     func background<Background: View>(_ background: Background) -> BackgroundView<Self, Background> {
         BackgroundView(content: self, background: background)
@@ -953,6 +969,7 @@ struct HostedPresentation {
         case divider
         case scroll(HostedPresentation?, HostedScrollCoordinator?, ScrollIndicatorVisibility, Axis.Set)
         case overlay(HostedPresentation?, HostedPresentation?, Alignment)
+        case mask(HostedPresentation, HostedPresentation?, Alignment)
         case background(HostedPresentation?, HostedPresentation?)
         case shape(HostedShape)
         case shadow(NSColor, radius: CGFloat, offset: CGSize)
@@ -1397,6 +1414,18 @@ extension OverlayView: HostedView {
             var result = HostedPresentation(content: .overlay(child, painted, alignment))
             result.structuralPath = child.structuralPath
             return result
+        }
+    }
+}
+
+extension MaskedView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        guard let base = content.hostedPresentation(at: identity.child(.ordinal(0))) else { return nil }
+        let accessory = identity.child(.ordinal(1))
+        return base.mapGroupMembers { child, position in
+            let scoped = position.map { accessory.child($0) } ?? accessory
+            let mask = mask.hostedPresentation(at: scoped)
+            return HostedPresentation(content: .mask(child, mask, alignment), structuralPath: child.structuralPath)
         }
     }
 }
