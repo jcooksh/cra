@@ -4,6 +4,24 @@ import Foundation
 import WinHost
 import WinSDK
 
+@MainActor private final class EventWindow: NSWindow {
+    var seen: [UInt16] = []
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown {
+            seen.append(event.keyCode)
+            if event.keyCode == 53 { return }
+        }
+        super.sendEvent(event)
+    }
+}
+
+@MainActor private final class KeyReceiver: NSView {
+    var keys: [UInt16] = []
+    override var acceptsFirstResponder: Bool { true }
+    override func keyDown(with event: NSEvent) { keys.append(event.keyCode) }
+}
+
 @MainActor
 final class WindowPresentationChecks: NSApplicationDelegate {
     private let window = NSWindow(contentRect: NSRect(x: 100, y: 140, width: 740, height: 500),
@@ -68,10 +86,48 @@ final class WindowPresentationChecks: NSApplicationDelegate {
             check(!IsWindow(observer), "session observer unregisters and destroys its native window")
         }
         exerciseTaggedRows()
+        exerciseWindowEvents()
         exerciseWindowLifetime()
     }
 
     private func check(_ passed: Bool, _ label: String) { results.append((passed ? "PASS " : "FAIL ") + label) }
+
+    private func exerciseWindowEvents() {
+        let frame = NSRect(x: 120, y: 120, width: 260, height: 160)
+        let eventWindow = EventWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
+        let responder = KeyReceiver(frame: NSRect(origin: .zero, size: frame.size))
+        eventWindow.contentView = responder
+        eventWindow.makeKeyAndOrderFront(nil)
+        guard let handle = eventWindow.nativeWindowHandle?.assumingMemoryBound(to: HWND__.self),
+              eventWindow.makeFirstResponder(responder) else {
+            check(false, "open event test window with a first responder")
+            return
+        }
+        var monitored: [UInt16] = []
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.window === eventWindow { monitored.append(event.keyCode) }
+            return event
+        }
+        defer {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            eventWindow.close()
+        }
+        _ = SendMessageW(handle, UINT(WM_KEYDOWN), WPARAM(VK_ESCAPE), 1)
+        _ = SendMessageW(handle, UINT(WM_KEYUP), WPARAM(VK_ESCAPE), 1)
+        check(monitored == [53] && eventWindow.seen == [53] && responder.keys.isEmpty,
+              "native input offers Escape to the local monitor and the window override before its responder")
+        guard let space = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                            timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: eventWindow.windowNumber, context: nil,
+                                            characters: " ", charactersIgnoringModifiers: " ",
+                                            isARepeat: false, keyCode: 49) else { return }
+        NSApplication.shared.sendEvent(space)
+        check(monitored == [53, 49] && eventWindow.seen == [53, 49] && responder.keys == [49],
+              "application delivery filters once and subclass super forwards to the actual responder")
+        eventWindow.sendEvent(space)
+        check(monitored == [53, 49] && eventWindow.seen == [53, 49, 49] && responder.keys == [49, 49],
+              "direct window delivery reaches the subclass and first responder")
+    }
 
     private func exerciseTaggedRows() {
         let menu = NSView(frame: NSRect(x: 20, y: 20, width: 230, height: 80))
@@ -127,7 +183,7 @@ final class WindowPresentationChecks: NSApplicationDelegate {
     }
 
     private func finish() {
-        let success = results.count == 17 && results.allSatisfy { $0.hasPrefix("PASS ") }
+        let success = results.count == 20 && results.allSatisfy { $0.hasPrefix("PASS ") }
         if success { results.append("PASS framework integration finished") }
         let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
         try? (results.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)

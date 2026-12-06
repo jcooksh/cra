@@ -239,17 +239,10 @@ final class DialogPanel: NSPanel {
         }
     }
 
-    #if os(Windows)
-    @MainActor override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.type == .keyDown, handleKey?(event) == true { return true }
-        return super.performKeyEquivalent(with: event)
-    }
-    #else
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, handleKey?(event) == true { return }
         super.sendEvent(event)
     }
-    #endif
 
     override func close() {
         guard !isClosed, !isDismissing else { return }

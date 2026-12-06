@@ -196,17 +196,7 @@ public final class NSApplication: NSObject {
               window(withWindowNumber: target.windowNumber) === target else { return }
         event.window = target
         defer { event.window = previous }
-        switch event.type {
-        case .keyDown, .keyUp, .flagsChanged:
-            _ = target.dispatchKeyboard(event) { target.platformHost?.performMenuEquivalent($0) == true }
-        case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged,
-             .otherMouseDown, .otherMouseUp, .otherMouseDragged, .mouseMoved, .mouseExited, .cursorUpdate:
-            _ = target.dispatchPointer(event)
-        case .scrollWheel:
-            target.platformHost?.dispatchScroll(event)
-        case .mouseEntered:
-            break
-        }
+        _ = target.dispatchEvent(event)
     }
 
     public func postEvent(_ event: NSEvent, atStart: Bool) {

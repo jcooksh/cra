@@ -698,23 +698,19 @@ open class NSWindow: NSResponder {
         return content.performKeyEquivalent(with: event)
     }
 
-    @MainActor func dispatchKeyboard(_ incoming: NSEvent, menuEquivalent: (NSEvent) -> Bool) -> Bool {
+    @MainActor private func routeKey(_ event: NSEvent, native: Bool) -> Bool {
         clearHelp()
-        return NSApplication.shared.withCurrentEvent(incoming) {
-            guard let event = NSEvent.filterLocal(incoming) else { return true }
-            guard event.window === self else { return false }
-            return NSApplication.shared.withCurrentEvent(event) {
-                switch event.type {
-                case .keyDown:
-                    if performKeyEquivalent(with: event) || menuEquivalent(event) { return true }
-                    (firstResponder ?? self).keyDown(with: event)
-                case .keyUp: (firstResponder ?? self).keyUp(with: event)
-                case .flagsChanged: (firstResponder ?? self).flagsChanged(with: event)
-                default: break
-                }
-                return false
+        switch event.type {
+        case .keyDown:
+            if performKeyEquivalent(with: event) || platformHost?.performWindowMenuEquivalent(event, native: native) == true {
+                return true
             }
+            (firstResponder ?? self).keyDown(with: event)
+        case .keyUp: (firstResponder ?? self).keyUp(with: event)
+        case .flagsChanged: (firstResponder ?? self).flagsChanged(with: event)
+        default: break
         }
+        return false
     }
 
     public var autorecalculatesKeyViewLoop = true
@@ -803,19 +799,66 @@ open class NSWindow: NSResponder {
         let delta = NSPoint(x: pointInWindow.x - previous.x, y: pointInWindow.y - previous.y)
         let incoming = NSEvent(type: type, window: self, at: pointInWindow, delta: delta,
                                clickCount: clickCount, modifiers: modifiers, timestamp: timestamp, buttonNumber: buttonNumber)
-        return dispatchPointer(incoming)
+        return dispatchEvent(incoming).cursor ?? heldCursor ?? cursor(at: pointInWindow)
     }
 
-    @MainActor func dispatchPointer(_ incoming: NSEvent) -> NSCursor {
-        let pointInWindow = incoming.locationInWindow
-        if incoming.type == .mouseExited {
-            return NSApplication.shared.withCurrentEvent(incoming) {
-                resetPointer()
-                return .arrow
-            }
+    struct EventResult {
+        var handled = false
+        var cursor: NSCursor?
+    }
+
+    @MainActor private final class EventDelivery {
+        let event: NSEvent
+        let nativeKey: Bool
+        var result: EventResult?
+
+        init(event: NSEvent, nativeKey: Bool) {
+            self.event = event
+            self.nativeKey = nativeKey
         }
-        lastPoint = pointInWindow
-        let event = NSEvent.filterLocal(incoming).flatMap { $0.window === self ? $0 : nil }
+    }
+    @MainActor private var eventDelivery: EventDelivery?
+
+    /// Application and native host delivery first run local monitors, then let
+    /// the window subclass decide whether the event reaches its responders.
+    @MainActor func dispatchEvent(_ incoming: NSEvent, nativeKey: Bool = false) -> EventResult {
+        let filtered = incoming.type == .mouseExited ? incoming : NSEvent.filterLocal(incoming)
+        let event = filtered.flatMap { $0.window === self ? $0 : nil }
+        clearUnroutedRelease(incoming, deliveredAs: event)
+        guard let event else { return EventResult(handled: filtered == nil) }
+        let previous = eventDelivery
+        let delivery = EventDelivery(event: event, nativeKey: nativeKey)
+        eventDelivery = delivery
+        defer { eventDelivery = previous }
+        NSApplication.shared.withCurrentEvent(event) { sendEvent(event) }
+        if let result = delivery.result { return result }
+        clearUnroutedRelease(event, deliveredAs: nil)
+        return EventResult(handled: true)
+    }
+
+    @MainActor open func sendEvent(_ event: NSEvent) {
+        guard event.window == nil || event.window === self else { return }
+        let delivery = eventDelivery?.event === event ? eventDelivery : nil
+        let result = NSApplication.shared.withCurrentEvent(event) {
+            switch event.type {
+            case .keyDown, .keyUp, .flagsChanged:
+                return EventResult(handled: routeKey(event, native: delivery?.nativeKey == true))
+            case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged,
+                 .otherMouseDown, .otherMouseUp, .otherMouseDragged, .mouseMoved, .cursorUpdate:
+                lastPoint = event.locationInWindow
+                return EventResult(cursor: routePointer(event))
+            case .scrollWheel: platformHost?.dispatchScroll(event)
+            case .mouseExited:
+                resetPointer()
+                return EventResult(cursor: .arrow)
+            case .mouseEntered: break
+            }
+            return EventResult()
+        }
+        delivery?.result = result
+    }
+
+    @MainActor private func clearUnroutedRelease(_ incoming: NSEvent, deliveredAs event: NSEvent?) {
         if incoming.type == .leftMouseUp && event?.type != .leftMouseUp {
             pressedView?.cancelPointerTracking()
             pointerTap = nil
@@ -826,8 +869,6 @@ open class NSWindow: NSResponder {
            event?.type != incoming.type || event?.buttonNumber != incoming.buttonNumber {
             secondaryPresses.removeValue(forKey: incoming.buttonNumber)
         }
-        guard let event else { return heldCursor ?? cursor(at: pointInWindow) }
-        return NSApplication.shared.withCurrentEvent(event) { routePointer(event) }
     }
 
     private weak var helpView: NSView?

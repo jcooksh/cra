@@ -273,12 +273,21 @@ public final class PlatformWindow {
         return NSApplication.shared.mainMenu?.performKeyEquivalent(with: event) == true
     }
 
-    @MainActor func dispatchScroll(_ incoming: NSEvent) {
-        guard let event = NSEvent.filterLocal(incoming), event.window === window, event.type == .scrollWheel else { return }
-        NSApplication.shared.withCurrentEvent(event) {
-            didScroll?(event)
-            window.scrollAtPointer(event)
+    @MainActor func performWindowMenuEquivalent(_ event: NSEvent, native: Bool) -> Bool {
+        if native {
+            guard !event.isARepeat else { return false }
+            let modifiers = event.modifierFlags.intersection([.command, .control, .option, .function])
+            let characters = event.charactersIgnoringModifiers?.unicodeScalars
+            let isFunctionKey = characters?.count == 1 &&
+                characters?.first.map { (0xf704...0xf71b).contains($0.value) } == true
+            guard !modifiers.isEmpty || isFunctionKey else { return false }
         }
+        return performMenuEquivalent(event)
+    }
+
+    @MainActor func dispatchScroll(_ event: NSEvent) {
+        didScroll?(event)
+        window.scrollAtPointer(event)
     }
 
     private func updateWindowMask() {
@@ -325,15 +334,7 @@ public final class PlatformWindow {
                                 charactersIgnoringModifiers: e.keyUnmodified.map { String(decodingCString: $0, as: UTF16.self) },
                                 nativeMenuKey: UnicodeScalar(e.menuKey).flatMap { e.menuKey == 0 ? nil : String($0) },
                                 isARepeat: e.keyRepeat != 0, timestamp: eventTimestamp(e))
-            return window.dispatchKeyboard(event) { routed in
-                guard !routed.isARepeat else { return false }
-                let modifiers = routed.modifierFlags.intersection([.command, .control, .option, .function])
-                let characters = routed.charactersIgnoringModifiers?.unicodeScalars
-                let isFunctionKey = characters?.count == 1 &&
-                    characters?.first.map { (0xf704...0xf71b).contains($0.value) } == true
-                guard !modifiers.isEmpty || isFunctionKey else { return false }
-                return performMenuEquivalent(routed)
-            } ? 1 : 0
+            return window.dispatchEvent(event, nativeKey: true).handled ? 1 : 0
         case CraMenuPopup, CraMenuCommand:
             guard let menu = e.menu else { return 0 }
             let nativeMenu = menu.assumingMemoryBound(to: HMENU__.self)
@@ -489,7 +490,7 @@ public final class PlatformWindow {
                                    delta: .init(x: horizontalShift ? e.wheelY : -e.wheelX,
                                                 y: horizontalShift ? 0 : e.wheelY), clickCount: 0,
                                    modifiers: modifiers, timestamp: eventTimestamp(e))
-            dispatchScroll(incoming)
+            _ = window.dispatchEvent(incoming)
         case CraTimer:
             didTick?()
         case CraCloseRequested:
