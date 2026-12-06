@@ -209,26 +209,6 @@ public final class NSEvent {
     }
 }
 
-public final class NSCursor: Equatable {
-    public enum Kind { case arrow, resizeLeftRight, resizeUpDown, iBeam, pointingHand }
-
-    public let kind: Kind
-    private init(_ kind: Kind) { self.kind = kind }
-
-    public static let arrow = NSCursor(.arrow)
-    public static let resizeLeftRight = NSCursor(.resizeLeftRight)
-    public static let resizeUpDown = NSCursor(.resizeUpDown)
-    public static let iBeam = NSCursor(.iBeam)
-    public static let pointingHand = NSCursor(.pointingHand)
-
-    private static let threadKey = "Cra.AppKit.currentCursor"
-    public static var current: NSCursor { Thread.current.threadDictionary[threadKey] as? NSCursor ?? .arrow }
-
-    public func set() { Thread.current.threadDictionary[Self.threadKey] = self }
-
-    public static func == (lhs: NSCursor, rhs: NSCursor) -> Bool { lhs.kind == rhs.kind }
-}
-
 public final class NSTrackingArea {
     public struct Options: OptionSet {
         public let rawValue: UInt

@@ -530,11 +530,11 @@ public final class PlatformWindow {
             didClose?()
         default: break
         }
-        switch cursor?.kind {
-        case .resizeLeftRight: return Int32(CraHorizontalResize.rawValue)
-        case .resizeUpDown: return Int32(CraVerticalResize.rawValue)
-        default: return Int32(CraArrow.rawValue)
+        if let cursor {
+            cursor.set()
+            return Int32(CraCursorApplied.rawValue)
         }
+        return Int32(CraArrow.rawValue)
     }
     private func eventTimestamp(_ event: CraHostEvent) -> TimeInterval {
         max(0, ProcessInfo.processInfo.systemUptime - event.eventAge)

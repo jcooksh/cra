@@ -38,7 +38,10 @@ typedef struct {
     const uint16_t *keyCharacters, *keyUnmodified; /* Borrowed NUL-terminated strings. */
 } CraHostEvent;
 
-enum CraCursor { CraArrow, CraHorizontalResize, CraVerticalResize };
+enum CraCursor {
+    CraCursorApplied = -1, CraArrow, CraHorizontalResize, CraVerticalResize,
+    CraIBeam, CraPointingHand, CraCrosshair, CraDiagonalDown, CraDiagonalUp
+};
 typedef int (*CraWindowCallback)(CraWindow *, const CraHostEvent *, void *);
 /* -1 when the system appearance could not be read. */
 int32_t craReadSystemDarkAppearance(void);
@@ -144,6 +147,13 @@ void craWindowSetContentFrame(CraWindow *window, CraRect frame);
 /* -1 if unavailable. Coordinates are points relative to the bottom left of the client. */
 int craWindowResizeHit(void *window, double x, double y);
 int craSystemShowsArrowCursor(void);
+typedef struct { uint32_t width, height, hotX, hotY; uint8_t *pixels; } CraCursorImage;
+void *craBuiltinCursor(enum CraCursor shape);
+void *craCurrentSystemCursor(int32_t *x, int32_t *y);
+void craApplyCursor(void *cursor);
+int craReadCursorImage(void *cursor, CraCursorImage *image);
+void craFreeCursorImage(CraCursorImage *image);
+void *craCreateImageCursor(const uint8_t *bgra, uint32_t width, uint32_t height, uint32_t hotX, uint32_t hotY);
 typedef void (*CraLastWindowClosedCallback)(void);
 /* On the current UI thread, NULL restores the close-last-window quit used by raw hosts. */
 void craSetLastWindowClosedCallback(CraLastWindowClosedCallback callback);
@@ -173,6 +183,7 @@ typedef void (*CraApplicationWindowVisitor)(void *context, void *hwnd, int visib
 typedef void (*CraWindowOcclusionInvalidation)(void);
 void craSetWindowOcclusionInvalidation(CraWindowOcclusionInvalidation invalidate);
 int craVisitWindowOcclusion(CraApplicationWindowVisitor visit, void *context);
+void *craWindowAtPoint(int32_t x, int32_t y, void *below);
 void craVisitApplicationWindows(CraApplicationWindowVisitor visit, void *context);
 typedef struct {
     void *handle;

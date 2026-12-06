@@ -44,6 +44,15 @@ public extension NSEvent {
 public extension NSWindow {
     var windowNumber: Int { nativeWindowHandle.map { Int(bitPattern: $0) } ?? 0 }
 
+    @MainActor
+    static func windowNumber(at point: NSPoint, belowWindowWithWindowNumber reference: Int) -> Int {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return 0 }
+        let native = screen.nativePoint(fromLogical: point)
+        guard let x = Int32(exactly: native.x.rounded()), let y = Int32(exactly: native.y.rounded()) else { return 0 }
+        let below = UnsafeMutableRawPointer(bitPattern: reference)
+        return craWindowAtPoint(x, y, below).map { Int(bitPattern: $0) } ?? 0
+    }
+
     func platformResizeHit(at point: NSPoint) -> Bool? {
         guard let nativeWindowHandle else { return nil }
         let hit = craWindowResizeHit(nativeWindowHandle, point.x, point.y)

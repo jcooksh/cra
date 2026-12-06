@@ -35,10 +35,12 @@ final class WindowPresentationChecks: NSApplicationDelegate {
         let shown = PlatformWindow(window: window).open(title: window.title, maximized: true)
         check(shown && window.title == "Cra" && window.minSize == NSSize(width: 640, height: 420),
               "use the original browser window configuration")
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(550)) { self.exercise() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(550)) {
+            Task { await self.exercise() }
+        }
     }
 
-    private func exercise() {
+    private func exercise() async {
         guard let hwnd = window.nativeWindowHandle?.assumingMemoryBound(to: HWND__.self),
               GetForegroundWindow() == hwnd, IsZoomed(hwnd), MonitorFromWindow(hwnd, DWORD(MONITOR_DEFAULTTOPRIMARY)) ==
                 MonitorFromPoint(POINT(x: 0, y: 0), DWORD(MONITOR_DEFAULTTOPRIMARY)) else {
@@ -87,6 +89,8 @@ final class WindowPresentationChecks: NSApplicationDelegate {
         }
         exerciseTaggedRows()
         exerciseBackgroundDrag(hwnd)
+        exerciseNativeHitTests()
+        await exerciseNativeCursors()
         exerciseWindowEvents()
         exerciseWindowLifetime()
     }
@@ -116,6 +120,75 @@ final class WindowPresentationChecks: NSApplicationDelegate {
         check(hit(openSpace) == HTCLIENT, "immovable windows decline background dragging immediately")
         window.isMovable = true
         window.isMovableByWindowBackground = false
+    }
+
+    private func exerciseNativeHitTests() {
+        let point = window.convertPoint(toScreen: CGPoint(x: 80, y: 90))
+        let overlay = NSPanel(contentRect: CGRect(x: point.x - 20, y: point.y - 20, width: 140, height: 90),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        overlay.level = .floating
+        overlay.orderFront(nil)
+        check(NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == overlay.windowNumber,
+              "native screen hit finds the frontmost overlapping window")
+        check(NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: overlay.windowNumber) == window.windowNumber,
+              "below-window lookup follows the Win32 desktop z order")
+        overlay.ignoresMouseEvents = true
+        check(NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == window.windowNumber &&
+              NSWindow.windowNumber(at: CGPoint(x: 1_000_000, y: 1_000_000), belowWindowWithWindowNumber: 0) == 0,
+              "native hit passes through a mouse-transparent window and rejects off-desktop points")
+        overlay.close()
+    }
+
+    private func exerciseNativeCursors() async {
+        let saved = NSCursor.current
+        var restore = POINT()
+        guard let hwnd = window.nativeWindowHandle?.assumingMemoryBound(to: HWND__.self),
+              GetCursorPos(&restore) else {
+            check(false, "read the physical pointer position before the cursor test")
+            return
+        }
+        var location = POINT(x: 80, y: 95)
+        guard ClientToScreen(hwnd, &location), SetCursorPos(location.x, location.y) else {
+            check(false, "position pointer inside the owned test window")
+            return
+        }
+        defer {
+            saved.set()
+            _ = SetCursorPos(restore.x, restore.y)
+        }
+        await cursorDisplayTurn()
+        NSCursor.iBeam.set()
+        await cursorDisplayTurn()
+        let system = NSCursor.currentSystem
+        check(system?.kind == .iBeam && system?.image.size.width ?? 0 > 0,
+              "live Windows cursor query returns the actual I-beam and its image")
+
+        let image = NSImage(size: CGSize(width: 23, height: 19), flipped: false) { bounds in
+            NSColor.black.setFill()
+            NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1)).fill()
+            return true
+        }
+        let custom = NSCursor(image: image, hotSpot: CGPoint(x: 5, y: 13))
+        custom.set()
+        await cursorDisplayTurn()
+        let actual = NSCursor.currentSystem
+        let realizedTop = actual.map { $0.hotSpot.y / max(1, $0.image.size.height) } ?? -1
+        check(actual?.kind == .custom && abs(realizedTop - 13.0 / 19.0) < 0.045 &&
+              custom.hotSpot == CGPoint(x: 5, y: 13), "custom cursor preserves its top-left hotspot at native DPI")
+
+        NSCursor.hide()
+        NSCursor.hide()
+        NSCursor.unhide()
+        await cursorDisplayTurn()
+        let stillHidden = NSCursor.currentSystem == nil
+        NSCursor.unhide()
+        await cursorDisplayTurn()
+        check(stillHidden && NSCursor.currentSystem != nil, "cursor hide and unhide keep a balanced nesting count")
+    }
+
+    private func cursorDisplayTurn() async {
+        // GetCursorInfo follows the displayed system pointer after input dispatch.
+        try? await Task.sleep(nanoseconds: 80_000_000)
     }
 
     private func exerciseWindowEvents() {
@@ -209,7 +282,7 @@ final class WindowPresentationChecks: NSApplicationDelegate {
     }
 
     private func finish() {
-        let success = results.count == 23 && results.allSatisfy { $0.hasPrefix("PASS ") }
+        let success = results.count == 29 && results.allSatisfy { $0.hasPrefix("PASS ") }
         if success { results.append("PASS framework integration finished") }
         let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
         try? (results.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)

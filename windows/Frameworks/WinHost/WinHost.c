@@ -276,7 +276,8 @@ CraIconSize craApplicationIconSize(int smallIcon) {
     };
 }
 
-void *craCreateWindowIcon(const uint8_t *pixels, uint32_t width, uint32_t height, uint32_t stride) {
+static HICON createIconOrCursor(const uint8_t *pixels, uint32_t width, uint32_t height, uint32_t stride,
+                               BOOL icon, uint32_t hotX, uint32_t hotY) {
     if (!pixels || !width || !height || width > 256 || height > 256 || stride < width * 4) return NULL;
 
     BITMAPINFO bgra = {0};
@@ -293,31 +294,42 @@ void *craCreateWindowIcon(const uint8_t *pixels, uint32_t width, uint32_t height
     void *colorBits = NULL, *maskBits = NULL;
     HBITMAP color = CreateDIBSection(NULL, &bgra, DIB_RGB_COLORS, &colorBits, NULL, 0);
     HBITMAP mask = CreateDIBSection(NULL, (const BITMAPINFO *)&monochrome, DIB_RGB_COLORS, &maskBits, NULL, 0);
-    HICON icon = NULL;
+    HICON result = NULL;
     if (color && mask && colorBits && maskBits) {
         const uint32_t maskStride = ((width + 31) / 32) * 4;
         ZeroMemory(maskBits, maskStride * height);
         for (uint32_t y = 0; y < height; ++y) {
-            const uint8_t *rgba = pixels + (size_t)y * stride;
+            const uint8_t *source = pixels + (size_t)y * stride;
             uint8_t *dst = (uint8_t *)colorBits + y * width * 4;
             uint8_t *maskRow = (uint8_t *)maskBits + y * maskStride;
-            for (uint32_t x = 0; x < width; ++x, rgba += 4, dst += 4) {
-                dst[0] = rgba[2];
-                dst[1] = rgba[1];
-                dst[2] = rgba[0];
-                dst[3] = rgba[3];
-                if (!rgba[3]) maskRow[x / 8] |= (uint8_t)(0x80 >> (x % 8));
+            for (uint32_t x = 0; x < width; ++x, source += 4, dst += 4) {
+                dst[0] = source[icon ? 2 : 0];
+                dst[1] = source[1];
+                dst[2] = source[icon ? 0 : 2];
+                dst[3] = source[3];
+                if (!source[3]) maskRow[x / 8] |= (uint8_t)(0x80 >> (x % 8));
             }
         }
         ICONINFO info = {0};
-        info.fIcon = TRUE;
+        info.fIcon = icon;
+        info.xHotspot = hotX;
+        info.yHotspot = hotY;
         info.hbmMask = mask;
         info.hbmColor = color;
-        icon = CreateIconIndirect(&info);
+        result = CreateIconIndirect(&info);
     }
     if (mask) DeleteObject(mask);
     if (color) DeleteObject(color);
-    return icon;
+    return result;
+}
+
+void *craCreateWindowIcon(const uint8_t *pixels, uint32_t width, uint32_t height, uint32_t stride) {
+    return createIconOrCursor(pixels, width, height, stride, TRUE, 0, 0);
+}
+
+void *craCreateImageCursor(const uint8_t *bgra, uint32_t width, uint32_t height, uint32_t hotX, uint32_t hotY) {
+    if (hotX >= width || hotY >= height || width > 256 || height > 256) return NULL;
+    return createIconOrCursor(bgra, width, height, width * 4, FALSE, hotX, hotY);
 }
 
 void craDestroyWindowIcon(void *icon) { if (icon) DestroyIcon((HICON)icon); }
@@ -680,6 +692,49 @@ int craVisitWindowOcclusion(CraApplicationWindowVisitor visit, void *context) {
     return valid;
 }
 
+struct WindowPointHit {
+    POINT point;
+    HWND below, result;
+    HRGN region;
+    BOOL eligible;
+};
+
+static BOOL CALLBACK hitWindowBelow(HWND hwnd, LPARAM parameter) {
+    struct WindowPointHit *hit = (struct WindowPointHit *)parameter;
+    if (!hit->eligible) {
+        if (hwnd == hit->below) hit->eligible = TRUE;
+        return TRUE;
+    }
+    if (!IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd) || IsIconic(hwnd) || hwnd == GetShellWindow()) return TRUE;
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return TRUE;
+    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (style & WS_EX_TRANSPARENT) return TRUE;
+    if (style & WS_EX_LAYERED) {
+        BYTE alpha = 255;
+        DWORD flags = 0;
+        if (GetLayeredWindowAttributes(hwnd, NULL, &alpha, &flags) && (flags & LWA_ALPHA) && !alpha) return TRUE;
+    }
+    RECT frame;
+    if (!GetWindowRect(hwnd, &frame) || !PtInRect(&frame, hit->point)) return TRUE;
+    if (hit->region && GetWindowRgn(hwnd, hit->region) != ERROR &&
+        !PtInRegion(hit->region, hit->point.x - frame.left, hit->point.y - frame.top)) return TRUE;
+    hit->result = hwnd;
+    return FALSE;
+}
+
+void *craWindowAtPoint(int32_t x, int32_t y, void *below) {
+    const POINT point = {x, y};
+    if (!below) {
+        const HWND window = GetAncestor(WindowFromPoint(point), GA_ROOT);
+        return window != GetDesktopWindow() && window != GetShellWindow() ? window : NULL;
+    }
+    struct WindowPointHit hit = {point, (HWND)below, NULL, CreateRectRgn(0, 0, 0, 0), FALSE};
+    EnumWindows(hitWindowBelow, (LPARAM)&hit);
+    if (hit.region) DeleteObject(hit.region);
+    return hit.result;
+}
+
 static const DWORD occlusionEventRanges[][2] = {
     {EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND},
     {EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND},
@@ -837,9 +892,34 @@ static void watchPointerLeave(CraWindow *window) {
 }
 
 static void setCursorKind(int kind) {
-    LPCWSTR shape = kind == CraHorizontalResize ? IDC_SIZEWE :
-                    kind == CraVerticalResize ? IDC_SIZENS : IDC_ARROW;
-    SetCursor(LoadCursorW(NULL, shape));
+    if (kind != CraCursorApplied) craApplyCursor(craBuiltinCursor((enum CraCursor)kind));
+}
+
+void *craBuiltinCursor(enum CraCursor shape) {
+    LPCWSTR resource = IDC_ARROW;
+    switch (shape) {
+    case CraHorizontalResize: resource = IDC_SIZEWE; break;
+    case CraVerticalResize: resource = IDC_SIZENS; break;
+    case CraIBeam: resource = IDC_IBEAM; break;
+    case CraPointingHand: resource = IDC_HAND; break;
+    case CraCrosshair: resource = IDC_CROSS; break;
+    case CraDiagonalDown: resource = IDC_SIZENWSE; break;
+    case CraDiagonalUp: resource = IDC_SIZENESW; break;
+    default: break;
+    }
+    return LoadCursorW(NULL, resource);
+}
+
+void craApplyCursor(void *cursor) {
+    if (cursor) SetCursor((HCURSOR)cursor);
+}
+
+void *craCurrentSystemCursor(int32_t *x, int32_t *y) {
+    CURSORINFO info = {.cbSize = sizeof(info)};
+    if (!GetCursorInfo(&info) || !(info.flags & CURSOR_SHOWING)) return NULL;
+    if (x) *x = info.ptScreenPos.x;
+    if (y) *y = info.ptScreenPos.y;
+    return info.hCursor;
 }
 
 static uint16_t appKeyCode(UINT key, LPARAM details, HKL layout) {
@@ -1859,10 +1939,8 @@ int craWindowResizeHit(void *handle, double x, double y) {
 }
 
 int craSystemShowsArrowCursor(void) {
-    CURSORINFO info = {0};
-    info.cbSize = sizeof(info);
-    if (!GetCursorInfo(&info) || !(info.flags & CURSOR_SHOWING)) return -1;
-    return info.hCursor == LoadCursorW(NULL, IDC_ARROW);
+    void *cursor = craCurrentSystemCursor(NULL, NULL);
+    return cursor ? cursor == craBuiltinCursor(CraArrow) : -1;
 }
 
 void *craWindowHandle(CraWindow *w) { return w->hwnd; }

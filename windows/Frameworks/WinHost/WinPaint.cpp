@@ -2,6 +2,8 @@
 #include <windows.h>
 #include <gdiplus.h>
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
 #include "WinHost.h"
 
 namespace {
@@ -93,6 +95,57 @@ struct ShadowPixels {
         if (dc) DeleteDC(dc);
     }
 };
+
+} // namespace
+
+int craReadCursorImage(void *handle, CraCursorImage *image) {
+    if (!handle || !image) return 0;
+    ICONINFO icon{};
+    if (!GetIconInfo(static_cast<HCURSOR>(handle), &icon)) return 0;
+    BITMAP geometry{};
+    const BOOL valid = GetObjectW(icon.hbmColor ? icon.hbmColor : icon.hbmMask, sizeof(geometry), &geometry) != 0;
+    if (icon.hbmColor) DeleteObject(icon.hbmColor);
+    if (icon.hbmMask) DeleteObject(icon.hbmMask);
+    const int width = geometry.bmWidth;
+    const int height = icon.hbmColor ? geometry.bmHeight : geometry.bmHeight / 2;
+    if (!valid || width <= 0 || height <= 0 || width > 1024 || height > 1024) return 0;
+
+    ShadowPixels surface(width, height);
+    if (!surface.bits) return 0;
+    const std::size_t count = std::size_t(width) * height;
+    auto *words = reinterpret_cast<uint32_t *>(surface.bits);
+    auto *black = static_cast<uint8_t *>(std::malloc(count * 4));
+    if (!black) return 0;
+    const auto paint = [&](uint32_t background) {
+        std::fill_n(words, count, background);
+        const BOOL painted = DrawIconEx(surface.dc, 0, 0, static_cast<HCURSOR>(handle), width, height,
+                                        0, nullptr, DI_NORMAL);
+        GdiFlush();
+        return painted;
+    };
+    if (!paint(0xff000000)) { std::free(black); return 0; }
+    std::memcpy(black, surface.bits, count * 4);
+    if (!paint(0xffffffff)) { std::free(black); return 0; }
+    for (std::size_t offset = 0; offset < count * 4; offset += 4) {
+        const int difference = std::min({int(surface.bits[offset]) - black[offset],
+                                         int(surface.bits[offset + 1]) - black[offset + 1],
+                                         int(surface.bits[offset + 2]) - black[offset + 2]});
+        const uint8_t alpha = static_cast<uint8_t>(std::clamp(255 - difference, 0, 255));
+        black[offset + 3] = alpha;
+        for (int channel = 0; channel < 3; ++channel)
+            black[offset + channel] = std::min(black[offset + channel], alpha);
+    }
+    *image = {uint32_t(width), uint32_t(height), icon.xHotspot, icon.yHotspot, black};
+    return 1;
+}
+
+void craFreeCursorImage(CraCursorImage *image) {
+    if (!image) return;
+    std::free(image->pixels);
+    *image = {};
+}
+
+namespace {
 
 void stretchShadow(uint8_t *output, int width, int height, const uint8_t *input, int sourceWidth, int sourceHeight) {
     const int64_t xStep = (int64_t(sourceWidth - 1) << 16) / std::max(1, width - 1);
