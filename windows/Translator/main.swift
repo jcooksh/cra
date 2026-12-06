@@ -83,9 +83,11 @@ private final class CompatibilityEdits: SyntaxVisitor {
     private var edits: [Edit] = []
     private let fileName: String
     private let prepareApplication: Bool
+    private let tree: SourceFileSyntax
     private let locations: SourceLocationConverter
 
     init(tree: SourceFileSyntax, file: String, prepareApplication: Bool = false) {
+        self.tree = tree
         self.prepareApplication = prepareApplication
         locations = SourceLocationConverter(fileName: file, tree: tree)
         fileName = URL(fileURLWithPath: file).lastPathComponent
@@ -127,15 +129,107 @@ private final class CompatibilityEdits: SyntaxVisitor {
         let name = node.attributeName.trimmedDescription
         if name == "objc" {
             attributes[node.positionAfterSkippingLeadingTrivia.utf8Offset] = node
-        } else if ["objcMembers", "IBAction", "IBOutlet", "IBInspectable"].contains(name) {
+        } else if name == "objcMembers" {
+            if prepareApplication {
+                attributes[node.positionAfterSkippingLeadingTrivia.utf8Offset] = node
+            } else {
+                report(node, "Unsupported Objective-C attribute @\(name)")
+            }
+        } else if ["IBAction", "IBOutlet", "IBInspectable"].contains(name) {
             if !prepareApplication { report(node, "Unsupported Objective-C attribute @\(name)") }
+        }
+        return .visitChildren
+    }
+
+    override func visit(_ node: InitializerDeclSyntax) -> SyntaxVisitorContinueKind {
+        // Windows AppKit defines NSColor as a struct; strip `convenience` on its extension initializers.
+        if prepareApplication,
+           let convenience = node.modifiers.first(where: { $0.name.text == "convenience" }),
+           let ext = directEnclosingExtension(from: Syntax(node)),
+           ["NSColor", "AppKit.NSColor"].contains(ext.extendedType.trimmedDescription) {
+            edits.append(Edit(convenience, ""))
+        }
+        return .visitChildren
+    }
+
+    override func visit(_ node: TypeAliasDeclSyntax) -> SyntaxVisitorContinueKind {
+        if prepareApplication, fileName == "WindowColourProbe.swift", node.name.text == "CaptureFn",
+           let owner = ancestor(EnumDeclSyntax.self, from: Syntax(node)), owner.name.text == "WindowColourProbe",
+           let attributed = node.initializer.value.as(AttributedTypeSyntax.self),
+           let convention = attributed.attributes.compactMap({ $0.as(AttributeSyntax.self) })
+               .first(where: { $0.attributeName.trimmedDescription == "convention" }) {
+            edits.append(Edit(convention, ""))
+        }
+        return .visitChildren
+    }
+
+    override func visit(_ node: VariableDeclSyntax) -> SyntaxVisitorContinueKind {
+        guard prepareApplication else { return .visitChildren }
+        if node.bindings.count == 1, let binding = node.bindings.first {
+            let name = binding.pattern.trimmedDescription
+            // Windows NSObject does not declare AppleScripting's `objectSpecifier`.
+            if name == "objectSpecifier",
+               binding.typeAnnotation?.type.trimmedDescription == "NSScriptObjectSpecifier?",
+               let overrideModifier = node.modifiers.first(where: { $0.name.text == "override" }) {
+                edits.append(Edit(overrideModifier, ""))
+            }
+            // macOS CoreGraphics WindowServer probe is unavailable on Windows.
+            if fileName == "WindowColourProbe.swift", name == "capture",
+               binding.typeAnnotation?.type.trimmedDescription == "CaptureFn?",
+               let owner = ancestor(EnumDeclSyntax.self, from: Syntax(node)), owner.name.text == "WindowColourProbe",
+               let initializer = binding.initializer?.value,
+               initializer.trimmedDescription != "nil" {
+                edits.append(Edit(initializer, "nil"))
+                return .skipChildren
+            }
+            // macOS private NSThemeFrame._cornerRadius Objective-C runtime introspection.
+            if fileName == "FloatingSidebar.swift", name == "cornersReadout",
+               let getter = binding.accessorBlock?.accessors.as(CodeBlockItemListSyntax.self) {
+                let statements = Array(getter)
+                if let firstIndex = statements.firstIndex(where: { $0.item.as(TypeAliasDeclSyntax.self)?.name.text == "RadiusIMP" }),
+                   let lastIndex = statements.firstIndex(where: {
+                       $0.item.as(VariableDeclSyntax.self)?.bindings.first?.pattern.trimmedDescription == "panelRadius"
+                   }),
+                   firstIndex < lastIndex {
+                    edits.append(Edit(from: statements[firstIndex], through: statements[lastIndex],
+                                      "_ = frameView; let panelRadius: CGFloat? = nil"))
+                    return .skipChildren
+                }
+            }
+            // macOS private NSPanel._preventsActivation Objective-C runtime introspection.
+            if fileName == "LittleWindowController.swift", name == "preventsActivation",
+               let owner = ancestor(ClassDeclSyntax.self, from: Syntax(node)), owner.name.text == "LittleWindow",
+               let block = binding.accessorBlock,
+               block.trimmedDescription.contains("@convention(c)") {
+                edits.append(Edit(block, "{ nil }"))
+                return .skipChildren
+            }
+        }
+        return .visitChildren
+    }
+
+    override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
+        guard prepareApplication else { return .visitChildren }
+        if fileName == "LittleWindowController.swift",
+           let owner = ancestor(ClassDeclSyntax.self, from: Syntax(node)), owner.name.text == "LittleWindow",
+           let body = node.body,
+           body.trimmedDescription.contains("@convention(c)") {
+            if node.name.text == "becomeActivating" {
+                edits.append(Edit(body, "{ styleMask.remove(.nonactivatingPanel) }"))
+                return .skipChildren
+            }
+            if node.name.text == "cornerRadius",
+               node.modifiers.contains(where: { $0.name.text == "static" }) {
+                edits.append(Edit(body, "{ LittleMetrics.cornerRadius }"))
+                return .skipChildren
+            }
         }
         return .visitChildren
     }
 
     override func visit(_ node: MacroExpansionExprSyntax) -> SyntaxVisitorContinueKind {
         guard node.macroName.text == "selector" else { return .visitChildren }
-        if prepareApplication, let name = comparedTextCommand(node) {
+        if prepareApplication, let name = symbolicSelectorName(node) {
             edits.append(Edit(node, "AppKit.Selector(\"\(name)\")"))
         } else if let match = matchApplicationAction(node) ?? matchNotificationAction(node), prepareApplication || match.attribute != nil {
             if let attribute = match.attribute {
@@ -145,9 +239,17 @@ private final class CompatibilityEdits: SyntaxVisitor {
         } else if node.arguments.count == 1, let argument = node.arguments.first, argument.label == nil,
                   let method = argument.expression.as(DeclReferenceExprSyntax.self),
                   method.argumentNames == nil || method.argumentNames?.arguments.map({ $0.name.text }) == ["_"],
-                  let display = matchDisplayLinkSelector(node, method: method.baseName.text) {
-            usedAttributes.insert(display.attribute.positionAfterSkippingLeadingTrivia.utf8Offset)
+                  let display = matchDisplayLinkSelector(node, method: method.baseName.text,
+                                                         allowApplicationReceiver: prepareApplication) {
+            if let attribute = display.attribute {
+                usedAttributes.insert(attribute.positionAfterSkippingLeadingTrivia.utf8Offset)
+            }
             edits.append(Edit(node, display.replacement))
+        } else if prepareApplication, let match = matchPreparedAction(node, in: tree) {
+            if let attribute = match.attribute {
+                usedAttributes.insert(attribute.positionAfterSkippingLeadingTrivia.utf8Offset)
+            }
+            edits.append(Edit(node, match.replacement))
         } else if !prepareApplication {
             report(node, "Unsupported selector. Expected a typed AppKit action, a NotificationCenter observer or an NSView display link")
         }
@@ -155,22 +257,38 @@ private final class CompatibilityEdits: SyntaxVisitor {
     }
 
     override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
-        // The Windows CraCEF protocol supplies Swift defaults for these optional
+        // The Windows CraCEF and AppKit protocols supply Swift defaults for optional
         // Objective-C requirements. The delegate itself is still weak and optional.
         if prepareApplication, let optional = node.calledExpression.as(OptionalChainingExprSyntax.self),
-           let member = optional.expression.as(MemberAccessExprSyntax.self),
-           member.declName.baseName.text == "browser",
-           let receiver = member.base?.as(OptionalChainingExprSyntax.self)?.expression,
-           ["delegate", "self.delegate"].contains(receiver.trimmedDescription),
-           node.arguments.first?.expression.trimmedDescription == "self",
-           let owner = ancestor(ClassDeclSyntax.self, from: Syntax(node)),
-           owner.inheritanceClause?.inheritedTypes.first?.type.trimmedDescription == "CraBrowser" {
-            switch node.arguments.map({ $0.label?.text }) {
-            case [nil, "didChangeCommittedLoad"], [nil, "didReportBackgroundColor"],
-                 [nil, "handsOffNavigationToURL", "method"]:
+           let member = optional.expression.as(MemberAccessExprSyntax.self) {
+            let methodName = member.declName.baseName.text
+            if methodName == "browser",
+               let receiver = member.base?.as(OptionalChainingExprSyntax.self)?.expression,
+               ["delegate", "self.delegate"].contains(receiver.trimmedDescription),
+               node.arguments.first?.expression.trimmedDescription == "self",
+               let owner = ancestor(ClassDeclSyntax.self, from: Syntax(node)),
+               owner.inheritanceClause?.inheritedTypes.first?.type.trimmedDescription == "CraBrowser" {
+                switch node.arguments.map({ $0.label?.text }) {
+                case [nil, "didChangeCommittedLoad"], [nil, "didReportBackgroundColor"],
+                     [nil, "handsOffNavigationToURL", "method"]:
+                    edits.append(Edit(optional.questionMark, ""))
+                default: break
+                }
+            } else if ["windowDidBecomeKey", "windowDidResignKey", "windowDidResize", "menuNeedsUpdate"].contains(methodName),
+                      let base = member.base?.as(OptionalChainingExprSyntax.self)?.expression,
+                      isDelegateExpression(base) {
                 edits.append(Edit(optional.questionMark, ""))
-            default: break
             }
+        }
+        // `(CraCEFRuntime.self as AnyObject).responds(to: ...)` -> `CraCEFRuntime.responds(to: ...)`
+        if prepareApplication,
+           let member = node.calledExpression.as(MemberAccessExprSyntax.self),
+           member.declName.baseName.text == "responds",
+           node.arguments.map({ $0.label?.text }) == ["to"],
+           let tuple = member.base?.as(TupleExprSyntax.self),
+           tuple.elements.count == 1, let element = tuple.elements.first, element.label == nil,
+           let typeBase = anyObjectMetatypeOperand(element.expression) {
+            edits.append(Edit(tuple, typeBase))
         }
         if let call = node.calledExpression.as(MemberAccessExprSyntax.self),
            let base = call.base, let function = ancestor(FunctionDeclSyntax.self, from: Syntax(node)),
@@ -233,6 +351,41 @@ private final class CompatibilityEdits: SyntaxVisitor {
         return .visitChildren
     }
 
+    private func isDelegateExpression(_ expression: ExprSyntax) -> Bool {
+        if let direct = expression.as(DeclReferenceExprSyntax.self) {
+            return direct.baseName.text == "delegate"
+        }
+        if let member = expression.as(MemberAccessExprSyntax.self) {
+            return member.declName.baseName.text == "delegate"
+        }
+        return false
+    }
+
+    private func anyObjectMetatypeOperand(_ expression: ExprSyntax) -> String? {
+        guard let sequence = expression.as(SequenceExprSyntax.self) else { return nil }
+        let parts = Array(sequence.elements)
+        guard parts.count == 3,
+              let metatype = parts[0].as(MemberAccessExprSyntax.self),
+              metatype.declName.baseName.text == "self",
+              let base = metatype.base?.trimmedDescription,
+              let cast = parts[1].as(UnresolvedAsExprSyntax.self), cast.questionOrExclamationMark == nil,
+              parts[2].as(TypeExprSyntax.self)?.type.as(IdentifierTypeSyntax.self)?.name.text == "AnyObject" else { return nil }
+        return base
+    }
+
+    private func directEnclosingExtension(from node: Syntax) -> ExtensionDeclSyntax? {
+        var parent = node.parent
+        while let level = parent {
+            if let ext = level.as(ExtensionDeclSyntax.self) { return ext }
+            if level.is(ClassDeclSyntax.self) || level.is(StructDeclSyntax.self)
+                || level.is(EnumDeclSyntax.self) || level.is(ActorDeclSyntax.self) {
+                return nil
+            }
+            parent = level.parent
+        }
+        return nil
+    }
+
     private func anyObjectOperand(_ expression: ExprSyntax) -> String? {
         guard let sequence = expression.as(SequenceExprSyntax.self) else { return nil }
         let parts = Array(sequence.elements)
@@ -252,12 +405,18 @@ private final class CompatibilityEdits: SyntaxVisitor {
     }
 
     func translate(_ source: String, file: String) throws -> String {
-        for (offset, attribute) in attributes.sorted(by: { $0.key < $1.key })
-        where !prepareApplication && !usedAttributes.contains(offset) {
-            report(attribute, "Unsupported @objc declaration without a translated selector")
+        let strippedAttributes: [AttributeSyntax]
+        if prepareApplication {
+            strippedAttributes = Array(attributes.values)
+        } else {
+            for (offset, attribute) in attributes.sorted(by: { $0.key < $1.key })
+            where !usedAttributes.contains(offset) {
+                report(attribute, "Unsupported @objc declaration without a translated selector")
+            }
+            strippedAttributes = usedAttributes.compactMap { attributes[$0] }
         }
         guard errors.isEmpty else { throw TranslationError(message: errors.joined(separator: "\n")) }
-        let replacements = edits + usedAttributes.compactMap { attributes[$0].map { Edit($0, "") } }
+        let replacements = edits + strippedAttributes.map { Edit($0, "") }
         if prepareApplication, replacements.isEmpty { return source }
         var bytes = Array(source.utf8)
         for edit in replacements.sorted(by: { $0.range.lowerBound > $1.range.lowerBound }) {

@@ -99,10 +99,10 @@ def main():
         translated = output.read_text(encoding="utf-8")
         assert 'case AppKit.Selector("insertNewline:")' in translated
         assert 'selector != AppKit.Selector("cancelOperation:")' in translated
-        assert 'sendAction(#selector(NSResponder.insertNewline(_:))' in translated
+        assert 'sendAction(AppKit.Selector("insertNewline:"), to: nil, from: self)' in translated
         assert 'target: self, action: AppKit.Selector(' in translated
         assert '.newSpace()' in translated and '@objc private func newSpace()' not in translated
-        assert 'target: owner, action: #selector(leaveForeign)' in translated
+        assert 'target: owner, action: AppKit.Selector(MenuTarget.self) { target in target.leaveForeign() }' in translated
         assert translated.startswith("#sourceLocation(file: ")
         assert source.name in translated.splitlines()[0]
         assert "AppKit.Selector(Button.self, sender: AppKit.NSButton.self)" in translated
@@ -118,10 +118,10 @@ def main():
         assert ".changed(note as Foundation.Notification)" in translated
         assert "@objc private func changed" not in translated
         assert "@objc private func refresh" not in translated
-        assert "#selector(untouchedNotification)" in translated
-        assert "@objc private func untouchedNotification" in translated
-        assert "#selector(unsupported(_:))" in translated
-        assert "@objc private func unsupported" in translated
+        assert "AppKit.Selector(MenuTarget.self) { target in target.untouchedNotification() }" in translated
+        assert "@objc private func untouchedNotification" not in translated
+        assert "AppKit.Selector(MenuTarget.self, sender: NSMenuItem.self)" in translated
+        assert "@objc private func unsupported" not in translated
         original_method_line = next(i for i, line in enumerate(APP_SOURCE.splitlines()) if "private func press" in line)
         translated_method_line = next(i for i, line in enumerate(translated.splitlines()) if "private func press" in line)
         assert translated_method_line == original_method_line + 1
@@ -155,6 +155,75 @@ final class Unrelated {
         assert 'delegate?.browser(self, didReportBackgroundColor: "clear")' in adapted
         assert "other?.browser?(self, didChangeCommittedLoad:" in adapted
         assert 'func report() { delegate?.browser?(self, didReportBackgroundColor:' in adapted
+
+        # Wave 2 compatibility coverage: @objc/@objcMembers, objectSpecifier, symbolic & extended #selector,
+        # optional delegate methods, NSColor convenience init, AnyObject.responds.
+        wave2 = Path(directory) / "Wave2.swift"
+        wave2_out = Path(directory) / "Wave2.windows.swift"
+        wave2.write_text("""import AppKit
+@objc(WrapperName)
+@objcMembers
+final class ScriptWrapper: NSObject {
+    @objc var id: String { "" }
+    override var objectSpecifier: NSScriptObjectSpecifier? { nil }
+}
+
+final class Spring {
+    func start(_ window: NSWindow) {
+        let link = window.displayLink(target: self, selector: #selector(tick(_:)))
+        link.add(to: .main, forMode: .common)
+    }
+    @objc private func tick(_ link: CADisplayLink) {}
+}
+
+struct Picker {
+    func make(_ button: NSPopUpButton, coordinator: Coordinator) {
+        button.target = coordinator
+        button.action = #selector(Coordinator.pick(_:))
+    }
+    final class Coordinator: NSObject {
+        @objc func pick(_ sender: NSPopUpButton) {}
+    }
+}
+
+final class TakeOver: NSObject {
+    @objc func fire(_ sender: Any?) {}
+}
+
+extension AppDelegate {
+    func diag(_ menu: NSMenu, _ window: NSWindow) {
+        RunLoop.main.perform(#selector(self.dismiss(_:)), target: self, argument: menu, order: 0, modes: [.default])
+        _ = CraCEFRuntime.responds(to: #selector(CraCEFRuntime.uninstallExtension(_:profilePath:)))
+        _ = (CraCEFRuntime.self as AnyObject).responds(to: NSSelectorFromString("appLinkInitiatingOrigin"))
+        _ = NSMenuItem(title: "Take", action: #selector(TakeOver.fire(_:)), keyEquivalent: "")
+        window.delegate?.windowDidBecomeKey?(Notification(name: NSWindow.didBecomeKeyNotification, object: window))
+        menu.delegate?.menuNeedsUpdate?(menu)
+    }
+    @objc private func dismiss(_ menu: NSMenu) {}
+}
+
+extension NSColor {
+    convenience init?(hexString: String) { self.init(white: 0, alpha: 1) }
+}
+final class Box: NSObject {
+    convenience init(flag: Bool) { self.init() }
+}
+""", encoding="utf-8")
+        assert translate(executable, wave2, wave2_out) == wave2_out
+        w2 = wave2_out.read_text(encoding="utf-8")
+        assert "@objc" not in w2
+        assert "#selector" not in w2
+        assert "override var objectSpecifier" not in w2 and "var objectSpecifier: NSScriptObjectSpecifier?" in w2
+        assert "AppKit.DisplayLinkSelector(Spring.self) { target, link in target.tick(link) }" in w2
+        assert "AppKit.Selector(Coordinator.self, sender: NSPopUpButton.self)" in w2
+        assert "MainActor.assumeIsolated { target.dismiss(sender) }" in w2
+        assert 'CraCEFRuntime.responds(to: AppKit.Selector("uninstallExtension:profilePath:"))' in w2
+        assert 'CraCEFRuntime.responds(to: NSSelectorFromString("appLinkInitiatingOrigin"))' in w2
+        assert "AppKit.Selector(TakeOver.self) { target in target.fire(nil) }" in w2
+        assert "window.delegate?.windowDidBecomeKey(Notification(" in w2
+        assert "menu.delegate?.menuNeedsUpdate(menu)" in w2
+        assert "convenience init?(hexString" not in w2 and "init?(hexString: String)" in w2
+        assert "convenience init(flag: Bool)" in w2
 
 
 if __name__ == "__main__":

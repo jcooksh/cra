@@ -16,6 +16,13 @@ let package = Package(
             path: ".",
             exclude: ["Package.swift", "Tests"],
             sources: ["main.swift", "DisplayLink.swift", "ApplicationActions.swift", "NotificationActions.swift"]
+        ),
+        .testTarget(
+            name: "TranslatorTests",
+            dependencies: ["ButtonActions"],
+            path: "Tests",
+            exclude: ["application_actions.py"],
+            sources: ["TranslatorTests.swift"]
         )
     ],
     swiftLanguageModes: [.v5]

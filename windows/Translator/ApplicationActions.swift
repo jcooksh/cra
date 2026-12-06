@@ -23,6 +23,303 @@ func comparedTextCommand(_ selector: MacroExpansionExprSyntax) -> String? {
     return command + ":"
 }
 
+/// Convert a `#selector(...)` argument into its Objective-C selector string
+/// (e.g. `uninstallExtension(_:profilePath:)` -> `"uninstallExtension:profilePath:"`).
+func objcSelectorName(from expression: ExprSyntax) -> String? {
+    let declName: DeclReferenceExprSyntax
+    if let direct = expression.as(DeclReferenceExprSyntax.self) {
+        declName = direct
+    } else if let member = expression.as(MemberAccessExprSyntax.self) {
+        declName = member.declName
+    } else {
+        return nil
+    }
+    let base = declName.baseName.text
+    guard let argumentNames = declName.argumentNames else { return base }
+    let labels = argumentNames.arguments.map { $0.name.text }
+    guard !labels.isEmpty else { return base }
+    var result = base
+    for (index, label) in labels.enumerated() {
+        if index == 0 {
+            if label == "_" {
+                result += ":"
+            } else {
+                result += label.prefix(1).uppercased() + label.dropFirst() + ":"
+            }
+        } else {
+            result += (label == "_" ? "" : label) + ":"
+        }
+    }
+    return result
+}
+
+/// Lower symbolic `#selector(...)` uses in `--prepare-application`: switch cases,
+/// equality checks, `responds(to:)`, `tryToPerform(_:with:)`, and responder-chain
+/// `sendAction(_:to:from:)`.
+func symbolicSelectorName(_ selector: MacroExpansionExprSyntax) -> String? {
+    if let textCommand = comparedTextCommand(selector) { return textCommand }
+    guard selector.arguments.count == 1, let argument = selector.arguments.first, argument.label == nil,
+          let name = objcSelectorName(from: argument.expression) else { return nil }
+
+    // `case #selector(...):` in a switch statement (e.g. validateMenuItem).
+    if let pattern = selector.parent?.as(ExpressionPatternSyntax.self),
+       pattern.parent?.is(SwitchCaseItemSyntax.self) == true {
+        return name
+    }
+
+    // `action == #selector(...)` or `#selector(...) != action`.
+    if let comparison = selector.parent?.parent?.as(SequenceExprSyntax.self) {
+        let elements = Array(comparison.elements)
+        if elements.count == 3, elements.first?.id == selector.id || elements.last?.id == selector.id,
+           let operation = elements[1].as(BinaryOperatorExprSyntax.self),
+           ["==", "!="].contains(operation.operator.text) {
+            return name
+        }
+    }
+
+    guard let labeled = selector.parent?.as(LabeledExprSyntax.self),
+          let call = labeled.parent?.parent?.as(FunctionCallExprSyntax.self) else { return nil }
+    let calledName: String?
+    if let member = call.calledExpression.as(MemberAccessExprSyntax.self) {
+        calledName = member.declName.baseName.text
+    } else if let direct = call.calledExpression.as(DeclReferenceExprSyntax.self) {
+        calledName = direct.baseName.text
+    } else {
+        calledName = nil
+    }
+
+    // `responds(to: #selector(...))`
+    if calledName == "responds", labeled.label?.text == "to", call.arguments.count == 1 {
+        return name
+    }
+
+    // `nextResponder?.tryToPerform(#selector(...), with: ...)`
+    if calledName == "tryToPerform", labeled.label == nil,
+       call.arguments.first?.id == labeled.id,
+       call.arguments.map({ $0.label?.text }) == [nil, "with"] {
+        return name
+    }
+
+    // `NSApp.sendAction(#selector(NSResponder.insertText(_:)), to: nil, from: ...)`
+    if calledName == "sendAction", labeled.label == nil,
+       call.arguments.first?.id == labeled.id,
+       call.arguments.map({ $0.label?.text }) == [nil, "to", "from"] {
+        let toArgument = Array(call.arguments)[1].expression.trimmedDescription
+        let base = argument.expression.as(MemberAccessExprSyntax.self)?.base?.trimmedDescription
+        let isResponder = base == "NSResponder" || base == "AppKit.NSResponder"
+        if toArgument == "nil" || isResponder {
+            return name
+        }
+    }
+
+    return nil
+}
+
+/// General typed target-action lowering for `--prepare-application` when a
+/// `#selector(...)` targets a Swift method declared in the same file (such as
+/// gesture recognizers, `NSPopUpButton`, `NSColorPanel`, `RunLoop.main.perform`,
+/// tuple arrays of actions, nested `Coordinator` / `Action` helpers, or
+/// same-file target classes).
+func matchPreparedAction(_ selector: MacroExpansionExprSyntax, in tree: SourceFileSyntax) -> ApplicationActionMatch? {
+    guard selector.arguments.count == 1, let argument = selector.arguments.first, argument.label == nil else {
+        return nil
+    }
+
+    let targetName: String
+    let methodRef: DeclReferenceExprSyntax
+    let memberBlocks: [MemberBlockSyntax]
+
+    if let direct = argument.expression.as(DeclReferenceExprSyntax.self) {
+        guard let resolved = enclosingTargetContainer(from: Syntax(selector), in: tree) else { return nil }
+        targetName = resolved.name
+        memberBlocks = resolved.memberBlocks
+        methodRef = direct
+    } else if let member = argument.expression.as(MemberAccessExprSyntax.self),
+              let base = member.base {
+        let baseText = base.trimmedDescription
+        if baseText == "self" || baseText == "Self" {
+            guard let resolved = enclosingTargetContainer(from: Syntax(selector), in: tree) else { return nil }
+            targetName = resolved.name
+            memberBlocks = resolved.memberBlocks
+        } else {
+            let resolvedBlocks = findMemberBlocks(named: baseText, from: Syntax(selector), in: tree)
+            guard !resolvedBlocks.isEmpty else { return nil }
+            targetName = baseText
+            memberBlocks = resolvedBlocks
+        }
+        methodRef = member.declName
+    } else {
+        return nil
+    }
+
+    let methodName = methodRef.baseName.text
+    let selectorLabels = methodRef.argumentNames?.arguments.map { $0.name.text }
+    let candidates = memberBlocks.flatMap { block in
+        block.members.compactMap { $0.decl.as(FunctionDeclSyntax.self) }
+    }.filter { decl in
+        guard decl.name.text == methodName,
+              decl.body != nil,
+              decl.signature.effectSpecifiers == nil,
+              decl.signature.returnClause == nil,
+              decl.genericParameterClause == nil,
+              !decl.modifiers.contains(where: { ["class", "static"].contains($0.name.text) }) else {
+            return false
+        }
+        let params = Array(decl.signature.parameterClause.parameters)
+        if let selectorLabels {
+            return params.map { $0.firstName.text } == selectorLabels
+        }
+        return params.isEmpty || (params.count == 1 && params[0].firstName.text == "_")
+    }
+
+    guard candidates.count == 1, let declaration = candidates.first else { return nil }
+    let attribute = declaration.attributes.compactMap { $0.as(AttributeSyntax.self) }
+        .first { $0.attributeName.trimmedDescription == "objc" }
+
+    let wrapMainActor = isRunLoopMainPerform(selector)
+    func wrap(_ call: String) -> String {
+        wrapMainActor ? "MainActor.assumeIsolated { \(call) }" : call
+    }
+
+    let parameters = Array(declaration.signature.parameterClause.parameters)
+    if parameters.isEmpty {
+        return ApplicationActionMatch(
+            attribute: attribute,
+            replacement: "AppKit.Selector(\(targetName).self) { target in \(wrap("target.\(methodName)()")) }"
+        )
+    }
+
+    guard parameters.count == 1, let parameter = parameters.first, parameter.ellipsis == nil else { return nil }
+    let argPrefix = parameter.firstName.text == "_" ? "" : "\(parameter.firstName.text): "
+    let rawType = parameter.type.trimmedDescription
+
+    switch rawType {
+    case "Any?":
+        return ApplicationActionMatch(
+            attribute: attribute,
+            replacement: "AppKit.Selector(\(targetName).self) { target in \(wrap("target.\(methodName)(\(argPrefix)nil)")) }"
+        )
+    case "Notification", "Foundation.Notification":
+        return ApplicationActionMatch(
+            attribute: attribute,
+            replacement: "AppKit.Selector(\(targetName).self, sender: Foundation.NSNotification.self) { target, note in \(wrap("target.\(methodName)(\(argPrefix)note as Foundation.Notification)")) }"
+        )
+    case "NSNotification", "Foundation.NSNotification":
+        return ApplicationActionMatch(
+            attribute: attribute,
+            replacement: "AppKit.Selector(\(targetName).self, sender: Foundation.NSNotification.self) { target, note in \(wrap("target.\(methodName)(\(argPrefix)note)")) }"
+        )
+    default:
+        let senderType = rawType.hasSuffix("?") ? String(rawType.dropLast()) : rawType
+        return ApplicationActionMatch(
+            attribute: attribute,
+            replacement: "AppKit.Selector(\(targetName).self, sender: \(senderType).self) { target, sender in \(wrap("target.\(methodName)(\(argPrefix)sender)")) }"
+        )
+    }
+}
+
+private func isRunLoopMainPerform(_ selector: MacroExpansionExprSyntax) -> Bool {
+    guard let labeled = selector.parent?.as(LabeledExprSyntax.self), labeled.label == nil,
+          let call = labeled.parent?.parent?.as(FunctionCallExprSyntax.self),
+          call.arguments.first?.id == labeled.id,
+          let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+          member.declName.baseName.text == "perform",
+          let base = member.base?.trimmedDescription else { return false }
+    return base.contains("RunLoop")
+}
+
+private func enclosingTargetContainer(from node: Syntax, in tree: SourceFileSyntax) -> (name: String, memberBlocks: [MemberBlockSyntax])? {
+    var current = node.parent
+    while let ancestor = current {
+        if let cls = ancestor.as(ClassDeclSyntax.self) {
+            let name = cls.name.trimmedDescription
+            var blocks = [cls.memberBlock]
+            blocks.append(contentsOf: topLevelExtensions(for: name, in: tree))
+            return (name, blocks)
+        }
+        if let ext = ancestor.as(ExtensionDeclSyntax.self) {
+            let name = ext.extendedType.trimmedDescription
+            var blocks = [ext.memberBlock]
+            blocks.append(contentsOf: topLevelClassesAndExtensions(for: name, in: tree, excluding: ext.memberBlock.id))
+            return (name, blocks)
+        }
+        current = ancestor.parent
+    }
+    return nil
+}
+
+private func findMemberBlocks(named typeName: String, from node: Syntax, in tree: SourceFileSyntax) -> [MemberBlockSyntax] {
+    let segments = typeName.split(separator: ".").map(String.init)
+    guard !segments.isEmpty else { return [] }
+
+    // Walk enclosing nominal containers outward, checking nested declarations.
+    var current = node.parent
+    while let ancestor = current {
+        let block: MemberBlockSyntax?
+        if let cls = ancestor.as(ClassDeclSyntax.self) { block = cls.memberBlock }
+        else if let st = ancestor.as(StructDeclSyntax.self) { block = st.memberBlock }
+        else if let en = ancestor.as(EnumDeclSyntax.self) { block = en.memberBlock }
+        else if let ext = ancestor.as(ExtensionDeclSyntax.self) { block = ext.memberBlock }
+        else if let act = ancestor.as(ActorDeclSyntax.self) { block = act.memberBlock }
+        else { block = nil }
+
+        if let block, let found = findNestedType(segments: segments, in: block.members.map(\.decl)) {
+            return [found] + topLevelExtensions(for: typeName, in: tree)
+        }
+        current = ancestor.parent
+    }
+
+    // Fall back to top-level declarations and extensions in the same file.
+    var blocks: [MemberBlockSyntax] = []
+    let topDecls = tree.statements.compactMap { $0.item.as(DeclSyntax.self) }
+    if let found = findNestedType(segments: segments, in: topDecls) {
+        blocks.append(found)
+    }
+    blocks.append(contentsOf: topLevelExtensions(for: typeName, in: tree))
+    return blocks
+}
+
+private func findNestedType(segments: [String], in decls: [DeclSyntax]) -> MemberBlockSyntax? {
+    guard let first = segments.first else { return nil }
+    let rest = Array(segments.dropFirst())
+    for decl in decls {
+        let (name, block): (String?, MemberBlockSyntax?)
+        if let cls = decl.as(ClassDeclSyntax.self) { (name, block) = (cls.name.text, cls.memberBlock) }
+        else if let st = decl.as(StructDeclSyntax.self) { (name, block) = (st.name.text, st.memberBlock) }
+        else if let en = decl.as(EnumDeclSyntax.self) { (name, block) = (en.name.text, en.memberBlock) }
+        else if let act = decl.as(ActorDeclSyntax.self) { (name, block) = (act.name.text, act.memberBlock) }
+        else { (name, block) = (nil, nil) }
+
+        if name == first, let block {
+            if rest.isEmpty { return block }
+            return findNestedType(segments: rest, in: block.members.map(\.decl))
+        }
+    }
+    return nil
+}
+
+private func topLevelExtensions(for typeName: String, in tree: SourceFileSyntax) -> [MemberBlockSyntax] {
+    tree.statements.compactMap { $0.item.as(ExtensionDeclSyntax.self) }
+        .filter { $0.extendedType.trimmedDescription == typeName }
+        .map(\.memberBlock)
+}
+
+private func topLevelClassesAndExtensions(for typeName: String, in tree: SourceFileSyntax,
+                                          excluding blockID: SyntaxIdentifier) -> [MemberBlockSyntax] {
+    var result: [MemberBlockSyntax] = []
+    for stmt in tree.statements {
+        if let cls = stmt.item.as(ClassDeclSyntax.self), cls.name.trimmedDescription == typeName,
+           cls.memberBlock.id != blockID {
+            result.append(cls.memberBlock)
+        } else if let ext = stmt.item.as(ExtensionDeclSyntax.self),
+                  ext.extendedType.trimmedDescription == typeName,
+                  ext.memberBlock.id != blockID {
+            result.append(ext.memberBlock)
+        }
+    }
+    return result
+}
+
 struct ApplicationActionMatch {
     let attribute: AttributeSyntax?
     let replacement: String
