@@ -650,6 +650,16 @@ if ($IncludeTranslatedControls) {
             -o $settingsEffectsProof @settingsEffectsSources @coreArguments @objects @frameworkObjects @system
         Copy-CraSwiftRuntime $swift $settingsEffectsProof $appOutput
         Write-Host "Built $settingsEffectsProof from the original Settings and Agents illustrations."
+
+        $rotationSources = @('App/CraCoreExports', 'UI/Colors', 'UI/Settings/SettingsScallopedBand',
+            'UI/Settings/Pictures/SettingsArt', 'UI/Settings/Pictures/AgentsPictures', 'UI/Settings/Pictures/AgentsBanner' |
+            ForEach-Object { Join-Path $repo "Sources/Cra/$_.swift" })
+        $rotationSources += Join-Path $PSScriptRoot 'Tests/SwiftUIRotation/main.swift'
+        $rotationProof = Join-Path $appOutput 'CraSwiftUIRotationTests.exe'
+        & $swift @common -whole-module-optimization -emit-executable -module-name CraSwiftUIRotationTests `
+            -o $rotationProof @rotationSources @coreArguments @objects @frameworkObjects @system
+        Copy-CraSwiftRuntime $swift $rotationProof $appOutput
+        Write-Host "Built $rotationProof from the original Settings Agents banner."
     }
 
     $linksHeroSources = @(

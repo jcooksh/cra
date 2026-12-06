@@ -1257,6 +1257,15 @@ extension PositionedView: HostedView {
     }
 }
 
+extension RotatedView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        guard let base = content.hostedPresentation(at: identity.child()) else { return nil }
+        return base.mapGroupMembers { child, _ in
+            HostedPresentation(content: .effect(child, .rotation(angle, anchor: anchor)), structuralPath: child.structuralPath)
+        }
+    }
+}
+
 extension RectangularClipView: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         guard let base = content.hostedPresentation(at: identity.child()) else { return nil }

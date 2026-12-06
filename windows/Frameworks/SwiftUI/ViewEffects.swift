@@ -7,6 +7,14 @@ public struct PositionedView<Content: View>: View {
     public var body: Never { fatalError("PositionedView is rendered by its host") }
 }
 
+public struct RotatedView<Content: View>: View {
+    let content: Content
+    let angle: Angle
+    let anchor: UnitPoint
+
+    public var body: Never { fatalError("RotatedView is rendered by its host") }
+}
+
 public struct RectangularClipView<Content: View>: View {
     let content: Content
     let antialiased: Bool
@@ -31,6 +39,10 @@ public extension View {
         position(CGPoint(x: x, y: y))
     }
 
+    func rotationEffect(_ angle: Angle, anchor: UnitPoint = .center) -> RotatedView<Self> {
+        RotatedView(content: self, angle: angle, anchor: anchor)
+    }
+
     func clipped(antialiased: Bool = false) -> RectangularClipView<Self> {
         RectangularClipView(content: self, antialiased: antialiased)
     }
@@ -42,6 +54,7 @@ public extension View {
 
 enum HostedViewEffect {
     case position(CGPoint)
+    case rotation(Angle, anchor: UnitPoint)
     case clip(antialiased: Bool)
     case blur(radius: CGFloat, opaque: Bool)
 }

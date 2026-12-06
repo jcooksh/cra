@@ -999,6 +999,11 @@ private final class HostingEffectView: NSView, HostingMountContainer {
             surface.clipsToBounds = false
             surface.hostedOpacityMask = nil
         }
+        if case .rotation(let angle, let anchor) = effect {
+            surface.setHostedRotation(angle.radians, anchor: CGPoint(x: anchor.x, y: anchor.y))
+        } else {
+            surface.setHostedRotation(0, anchor: CGPoint(x: 0.5, y: 0.5))
+        }
         content.render(description, in: surface, disabled: disabled)
         needsLayout = true
     }
@@ -1017,6 +1022,14 @@ private final class HostingEffectView: NSView, HostingMountContainer {
     func view(withID id: AnyHashable) -> NSView? { content.view(withID: id) }
 
     func unmountHostedChildren() { content.unmount() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard case .rotation = effect else { return super.hitTest(point) }
+        guard participatesInHitTesting, !isHiddenOrHasHiddenAncestor else { return nil }
+        let local = convert(point, from: superview)
+        guard hitTestRegion?(local) != false else { return nil }
+        return surface.hitTest(local)
+    }
 
     override func layout() {
         super.layout()

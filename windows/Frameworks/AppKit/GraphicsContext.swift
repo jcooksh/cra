@@ -195,6 +195,12 @@ public final class NSGraphicsContext {
         switch effect {
         case .mask(let mask):
             return maskedViewBitmap(view, mask: mask, in: clip, scale: scale).map { ($0, clip) }
+        case .rotation:
+            let rect = shadowCoverageBounds(of: view).intersection(clip)
+            guard !rect.isEmpty else { return nil }
+            return renderViewBitmap(view, in: rect, scale: scale, includesOwnOpacity: false,
+                                    bypassesOwnBitmapEffect: true, rounding: .up,
+                                    drawControl: paintCachedNativeControl).map { ($0, rect) }
         case .blur(let radius, let opaque):
             let coverage = shadowCoverageBounds(of: view)
             guard !coverage.isEmpty, !coverage.isInfinite else { return nil }

@@ -576,8 +576,13 @@ open class NSView: NSResponder {
     private static func transformed(_ rect: NSRect, by transform: (NSPoint) -> NSPoint) -> NSRect {
         guard !rect.isNull else { return .null }
         let a = transform(NSPoint(x: rect.minX, y: rect.minY))
-        let b = transform(NSPoint(x: rect.maxX, y: rect.maxY))
-        return NSRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+        let b = transform(NSPoint(x: rect.maxX, y: rect.minY))
+        let c = transform(NSPoint(x: rect.minX, y: rect.maxY))
+        let d = transform(NSPoint(x: rect.maxX, y: rect.maxY))
+        let left = min(a.x, b.x, c.x, d.x)
+        let bottom = min(a.y, b.y, c.y, d.y)
+        return NSRect(x: left, y: bottom, width: max(a.x, b.x, c.x, d.x) - left,
+                      height: max(a.y, b.y, c.y, d.y) - bottom)
     }
 
     private var scaleX: CGFloat { frameRect.width > 0 && boundsRect.width > 0 ? frameRect.width / boundsRect.width : 1 }
@@ -585,6 +590,7 @@ open class NSView: NSResponder {
     private var changesOrientation: Bool { isFlipped != (superview?.isFlipped ?? false) }
 
     private func pointInWindow(_ point: NSPoint) -> NSPoint {
+        let point = hostedLocalRotation.map { point.applying($0) } ?? point
         let dy = (point.y - boundsRect.minY) * scaleY
         let parentPoint = NSPoint(x: frameRect.minX + (point.x - boundsRect.minX) * scaleX,
                                   y: changesOrientation ? frameRect.maxY - dy : frameRect.minY + dy)
@@ -594,8 +600,9 @@ open class NSView: NSResponder {
     private func pointFromWindow(_ point: NSPoint) -> NSPoint {
         let parentPoint = superview?.pointFromWindow(point) ?? point
         let dy = changesOrientation ? frameRect.maxY - parentPoint.y : parentPoint.y - frameRect.minY
-        return NSPoint(x: boundsRect.minX + (parentPoint.x - frameRect.minX) / scaleX,
-                       y: boundsRect.minY + dy / scaleY)
+        let local = NSPoint(x: boundsRect.minX + (parentPoint.x - frameRect.minX) / scaleX,
+                            y: boundsRect.minY + dy / scaleY)
+        return hostedLocalRotation.map { local.applying($0.inverted()) } ?? local
     }
 
     private var drawnFrame: NSRect { frameTransition?.value ?? frameRect }
@@ -622,17 +629,44 @@ open class NSView: NSResponder {
         let layout = CGAffineTransform(a: scaleX, b: 0, c: 0, d: y,
                                        tx: frame.minX - boundsRect.minX * scaleX,
                                        ty: (changesOrientation ? frame.maxY : frame.minY) - boundsRect.minY * y)
-        var transform = layout
+        let rotation = hostedLocalRotation
+        let transformedLayout = rotation.map { $0.concatenating(layout) } ?? layout
+        var transform = transformedLayout
         if changed, let layer {
             guard let affine = layerTransform.planarAffine, affine.a * affine.d - affine.b * affine.c != 0 else { return nil }
             // The backing layer is placed in its parent's coordinates, even when its view draws flipped.
             let x = frame.minX + frame.width * layer.anchorPoint.x
             let y = frame.minY + frame.height * layer.anchorPoint.y
-            transform = layout.concatenating(CGAffineTransform(translationX: -x, y: -y))
+            transform = transformedLayout.concatenating(CGAffineTransform(translationX: -x, y: -y))
                 .concatenating(affine)
                 .concatenating(CGAffineTransform(translationX: x, y: y))
         }
-        return (transform.concatenating(parent.0), changed || frame != frameRect || parent.1)
+        return (transform.concatenating(parent.0), changed || rotation != nil || frame != frameRect || parent.1)
+    }
+
+    private var hostedRotation: (radians: CGFloat, anchor: CGPoint)?
+
+    @_spi(WindowsHosting) public func setHostedRotation(_ radians: CGFloat, anchor: CGPoint) {
+        let radians = radians.isFinite ? radians.truncatingRemainder(dividingBy: 2 * .pi) : 0
+        let anchor = anchor.x.isFinite && anchor.y.isFinite ? anchor : CGPoint(x: 0.5, y: 0.5)
+        if radians == 0 && hostedRotation == nil { return }
+        guard hostedRotation?.radians != radians || hostedRotation?.anchor != anchor else { return }
+        let oldArea = convert(bounds, to: nil)
+        hostedRotation = radians == 0 ? nil : (radians, anchor)
+        window?.invalidateContents(oldArea)
+        setNeedsDisplay(bounds)
+        invalidateInteractionGeometry()
+    }
+
+    private var hostedLocalRotation: CGAffineTransform? {
+        guard let rotation = hostedRotation else { return nil }
+        let pivotX = boundsRect.minX + rotation.anchor.x * boundsRect.width
+        let anchorY = isFlipped ? rotation.anchor.y : 1 - rotation.anchor.y
+        let pivotY = boundsRect.minY + anchorY * boundsRect.height
+        let angle = isFlipped ? rotation.radians : -rotation.radians
+        return CGAffineTransform(translationX: -pivotX, y: -pivotY)
+            .concatenating(CGAffineTransform(rotationAngle: angle))
+            .concatenating(CGAffineTransform(translationX: pivotX, y: pivotY))
     }
 
     /// A detached view provides per-pixel alpha for this view and its descendants.
@@ -836,6 +870,10 @@ open class NSView: NSResponder {
                 if opacity > 0 { drawBitmapEffect?(self, .blur(radius: blur.radius, opaque: blur.opaque), clip, opacity) }
                 return
             }
+            if hostedRotation != nil {
+                if opacity > 0 { drawBitmapEffect?(self, .rotation, clip, opacity) }
+                return
+            }
         }
         let layer = self.layer
         if shadow != nil, opacity > 0 { drawShadow?(self, clip, opacity) }
@@ -904,5 +942,6 @@ open class NSView: NSResponder {
 
 enum ViewBitmapEffect {
     case mask(NSView)
+    case rotation
     case blur(radius: CGFloat, opaque: Bool)
 }
