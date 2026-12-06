@@ -11,6 +11,16 @@ extension NSNull: CAAction {
     public func run(forKey event: String, object: Any, arguments: [AnyHashable: Any]?) {}
 }
 
+@MainActor public protocol CAAnimationDelegate: AnyObject {
+    func animationDidStart(_ animation: CAAnimation)
+    func animationDidStop(_ animation: CAAnimation, finished: Bool)
+}
+
+public extension CAAnimationDelegate {
+    func animationDidStart(_ animation: CAAnimation) {}
+    func animationDidStop(_ animation: CAAnimation, finished: Bool) {}
+}
+
 public class CAAnimation: CAAction {
     public func run(forKey event: String, object: Any, arguments: [AnyHashable: Any]?) {
         (object as? CALayer)?.add(self, forKey: event)
@@ -25,6 +35,7 @@ public class CAAnimation: CAAction {
     public var isRemovedOnCompletion = true
     public var timeOffset: CFTimeInterval = 0
     public var keyPath: String?
+    public var delegate: (any CAAnimationDelegate)?
 
     public init(keyPath: String? = nil) { self.keyPath = keyPath }
 }
@@ -169,7 +180,7 @@ private struct AnimationNode {
             switch model {
             case .scalar: return Self.scalar(input).map(LayerAnimationValue.scalar)
             case .matrix:
-                guard let matrix = input as? CATransform3D, matrix.isFinite else { return nil }
+                guard let matrix = CATransform3D(animationValue: input), matrix.isFinite else { return nil }
                 return .matrix(matrix)
             case .point:
                 guard let point = input as? CGPoint, point.x.isFinite, point.y.isFinite else { return nil }
@@ -252,9 +263,12 @@ final class LayerPlayback {
     private let node: AnimationNode
     private let start: Double
     private let removeOnCompletion: Bool
+    private let delegate: (any CAAnimationDelegate)?
     private var startedAt: Double?
     private var timer: WindowAnimation?
     private var completion: (() -> Void)?
+    private var didStart = false
+    private var didStop = false
 
     init?(_ animation: CAAnimation, key: String?,
           values: (LayerAnimationProperty) -> (current: LayerAnimationValue, model: LayerAnimationValue)?) {
@@ -267,6 +281,7 @@ final class LayerPlayback {
         self.key = key
         self.animation = animation
         removeOnCompletion = animation.isRemovedOnCompletion
+        delegate = animation.delegate
     }
 
     func value(for property: LayerAnimationProperty) -> LayerAnimationValue? {
@@ -276,22 +291,23 @@ final class LayerPlayback {
 
     func schedule(redraw: @escaping () -> Void, remove: @escaping () -> Void) {
         completion = CATransaction.startExplicitAnimation { [weak self] in
-            guard let self else { return }
+            guard let self, !self.didStop else { return }
             MainActor.assumeIsolated {
                 // Root beginTime is a host timestamp. A zero start enters at transaction commit.
-                self.startedAt = self.node.clock.begin == 0 ? CACurrentMediaTime() : self.start - self.node.clock.begin
-                let elapsed = CACurrentMediaTime() - (self.startedAt ?? self.start)
+                let origin = self.node.clock.begin == 0 ? CACurrentMediaTime() : self.start - self.node.clock.begin
+                self.startedAt = origin
+                let elapsed = CACurrentMediaTime() - origin
                 let remaining = self.node.clock.end - elapsed
+                self.reportStart(at: elapsed)
                 let finish = { [weak self] in
                     guard let self else { return }
-                    self.timer = nil
+                    self.reportStart(at: self.node.clock.end)
+                    self.stop(finished: true)
                     if self.removeOnCompletion { remove() }
-                    let complete = self.completion
-                    self.completion = nil
-                    complete?()
                 }
                 if remaining > 0 {
-                    self.timer = WindowAnimation(duration: remaining, timing: nil) { _, finished in
+                    self.timer = WindowAnimation(duration: remaining, timing: nil) { [weak self] _, finished in
+                        self?.reportStart(at: CACurrentMediaTime() - origin)
                         if finished { finish() }
                         redraw()
                     }
@@ -303,5 +319,25 @@ final class LayerPlayback {
         }
     }
 
-    deinit { completion?() }
+    private func reportStart(at elapsed: Double) {
+        guard !didStart, !didStop, elapsed >= node.clock.begin - node.clock.offset else { return }
+        didStart = true
+        if let delegate {
+            DispatchQueue.main.async { [animation] in delegate.animationDidStart(animation) }
+        }
+    }
+
+    func stop(finished: Bool) {
+        guard !didStop else { return }
+        didStop = true
+        timer = nil
+        let complete = completion
+        completion = nil
+        if let delegate {
+            DispatchQueue.main.async { [animation] in delegate.animationDidStop(animation, finished: finished) }
+        }
+        complete?()
+    }
+
+    deinit { stop(finished: false) }
 }

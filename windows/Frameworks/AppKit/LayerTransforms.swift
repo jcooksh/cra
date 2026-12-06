@@ -1,6 +1,34 @@
 import Foundation
 import CoreGraphics
 
+// Foundation's Windows NSValue supports scalar arrays, but not Objective-C
+// struct encodings. Quartz transforms have sixteen double components on x64.
+private let transformEncoding = "[16d]"
+
+public extension NSValue {
+    convenience init(caTransform3D value: CATransform3D) {
+        var value = value
+        self.init(bytes: &value, objCType: transformEncoding)
+    }
+
+    var caTransform3DValue: CATransform3D {
+        guard String(cString: objCType) == transformEncoding else { return CATransform3DIdentity }
+        var value = CATransform3DIdentity
+        getValue(&value)
+        return value
+    }
+
+    fileprivate var containsCATransform3D: Bool { String(cString: objCType) == transformEncoding }
+}
+
+extension CATransform3D {
+    init?(animationValue: Any?) {
+        if let matrix = animationValue as? CATransform3D { self = matrix }
+        else if let boxed = animationValue as? NSValue, boxed.containsCATransform3D { self = boxed.caTransform3DValue }
+        else { return nil }
+    }
+}
+
 public struct CATransform3D: Equatable, Sendable {
     public var m11, m12, m13, m14: CGFloat
     public var m21, m22, m23, m24: CGFloat

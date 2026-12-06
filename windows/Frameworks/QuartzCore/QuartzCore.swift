@@ -8,6 +8,7 @@
 @_exported import typealias AppKit.CFTimeInterval
 @_exported import class AppKit.CATransaction
 @_exported import class AppKit.CAAnimation
+@_exported import protocol AppKit.CAAnimationDelegate
 @_exported import class AppKit.CAAnimationGroup
 @_exported import enum AppKit.CAMediaTimingFillMode
 @_exported import class AppKit.CABasicAnimation

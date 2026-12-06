@@ -283,12 +283,16 @@ open class CALayer {
     }
 
     public func removeAnimation(forKey key: String) {
+        let retired = animations.filter { $0.key == key }
         animations.removeAll { $0.key == key }
+        for player in retired { player.stop(finished: false) }
         invalidate()
     }
 
     public func removeAllAnimations() {
+        let retired = animations
         animations.removeAll()
+        for player in retired { player.stop(finished: false) }
         positionTransition = nil
         boundsTransition = nil
         opacityTransition = nil

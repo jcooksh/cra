@@ -6,12 +6,13 @@ import QuartzCore
 import WinSDK
 
 @MainActor
-final class LayerTransactionChecks: NSApplicationDelegate {
+final class LayerTransactionChecks: NSApplicationDelegate, CAAnimationDelegate {
     private let window = NSWindow(contentRect: NSRect(x: 140, y: 120, width: 640, height: 480),
                                   styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     private let page = NSView(frame: NSRect(x: 80, y: 100, width: 260, height: 85))
     private var results: [String] = []
     private var completions: [String] = []
+    private var animationEvents: [String] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let root = window.contentView else { finish(); return }
@@ -195,8 +196,45 @@ final class LayerTransactionChecks: NSApplicationDelegate {
             stage.removeAnimation(forKey: "nested")
             self.check(stage.animation(forKey: "nested") == nil && stage.position.x == 20 && stage.opacity == 1,
                        "Removing the retained group restores model values")
-            self.finish()
+            self.playOriginalMenuMotion()
         }
+    }
+
+    private func playOriginalMenuMotion() {
+        guard let layer = page.layer else { finish(); return }
+        let matrix = CATransform3DMakeTranslation(9, 13, 0)
+        check(NSValue(caTransform3D: matrix).caTransform3DValue == matrix, "NSValue round trips a Quartz transform")
+        let tip = CGPoint(x: 17, y: 38)
+        ArcMenuMotion.animate(page, tip: tip, opening: true, delegate: nil)
+        let scale = layer.animation(forKey: "creationMenuTransform") as? CABasicAnimation
+        check((scale?.fromValue as? NSValue)?.caTransform3DValue.m11 == 0.95 &&
+              (layer.presentation()?.transform.m11 ?? 1) < 1,
+              "original menu opening samples its boxed scale around the arrow tip")
+        ArcMenuMotion.animate(page, tip: tip, opening: false, delegate: self)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(240)) {
+            self.check(self.animationEvents == ["start", "finished"] && layer.opacity == 0 &&
+                       layer.animation(forKey: "creationMenuOpacity") == nil,
+                       "original menu dismissal reports one finished callback after removing its fade")
+            self.animationEvents.removeAll()
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.duration = 1
+            fade.beginTime = CACurrentMediaTime() + 5
+            fade.delegate = self
+            layer.add(fade, forKey: "cancelledBeforeStart")
+            layer.removeAnimation(forKey: "cancelledBeforeStart")
+            DispatchQueue.main.async {
+                self.check(self.animationEvents == ["cancelled"], "removing a delayed fade sends a single unfinished callback")
+                self.finish()
+            }
+        }
+    }
+
+    func animationDidStart(_ animation: CAAnimation) { animationEvents.append("start") }
+
+    func animationDidStop(_ animation: CAAnimation, finished: Bool) {
+        animationEvents.append(finished ? "finished" : "cancelled")
     }
 
     private func red(at x: CGFloat, y: CGFloat = 30) -> Bool {
@@ -213,7 +251,7 @@ final class LayerTransactionChecks: NSApplicationDelegate {
     private func check(_ passed: Bool, _ label: String) { results.append((passed ? "PASS " : "FAIL ") + label) }
 
     private func finish() {
-        let success = results.count == 17 && results.allSatisfy { $0.hasPrefix("PASS ") }
+        let success = results.count == 21 && results.allSatisfy { $0.hasPrefix("PASS ") }
         if success { results.append("PASS framework integration finished") }
         let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
         try? (results.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)

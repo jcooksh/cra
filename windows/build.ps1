@@ -681,10 +681,11 @@ if ($IncludeTranslatedControls) {
     Write-Host "Built $animationProof from the original Find panel motion."
 
     $pageReveal = Join-Path $repo 'Sources/Cra/UI/Windows/PageRevealMotion.swift'
+    $menuMotion = Join-Path $repo 'Sources/Cra/UI/Sidebar/ArcMenuMotion.swift'
     $transactionTest = Join-Path $PSScriptRoot 'Tests/LayerTransactions/main.swift'
     $transactionProof = Join-Path $appOutput 'CraLayerTransactionTests.exe'
     & $swift @common -whole-module-optimization -emit-executable -module-name CraLayerTransactionTests `
-        -o $transactionProof $pageReveal $transactionTest @objects @frameworkObjects @system
+        -o $transactionProof $pageReveal $menuMotion $transactionTest @objects @frameworkObjects @system
     Copy-CraSwiftRuntime $swift $transactionProof $appOutput
     Write-Host "Built $transactionProof from the original page reveal motion."
 
