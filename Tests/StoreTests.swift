@@ -509,15 +509,15 @@ enum StoreTests {
         let result = store.apply(plan.selecting(spaces: [1], favorites: false), includeArchive: false, includeSettings: false)
         expect(result.historySources == [ImportHistorySource(folder: "Profile 1", profile: nil)],
                "only the picked space's profile, on Default: \(result.historySources)")
-        func importTyped() -> Int {
+        func importTyped(_ location: URL, sources: [ImportHistorySource]) -> Int {
             var changed: Int?
-            store.importTypedHistory(userData: root, sources: result.historySources) { changed = $0 }
+            store.importTypedHistory(userData: location, sources: sources) { changed = $0 }
             let deadline = Date().addingTimeInterval(10)
             while changed == nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
             expect(changed != nil, "the typed addresses are read")
             return changed ?? -1
         }
-        expect(importTyped() == 2, "the homepage and the video typed once come over")
+        expect(importTyped(root, sources: result.historySources) == 2, "the homepage and the video typed once come over")
         let home = store.history["https://www.youtube.com/"]
         expect(home?.typedCount == 12 && home?.visitCount == 40 && home?.title == "YouTube" && home?.profiles == ["default"]
                && home?.lastVisit == Date(timeIntervalSince1970: 1_793_491_200), "the homepage keeps Chrome's counts, title and last visit")
@@ -528,7 +528,16 @@ enum StoreTests {
         expect(TypedCompletion.lead(for: "youtube", pages: pages)?.completion == "youtube.com", "⌘T completes the site's name to its homepage")
         let saved = JSONStore<[HistoryEntry]>("history.json").load(or: { [] })
         expect(saved.first { $0.url == "https://www.youtube.com/" }?.typedCount == 12, "history.json has it at once")
-        expect(importTyped() == 0, "importing the same browser again changes nothing")
+        expect(importTyped(root, sources: result.historySources) == 0, "importing the same browser again changes nothing")
+        let operaURL = "https://root-profile.example/"
+        profile("Opera", bookmarks: [operaURL], typed: [(operaURL, "Opera", 11, 12)])
+        let operaRoot = root.appendingPathComponent("Opera", isDirectory: true)
+        let opera = store.apply(try ChromiumImporter.plan(browser: "Opera", userData: operaRoot),
+                                includeArchive: false, includeSettings: false)
+        expect(opera.historySources == [ImportHistorySource(folder: "Default", profile: nil, isDataRoot: true)],
+               "Opera's single profile points directly to its data root")
+        expect(importTyped(operaRoot, sources: opera.historySources) == 1 && store.history[operaURL]?.typedCount == 11,
+               "typed addresses come from Opera's root History file")
         var outside: Int?
         store.importTypedHistory(userData: root.appendingPathComponent("Default"), sources: [ImportHistorySource(folder: "..", profile: nil),
                                                                                             ImportHistorySource(folder: "../Profile 1", profile: nil)]) { outside = $0 }

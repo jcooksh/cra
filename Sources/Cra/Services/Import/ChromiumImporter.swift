@@ -21,7 +21,7 @@ enum ChromiumImporter {
         // discovery reads it; the folder scan catches a profile it no longer lists.
         let listed = Set(names.keys).subtracting(["System Profile", "Guest Profile"])
         let found = ((try? fm.contentsOfDirectory(atPath: userData.path)) ?? []).filter(isProfileFolder)
-        let dirs = listed.union(found).filter { !$0.isEmpty && !$0.contains("/") && $0 != "." && $0 != ".." }
+        let dirs = listed.union(found).filter(isProfileFolderComponent)
             .sorted { $0 == "Default" ? true : ($1 == "Default" ? false : $0.localizedStandardCompare($1) == .orderedAscending) }
         var out = dirs.compactMap { d -> ChromiumProfile? in
             let dir = userData.appendingPathComponent(d, isDirectory: true)
@@ -35,6 +35,15 @@ enum ChromiumImporter {
     /// Chrome's "Default" and "Profile <n>" (Ardia's "Profile <id>"), Yab's "space-<id>" and Crest's "Crest-<id>".
     static func isProfileFolder(_ name: String) -> Bool {
         name == "Default" || name.hasPrefix("Profile ") || name.hasPrefix("space-") || name.hasPrefix("Crest-")
+    }
+
+    static func isProfileFolderComponent(_ name: String) -> Bool {
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { return false }
+        #if os(Windows)
+        return !name.contains("\\") && !name.contains(":")
+        #else
+        return true
+        #endif
     }
 
     /// Local State's profile.info_cache: the name the browser shows for each profile folder.
@@ -63,6 +72,7 @@ enum ChromiumImporter {
             let title = profiles.count == 1 ? browser : "\(browser) · \(p.name)"
             var space = ImportedSpace(title: title, emoji: "🌐", theme: nil)
             space.historyFolder = p.id
+            space.historyInDataRoot = p.dir == userData
             var skipped: [ImportSkip] = []
             let bm = bookmarks(profile: p.dir, skip: { skipped.append($0) })
             space.pinned = bm.bar + (bm.other.isEmpty ? [] : [ImportedItem(customTitle: "Other Bookmarks", pageTitle: "Other Bookmarks", url: nil, isFolder: true, children: bm.other)])

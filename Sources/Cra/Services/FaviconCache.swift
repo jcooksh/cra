@@ -243,7 +243,11 @@ final class FaviconCache {
               let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
+        #if os(Windows)
+        img.draw(in: NSRect(x: 0, y: 0, width: w, height: h))
+        #else
         img.draw(in: NSRect(x: 0, y: 0, width: w, height: h), from: .zero, operation: .copy, fraction: 1)
+        #endif
         NSGraphicsContext.restoreGraphicsState()
         return rep.representation(using: .png, properties: [:])
     }

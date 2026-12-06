@@ -55,6 +55,8 @@ struct ImportedSpace {
     /// The source profile folder the space's tabs come from, when `profile` doesn't say (Chrome's and
     /// Dia's spaces land on Default whatever their profile): its History's typed addresses come along (#809).
     var historyFolder: String? = nil
+    /// Opera's single profile keeps its History directly under the browser data root.
+    var historyInDataRoot = false
 
     /// The source profile folder whose History holds what was typed in this space.
     var historySource: String { historyFolder ?? profile?.folder ?? "Default" }
@@ -64,6 +66,7 @@ struct ImportedSpace {
 struct ImportHistorySource: Hashable {
     var folder: String
     var profile: UUID?
+    var isDataRoot = false
 }
 
 /// A Chromium profile of the source browser: its folder under `User Data` and the name it shows.
@@ -786,7 +789,8 @@ extension SidebarStore {
             } else {
                 result.profiles.folders["Default"] = "Default"
             }
-            let history = ImportHistorySource(folder: sp.historySource, profile: self.space(space.id)?.profileID)
+            let history = ImportHistorySource(folder: sp.historySource, profile: self.space(space.id)?.profileID,
+                                              isDataRoot: sp.historyInDataRoot)
             if !result.historySources.contains(history) { result.historySources.append(history) }
             result.spaces += 1
             result.spaceIDs.append(space.id)
@@ -850,10 +854,13 @@ extension SidebarStore {
     /// name as it did there. The Histories are read off the main thread; `done` hears how many entries changed.
     func importTypedHistory(userData: URL, sources: [ImportHistorySource], done: (@MainActor (Int) -> Void)? = nil) {
         // A folder name read from the other browser's files is only ever one folder under `userData`.
-        let sources = sources.filter { !$0.folder.isEmpty && !$0.folder.contains("/") && $0.folder != "." && $0.folder != ".." }
+        let sources = sources.filter { $0.isDataRoot || ChromiumImporter.isProfileFolderComponent($0.folder) }
         guard !sources.isEmpty else { done?(0); return }
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let rows = sources.map { (source: $0, rows: ChromiumImporter.typedHistory(profile: userData.appendingPathComponent($0.folder, isDirectory: true))) }
+            let rows = sources.map { source in
+                let profile = source.isDataRoot ? userData : userData.appendingPathComponent(source.folder, isDirectory: true)
+                return (source: source, rows: ChromiumImporter.typedHistory(profile: profile))
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 var changed = 0
