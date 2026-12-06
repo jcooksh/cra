@@ -89,15 +89,16 @@ struct LayerRasterSize: Equatable {
     let width: Int
     let height: Int
 
-    init?(_ size: CGSize, transform: CGAffineTransform) {
+    init?(_ size: CGSize, transform: CGAffineTransform, rounding: FloatingPointRoundingRule = .down) {
         let pixelsWide = size.width * hypot(transform.a, transform.b)
         let pixelsHigh = size.height * hypot(transform.c, transform.d)
         guard pixelsWide.isFinite, pixelsHigh.isFinite, pixelsWide > 0, pixelsHigh > 0 else { return nil }
         // Retain the layer's aspect under a memory limit, including animated offscreen layers.
         let areaScale = sqrt(4_194_304 / pixelsWide / pixelsHigh)
         let scale = min(1, areaScale, 4096 / max(pixelsWide, pixelsHigh))
-        width = max(1, Int((pixelsWide * scale).rounded(.down)))
-        height = max(1, Int((pixelsHigh * scale).rounded(.down)))
+        let rule = scale < 1 ? .down : rounding
+        width = max(1, Int((pixelsWide * scale).rounded(rule)))
+        height = max(1, Int((pixelsHigh * scale).rounded(rule)))
     }
 }
 

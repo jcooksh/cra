@@ -4,6 +4,10 @@ import Foundation
 import SwiftUI
 import WinSDK
 
+private final class FlippedSnapshotView: NSView {
+    override var isFlipped: Bool { true }
+}
+
 private struct Card: View {
     let read: (GeometryProxy) -> Void
 
@@ -121,11 +125,47 @@ private struct MotionPreferenceProbe: View {
         window.layoutIfNeeded()
         record(hosting.safeAreaInsets == NSEdgeInsets() && hosting.subviews.first?.frame.maxY == hosting.bounds.maxY,
                "native nonclient caption does not reserve another strip of client area")
+        checkViewBitmap()
         let success = passed.allSatisfy { $0.hasPrefix("PASS ") }
         if success { passed.append("PASS framework integration finished") }
         let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
         try? (passed.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)
         exit(success ? 0 : 1)
+    }
+
+    private func checkViewBitmap() {
+        let content = FlippedSnapshotView(frame: CGRect(x: 200, y: 120, width: 85, height: 50))
+        content.bounds.origin = CGPoint(x: 4, y: 7)
+        let mark = NSView(frame: CGRect(x: 25, y: 14, width: 20, height: 8))
+        mark.wantsLayer = true
+        mark.layer?.backgroundColor = NSColor(red: 1, green: 0, blue: 0, alpha: 0.5).cgColor
+        content.addSubview(mark)
+        window.contentView?.addSubview(content)
+        let crop = CGRect(x: 23.5, y: 12.5, width: 30.25, height: 24.25)
+        guard let rep = content.bitmapImageRepForCachingDisplay(in: crop) else {
+            return record(false, "create an offscreen bitmap for the view")
+        }
+        let scale = window.backingScaleFactor
+        record(rep.pixelsWide == Int((crop.width * scale).rounded(.up)) &&
+               rep.pixelsHigh == Int((crop.height * scale).rounded(.up)),
+               "fractional crop keeps the window backing DPI")
+        content.cacheDisplay(in: crop, to: rep)
+        func pixel(_ x: Int, _ y: Int) -> [UInt8]? {
+            guard let data = rep.bitmapData else { return nil }
+            return Array(UnsafeBufferPointer(start: data + y * rep.bytesPerRow + x * 4, count: 4))
+        }
+        let x = Int(7 * scale)
+        let y = Int(5 * scale)
+        let red = pixel(x, y)
+        record(red.map { $0[0] > 100 && $0[0] < 150 && $0[1] == 0 && $0[2] == 0 && $0[3] == $0[0] } == true &&
+               pixel(x, Int(18 * scale)) == [0, 0, 0, 0],
+               "cropped flipped subtree retains premultiplied red at the top and transparency below")
+        record(rep.representation(using: .png, properties: [:])?.prefix(4) == Data([137, 80, 78, 71]),
+               "view bitmap exports through the original PNG path")
+        mark.isHidden = true
+        content.cacheDisplay(in: crop, to: rep)
+        record(pixel(x, y) == [0, 0, 0, 0], "recaching replaces pixels when a child disappears")
+        content.removeFromSuperview()
     }
 
     private func record(_ result: Bool, _ label: String) { passed.append((result ? "PASS " : "FAIL ") + label) }

@@ -184,12 +184,12 @@ public final class NSGraphicsContext {
     /// maps window coordinates to that space, which lets a cache use view coordinates.
     static func renderViewBitmap(_ view: NSView, in source: CGRect, scale: CGFloat,
                                  windowTransform: CGAffineTransform = .identity,
-                                 includesOwnOpacity: Bool = true,
+                                 includesOwnOpacity: Bool = true, rounding: FloatingPointRoundingRule = .down,
                                  drawControl: (@MainActor (NSView, CGContext, CGFloat) -> Void)? = nil) -> CGImage? {
         let determinant = windowTransform.a * windowTransform.d - windowTransform.b * windowTransform.c
         guard determinant.isFinite, determinant != 0 else { return nil }
         let visible = source.applying(windowTransform.inverted())
-        guard let size = LayerRasterSize(source.size, transform: CGAffineTransform(scaleX: scale, y: scale)),
+        guard let size = LayerRasterSize(source.size, transform: CGAffineTransform(scaleX: scale, y: scale), rounding: rounding),
               let context = CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: 8,
                                       bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }

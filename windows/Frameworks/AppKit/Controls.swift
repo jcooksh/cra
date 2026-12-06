@@ -1,3 +1,6 @@
+#if os(Windows)
+@_spi(WindowsDrawing) import CoreGraphics
+#endif
 import Foundation
 import CraControls
 import WinHost
@@ -682,75 +685,126 @@ extension NSButton: NativeControlDrawing {
     }
 }
 
+private func nativeControlPixels(_ rect: NSRect, windowHeight: CGFloat, scale: CGFloat) -> CraControlRect {
+    CraControlRect(x: Int32((rect.minX * scale).rounded()), y: Int32(((windowHeight - rect.maxY) * scale).rounded()),
+                   width: Int32((rect.width * scale).rounded()), height: Int32((rect.height * scale).rounded()))
+}
+
+private func paintNativeControl(_ view: NSView, in dc: UnsafeMutableRawPointer, frame: NSRect, clip: NSRect,
+                                opacity: CGFloat, windowHeight: CGFloat, scale: CGFloat) {
+    guard opacity > 0, let control = view as? any NativeControlDrawing else { return }
+    func pixels(_ rect: NSRect) -> CraControlRect {
+        nativeControlPixels(rect, windowHeight: windowHeight, scale: scale)
+    }
+    let appearance = control.controlAppearance
+    func paintDefault(_ textFrame: NSRect) {
+        (Array(appearance.text.utf16) + [0]).withUnsafeBufferPointer {
+            craPaintControl(dc, pixels(textFrame), pixels(clip), $0.baseAddress, Int32((appearance.font.pointSize * scale).rounded()),
+                            appearance.color.nativeRGB, appearance.truncate ? 1 : 0, appearance.alignment.rawValue,
+                            appearance.button, appearance.pressed ? 1 : 0, appearance.closeIcon ? 1 : 0,
+                            appearance.wraps ? 1 : 0, appearance.font.weight.rawValue, appearance.enabled ? 1 : 0)
+        }
+    }
+    if let field = view as? NSTextField, field.drawsBackground {
+        func nativeRect(_ rect: NSRect) -> CraRect {
+            let raw = pixels(rect)
+            return CraRect(x: Double(raw.x), y: Double(raw.y),
+                           width: Double(raw.width), height: Double(raw.height))
+        }
+        let color = field.backgroundColor ?? .windowBackgroundColor
+        let alpha = UInt32((max(0, min(1, color.alphaComponent * opacity)) * 255).rounded())
+        craPaintLayer(dc, nativeRect(frame), nativeRect(clip), 0, alpha << 24 | color.nativeRGB, 0, 0)
+    }
+    if let field = view as? NSTextField,
+       field.lineBreakMode == .byTruncatingMiddle || field.lineBreakMode == .byTruncatingHead {
+        let value = field.attributedStringValue.fittingLabel(width: frame.width * scale, font: appearance.font,
+            color: appearance.color, scale: scale, middle: field.lineBreakMode == .byTruncatingMiddle)
+        value.draw(in: dc, frame: pixels(frame), clip: pixels(clip), truncateTail: false, alignment: appearance.alignment)
+        return
+    }
+    if let value = (view as? NSTextField)?.attributedLabel {
+        NativeAttributedLine(value, defaultFont: appearance.font, defaultColor: appearance.color, scale: scale)
+            .draw(in: dc, frame: pixels(frame), clip: pixels(clip), truncateTail: appearance.truncate,
+                  alignment: appearance.alignment)
+        return
+    }
+    if let paragraph = (view as? NSTextField)?.paragraphStyle(width: frame.width) {
+        (Array(appearance.text.utf16) + [0]).withUnsafeBufferPointer {
+            craPaintParagraph(dc, pixels(frame), pixels(clip), $0.baseAddress, paragraph,
+                              Double(scale), appearance.color.nativeRGB, appearance.alignment.rawValue)
+        }
+        return
+    }
+    var textFrame = frame
+    if let height = (view as? NSTextField)?.maximumLineHeight, height < frame.height {
+        textFrame.origin.y = frame.maxY - height
+        textFrame.size.height = height
+    }
+    paintDefault(textFrame)
+}
+
 public extension NSWindow {
     /// Renders the controls in device pixels, overlaying their view layers.
     func renderNativeControls(in dc: UnsafeMutableRawPointer, windowHeight: CGFloat, scale: CGFloat) {
-        func pixels(_ rect: NSRect) -> CraControlRect {
-            CraControlRect(x: Int32((rect.minX * scale).rounded()), y: Int32(((windowHeight - rect.maxY) * scale).rounded()),
-                           width: Int32((rect.width * scale).rounded()), height: Int32((rect.height * scale).rounded()))
-        }
-
         renderControls(in: dc, windowHeight: windowHeight, scale: scale) { view, frame, clip, opacity in
-            guard opacity > 0, let control = view as? any NativeControlDrawing,
-                  (view as? NSTextField)?.nativeEditor?.isPlaced != true else { return }
-            let appearance = control.controlAppearance
-            func paintDefault(_ textFrame: NSRect) {
-                (Array(appearance.text.utf16) + [0]).withUnsafeBufferPointer {
-                    craPaintControl(dc, pixels(textFrame), pixels(clip), $0.baseAddress, Int32((appearance.font.pointSize * scale).rounded()),
-                                    appearance.color.nativeRGB, appearance.truncate ? 1 : 0, appearance.alignment.rawValue,
-                                    appearance.button, appearance.pressed ? 1 : 0, appearance.closeIcon ? 1 : 0,
-                                    appearance.wraps ? 1 : 0, appearance.font.weight.rawValue, appearance.enabled ? 1 : 0)
-                }
-            }
+            guard opacity > 0, (view as? NSTextField)?.nativeEditor?.isPlaced != true else { return }
             if let button = view as? NSButton {
                 guard let cell = button.cell else { return }
                 if type(of: cell) != NSButtonCell.self {
                     NSGraphicsContext.paint(button, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale, customDraw: {
                         button.drawCustomCell(cell) { localFrame in
                             if button.imagePosition == .imageOnly { button.drawCellImage(in: localFrame) }
-                            else { paintDefault(button.convert(localFrame, to: nil)) }
+                            else {
+                                paintNativeControl(button, in: dc, frame: button.convert(localFrame, to: nil),
+                                                   clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
+                            }
                         }
                     })
                     return
                 }
                 if button.imagePosition == .imageOnly { return }
             }
-            if let field = view as? NSTextField, field.drawsBackground {
-                func nativeRect(_ rect: NSRect) -> CraRect {
-                    let raw = pixels(rect)
-                    return CraRect(x: Double(raw.x), y: Double(raw.y),
-                                   width: Double(raw.width), height: Double(raw.height))
-                }
-                let color = field.backgroundColor ?? .windowBackgroundColor
-                let alpha = UInt32((max(0, min(1, color.alphaComponent * opacity)) * 255).rounded())
-                craPaintLayer(dc, nativeRect(frame), nativeRect(clip), 0, alpha << 24 | color.nativeRGB, 0, 0)
-            }
-            if let field = view as? NSTextField,
-               field.lineBreakMode == .byTruncatingMiddle || field.lineBreakMode == .byTruncatingHead {
-                let value = field.attributedStringValue.fittingLabel(width: frame.width * scale, font: appearance.font,
-                    color: appearance.color, scale: scale, middle: field.lineBreakMode == .byTruncatingMiddle)
-                value.draw(in: dc, frame: pixels(frame), clip: pixels(clip), truncateTail: false, alignment: appearance.alignment)
-                return
-            }
-            if let value = (view as? NSTextField)?.attributedLabel {
-                NativeAttributedLine(value, defaultFont: appearance.font, defaultColor: appearance.color, scale: scale)
-                    .draw(in: dc, frame: pixels(frame), clip: pixels(clip), truncateTail: appearance.truncate,
-                          alignment: appearance.alignment)
-                return
-            }
-            if let paragraph = (view as? NSTextField)?.paragraphStyle(width: frame.width) {
-                (Array(appearance.text.utf16) + [0]).withUnsafeBufferPointer {
-                    craPaintParagraph(dc, pixels(frame), pixels(clip), $0.baseAddress, paragraph,
-                                      Double(scale), appearance.color.nativeRGB, appearance.alignment.rawValue)
-                }
-                return
-            }
-            var textFrame = frame
-            if let height = (view as? NSTextField)?.maximumLineHeight, height < frame.height {
-                textFrame.origin.y = frame.maxY - height
-                textFrame.size.height = height
-            }
-            paintDefault(textFrame)
+            paintNativeControl(view, in: dc, frame: frame, clip: clip, opacity: opacity,
+                               windowHeight: windowHeight, scale: scale)
         }
     }
 }
+
+#if os(Windows)
+@MainActor
+func paintCachedNativeControl(_ view: NSView, context: CGContext, scale: CGFloat) {
+    guard view is any NativeControlDrawing else { return }
+
+    func paint(_ rect: NSRect) {
+        guard let size = LayerRasterSize(rect.size, transform: CGAffineTransform(scaleX: scale, y: scale)) else { return }
+        let pixels = rasterizeControlBitmap(width: size.width, height: size.height) { dc in
+            let frame = NSRect(origin: .zero, size: rect.size)
+            paintNativeControl(view, in: dc, frame: frame, clip: frame, opacity: 1,
+                               windowHeight: frame.height, scale: scale)
+        }
+        guard let pixels else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        if view.isFlipped {
+            context.translateBy(x: 0, y: rect.minY + rect.maxY)
+            context.scaleBy(x: 1, y: -1)
+        }
+        context.drawWindowsBGRA(pixels, width: size.width, height: size.height, in: rect)
+    }
+
+    if let button = view as? NSButton {
+        guard let cell = button.cell else { return }
+        if type(of: cell) != NSButtonCell.self {
+            NSGraphicsContext.withCurrent(context, flipped: button.isFlipped) {
+                button.drawCustomCell(cell) { localFrame in
+                    if button.imagePosition == .imageOnly { button.drawCellImage(in: localFrame) }
+                    else { paint(localFrame) }
+                }
+            }
+            return
+        }
+        if button.imagePosition == .imageOnly { return }
+    }
+    paint(view.drawnBounds)
+}
+#endif
