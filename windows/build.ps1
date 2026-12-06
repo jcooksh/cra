@@ -640,6 +640,16 @@ if ($IncludeTranslatedControls) {
             -o $angularGradientProof @angularGradientSources @coreArguments @objects @frameworkObjects @system
         Copy-CraSwiftRuntime $swift $angularGradientProof $appOutput
         Write-Host "Built $angularGradientProof from the original Settings favorite logo outline."
+
+        $settingsEffectsSources = @('App/CraCoreExports', 'UI/Colors', 'UI/SpacePalette',
+            'UI/Settings/Pictures/SettingsArt', 'UI/Settings/Pictures/SettingsPictures', 'UI/Settings/Pictures/AgentsPictures' |
+            ForEach-Object { Join-Path $repo "Sources/Cra/$_.swift" })
+        $settingsEffectsSources += Join-Path $PSScriptRoot 'Tests/SettingsEffects/main.swift'
+        $settingsEffectsProof = Join-Path $appOutput 'CraSettingsEffectsTests.exe'
+        & $swift @common -whole-module-optimization -emit-executable -module-name CraSettingsEffectsTests `
+            -o $settingsEffectsProof @settingsEffectsSources @coreArguments @objects @frameworkObjects @system
+        Copy-CraSwiftRuntime $swift $settingsEffectsProof $appOutput
+        Write-Host "Built $settingsEffectsProof from the original Settings and Agents illustrations."
     }
 
     $linksHeroSources = @(

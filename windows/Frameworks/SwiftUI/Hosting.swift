@@ -423,6 +423,8 @@ private final class HostedMount {
         case (_, let scroll as HostingScrollView): intrinsic = scroll.fittingSize(proposedWidth: contentWidth)
         case (_, let popover as HostingPopoverAnchor):
             intrinsic = popover.fittingSize(proposedWidth: contentWidth, proposedHeight: contentHeight)
+        case (_, let effect as HostingEffectView):
+            intrinsic = effect.fittingSize(proposedWidth: contentWidth, proposedHeight: contentHeight)
         case (_, let overlay as HostingOverlayView):
             intrinsic = overlay.fittingSize(proposedWidth: contentWidth, proposedHeight: contentHeight)
         default: intrinsic = view?.fittingSize ?? .zero
@@ -444,6 +446,7 @@ private final class HostedMount {
         if let button = view as? HostingButton { return button.expands(horizontal: horizontal) }
         if let progress = view as? HostingProgressView { return horizontal && progress.fillsWidth }
         if let popover = view as? HostingPopoverAnchor { return popover.expands(horizontal: horizontal) }
+        if let effect = view as? HostingEffectView { return effect.expands(horizontal: horizontal) }
         if let overlay = view as? HostingOverlayView { return overlay.expands(horizontal: horizontal) }
         return (view as? HostingStackView)?.expands(horizontal: horizontal) == true
     }
@@ -460,6 +463,7 @@ private final class HostedMount {
 
     func view(withID id: AnyHashable) -> NSView? {
         if description?.id == id { return view }
+        if let effect = view as? HostingEffectView { return effect.view(withID: id) }
         if let overlay = view as? HostingOverlayView { return overlay.view(withID: id) }
         return (view as? HostingStackView)?.view(withID: id)
     }
@@ -642,6 +646,10 @@ private final class HostedMount {
         case .mask(let base, let accessory, let alignment):
             renderLayered(base, accessory: accessory, behind: false, alignment: alignment, parent: parent,
                           disabled: isDisabled, animation: animation, masking: true)
+        case .effect(let content, let effect):
+            let view = self.view as? HostingEffectView ?? HostingEffectView()
+            mount(view, in: parent)
+            view.render(content, effect: effect, disabled: isDisabled)
         case .shape(let shape):
             let view = self.view as? HostingShapeView ?? HostingShapeView()
             MainActor.assumeIsolated { view.update(shape, animation: animation) }
@@ -966,6 +974,66 @@ private final class HostingOverlayView: NSView, HostingMountContainer {
         default: y = bounds.midY - height / 2
         }
         overlay.place(in: NSRect(x: x, y: y, width: width, height: height))
+    }
+}
+
+private final class HostingEffectView: NSView, HostingMountContainer {
+    private let content = HostedMount()
+    private let surface = NSView()
+    private var effect: HostedViewEffect = .position(.zero)
+
+    func render(_ description: HostedPresentation, effect: HostedViewEffect, disabled: Bool) {
+        self.effect = effect
+        if surface.superview == nil { addSubview(surface) }
+        if case .blur(let radius, let opaque) = effect { surface.setHostedBlur(radius: radius, opaque: opaque) }
+        else { surface.setHostedBlur(radius: 0, opaque: false) }
+        if case .clip(let antialiased) = effect {
+            surface.clipsToBounds = !antialiased
+            if antialiased && surface.hostedOpacityMask == nil {
+                let mask = NSView()
+                mask.wantsLayer = true
+                mask.layer?.backgroundColor = NSColor.white.cgColor
+                surface.hostedOpacityMask = mask
+            } else if !antialiased { surface.hostedOpacityMask = nil }
+        } else {
+            surface.clipsToBounds = false
+            surface.hostedOpacityMask = nil
+        }
+        content.render(description, in: surface, disabled: disabled)
+        needsLayout = true
+    }
+
+    func fittingSize(proposedWidth: CGFloat?, proposedHeight: CGFloat?) -> NSSize {
+        let ideal = content.minimumSize(horizontal: false, proposedWidth: proposedWidth, proposedHeight: proposedHeight)
+        guard case .position = effect else { return ideal }
+        return NSSize(width: proposedWidth ?? ideal.width, height: proposedHeight ?? ideal.height)
+    }
+
+    func expands(horizontal: Bool) -> Bool {
+        if case .position = effect { return true }
+        return content.expands(horizontal: horizontal)
+    }
+
+    func view(withID id: AnyHashable) -> NSView? { content.view(withID: id) }
+
+    func unmountHostedChildren() { content.unmount() }
+
+    override func layout() {
+        super.layout()
+        let ideal = content.minimumSize(horizontal: false, proposedWidth: bounds.width, proposedHeight: bounds.height)
+        let size = NSSize(width: content.expands(horizontal: true) ? bounds.width : ideal.width,
+                          height: content.expands(horizontal: false) ? bounds.height : ideal.height)
+        let center: CGPoint
+        if case .position(let point) = effect {
+            center = CGPoint(x: point.x.isFinite ? bounds.minX + point.x : bounds.midX,
+                             y: point.y.isFinite ? bounds.maxY - point.y : bounds.midY)
+        } else {
+            center = CGPoint(x: bounds.midX, y: bounds.midY)
+        }
+        surface.frame = NSRect(x: center.x - size.width / 2, y: center.y - size.height / 2,
+                               width: size.width, height: size.height)
+        if let mask = surface.hostedOpacityMask { mask.frame = surface.bounds }
+        content.place(in: surface.bounds)
     }
 }
 

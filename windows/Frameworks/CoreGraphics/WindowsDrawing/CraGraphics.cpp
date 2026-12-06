@@ -302,6 +302,30 @@ CraGraphicsCanvas *craGraphicsCreate(void *dc, double x, double y, double width,
     }
 }
 
+int craGraphicsGaussianBlurBGRA(void *pixels, int width, int height, double sigma, int opaque) {
+    if (!pixels || width <= 0 || height <= 0 || width > 4'194'304 / height ||
+        !std::isfinite(sigma) || sigma <= 0 || sigma > 64) return 0;
+    const auto kernel = cra::blur::gaussianKernel(static_cast<float>(sigma));
+    const size_t count = static_cast<size_t>(width) * height * 4;
+    auto *bytes = static_cast<unsigned char *>(pixels);
+    std::vector<float> first(bytes, bytes + count);
+    if (opaque) {
+        for (size_t index = 0; index < count; index += 4) {
+            const float alpha = first[index + 3];
+            const float unpremultiply = alpha > 0 ? 255 / alpha : 0;
+            for (size_t channel = 0; channel < 3; ++channel) first[index + channel] *= unpremultiply;
+            first[index + 3] = 255;
+        }
+    }
+    std::vector<float> second(count);
+    cra::blur::transposeRows<4>(first.data(), second.data(), width, height, kernel, !opaque);
+    cra::blur::transposeRows<4>(second.data(), first.data(), height, width, kernel, !opaque);
+    for (size_t index = 0; index < count; ++index) {
+        bytes[index] = static_cast<unsigned char>(std::lround(std::clamp(first[index], 0.0f, 255.0f)));
+    }
+    return 1;
+}
+
 CraGraphicsCanvas *craGraphicsCreateBitmap(int width, int height) {
     try {
         return makeCanvas(nullptr, 0, 0, width, height).release();

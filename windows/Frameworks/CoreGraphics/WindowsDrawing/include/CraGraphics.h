@@ -36,6 +36,7 @@ typedef struct {
 
 typedef struct { int red, green, blue, alpha, opaque; } CraGraphicsPixelOrder;
 
+int craGraphicsGaussianBlurBGRA(void *pixels, int width, int height, double sigma, int opaque);
 CraGraphicsCanvas *craGraphicsCreateBitmap(int width, int height);
 int craGraphicsTransferBitmap(CraGraphicsCanvas *canvas, void *pixels, int stride,
                              CraGraphicsPixelOrder order, int intoCanvas);

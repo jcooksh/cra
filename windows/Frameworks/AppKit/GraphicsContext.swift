@@ -180,13 +180,37 @@ public final class NSGraphicsContext {
         return extent
     }
 
-    static func paintMaskedView(_ view: NSView, mask: NSView, in dc: UnsafeMutableRawPointer,
-                                clip: CGRect, opacity: CGFloat, windowHeight: CGFloat, scale: CGFloat) {
-        guard let image = maskedViewBitmap(view, mask: mask, in: clip, scale: scale) else { return }
+    static func paintViewBitmapEffect(_ view: NSView, effect: ViewBitmapEffect, in dc: UnsafeMutableRawPointer,
+                                      clip: CGRect, opacity: CGFloat, windowHeight: CGFloat, scale: CGFloat) {
+        guard let bitmap = viewBitmapEffect(view, effect: effect, clip: clip, scale: scale) else { return }
         let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: -scale, tx: 0, ty: windowHeight * scale)
-        WindowsCoreGraphics.draw(in: dc, clip: clip.applying(transform), transform: transform) { context in
+        WindowsCoreGraphics.draw(in: dc, clip: bitmap.rect.intersection(clip).applying(transform), transform: transform) { context in
             context.setAlpha(opacity)
-            context.draw(image, in: clip)
+            context.draw(bitmap.image, in: bitmap.rect)
+        }
+    }
+
+    private static func viewBitmapEffect(_ view: NSView, effect: ViewBitmapEffect, clip: CGRect, scale: CGFloat)
+        -> (image: CGImage, rect: CGRect)? {
+        switch effect {
+        case .mask(let mask):
+            return maskedViewBitmap(view, mask: mask, in: clip, scale: scale).map { ($0, clip) }
+        case .blur(let radius, let opaque):
+            let coverage = shadowCoverageBounds(of: view)
+            guard !coverage.isEmpty, !coverage.isInfinite else { return nil }
+            let expansion = opaque ? 0 : radius * 3
+            let maximum = coverage.insetBy(dx: -expansion, dy: -expansion)
+            let extent = maximum.intersection(clip)
+            guard !extent.isEmpty else { return nil }
+            // Preserve the samples the convolution needs outside the current dirty rect.
+            let rect = extent.insetBy(dx: -radius * 3, dy: -radius * 3).intersection(maximum)
+            let filterScale = min(scale, 18 / radius)
+            guard let source = renderViewBitmap(view, in: rect, scale: filterScale, includesOwnOpacity: false,
+                                                bypassesOwnBitmapEffect: true, rounding: .up,
+                                                drawControl: paintCachedNativeControl),
+                  let image = source.applyingGaussianBlur(sigma: radius * CGFloat(source.width) / rect.width,
+                                                          opaque: opaque) else { return nil }
+            return (image, rect)
         }
     }
 
@@ -198,7 +222,7 @@ public final class NSGraphicsContext {
         guard let coverage = renderViewBitmap(mask, in: source, scale: scale, windowTransform: placement,
                                               rounding: .up, drawControl: paintCachedNativeControl),
               let content = renderViewBitmap(view, in: source, scale: scale, includesOwnOpacity: false,
-                                             bypassesOwnOpacityMask: true, rounding: .up,
+                                             bypassesOwnBitmapEffect: true, rounding: .up,
                                              drawControl: paintCachedNativeControl),
               let pixels = applyingAlphaMask(coverage, to: content) else { return nil }
         return CGImage(width: content.width, height: content.height, alphaInfo: content.alphaInfo, windowsBGRA: pixels)
@@ -208,7 +232,7 @@ public final class NSGraphicsContext {
     /// maps window coordinates to that space, which lets a cache use view coordinates.
     static func renderViewBitmap(_ view: NSView, in source: CGRect, scale: CGFloat,
                                  windowTransform: CGAffineTransform = .identity,
-                                 includesOwnOpacity: Bool = true, bypassesOwnOpacityMask: Bool = false,
+                                 includesOwnOpacity: Bool = true, bypassesOwnBitmapEffect: Bool = false,
                                  rounding: FloatingPointRoundingRule = .down,
                                  drawControl: (@MainActor (NSView, CGContext, CGFloat) -> Void)? = nil) -> CGImage? {
         let determinant = windowTransform.a * windowTransform.d - windowTransform.b * windowTransform.c
@@ -236,7 +260,7 @@ public final class NSGraphicsContext {
 
         MainActor.assumeIsolated {
             view.render(clip: visible, opacity: 1, includesOwnOpacity: includesOwnOpacity,
-                        bypassesOwnOpacityMask: bypassesOwnOpacityMask, drawLayer: { layer in
+                        bypassesOwnBitmapEffect: bypassesOwnBitmapEffect, drawLayer: { layer in
                 context.saveGState()
                 context.clip(to: layer.clip)
                 context.setAlpha(layer.opacity)
@@ -266,11 +290,12 @@ public final class NSGraphicsContext {
                 context.setAlpha(opacity)
                 context.fill(rect)
                 context.restoreGState()
-            }, drawMaskedSubtree: { item, mask, clip, opacity in
-                guard let image = maskedViewBitmap(item, mask: mask, in: clip, scale: max(xScale, yScale)) else { return }
+            }, drawBitmapEffect: { item, effect, clip, opacity in
+                guard let bitmap = viewBitmapEffect(item, effect: effect, clip: clip, scale: max(xScale, yScale)) else { return }
                 context.saveGState()
+                context.clip(to: clip)
                 context.setAlpha(opacity)
-                context.draw(image, in: clip)
+                context.draw(bitmap.image, in: bitmap.rect)
                 context.restoreGState()
             }, drawSublayer: { owner, layer, clip, opacity in
                 paint(clip, relativeTo: owner) { _ in

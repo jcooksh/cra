@@ -640,6 +640,15 @@ open class NSView: NSResponder {
         didSet { if hostedOpacityMask !== oldValue { setNeedsDisplay(bounds) } }
     }
 
+    private var hostedBlur: (radius: CGFloat, opaque: Bool)?
+
+    @_spi(WindowsHosting) public func setHostedBlur(radius: CGFloat, opaque: Bool) {
+        let radius = radius.isFinite ? max(0, radius) : 0
+        guard hostedBlur?.radius != radius || hostedBlur?.opaque != opaque else { return }
+        hostedBlur = radius > 0 ? (radius, opaque) : nil
+        setNeedsDisplay(bounds)
+    }
+
     @_spi(WindowsHosting) public var hostedTap: ((Int) -> Void)?
     @_spi(WindowsHosting) public var participatesInHitTesting = true
     @_spi(WindowsHosting) public var hitTestRegion: ((_ point: CGPoint) -> Bool)?
@@ -793,13 +802,13 @@ open class NSView: NSResponder {
     }
 
     func render(clip: NSRect, opacity: CGFloat, includesOwnOpacity: Bool = true,
-                bypassesOwnOpacityMask: Bool = false, drawLayer: (NSViewLayerSnapshot) -> Void,
+                bypassesOwnBitmapEffect: Bool = false, drawLayer: (NSViewLayerSnapshot) -> Void,
                 drawBacking: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                 drawControl: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
                 drawView: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                 drawMaterial: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
                 drawShadow: ((NSView, NSRect, CGFloat) -> Void)? = nil,
-                drawMaskedSubtree: ((NSView, NSView, NSRect, CGFloat) -> Void)? = nil,
+                drawBitmapEffect: ((NSView, ViewBitmapEffect, NSRect, CGFloat) -> Void)? = nil,
                 drawSublayer: ((NSView, CALayer, NSRect, CGFloat) -> Void)? = nil,
                 pushLayerMask: ((NSView, CALayer) -> Int32?)? = nil,
                 pushBoundsClip: ((NSView) -> Int32?)? = nil,
@@ -818,9 +827,15 @@ open class NSView: NSResponder {
         let layoutBounds = usesPresentation ? drawnBounds : bounds
         let rect = visualRect(layoutBounds)
         let intersection = rect.intersection(clip)
-        if let mask = hostedOpacityMask, !bypassesOwnOpacityMask {
-            if opacity > 0, !intersection.isEmpty { drawMaskedSubtree?(self, mask, intersection, opacity) }
-            return
+        if !bypassesOwnBitmapEffect {
+            if let mask = hostedOpacityMask {
+                if opacity > 0, !intersection.isEmpty { drawBitmapEffect?(self, .mask(mask), intersection, opacity) }
+                return
+            }
+            if let blur = hostedBlur {
+                if opacity > 0 { drawBitmapEffect?(self, .blur(radius: blur.radius, opaque: blur.opaque), clip, opacity) }
+                return
+            }
         }
         let layer = self.layer
         if shadow != nil, opacity > 0 { drawShadow?(self, clip, opacity) }
@@ -875,7 +890,7 @@ open class NSView: NSResponder {
             for child in subviews {
                 child.render(clip: childClip, opacity: opacity, drawLayer: drawLayer, drawBacking: drawBacking,
                              drawControl: drawControl, drawView: drawView, drawMaterial: drawMaterial,
-                             drawShadow: drawShadow, drawMaskedSubtree: drawMaskedSubtree,
+                             drawShadow: drawShadow, drawBitmapEffect: drawBitmapEffect,
                              drawSublayer: drawSublayer, pushLayerMask: pushLayerMask,
                              pushBoundsClip: pushBoundsClip, popLayerMask: popLayerMask)
             }
@@ -884,4 +899,10 @@ open class NSView: NSResponder {
             }
         }
     }
+}
+
+
+enum ViewBitmapEffect {
+    case mask(NSView)
+    case blur(radius: CGFloat, opaque: Bool)
 }

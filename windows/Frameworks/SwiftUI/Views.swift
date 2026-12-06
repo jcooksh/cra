@@ -970,6 +970,7 @@ struct HostedPresentation {
         case scroll(HostedPresentation?, HostedScrollCoordinator?, ScrollIndicatorVisibility, Axis.Set)
         case overlay(HostedPresentation?, HostedPresentation?, Alignment)
         case mask(HostedPresentation, HostedPresentation?, Alignment)
+        case effect(HostedPresentation, HostedViewEffect)
         case background(HostedPresentation?, HostedPresentation?)
         case shape(HostedShape)
         case shadow(NSColor, radius: CGFloat, offset: CGSize)
@@ -1243,6 +1244,34 @@ extension ClippedShapeView: HostedView {
             result.structuralPath = child.structuralPath
             result.clipPath = { bounds.path(in: $0) }
             return result
+        }
+    }
+}
+
+extension PositionedView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        guard let base = content.hostedPresentation(at: identity.child()) else { return nil }
+        return base.mapGroupMembers { child, _ in
+            HostedPresentation(content: .effect(child, .position(point)), structuralPath: child.structuralPath)
+        }
+    }
+}
+
+extension RectangularClipView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        guard let base = content.hostedPresentation(at: identity.child()) else { return nil }
+        return base.mapGroupMembers { child, _ in
+            HostedPresentation(content: .effect(child, .clip(antialiased: antialiased)), structuralPath: child.structuralPath)
+        }
+    }
+}
+
+extension BlurredView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        guard let base = content.hostedPresentation(at: identity.child()) else { return nil }
+        guard radius.isFinite, radius > 0 else { return base }
+        return base.mapGroupMembers { child, _ in
+            HostedPresentation(content: .effect(child, .blur(radius: radius, opaque: opaque)), structuralPath: child.structuralPath)
         }
     }
 }

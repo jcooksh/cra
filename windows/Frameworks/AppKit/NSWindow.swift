@@ -1102,9 +1102,9 @@ open class NSWindow: NSResponder {
             NSGraphicsContext.paint(view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
         }, materials: materials, shadows: { view, clip, opacity in
             NSGraphicsContext.paintShadow(of: view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
-        }, maskedSubtrees: { view, mask, clip, opacity in
-            NSGraphicsContext.paintMaskedView(view, mask: mask, in: dc, clip: clip,
-                                              opacity: opacity, windowHeight: windowHeight, scale: scale)
+        }, bitmapEffects: { view, effect, clip, opacity in
+            NSGraphicsContext.paintViewBitmapEffect(view, effect: effect, in: dc, clip: clip,
+                                                    opacity: opacity, windowHeight: windowHeight, scale: scale)
         }, sublayers: { view, layer, clip, opacity in
             NSGraphicsContext.paint(layer, of: view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
         }, pushMask: { view, mask in
@@ -1134,7 +1134,7 @@ open class NSWindow: NSResponder {
                         views: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                         materials: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
                         shadows: ((NSView, NSRect, CGFloat) -> Void)? = nil,
-                        maskedSubtrees: ((NSView, NSView, NSRect, CGFloat) -> Void)? = nil,
+                        bitmapEffects: ((NSView, ViewBitmapEffect, NSRect, CGFloat) -> Void)? = nil,
                         sublayers: ((NSView, CALayer, NSRect, CGFloat) -> Void)? = nil,
                         pushMask: ((NSView, CALayer) -> Int32?)? = nil,
                         pushBounds: ((NSView) -> Int32?)? = nil,
@@ -1145,6 +1145,6 @@ open class NSWindow: NSResponder {
         let clip = frame.isEmpty ? content.convert(content.bounds, to: nil) : NSRect(origin: .zero, size: frame.size)
         content.render(clip: clip, opacity: 1, drawLayer: draw, drawBacking: backing,
                        drawControl: controls, drawView: views, drawMaterial: materials, drawShadow: shadows,
-                       drawMaskedSubtree: maskedSubtrees, drawSublayer: sublayers, pushLayerMask: pushMask, pushBoundsClip: pushBounds, popLayerMask: popMask)
+                       drawBitmapEffect: bitmapEffects, drawSublayer: sublayers, pushLayerMask: pushMask, pushBoundsClip: pushBounds, popLayerMask: popMask)
     }
 }

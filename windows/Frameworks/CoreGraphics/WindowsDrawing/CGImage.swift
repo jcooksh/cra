@@ -1,5 +1,6 @@
 #if os(Windows)
 import Foundation
+import CraCoreDrawing
 
 /// An immutable, top-down bitmap with premultiplied BGRA pixels.
 public final class CGImage {
@@ -30,6 +31,15 @@ public final class CGImage {
             }
         }
         return CGImage(width: outputWidth, height: outputHeight, alphaInfo: alphaInfo, windowsBGRA: pixels)
+    }
+
+    @_spi(WindowsDrawing) public func applyingGaussianBlur(sigma: CGFloat, opaque: Bool) -> CGImage? {
+        guard hasValidWindowsBitmap else { return nil }
+        var pixels = windowsBGRA
+        let filtered = pixels.withUnsafeMutableBytes { buffer in
+            craGraphicsGaussianBlurBGRA(buffer.baseAddress, Int32(width), Int32(height), sigma, opaque ? 1 : 0) != 0
+        }
+        return filtered ? CGImage(width: width, height: height, alphaInfo: alphaInfo, windowsBGRA: pixels) : nil
     }
 
     @_spi(WindowsDrawing) public let windowsBGRA: Data
