@@ -831,7 +831,7 @@ struct HostedIdentity {
     var textSelectable = false
     var textUnderlined = false
     var textTruncation: Text.TruncationMode?
-    var transactionAnimation: Animation?
+    var animationTransaction: HostedAnimationTransaction?
     var submit: (() -> Void)?
 
     func bindProperties<T>(of value: T) {
@@ -950,7 +950,7 @@ struct HostedPresentation {
     var accessibilityAction: (@MainActor () -> Void)?
     var hostedTap: (@MainActor (Int) -> Void)?
     var transition: AnyTransition?
-    var transitionAnimation: Animation?
+    var animationTransaction: HostedAnimationTransaction?
     var accessibilityHidden = false
     var disabled = false
     var padding = Padding()
@@ -1275,7 +1275,7 @@ extension AnimatedValueView: HostedView {
         let key = HostingStateContext.Key(path: identity.path, view: ObjectIdentifier(Self.self), field: 0)
         let input = identity.state?.retain(AnimationInput<Value>(), at: key)
         var child = identity.child()
-        if input?.changed(value) == true { child.transactionAnimation = animation }
+        if input?.changed(value) == true { child.animationTransaction = HostedAnimationTransaction(animation: animation) }
         return content.hostedPresentation(at: child)
     }
 }
@@ -1556,7 +1556,6 @@ extension ModifiedView: HostedView {
                 presentation.hostedTap = { if $0 == count { action() } }
             case .transition(let transition):
                 presentation.transition = transition
-                presentation.transitionAnimation = identity.transactionAnimation
             case .accessibilityHidden(let hidden):
                 presentation.accessibilityHidden = hidden
             case .disabled(let disabled):
@@ -1626,11 +1625,15 @@ extension ModifiedView: HostedView {
 
 extension View {
     func hostedPresentation(at identity: HostedIdentity = HostedIdentity(state: nil)) -> HostedPresentation? {
-        if let leaf = self as? any HostedView { return leaf.presentation(at: identity) }
-        identity.bindProperties(of: self)
-        if let native = self as? any NSViewRepresentable { return native.hostedNativeView(at: identity) }
-        guard Body.self != Never.self else { return nil }
-        return body.hostedPresentation(at: identity.child())
+        var result: HostedPresentation?
+        if let leaf = self as? any HostedView { result = leaf.presentation(at: identity) }
+        else {
+            identity.bindProperties(of: self)
+            if let native = self as? any NSViewRepresentable { result = native.hostedNativeView(at: identity) }
+            else if Body.self != Never.self { result = body.hostedPresentation(at: identity.child()) }
+        }
+        if result?.animationTransaction == nil { result?.animationTransaction = identity.animationTransaction }
+        return result
     }
 }
 

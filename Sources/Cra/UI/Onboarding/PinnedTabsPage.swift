@@ -78,11 +78,7 @@ private struct PinCard: View {
     @State private var hover = false
     var body: some View {
         Button {
-            #if os(macOS)
             withAnimation(.easeOut(duration: 0.12)) { toggle() }
-            #else
-            toggle()
-            #endif
         } label: {
             card
         }

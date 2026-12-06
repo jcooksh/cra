@@ -183,10 +183,52 @@ private func openDropdown(_ rows: [HostedMenuRow], from view: NSButton) {
 }
 
 private final class HostingShapeView: NSView {
-    var shape: HostedShape? { didSet { needsDisplay = true } }
+    private var shape: HostedShape? { didSet { needsDisplay = true } }
+    private var colorTransition: WindowAnimation?
+    private var presentedColor: NSColor?
+    private var presentedLineWidth: CGFloat?
 
     private lazy var gradient = CAGradientLayer()
     private var appliedGradient: HostedLinearGradient?
+
+    @MainActor func update(_ next: HostedShape, animation: Animation?) {
+        let previous = shape
+        shape = next
+        if case .color(let from, let oldStroke) = previous?.paint, case .color(let to, let stroke) = next.paint {
+            let oldWidth = oldStroke?.lineWidth
+            let width = stroke?.lineWidth
+            if from == to, oldWidth == width, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return }
+            if let animation, animation.canPlay(in: self), (oldWidth == nil) == (width == nil) {
+                let startColor = presentedColor ?? from
+                let startWidth = presentedLineWidth ?? oldWidth
+                presentedColor = startColor
+                presentedLineWidth = startWidth
+                colorTransition = WindowAnimation(duration: animation.duration, timing: animation.timing, delay: animation.delayTime,
+                                                  repeats: animation.repeats, autoreverses: animation.autoreverses) {
+                    [weak self] progress, finished in
+                    guard let self else { return }
+                    if finished { self.clearColorTransition() }
+                    else {
+                        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * progress }
+                        self.presentedColor = NSColor(srgbRed: mix(startColor.redComponent, to.redComponent),
+                                                      green: mix(startColor.greenComponent, to.greenComponent),
+                                                      blue: mix(startColor.blueComponent, to.blueComponent),
+                                                      alpha: mix(startColor.alphaComponent, to.alphaComponent))
+                        if let startWidth, let width { self.presentedLineWidth = max(0, mix(startWidth, width)) }
+                    }
+                    self.needsDisplay = true
+                }
+                return
+            }
+        }
+        clearColorTransition()
+    }
+
+    private func clearColorTransition() {
+        colorTransition = nil
+        presentedColor = nil
+        presentedLineWidth = nil
+    }
 
     override var isFlipped: Bool { true }
 
@@ -199,14 +241,16 @@ private final class HostingShapeView: NSView {
         let path = shape.path(bounds).native
         switch shape.paint {
         case .color(let color, let stroke):
+            let color = presentedColor ?? color
             if let stroke {
-                guard stroke.lineWidth.isFinite, stroke.lineWidth > 0 else { return }
+                let lineWidth = presentedLineWidth ?? stroke.lineWidth
+                guard lineWidth.isFinite, lineWidth > 0 else { return }
                 let strokePath = stroke.dash.isEmpty ? path :
                     path.dashedStrokePath(pattern: stroke.dash, phase: stroke.dashPhase, tolerance: 0.05)
                 guard let strokePath else { return }
                 context.saveGState()
                 context.addPath(strokePath)
-                context.setLineWidth(stroke.lineWidth)
+                context.setLineWidth(lineWidth)
                 context.setLineCap(stroke.lineCap)
                 context.setStrokeColor(color.cgColor)
                 context.strokePath()
@@ -334,6 +378,7 @@ private final class HostedMount {
     private weak var geometryWindow: NSWindow?
     private var geometryObserver: UUID?
     private var insertion: (AnyTransition, Animation)?
+    private var layoutAnimation: Animation?
 
     var isPresent: Bool { description != nil }
 
@@ -442,7 +487,11 @@ private final class HostedMount {
         frame.origin.x += description.offset.x
         frame.origin.y -= description.offset.y
         if let view {
-            view.frame = frame
+            let animation = layoutAnimation
+            layoutAnimation = nil
+            if let animation, animation.canPlay(in: view), view.frame != frame {
+                animation.animateView(view) { $0.frame = frame }
+            } else { view.frame = frame }
             if view.bounds.size != unscaled { view.bounds.size = unscaled }
             observeGeometry(in: description.geometryChanged != nil ? view.window : nil)
             if geometryWindow != nil { scheduleGeometry() }
@@ -475,10 +524,12 @@ private final class HostedMount {
         }
     }
 
-    func render(_ description: HostedPresentation?, in parent: NSView, disabled: Bool = false) {
+    func render(_ description: HostedPresentation?, in parent: NSView, disabled: Bool = false,
+                removalAnimation: Animation? = nil) {
+        let animation = description?.animationTransaction?.animation
         if self.description?.structuralPath != description?.structuralPath ||
             self.description?.id != description?.id {
-            unmount(removingWith: description?.transitionAnimation)
+            unmount(removingWith: description == nil ? removalAnimation : animation)
         }
         let previousView = view
         self.description = description
@@ -567,12 +618,14 @@ private final class HostedMount {
         case .divider:
             mount(view as? HostingDivider ?? HostingDivider(), in: parent)
         case .overlay(let base, let accessory, let alignment):
-            renderLayered(base, accessory: accessory, behind: false, alignment: alignment, parent: parent, disabled: isDisabled)
+            renderLayered(base, accessory: accessory, behind: false, alignment: alignment, parent: parent,
+                          disabled: isDisabled, animation: animation)
         case .background(let base, let accessory):
-            renderLayered(base, accessory: accessory, behind: true, alignment: .center, parent: parent, disabled: isDisabled)
+            renderLayered(base, accessory: accessory, behind: true, alignment: .center, parent: parent,
+                          disabled: isDisabled, animation: animation)
         case .shape(let shape):
             let view = self.view as? HostingShapeView ?? HostingShapeView()
-            view.shape = shape
+            MainActor.assumeIsolated { view.update(shape, animation: animation) }
             mount(view, in: parent)
         case .shadow(let color, let radius, let offset):
             let view = self.view as? HostingShadowView ?? HostingShadowView()
@@ -594,15 +647,15 @@ private final class HostedMount {
         case .section(let title, let child):
             let header = HostedChild(position: .ordinal(0), description: HostedPresentation(content: .text(Text(title))))
             let content = HostedChild(position: .ordinal(1), description: child)
-            renderStack(.vertical(.leading, 8), children: [header, content], parent: parent, disabled: isDisabled)
+            renderStack(.vertical(.leading, 8), children: [header, content], parent: parent, disabled: isDisabled, animation: animation)
         case .button(let label, let checked, let action):
             let view = configureButton(label, checked: checked, disabled: isDisabled)
             buttonTarget.invoke = action
             mount(view, in: parent)
         case .stack(let stack, let children):
-            renderStack(stack, children: children, parent: parent, disabled: isDisabled)
+            renderStack(stack, children: children, parent: parent, disabled: isDisabled, animation: animation)
         case .list(let children), .group(let children):
-            renderStack(.vertical(.center, 8), children: children, parent: parent, disabled: isDisabled)
+            renderStack(.vertical(.center, 8), children: children, parent: parent, disabled: isDisabled, animation: animation)
         case .spacer, nil:
             mount(nil, in: parent)
         }
@@ -652,10 +705,18 @@ private final class HostedMount {
         } else {
             view?.hostedTap = nil
         }
-        if previousView !== view, let effect = description?.transition, let animation = description?.transitionAnimation {
-            insertion = (effect, animation)
+        if let view {
+            let opacity = description?.opacity ?? 1
+            if let animation, animation.canPlay(in: view) {
+                if previousView === view {
+                    layoutAnimation = animation
+                    animation.animateView(view) { $0.alphaValue = opacity }
+                } else {
+                    insertion = (description?.transition ?? .opacity, animation)
+                    view.alphaValue = opacity
+                }
+            } else { view.alphaValue = opacity }
         }
-        view?.alphaValue = description?.opacity ?? 1
     }
 
     private func mountDropdown(_ label: HostedButtonLabel, rows: [HostedMenuRow], in parent: NSView, disabled: Bool) {
@@ -727,33 +788,34 @@ private final class HostedMount {
     }
 
     private func renderLayered(_ content: HostedPresentation?, accessory: HostedPresentation?, behind: Bool, alignment: Alignment,
-                               parent: NSView, disabled: Bool) {
+                               parent: NSView, disabled: Bool, animation: Animation?) {
         let view = self.view as? HostingOverlayView ?? HostingOverlayView()
         mount(view, in: parent)
-        view.render(content, accessory: accessory, behind: behind, alignment: alignment, disabled: disabled)
+        view.render(content, accessory: accessory, behind: behind, alignment: alignment, disabled: disabled, animation: animation)
     }
 
-    private func renderStack(_ stack: HostedStack, children: [HostedChild], parent: NSView, disabled: Bool) {
+    private func renderStack(_ stack: HostedStack, children: [HostedChild], parent: NSView, disabled: Bool, animation: Animation?) {
         let view = self.view as? HostingStackView ?? HostingStackView()
         mount(view, in: parent)
-        view.render(stack, children: children, disabled: disabled)
+        view.render(stack, children: children, disabled: disabled, animation: animation)
     }
 
     func unmount(removingWith animation: Animation? = nil) {
         observeGeometry(in: nil)
         insertion = nil
+        layoutAnimation = nil
         let previous = view
         if let hover { previous?.removeTrackingArea(hover.area) }
         hover = nil
         view = nil
         shapeMask = nil
         guard let previous else { return }
-        if let effect = description?.transition, let animation, animation.duration.isFinite, animation.duration > 0,
-           previous.window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if let animation, animation.canPlay(in: previous) {
+            let effect = description?.transition ?? .opacity
             previous.participatesInHitTesting = false
             previous.accessibilityHiddenFromTree = true
             MainActor.assumeIsolated { effect.apply(to: previous, animation: animation, inserting: false) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + animation.duration) { [weak previous] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + animation.delayTime + animation.duration) { [weak previous] in
                 (previous as? HostingMountContainer)?.unmountHostedChildren()
                 previous?.removeFromSuperview()
             }
@@ -816,11 +878,12 @@ private final class HostingOverlayView: NSView, HostingMountContainer {
     private var drawsBehind = false
     private var alignment = Alignment.center
 
-    func render(_ content: HostedPresentation?, accessory: HostedPresentation?, behind: Bool, alignment: Alignment, disabled: Bool) {
+    func render(_ content: HostedPresentation?, accessory: HostedPresentation?, behind: Bool, alignment: Alignment,
+                disabled: Bool, animation: Animation?) {
         drawsBehind = behind
         self.alignment = alignment
         base.render(content, in: self, disabled: disabled)
-        overlay.render(accessory, in: self, disabled: disabled)
+        overlay.render(accessory, in: self, disabled: disabled, removalAnimation: animation)
         let front = behind ? base.view : overlay.view
         if let front, subviews.last !== front { addSubview(front) }
         needsLayout = true
@@ -874,7 +937,9 @@ private final class HostingScrollDocument: NSView {
 private final class HostingScrollView: NSScrollView, HostedScrollTarget, HostingMountContainer {
     private let document = HostingScrollDocument(frame: .zero)
     private let mounted = HostedMount()
-    private var requestedTarget: (id: AnyHashable, anchor: UnitPoint?)?
+    private var requestedTarget: (id: AnyHashable, anchor: UnitPoint?, animation: Animation?)?
+    private var scrollAnimation: WindowAnimation?
+    private var expectedScrollOrigin: NSPoint?
     var axes: Axis.Set = .vertical
 
     override init(frame: NSRect) {
@@ -920,7 +985,7 @@ private final class HostingScrollView: NSScrollView, HostedScrollTarget, Hosting
     }
 
     @MainActor func scroll(to id: AnyHashable, anchor: UnitPoint?) {
-        requestedTarget = (id, anchor)
+        requestedTarget = (id, anchor, HostedAnimationTransaction.current?.animation)
         needsLayout = true
         layoutSubtreeIfNeeded()
     }
@@ -948,7 +1013,32 @@ private final class HostingScrollView: NSScrollView, HostedScrollTarget, Hosting
         } else if target.maxY > visible.maxY {
             origin.y = target.maxY - visible.height
         }
-        contentView.scroll(to: origin)
+        let start = contentView.bounds.origin
+        let targetOrigin = contentView.constrainBoundsRect(NSRect(origin: origin, size: contentView.bounds.size)).origin
+        scrollAnimation = nil
+        expectedScrollOrigin = nil
+        guard start != targetOrigin, let animation = requestedTarget.animation, animation.canPlay(in: self) else {
+            contentView.scroll(to: targetOrigin)
+            return
+        }
+        expectedScrollOrigin = start
+        MainActor.assumeIsolated {
+            scrollAnimation = WindowAnimation(duration: animation.duration, timing: animation.timing, delay: animation.delayTime) {
+                [weak self] progress, finished in
+                guard let self else { return }
+                guard self.contentView.bounds.origin == self.expectedScrollOrigin else {
+                    self.scrollAnimation = nil
+                    self.expectedScrollOrigin = nil
+                    return
+                }
+                let finish = finished || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                let point = finish ? targetOrigin : CGPoint(x: start.x + (targetOrigin.x - start.x) * progress,
+                                                            y: start.y + (targetOrigin.y - start.y) * progress)
+                self.contentView.scroll(to: point)
+                self.expectedScrollOrigin = finish ? nil : self.contentView.bounds.origin
+                if finish { self.scrollAnimation = nil }
+            }
+        }
     }
 }
 
@@ -957,7 +1047,7 @@ private final class HostingStackView: NSView, HostingMountContainer {
     private var children: [HostedMount] = []
     private var mounts: [HostedPosition: HostedMount] = [:]
 
-    func render(_ stack: HostedStack, children descriptions: [HostedChild], disabled: Bool) {
+    func render(_ stack: HostedStack, children descriptions: [HostedChild], disabled: Bool, animation: Animation?) {
         self.stack = stack
         var next: [HostedPosition: HostedMount] = [:]
         children = descriptions.map { child in
@@ -966,7 +1056,7 @@ private final class HostingStackView: NSView, HostingMountContainer {
             next[child.position] = mount
             return mount
         }
-        for obsolete in mounts.values { obsolete.render(nil, in: self) }
+        for obsolete in mounts.values { obsolete.render(nil, in: self, removalAnimation: animation) }
         mounts = next
         let arranged = children.compactMap(\.view)
         if !zip(arranged, subviews).allSatisfy({ $0 === $1 }) {
@@ -1325,11 +1415,11 @@ open class NSHostingView<Content: View>: NSView, HostingGeometryRoot {
         }
     }
 
-    private func render() {
-        effectiveAppearance.performAsCurrentDrawingAppearance { renderContent() }
+    private func render(transaction: HostedAnimationTransaction? = HostedAnimationTransaction.current) {
+        effectiveAppearance.performAsCurrentDrawingAppearance { renderContent(transaction: transaction) }
     }
 
-    private func renderContent() {
+    private func renderContent(transaction: HostedAnimationTransaction?) {
         state.beginUpdate()
         renderGeneration += 1
         let generation = renderGeneration
@@ -1344,16 +1434,18 @@ open class NSHostingView<Content: View>: NSView, HostingGeometryRoot {
             parent.endSheet(sheet)
         }
         withObservationTracking {
-            let description = rootView.hostedPresentation(at: HostedIdentity(state: state, environment: environment))
+            let description = rootView.hostedPresentation(at: HostedIdentity(state: state, environment: environment,
+                                                                              animationTransaction: transaction))
             state.finishUpdate()
             state.updateSubscriptions(attached: window != nil)
             mounted.render(description, in: self)
         } onChange: { [weak self] in
             // Observation fires before mutation. Rebuild after it completes,
             // and ignore notifications belonging to a replaced root value.
+            let transaction = HostedAnimationTransaction.current
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.renderGeneration == generation else { return }
-                self.render()
+                self.render(transaction: transaction)
             }
         }
         needsLayout = true

@@ -18,12 +18,22 @@ public final class CAMediaTimingFunction: Sendable {
     private let y1: Double
     private let x2: Double
     private let y2: Double
+    private let curve: (@Sendable (Double) -> Double)?
 
     public init(controlPoints x1: Float, _ y1: Float, _ x2: Float, _ y2: Float) {
         self.x1 = Double(x1)
         self.y1 = Double(y1)
         self.x2 = Double(x2)
         self.y2 = Double(y2)
+        curve = nil
+    }
+
+    init(curve: @escaping @Sendable (Double) -> Double) {
+        x1 = 0
+        y1 = 0
+        x2 = 1
+        y2 = 1
+        self.curve = curve
     }
 
     public convenience init(name: CAMediaTimingFunctionName) {
@@ -39,6 +49,7 @@ public final class CAMediaTimingFunction: Sendable {
     func progress(at fraction: Double) -> Double {
         if fraction <= 0 { return 0 }
         if fraction >= 1 { return 1 }
+        if let curve { return curve(fraction) }
         var lower = 0.0
         var upper = 1.0
         // Invert the time axis before measuring the distance along the curve.
@@ -56,20 +67,23 @@ public final class CAMediaTimingFunction: Sendable {
     }
 }
 
-final class WindowAnimation {
+@_spi(WindowsHosting) public final class WindowAnimation {
     private let timer = DispatchSource.makeTimerSource(queue: .main)
 
-    @MainActor init(duration: CFTimeInterval, timing: CAMediaTimingFunction?,
-                    update: @escaping @MainActor (CGFloat, Bool) -> Void) {
-        let began = CACurrentMediaTime()
+    @MainActor public init(duration: CFTimeInterval, timing: CAMediaTimingFunction?, delay: CFTimeInterval = 0,
+                           repeats: Bool = false, autoreverses: Bool = false,
+                           update: @escaping @MainActor (CGFloat, Bool) -> Void) {
+        let began = CACurrentMediaTime() + delay
         timer.schedule(deadline: .now() + .milliseconds(16), repeating: .milliseconds(16), leeway: .milliseconds(1))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             MainActor.assumeIsolated {
-                let elapsed = min(1, max(0, (CACurrentMediaTime() - began) / duration))
-                let finished = elapsed == 1
+                let elapsed = max(0, (CACurrentMediaTime() - began) / duration)
+                let finished = !repeats && elapsed >= 1
+                let position = repeats ? elapsed.truncatingRemainder(dividingBy: autoreverses ? 2 : 1) : min(1, elapsed)
+                let progress = position > 1 ? 2 - position : position
                 if finished { self.timer.cancel() }
-                update(CGFloat(timing?.progress(at: elapsed) ?? elapsed), finished)
+                update(CGFloat(timing?.progress(at: progress) ?? progress), finished)
             }
         }
         timer.resume()

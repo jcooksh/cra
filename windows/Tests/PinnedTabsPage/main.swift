@@ -63,6 +63,12 @@ private final class GridChecks: NSApplicationDelegate {
         let corner = first.convert(NSPoint(x: first.bounds.minX + 1, y: first.bounds.minY + 1), to: nil)
         let missesCorner = window.contentView?.hitTest(corner) !== first
         guard click(first, hwnd: hwnd) else { return fail("the first original pin card receives a native pointer click") }
+        sampleSelectionFade(on: first, attempt: 0) { sawIntermediate in
+            let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            self.expect(sawIntermediate != reduced,
+                        reduced ? "the original pin selection honors Windows reduced motion" :
+                                  "the original pin selection fades through intermediate opacity")
+        }
         later {
             self.expect(missesCorner && self.button("Site 1")?.accessibilityValue() as? String == "Selected" &&
                         self.button("Skip") == nil && self.button("Pin 1") != nil,
@@ -100,6 +106,22 @@ private final class GridChecks: NSApplicationDelegate {
                         self.finish()
                     }
                 }
+            }
+        }
+    }
+
+    private func sampleSelectionFade(on card: NSView, attempt: Int,
+                                     then complete: @escaping @MainActor (Bool) -> Void) {
+        func activeFade(_ view: NSView) -> Bool {
+            if let layer = view.layer, layer.animation(forKey: "SwiftUI.transition.opacity") != nil,
+               let opacity = layer.presentation()?.opacity, opacity > 0.02 && opacity < 0.98 { return true }
+            return view.subviews.contains(where: activeFade)
+        }
+        if activeFade(card) { complete(true) }
+        else if attempt >= 15 { complete(false) }
+        else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(9)) {
+                self.sampleSelectionFade(on: card, attempt: attempt + 1, then: complete)
             }
         }
     }
@@ -204,7 +226,7 @@ private final class GridChecks: NSApplicationDelegate {
 
     private func finish() {
         if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
-        let passed = evidence.count == 5 && evidence.allSatisfy { $0.hasPrefix("PASS ") }
+        let passed = evidence.count == 6 && evidence.allSatisfy { $0.hasPrefix("PASS ") }
         if passed { evidence.append("PASS framework integration finished") }
         let output = evidence.joined(separator: "\n") + "\n"
         print(output)

@@ -522,6 +522,9 @@ public final class NSAnimationContext {
     public var duration: TimeInterval = 0.25
     public var timingFunction: CAMediaTimingFunction?
     public var allowsImplicitAnimation = false
+    @_spi(WindowsHosting) public var animationDelay: TimeInterval = 0
+    @_spi(WindowsHosting) public var repeatsAnimation = false
+    @_spi(WindowsHosting) public var autoreversesAnimation = false
     private var usingAnimator = false
 
     static var active: NSAnimationContext? {
@@ -535,6 +538,9 @@ public final class NSAnimationContext {
             context.duration = previous.duration
             context.timingFunction = previous.timingFunction
             context.allowsImplicitAnimation = previous.allowsImplicitAnimation
+            context.animationDelay = previous.animationDelay
+            context.repeatsAnimation = previous.repeatsAnimation
+            context.autoreversesAnimation = previous.autoreversesAnimation
         }
         Thread.current.threadDictionary[threadKey] = context
         CATransaction.begin()

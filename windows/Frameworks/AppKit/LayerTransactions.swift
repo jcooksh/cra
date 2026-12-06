@@ -117,11 +117,15 @@ public final class CATransaction {
         let duration = viewContext?.duration ?? scope.duration
         guard duration.isFinite, duration > 0 else { return nil }
         let timing = viewContext?.timingFunction ?? scope.timing ?? CAMediaTimingFunction(name: .default)
+        let delay = viewContext?.animationDelay ?? 0
+        let repeats = viewContext?.repeatsAnimation ?? false
+        let autoreverses = viewContext?.autoreversesAnimation ?? false
         let transition = LayerTransition(value: from, groups: completionGroups(for: scope))
         scope.batch.starts.append { [weak transition] in
             guard let transition else { return }
             MainActor.assumeIsolated {
-                transition.timer = WindowAnimation(duration: duration, timing: timing) { [weak transition] progress, finished in
+                transition.timer = WindowAnimation(duration: duration, timing: timing, delay: delay,
+                                                   repeats: repeats, autoreverses: autoreverses) { [weak transition] progress, finished in
                     guard let transition else { return }
                     transition.value = finished ? to : interpolate(from, to, progress)
                     if finished { transition.finish() }

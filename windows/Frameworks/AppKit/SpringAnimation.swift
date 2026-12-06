@@ -25,6 +25,11 @@ public final class CASpringAnimation: CABasicAnimation {
         response.map { response in { time in 1 - response.error(time) } }
     }
 
+    @_spi(WindowsHosting) public func timingFunction(duration: TimeInterval) -> CAMediaTimingFunction? {
+        guard let response else { return nil }
+        return CAMediaTimingFunction { fraction in 1 - response.error(fraction * duration) }
+    }
+
     private var response: Response? {
         guard mass > 0, stiffness > 0, damping > 0 else { return nil }
         let frequency = sqrt(stiffness / mass)
@@ -52,9 +57,9 @@ public final class CASpringAnimation: CABasicAnimation {
                         envelope: { t in abs(a) * exp(slow * t) + abs(1 - a) * exp(fast * t) })
     }
 
-    private struct Response {
+    private struct Response: Sendable {
         let frequency: Double
-        let error: (Double) -> Double
-        let envelope: (Double) -> Double
+        let error: @Sendable (Double) -> Double
+        let envelope: @Sendable (Double) -> Double
     }
 }
