@@ -366,15 +366,11 @@ private final class MediaPreviewPanel: NSView {
             picture.isHidden = false
             let image = NSImage(contentsOf: url)
             picture.image = image
-            #if os(Windows)
-            mediaSize = image?.size ?? NSSize(width: 4, height: 3)
-            #else
             if let rep = image?.representations.first, rep.pixelsWide > 0 {
                 mediaSize = NSSize(width: rep.pixelsWide, height: rep.pixelsHigh)
             } else {
                 mediaSize = image?.size ?? NSSize(width: 4, height: 3)
             }
-            #endif
             setBackdrop(image)
         }
         needsLayout = true
