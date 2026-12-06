@@ -180,8 +180,15 @@ public final class NSGraphicsContext {
         return extent
     }
 
+    /// Draws the subtree into a crop in the destination's point space. The transform
+    /// maps window coordinates to that space, which lets a cache use view coordinates.
     static func renderViewBitmap(_ view: NSView, in source: CGRect, scale: CGFloat,
-                                 includesOwnOpacity: Bool = true) -> CGImage? {
+                                 windowTransform: CGAffineTransform = .identity,
+                                 includesOwnOpacity: Bool = true,
+                                 drawControl: (@MainActor (NSView, CGContext, CGFloat) -> Void)? = nil) -> CGImage? {
+        let determinant = windowTransform.a * windowTransform.d - windowTransform.b * windowTransform.c
+        guard determinant.isFinite, determinant != 0 else { return nil }
+        let visible = source.applying(windowTransform.inverted())
         guard let size = LayerRasterSize(source.size, transform: CGAffineTransform(scaleX: scale, y: scale)),
               let context = CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: 8,
                                       bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
@@ -190,6 +197,8 @@ public final class NSGraphicsContext {
         let yScale = CGFloat(size.height) / source.height
         context.scaleBy(x: xScale, y: yScale)
         context.translateBy(x: -source.minX, y: -source.minY)
+        context.clip(to: source)
+        context.concatenate(windowTransform)
 
         func paint(_ clip: CGRect, relativeTo view: NSView, _ draw: (CGAffineTransform) -> Void) {
             guard let transform = view.backingGeometry()?.transform, !clip.isEmpty else { return }
@@ -201,7 +210,7 @@ public final class NSGraphicsContext {
         }
 
         MainActor.assumeIsolated {
-            view.render(clip: source, opacity: 1, includesOwnOpacity: includesOwnOpacity, drawLayer: { layer in
+            view.render(clip: visible, opacity: 1, includesOwnOpacity: includesOwnOpacity, drawLayer: { layer in
                 context.saveGState()
                 context.clip(to: layer.clip)
                 context.setAlpha(layer.opacity)
@@ -220,6 +229,8 @@ public final class NSGraphicsContext {
                 paint(clip, relativeTo: item) { transform in
                     paintViewContent(item, dirty: clip.applying(transform.inverted()), opacity: opacity,
                                      scale: max(xScale, yScale), in: context)
+                    context.setAlpha(opacity)
+                    drawControl?(item, context, max(xScale, yScale))
                 }
             }, drawMaterial: { item, rect, clip, opacity in
                 guard let material = item as? NSVisualEffectView else { return }
