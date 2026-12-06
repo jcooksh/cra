@@ -489,6 +489,11 @@ if ($IncludeTranslatedControls) {
     & $swift @common -whole-module-optimization -emit-executable -module-name CraWindowShadowAndHapticsTests `
         -o $shadowProof $shadowTest @objects @frameworkObjects @system
     Copy-CraSwiftRuntime $swift $shadowProof $appOutput
+    $appKitShadowTest = Join-Path $PSScriptRoot 'Tests/AppKitShadows/main.swift'
+    $appKitShadowProof = Join-Path $appOutput 'CraAppKitShadowTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraAppKitShadowTests `
+        -o $appKitShadowProof $appKitShadowTest @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $appKitShadowProof $appOutput
     Write-Host "Built $shadowProof for native window shadows and input haptics."
 
     $geometryTest = Join-Path $PSScriptRoot 'Tests/WindowGeometry/main.swift'

@@ -215,8 +215,31 @@ open class NSView: NSResponder {
                 if let self { self.setNeedsDisplay(self.bounds) }
             }
             layer?.frame = bounds
+            if backingShadow != nil { updateBackingShadow() }
             setNeedsDisplay(bounds)
         }
+    }
+    private var backingShadow: NSShadow?
+
+    open var shadow: NSShadow? {
+        get { backingShadow }
+        set {
+            guard backingShadow !== newValue else { return }
+            backingShadow?.changed = nil
+            backingShadow = newValue?.copy() as? NSShadow
+            backingShadow?.changed = { [weak self] in self?.updateBackingShadow() }
+            updateBackingShadow()
+        }
+    }
+
+    private func updateBackingShadow() {
+        if let shadow = backingShadow {
+            layer?.shadowColor = shadow.shadowColor?.cgColor
+            layer?.shadowOffset = shadow.shadowOffset
+            layer?.shadowRadius = shadow.shadowBlurRadius
+        }
+        layer?.shadowOpacity = backingShadow == nil ? 0 : 1
+        setNeedsDisplay(bounds)
     }
     public var alphaValue: CGFloat {
         get { alpha }
@@ -756,18 +779,21 @@ open class NSView: NSResponder {
         setNeedsDisplay(bounds)
     }
 
-    func render(clip: NSRect, opacity: CGFloat,
+    func render(clip: NSRect, opacity: CGFloat, includesOwnOpacity: Bool = true,
                 drawLayer: (NSViewLayerSnapshot) -> Void,
                 drawBacking: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                 drawControl: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
                 drawView: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                 drawMaterial: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
+                drawShadow: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                 drawSublayer: ((NSView, CALayer, NSRect, CGFloat) -> Void)? = nil,
                 pushLayerMask: ((NSView, CALayer) -> Int32?)? = nil,
                 pushBoundsClip: ((NSView) -> Int32?)? = nil,
                 popLayerMask: ((Int32) -> Void)? = nil) {
         guard !isHidden, !clip.isEmpty else { return }
-        let opacity = opacity * (alphaTransition?.value ?? alpha) * CGFloat(layer?.presentationOpacity ?? 1)
+        let opacity = includesOwnOpacity
+            ? opacity * (alphaTransition?.value ?? alpha) * CGFloat(layer?.presentationOpacity ?? 1)
+            : opacity
         let usesPresentation = drawBacking != nil || drawControl != nil
         let geometry = usesPresentation ? backingGeometry(includesLayerTransforms: drawBacking != nil) : nil
         if usesPresentation && geometry == nil { return }
@@ -779,6 +805,7 @@ open class NSView: NSResponder {
         let rect = visualRect(layoutBounds)
         let intersection = rect.intersection(clip)
         let layer = self.layer
+        if shadow != nil, opacity > 0 { drawShadow?(self, clip, opacity) }
         func sublayerClip(_ sublayer: CALayer) -> CGRect {
             guard layer?.masksToBounds != true, !clipsToBounds else { return intersection }
             let castsShadow = sublayer.hasShadowInTree
@@ -830,7 +857,7 @@ open class NSView: NSResponder {
             for child in subviews {
                 child.render(clip: childClip, opacity: opacity, drawLayer: drawLayer, drawBacking: drawBacking,
                              drawControl: drawControl, drawView: drawView, drawMaterial: drawMaterial,
-                             drawSublayer: drawSublayer, pushLayerMask: pushLayerMask,
+                             drawShadow: drawShadow, drawSublayer: drawSublayer, pushLayerMask: pushLayerMask,
                              pushBoundsClip: pushBoundsClip, popLayerMask: popLayerMask)
             }
             for sublayer in layer?.orderedSublayers ?? [] where sublayer.zPosition >= 0 {

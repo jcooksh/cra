@@ -8,13 +8,18 @@ struct LayerShadowStyle: Equatable {
 
     init?(_ layer: CALayer) {
         guard layer.shadowOpacity.isFinite, layer.shadowOpacity > 0,
-              let color = layer.shadowColor, color.alpha > 0,
-              layer.shadowRadius.isFinite, layer.shadowOffset.width.isFinite,
-              layer.shadowOffset.height.isFinite else { return nil }
-        self.color = CGColor(red: color.red, green: color.green, blue: color.blue,
-                             alpha: color.alpha * CGFloat(min(1, layer.shadowOpacity)))
-        offset = layer.shadowOffset
-        radius = max(0, layer.shadowRadius)
+              let color = layer.shadowColor else { return nil }
+        self.init(color: CGColor(red: color.red, green: color.green, blue: color.blue,
+                                 alpha: color.alpha * CGFloat(min(1, layer.shadowOpacity))),
+                  offset: layer.shadowOffset, radius: layer.shadowRadius)
+    }
+
+    init?(color: CGColor?, offset: CGSize, radius: CGFloat) {
+        guard let color, color.alpha > 0, offset.width.isFinite, offset.height.isFinite,
+              radius.isFinite else { return nil }
+        self.color = color
+        self.offset = offset
+        self.radius = max(0, radius)
     }
 
     func projection(of source: CGRect) -> CGRect {

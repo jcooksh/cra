@@ -1074,7 +1074,9 @@ open class NSWindow: NSResponder {
             NSGraphicsContext.paintBacking(view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
         }, views: { view, clip, opacity in
             NSGraphicsContext.paint(view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
-        }, materials: materials, sublayers: { view, layer, clip, opacity in
+        }, materials: materials, shadows: { view, clip, opacity in
+            NSGraphicsContext.paintShadow(of: view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
+        }, sublayers: { view, layer, clip, opacity in
             NSGraphicsContext.paint(layer, of: view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
         }, pushMask: { view, mask in
             NSGraphicsContext.pushMask(mask, of: view, in: dc, windowHeight: windowHeight, scale: scale)
@@ -1102,6 +1104,7 @@ open class NSWindow: NSResponder {
                         controls: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
                         views: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                         materials: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
+                        shadows: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                         sublayers: ((NSView, CALayer, NSRect, CGFloat) -> Void)? = nil,
                         pushMask: ((NSView, CALayer) -> Int32?)? = nil,
                         pushBounds: ((NSView) -> Int32?)? = nil,
@@ -1111,7 +1114,7 @@ open class NSWindow: NSResponder {
         updatePlatformPresentation()
         let clip = frame.isEmpty ? content.convert(content.bounds, to: nil) : NSRect(origin: .zero, size: frame.size)
         content.render(clip: clip, opacity: 1, drawLayer: draw, drawBacking: backing,
-                       drawControl: controls, drawView: views, drawMaterial: materials,
+                       drawControl: controls, drawView: views, drawMaterial: materials, drawShadow: shadows,
                        drawSublayer: sublayers, pushLayerMask: pushMask, pushBoundsClip: pushBounds, popLayerMask: popMask)
     }
 }
