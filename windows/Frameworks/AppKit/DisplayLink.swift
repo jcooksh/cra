@@ -43,6 +43,7 @@ public struct DisplayLinkSelector {
     }
 
     private weak var view: NSView?
+    private weak var window: NSWindow?
     private weak var target: AnyObject?
     private let selector: DisplayLinkSelector
     private weak var registration: CallbackOwner?
@@ -50,15 +51,23 @@ public struct DisplayLinkSelector {
     public private(set) var timestamp: TimeInterval = 0
     public private(set) var targetTimestamp: TimeInterval = 0
 
+    private var attachedWindow: NSWindow? { window ?? view?.window }
+
     fileprivate init(view: NSView, target: AnyObject, selector: DisplayLinkSelector) {
         self.view = view
         self.target = target
         self.selector = selector
     }
 
+    fileprivate init(window: NSWindow, target: AnyObject, selector: DisplayLinkSelector) {
+        self.window = window
+        self.target = target
+        self.selector = selector
+    }
+
     public func add(to runLoop: RunLoop, forMode mode: RunLoop.Mode) {
         guard !invalidated, registration == nil, runLoop === RunLoop.main, mode == .common || mode == .default,
-              let handle = view?.window?.displayHandle else { return }
+              let handle = attachedWindow?.displayHandle else { return }
         let owner = CallbackOwner(self)
         let context = Unmanaged.passRetained(owner)
         guard let native = craDisplayLinkStart(handle, { context, now, target in
@@ -92,7 +101,7 @@ public struct DisplayLinkSelector {
     }
 
     private func tick(now: TimeInterval, target next: TimeInterval) {
-        guard !invalidated, let window = view?.window, window.displayHandle != nil,
+        guard !invalidated, let window = attachedWindow, window.displayHandle != nil,
               let target else {
             invalidate()
             return
@@ -106,6 +115,12 @@ public struct DisplayLinkSelector {
 public extension NSView {
     @MainActor func displayLink(target: AnyObject, selector: DisplayLinkSelector) -> CADisplayLink {
         CADisplayLink(view: self, target: target, selector: selector)
+    }
+}
+
+public extension NSWindow {
+    func displayLink(target: AnyObject, selector: DisplayLinkSelector) -> CADisplayLink {
+        CADisplayLink(window: self, target: target, selector: selector)
     }
 }
 #endif

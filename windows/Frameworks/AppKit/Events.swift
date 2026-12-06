@@ -210,10 +210,10 @@ public final class NSEvent {
         self.momentumPhase = momentumPhase
     }
 
-    @MainActor public static func keyEvent(with type: EventType, location: NSPoint, modifierFlags: ModifierFlags,
-                                          timestamp: TimeInterval, windowNumber: Int, context: NSGraphicsContext?,
-                                          characters: String, charactersIgnoringModifiers: String, isARepeat: Bool,
-                                          keyCode: UInt16) -> NSEvent? {
+    public static func keyEvent(with type: EventType, location: NSPoint, modifierFlags: ModifierFlags,
+                                timestamp: TimeInterval, windowNumber: Int, context: NSGraphicsContext?,
+                                characters: String, charactersIgnoringModifiers: String, isARepeat: Bool,
+                                keyCode: UInt16) -> NSEvent? {
         guard type == .keyDown || type == .keyUp || type == .flagsChanged else { return nil }
         let window = NSApplication.shared.window(withWindowNumber: windowNumber)
         guard windowNumber == 0 || window != nil else { return nil }

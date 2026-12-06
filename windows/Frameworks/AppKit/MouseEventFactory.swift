@@ -7,7 +7,6 @@ public extension NSEvent {
     @MainActor
     static func filterHostedMouseEvent(_ event: NSEvent) -> NSEvent? { filterLocal(event) }
 
-    @MainActor
     static func enterExitEvent(with type: EventType, location: NSPoint, modifierFlags: ModifierFlags,
                                timestamp: TimeInterval, windowNumber: Int, context: NSGraphicsContext?,
                                eventNumber: Int, trackingNumber: Int, userData: UnsafeMutableRawPointer?) -> NSEvent? {
@@ -18,7 +17,6 @@ public extension NSEvent {
                        timestamp: timestamp, eventNumber: eventNumber, trackingNumber: trackingNumber, userData: userData)
     }
 
-    @MainActor
     static func mouseEvent(with type: EventType, location: NSPoint, modifierFlags: ModifierFlags,
                            timestamp: TimeInterval, windowNumber: Int, context: NSGraphicsContext?,
                            eventNumber: Int, clickCount: Int, pressure: Float, buttonNumber: Int? = nil) -> NSEvent? {

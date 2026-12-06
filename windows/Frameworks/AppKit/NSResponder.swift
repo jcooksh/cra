@@ -8,6 +8,35 @@ open class NSResponder: NSObject {
     @MainActor open func acceptsAction(named name: String) -> Bool { false }
     @MainActor open func performAction(named name: String, sender: AnyObject?) -> Bool { false }
     @MainActor public func responds(to selector: Selector) -> Bool { selector.canDispatch(to: self, sender: nil) }
+    @discardableResult
+    open func tryToPerform(_ action: Selector, with object: Any?) -> Bool {
+        let sender = object.map { $0 as AnyObject }
+        if action.canDispatch(to: self, sender: sender) {
+            return action.dispatch(to: self, sender: sender)
+        }
+        switch action.name {
+        case "cancelOperation:":
+            cancelOperation(object)
+            return true
+        case "selectAll:":
+            selectAll(object)
+            return true
+        case "insertNewline:":
+            insertNewline(object)
+            return true
+        case "insertNewlineIgnoringFieldEditor:":
+            insertNewlineIgnoringFieldEditor(object)
+            return true
+        case "moveUp:":
+            moveUp(object)
+            return true
+        case "moveDown:":
+            moveDown(object)
+            return true
+        default:
+            return nextResponder?.tryToPerform(action, with: object) ?? false
+        }
+    }
     @MainActor open var nextResponder: NSResponder? { nil }
     @MainActor open var acceptsFirstResponder: Bool { false }
     @MainActor open func becomeFirstResponder() -> Bool { true }
