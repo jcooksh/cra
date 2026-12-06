@@ -138,6 +138,14 @@ public final class NSImage: NSCopying {
         return renderBitmap(size: size, scaleX: 1, scaleY: 1)
     }
 
+    public var isValid: Bool { windowsBitmap?.hasValidWindowsBitmap == true }
+
+    public func layerContents(forContentsScale scale: CGFloat) -> Any? {
+        guard scale.isFinite, scale > 0 else { return nil }
+        let transform = AffineTransform(scaleByX: scale, byY: scale)
+        return cgImage(forProposedRect: nil, context: nil, hints: [.ctm: transform])
+    }
+
     public var tiffRepresentation: Data? {
         guard let bitmap = windowsBitmap, bitmap.hasValidWindowsBitmap else { return nil }
         var bytes: UnsafeMutablePointer<UInt8>?
@@ -593,8 +601,14 @@ public final class NSImage: NSCopying {
 public enum NSImageHintKey: Hashable { case ctm }
 
 extension NSImage: NSPasteboardWriting {
+    private static func firstImage(on pasteboard: NSPasteboard) -> NSImage? {
+        pasteboard.pasteboardItems?.lazy.compactMap(\.image).first
+    }
+
+    public static func canInit(with pasteboard: NSPasteboard) -> Bool { firstImage(on: pasteboard) != nil }
+
     public convenience init?(pasteboard: NSPasteboard) {
-        guard let source = pasteboard.pasteboardItems?.lazy.compactMap(\.image).first,
+        guard let source = Self.firstImage(on: pasteboard),
               let bitmap = source.windowsBitmap else { return nil }
         self.init(cgImage: bitmap, size: source.size)
     }

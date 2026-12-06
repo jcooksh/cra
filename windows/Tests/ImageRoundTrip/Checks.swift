@@ -31,7 +31,7 @@ enum ImageRoundTripChecks {
     struct Result {
         var checks: [String]
         var displayed: NSImage?
-        var passed: Bool { checks.count == 12 && checks.allSatisfy { $0.hasPrefix("PASS ") } }
+        var passed: Bool { checks.count == 14 && checks.allSatisfy { $0.hasPrefix("PASS ") } }
     }
 
     static func exercise() -> Result {
@@ -84,6 +84,26 @@ enum ImageRoundTripChecks {
         check(decoded?.width == width && decoded?.height == height && isNear(pixel(decoded, x: 8, y: 1), green) &&
               isNear(pixel(decoded, x: 2, y: 6), blue),
               "the original favicon and snapshot PNG encoding pattern preserves alpha and row order")
+
+        let board = NSPasteboard(name: .init("Cra image validation \(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.setData(Data([1, 2, 3]), forType: .png)
+        let rejectsInvalid = !NSImage.canInit(with: board) && NSImage(pasteboard: board) == nil
+        if let png { board.setData(png, forType: .png) }
+        check(rejectsInvalid && NSImage.canInit(with: board) && NSImage(pasteboard: board)?.isValid == true &&
+              !NSImage(size: image.size).isValid,
+              "Easel's paste validation distinguishes a decodable image from empty or corrupt data")
+
+        let drawn = NSImage(size: image.size, flipped: false) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+            context.fill(rect)
+            return true
+        }
+        let layerRaster = drawn.layerContents(forContentsScale: 2) as? CGImage
+        check(layerRaster?.width == width && layerRaster?.height == height &&
+              isNear(pixel(layerRaster, x: 2, y: 1), red) && drawn.layerContents(forContentsScale: .nan) == nil,
+              "layer image content rasterizes original drawings at the requested display scale")
 
         let pngSource = png.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
         let decodedFrame = pngSource.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
@@ -165,7 +185,9 @@ enum ImageRoundTripChecks {
             return icon.representations.map(\.pixelsWide) == [12, 24] &&
                 icon.representations.allSatisfy { $0.size == NSSize(width: 12, height: 8) } &&
                 icon.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width == 12 &&
-                icon.cgImage(forProposedRect: nil, context: nil, hints: [.ctm: retina])?.width == 24
+                icon.cgImage(forProposedRect: nil, context: nil, hints: [.ctm: retina])?.width == 24 &&
+                (icon.layerContents(forContentsScale: 1) as? CGImage)?.width == 12 &&
+                (icon.layerContents(forContentsScale: 2) as? CGImage)?.width == 24
         } catch {
             return false
         }
