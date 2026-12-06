@@ -742,6 +742,8 @@ final class HostingStateContext {
     private var visibleAppearances: Set<[HostedPosition]> = []
     private var appearances: [([HostedPosition], () -> Void)] = []
     private var changes: [() -> Void] = []
+    private let animationLock = NSLock()
+    private var pendingAnimationTransaction: HostedAnimationTransaction?
     private(set) var sheets: [HostedSheetRequest] = []
 
     private var notifications: [[HostedPosition]: (NotificationPublisher, (Notification) -> Void)] = [:]
@@ -769,6 +771,17 @@ final class HostingStateContext {
     func present(_ sheet: HostedSheetRequest) { sheets.append(sheet) }
 
     func afterUpdate(_ action: @escaping () -> Void) { changes.append(action) }
+
+    func recordAnimationTransaction(_ transaction: HostedAnimationTransaction) {
+        animationLock.withLock { pendingAnimationTransaction = transaction }
+    }
+
+    func consumeAnimationTransaction() -> HostedAnimationTransaction? {
+        animationLock.withLock {
+            defer { pendingAnimationTransaction = nil }
+            return pendingAnimationTransaction
+        }
+    }
 
     func reportChanges() {
         let actions = changes
@@ -877,6 +890,7 @@ public struct State<Value> {
     private final class Slot: Observable {
         private let observation = ObservationRegistrar()
         private var storedValue: Value
+        weak var context: HostingStateContext?
 
         init(_ value: Value) { storedValue = value }
 
@@ -886,6 +900,9 @@ public struct State<Value> {
                 return storedValue
             }
             set {
+                // Observation reports the first change in a render pass. An
+                // animated @State write can follow an unanimated hover write.
+                if let transaction = HostedAnimationTransaction.current { context?.recordAnimationTransaction(transaction) }
                 observation.withMutation(of: self, keyPath: \.value) { storedValue = newValue }
             }
         }
@@ -914,6 +931,7 @@ public struct State<Value> {
 extension State: HostedStateProperty {
     func bind(to context: HostingStateContext, key: HostingStateContext.Key) {
         storage.slot = context.retain(storage.slot, at: key)
+        storage.slot.context = context
     }
 }
 
@@ -1375,7 +1393,7 @@ extension OverlayView: HostedView {
         }
         return base.mapGroupMembers { child, position in
             let scoped = position.map { accessory.child($0) } ?? accessory
-            guard let painted = overlay.hostedPresentation(at: scoped) else { return child }
+            let painted = overlay.hostedPresentation(at: scoped)
             var result = HostedPresentation(content: .overlay(child, painted, alignment))
             result.structuralPath = child.structuralPath
             return result

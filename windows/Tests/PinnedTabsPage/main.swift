@@ -62,17 +62,27 @@ private final class GridChecks: NSApplicationDelegate {
 
         let corner = first.convert(NSPoint(x: first.bounds.minX + 1, y: first.bounds.minY + 1), to: nil)
         let missesCorner = window.contentView?.hitTest(corner) !== first
-        guard click(first, hwnd: hwnd) else { return fail("the first original pin card receives a native pointer click") }
-        sampleSelectionFade(on: first, attempt: 0) { sawIntermediate in
-            let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            self.expect(sawIntermediate != reduced,
-                        reduced ? "the original pin selection honors Windows reduced motion" :
-                                  "the original pin selection fades through intermediate opacity")
+        let caption = find(first, as: NSTextField.self, where: { $0.stringValue == "Site 1" })
+        var paintedOpacity: Float?
+        let presentation = window.addPlatformPresentationObserver { [weak self] in
+            guard paintedOpacity == nil, let card = self?.button("Site 1") else { return }
+            paintedOpacity = self?.selectionFadeOpacity(in: card)
+        }
+        guard click(first, hwnd: hwnd) else {
+            window.removePlatformPresentationObserver(presentation)
+            return fail("the first original pin card receives a native pointer click")
         }
         later {
-            self.expect(missesCorner && self.button("Site 1")?.accessibilityValue() as? String == "Selected" &&
-                        self.button("Skip") == nil && self.button("Pin 1") != nil,
-                        "the rounded hit shape excludes its corner and a real click selects the pin")
+            self.window.removePlatformPresentationObserver(presentation)
+            let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            self.expect((paintedOpacity != nil) != reduced,
+                        reduced ? "the original pin selection honors Windows reduced motion" :
+                                  "the original pin selection draws intermediate opacity (\(String(describing: paintedOpacity)))")
+            let selectedCard = self.button("Site 1")
+            let retainedCaption = self.find(selectedCard, as: NSTextField.self, where: { $0.stringValue == "Site 1" })
+            self.expect(missesCorner && selectedCard?.accessibilityValue() as? String == "Selected" &&
+                        caption != nil && retainedCaption === caption && self.button("Skip") == nil && self.button("Pin 1") != nil,
+                        "the rounded hit shape excludes its corner and a real click selects the pin without replacing the existing label")
             guard let scroll = self.find(self.window.contentView, as: NSScrollView.self),
                   let visibleCard = self.button("Site 5"), self.foreground() == hwnd,
                   self.positionMouse(visibleCard, hwnd: hwnd) else {
@@ -110,20 +120,10 @@ private final class GridChecks: NSApplicationDelegate {
         }
     }
 
-    private func sampleSelectionFade(on card: NSView, attempt: Int,
-                                     then complete: @escaping @MainActor (Bool) -> Void) {
-        func activeFade(_ view: NSView) -> Bool {
-            if let layer = view.layer, layer.animation(forKey: "SwiftUI.transition.opacity") != nil,
-               let opacity = layer.presentation()?.opacity, opacity > 0.02 && opacity < 0.98 { return true }
-            return view.subviews.contains(where: activeFade)
-        }
-        if activeFade(card) { complete(true) }
-        else if attempt >= 15 { complete(false) }
-        else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(9)) {
-                self.sampleSelectionFade(on: card, attempt: attempt + 1, then: complete)
-            }
-        }
+    private func selectionFadeOpacity(in view: NSView) -> Float? {
+        if let layer = view.layer, layer.animation(forKey: "SwiftUI.transition.opacity") != nil,
+           let opacity = layer.presentation()?.opacity, opacity > 0 && opacity < 1 { return opacity }
+        return view.subviews.lazy.compactMap { self.selectionFadeOpacity(in: $0) }.first
     }
 
     private func verifyMixedTracks() {

@@ -1420,6 +1420,7 @@ open class NSHostingView<Content: View>: NSView, HostingGeometryRoot {
     }
 
     private func renderContent(transaction: HostedAnimationTransaction?) {
+        let transaction = state.consumeAnimationTransaction() ?? transaction
         state.beginUpdate()
         renderGeneration += 1
         let generation = renderGeneration
