@@ -433,7 +433,7 @@ int32_t craCreateBlurredImage(const uint8_t *pixels, uint32_t width, uint32_t he
 
 namespace {
 int32_t encodeImage(const uint8_t *pixels, uint32_t width, uint32_t height, uint32_t stride,
-                    REFWICPixelFormatGUID pixelFormat, bool jpeg, float quality,
+                    REFWICPixelFormatGUID pixelFormat, REFGUID container, float quality,
                     uint8_t **bytes, uint32_t *size) {
     if (!pixels || !bytes || !size || !bitmapSize(width, height) || stride < width * 4 ||
         stride > std::numeric_limits<UINT>::max() / height) return 0;
@@ -445,7 +445,8 @@ int32_t encodeImage(const uint8_t *pixels, uint32_t width, uint32_t height, uint
     if (FAILED(factory->CreateBitmapFromMemory(width, height, pixelFormat,
                                                stride, stride * height, const_cast<BYTE *>(pixels), &bitmap))) return 0;
 
-    // Encoded PNG uses straight alpha, while JPEG accepts opaque BGR.
+    // PNG and TIFF preserve straight alpha, while JPEG accepts opaque BGR.
+    const bool jpeg = container == GUID_ContainerFormatJpeg;
     const auto requested = jpeg ? GUID_WICPixelFormat24bppBGR : GUID_WICPixelFormat32bppBGRA;
     auto source = convert(factory.Get(), bitmap.Get(), requested);
     if (!source) return 0;
@@ -454,7 +455,7 @@ int32_t encodeImage(const uint8_t *pixels, uint32_t width, uint32_t height, uint
     ComPtr<IWICBitmapFrameEncode> frame;
     ComPtr<IPropertyBag2> options;
     if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) ||
-        FAILED(factory->CreateEncoder(jpeg ? GUID_ContainerFormatJpeg : GUID_ContainerFormatPng, nullptr, &encoder)) ||
+        FAILED(factory->CreateEncoder(container, nullptr, &encoder)) ||
         FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) ||
         FAILED(encoder->CreateNewFrame(&frame, jpeg ? options.GetAddressOf() : nullptr))) return 0;
     if (jpeg) {
@@ -488,14 +489,21 @@ int32_t encodeImage(const uint8_t *pixels, uint32_t width, uint32_t height, uint
 
 int32_t craEncodeImagePNG(const uint8_t *rgba, uint32_t width, uint32_t height, uint32_t stride,
                           uint8_t **bytes, uint32_t *size) {
-    return encodeImage(rgba, width, height, stride, GUID_WICPixelFormat32bppPRGBA, false, 0, bytes, size);
+    return encodeImage(rgba, width, height, stride, GUID_WICPixelFormat32bppPRGBA, GUID_ContainerFormatPng, 0, bytes, size);
 }
 
 int32_t craEncodeImageBGRA(const uint8_t *pixels, uint32_t width, uint32_t height, int32_t jpeg,
                            float quality, uint8_t **bytes, uint32_t *size) {
     if (!bitmapSize(width, height) || !(quality >= 0 && quality <= 1)) return 0;
-    return encodeImage(pixels, width, height, width * 4, GUID_WICPixelFormat32bppPBGRA, jpeg != 0,
+    return encodeImage(pixels, width, height, width * 4, GUID_WICPixelFormat32bppPBGRA,
+                       jpeg ? GUID_ContainerFormatJpeg : GUID_ContainerFormatPng,
                        quality, bytes, size);
+}
+
+int32_t craEncodeImageTIFF(const uint8_t *pixels, uint32_t width, uint32_t height, uint8_t **bytes, uint32_t *size) {
+    if (!bitmapSize(width, height)) return 0;
+    return encodeImage(pixels, width, height, width * 4, GUID_WICPixelFormat32bppPBGRA, GUID_ContainerFormatTiff,
+                       0, bytes, size);
 }
 
 void craFreeImageBuffer(void *buffer) { CoTaskMemFree(buffer); }

@@ -49,6 +49,7 @@ int32_t craDecodeWICFrame(CraWICInput input, uint32_t index, uint32_t maxSide, i
                           CraImagePixels *output, int32_t *hasAlpha);
 int32_t craEncodeImageBGRA(const uint8_t *pixels, uint32_t width, uint32_t height, int32_t jpeg,
                            float quality, uint8_t **bytes, uint32_t *size);
+int32_t craEncodeImageTIFF(const uint8_t *pixels, uint32_t width, uint32_t height, uint8_t **bytes, uint32_t *size);
 void craFreeImageBuffer(void *buffer);
 
 #ifdef __cplusplus

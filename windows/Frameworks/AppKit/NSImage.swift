@@ -97,6 +97,18 @@ public final class NSImage: NSCopying {
         return renderBitmap(size: size, scaleX: 1, scaleY: 1)
     }
 
+    public var tiffRepresentation: Data? {
+        guard let bitmap = windowsBitmap, bitmap.hasValidWindowsBitmap else { return nil }
+        var bytes: UnsafeMutablePointer<UInt8>?
+        var length: UInt32 = 0
+        let encoded = bitmap.windowsBGRA.withUnsafeBytes {
+            craEncodeImageTIFF($0.bindMemory(to: UInt8.self).baseAddress, UInt32(bitmap.width), UInt32(bitmap.height),
+                               &bytes, &length)
+        }
+        guard encoded != 0, let bytes else { return nil }
+        return Data(bytesNoCopy: bytes, count: Int(length), deallocator: .custom { buffer, _ in craFreeImageBuffer(buffer) })
+    }
+
     public func cgImage(forProposedRect proposedRect: UnsafeMutablePointer<NSRect>?, context: NSGraphicsContext?,
                         hints: [NSImageHintKey: Any]?) -> CGImage? {
         if bitmap != nil { return windowsBitmap }

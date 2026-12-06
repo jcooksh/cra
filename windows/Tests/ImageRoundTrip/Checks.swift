@@ -30,7 +30,7 @@ enum ImageRoundTripChecks {
     struct Result {
         var checks: [String]
         var displayed: NSImage?
-        var passed: Bool { checks.count == 10 && checks.allSatisfy { $0.hasPrefix("PASS ") } }
+        var passed: Bool { checks.count == 11 && checks.allSatisfy { $0.hasPrefix("PASS ") } }
     }
 
     static func exercise() -> Result {
@@ -56,6 +56,14 @@ enum ImageRoundTripChecks {
         let red = pixel(source, x: 2, y: 1), blue = pixel(source, x: 2, y: 6)
         let green = pixel(source, x: 8, y: 1)
         let clear = [0, 0, 0, 0]
+        let tiff = image.tiffRepresentation
+        let decodedTIFF = tiff.flatMap(NSBitmapImageRep.init(data:))?.cgImage
+        let signature = tiff.map { Array($0.prefix(4)) }
+        check((signature == [73, 73, 42, 0] || signature == [77, 77, 0, 42]) &&
+              decodedTIFF?.width == width && decodedTIFF?.height == height &&
+              isNear(pixel(decodedTIFF, x: 2, y: 1), red) && isNear(pixel(decodedTIFF, x: 2, y: 6), blue) &&
+              isNear(pixel(decodedTIFF, x: 8, y: 1), green) && isNear(pixel(decodedTIFF, x: 8, y: 6), clear),
+              "TIFF export preserves source pixels, channel order and transparency through NSBitmapImageRep")
         let sourceHasDistinctSamples = red.first == 255 && red.last == 255 && blue.count == 4 &&
             blue[2] == 255 && blue[0] < 16 && green.count == 4 && (123...129).contains(green[1]) && (124...129).contains(green[3])
         check(sourceHasDistinctSamples && isNear(pixel(backing, x: 2, y: 1), red) &&
