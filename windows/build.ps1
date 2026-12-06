@@ -593,6 +593,16 @@ if ($IncludeTranslatedControls) {
         Copy-CraSwiftRuntime $swift $airTrafficProof $appOutput
         Write-Host "Built $airTrafficProof from the original Links control and Air Traffic Control sheet."
 
+        $downloadSources = @('App/CraCoreExports', 'Perf/Perf', 'Services/CraLog', 'Services/Persistence',
+            'Services/DownloadHistory' | ForEach-Object { Join-Path $repo "Sources/Cra/$_.swift" })
+        $downloadSources += (Join-Path $frameworks 'AppSupport/Exports.swift'),
+            (Join-Path $PSScriptRoot 'Tests/DownloadActions/main.swift')
+        $downloadProof = Join-Path $appOutput 'CraDownloadActionsTests.exe'
+        & $swift @common -whole-module-optimization -emit-executable -module-name CraDownloadActionsTests `
+            -o $downloadProof @downloadSources @coreArguments (Join-Path $work 'CraCEF.obj') @objects @frameworkObjects @system
+        Copy-CraSwiftRuntime $swift $downloadProof $appOutput
+        Write-Host "Built $downloadProof with the original download history and the Windows Recycle Bin."
+
         $accessibilityClient = Join-Path $appOutput 'CraLinksAccessibilityClient.exe'
         $accessibilitySource = Join-Path $PSScriptRoot 'Tests/LinksPane/AccessibilityClient.cpp'
         $accessibilityObject = Join-Path $work 'AccessibilityClient.obj'

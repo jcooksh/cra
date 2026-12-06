@@ -179,6 +179,31 @@ final class DownloadHistory {
     @ObservationIgnored private var whereFroms: [String: [String]] = [:]
 
     nonisolated static func readWhereFroms(_ path: String) -> [String] {
+        #if os(Windows)
+        // Chromium's Mark of the Web keeps the same two addresses in the file's Zone.Identifier stream.
+        let stream = URL(fileURLWithPath: path + ":Zone.Identifier")
+        guard let file = try? FileHandle(forReadingFrom: stream) else { return [] }
+        defer { try? file.close() }
+        guard let bytes = try? file.read(upToCount: 64 * 1024), bytes.count < 64 * 1024,
+              let text = String(data: bytes, encoding: .utf8) ?? String(data: bytes, encoding: .utf16) else { return [] }
+        var zoneTransfer = false
+        var addresses: [String: String] = [:]
+        for line in text.split(whereSeparator: \.isNewline) {
+            let raw = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if raw.hasPrefix("[") {
+                zoneTransfer = raw.caseInsensitiveCompare("[ZoneTransfer]") == .orderedSame
+                continue
+            }
+            guard zoneTransfer, let equals = raw.firstIndex(of: "=") else { continue }
+            let key = raw[..<equals].trimmingCharacters(in: .whitespaces).lowercased()
+            guard key == "hosturl" || key == "referrerurl", addresses[key] == nil else { continue }
+            let address = raw[raw.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+            if let url = URL(string: address), url.host != nil, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                addresses[key] = address
+            }
+        }
+        return ["hosturl", "referrerurl"].compactMap { addresses[$0] }
+        #else
         let name = "com.apple.metadata:kMDItemWhereFroms"
         let size = getxattr(path, name, nil, 0, 0, 0)
         guard size > 0, size < 64 * 1024 else { return [] }
@@ -186,6 +211,7 @@ final class DownloadHistory {
         let got = data.withUnsafeMutableBytes { getxattr(path, name, $0.baseAddress, size, 0, 0) }
         guard got == size else { return [] }
         return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String] ?? []
+        #endif
     }
 
     func thumbnail(for path: String) -> NSImage? {

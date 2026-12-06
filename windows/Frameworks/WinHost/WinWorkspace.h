@@ -9,6 +9,10 @@ extern "C" {
 #endif
 
 void craWorkspaceReveal(const uint16_t *const *paths, size_t count);
+/* Reports the new file path when the shell exposes one. Returns the operation's HRESULT. */
+typedef void (*CraWorkspaceRecycled)(void *context, const uint16_t *newPath);
+int32_t craWorkspaceRecycle(const uint16_t *path, size_t length,
+                            void *context, CraWorkspaceRecycled report);
 int craWorkspaceOpen(const uint16_t *target, size_t length, int file);
 int craWorkspaceApplication(const uint16_t *target, size_t length, int file,
                             uint16_t *application, uint32_t capacity);

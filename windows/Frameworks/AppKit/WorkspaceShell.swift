@@ -63,6 +63,40 @@ public extension NSWorkspace {
         }
     }
 
+    /// Sends local files to the Windows Recycle Bin on the Explorer queue.
+    func recycle(_ urls: [URL], completionHandler: (([URL: URL], Error?) -> Void)? = nil) {
+        Self.explorerQueue.async {
+            var recycled: [URL: URL] = [:]
+            var firstError: Error?
+            var attempted: Set<URL> = []
+            for url in urls where attempted.insert(url.standardizedFileURL).inserted {
+                guard let path = WindowsFilePath.nativePath(url) else {
+                    if firstError == nil { firstError = CocoaError(.fileWriteUnsupportedScheme) }
+                    continue
+                }
+                var destination: URL?
+                let status = Array(path.utf16).withUnsafeBufferPointer { path in
+                    withUnsafeMutablePointer(to: &destination) { destination in
+                        craWorkspaceRecycle(path.baseAddress, path.count, destination) { context, name in
+                            guard let context, let name else { return }
+                            context.assumingMemoryBound(to: URL?.self).pointee =
+                                URL(fileURLWithPath: String(decodingCString: name, as: UTF16.self))
+                        }
+                    }
+                }
+                if status < 0 {
+                    if firstError == nil {
+                        firstError = NSError(domain: "NSWin32ErrorDomain", code: Int(status),
+                                             userInfo: [NSURLErrorKey: url])
+                    }
+                } else if let destination {
+                    recycled[url] = destination
+                }
+            }
+            completionHandler?(recycled, firstError)
+        }
+    }
+
     /// Asks Windows to open an approved URL using the current shell association.
     @discardableResult
     func open(_ url: URL) -> Bool {

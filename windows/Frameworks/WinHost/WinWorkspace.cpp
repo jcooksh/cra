@@ -7,6 +7,7 @@
 #include <commctrl.h>
 #include <commoncontrols.h>
 #include <wrl/client.h>
+#include <wrl/implements.h>
 #include <shlobj.h>
 #include <shlwapi.h>
 
@@ -159,6 +160,36 @@ std::wstring LoadText(const uint16_t* input, size_t length) {
     return input && length > 0 && length < 32768 ? std::wstring(Wide(input), length) : L"";
 }
 
+// IFileOperation can return success when a queued item was skipped. Report
+// completion only if the shell confirms it created a Recycle Bin item.
+class RecycleReceipt final : public Microsoft::WRL::RuntimeClass<
+    Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IFileOperationProgressSink> {
+public:
+    HRESULT result = E_FAIL;
+    Microsoft::WRL::ComPtr<IShellItem> recycled;
+
+    STDMETHODIMP StartOperations() override { return S_OK; }
+    STDMETHODIMP FinishOperations(HRESULT) override { return S_OK; }
+    STDMETHODIMP PreRenameItem(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
+    STDMETHODIMP PostRenameItem(DWORD, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    STDMETHODIMP PreMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return S_OK; }
+    STDMETHODIMP PostMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    STDMETHODIMP PreCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return S_OK; }
+    STDMETHODIMP PostCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    STDMETHODIMP PreDeleteItem(DWORD, IShellItem*) override { return S_OK; }
+    STDMETHODIMP PostDeleteItem(DWORD, IShellItem*, HRESULT status, IShellItem* item) override {
+        result = FAILED(status) || item ? status : E_FAIL;
+        if (SUCCEEDED(result)) recycled = item;
+        return S_OK;
+    }
+    STDMETHODIMP PreNewItem(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
+    STDMETHODIMP PostNewItem(DWORD, IShellItem*, LPCWSTR, LPCWSTR, DWORD, HRESULT, IShellItem*) override { return S_OK; }
+    STDMETHODIMP UpdateProgress(UINT, UINT) override { return S_OK; }
+    STDMETHODIMP ResetTimer() override { return S_OK; }
+    STDMETHODIMP PauseTimer() override { return S_OK; }
+    STDMETHODIMP ResumeTimer() override { return S_OK; }
+};
+
 }  // namespace
 
 void *craWorkspaceCopyIcon(const uint16_t *name, size_t length, int typeOnly, int directory) {
@@ -215,6 +246,47 @@ void craWorkspaceReveal(const uint16_t* const* paths, size_t count) {
         for (const auto& item : group.items) children.push_back(ILFindLastID(item.get()));
         SHOpenFolderAndSelectItems(group.folder.get(), static_cast<UINT>(children.size()), children.data(), 0);
     }
+}
+
+int32_t craWorkspaceRecycle(const uint16_t* path, size_t length,
+                            void* context, CraWorkspaceRecycled report) {
+    const std::wstring text = LoadText(path, length);
+    if (!AbsoluteFile(text) || text.size() <= 3 || text[1] != L':') return E_INVALIDARG;
+    wchar_t volume[MAX_PATH];
+    if (!GetVolumePathNameW(text.c_str(), volume, ARRAYSIZE(volume)) ||
+        GetDriveTypeW(volume) != DRIVE_FIXED) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+
+    const COMApartment com;
+    if (!com.ready()) return com.result;
+    Microsoft::WRL::ComPtr<IShellItem> source;
+    HRESULT status = SHCreateItemFromParsingName(text.c_str(), nullptr, IID_PPV_ARGS(source.GetAddressOf()));
+    if (FAILED(status)) return status;
+    Microsoft::WRL::ComPtr<IFileOperation> operation;
+    status = CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_INPROC_SERVER,
+                              IID_PPV_ARGS(operation.GetAddressOf()));
+    if (FAILED(status)) return status;
+    status = operation->SetOperationFlags(FOF_SILENT | FOF_NOERRORUI | FOF_ALLOWUNDO |
+                                          FOFX_ADDUNDORECORD | FOFX_RECYCLEONDELETE);
+    if (FAILED(status)) return status;
+    auto receipt = Microsoft::WRL::Make<RecycleReceipt>();
+    if (!receipt) return E_OUTOFMEMORY;
+    status = operation->DeleteItem(source.Get(), receipt.Get());
+    if (FAILED(status)) return status;
+    status = operation->PerformOperations();
+    if (FAILED(status)) return status;
+    BOOL cancelled = FALSE;
+    status = operation->GetAnyOperationsAborted(&cancelled);
+    if (FAILED(status)) return status;
+    if (cancelled) return HRESULT_FROM_WIN32(ERROR_CANCELLED);
+    if (!receipt->recycled) return receipt->result;
+    if (report) {
+        PWSTR name = nullptr;
+        if (SUCCEEDED(receipt->recycled->GetDisplayName(SIGDN_FILESYSPATH, &name)) && name) {
+            report(context, reinterpret_cast<const uint16_t*>(name));
+        }
+        CoTaskMemFree(name);
+    }
+    return S_OK;
 }
 
 int craWorkspaceOpen(const uint16_t* target, size_t length, int file) {
