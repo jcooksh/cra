@@ -442,6 +442,23 @@ if ($IncludeTranslatedControls) {
     Copy-CraSwiftRuntime $swift $infoBarTest $appOutput
     Write-Host "Built $infoBarTest with the generated typed button actions."
 
+    $historySources = @(foreach ($relative in @('Sources/Cra/UI/BackForwardMenuView.swift',
+                                                  'Sources/Cra/UI/Sidebar/SidebarCreationMenu.swift')) {
+        $source = Join-Path $repo $relative
+        $adapted = Join-Path $work ([IO.Path]::GetFileNameWithoutExtension($source) + '.windows.swift')
+        & $translator --prepare-application $source $adapted
+    })
+    $historySources += @(
+        (Join-Path $repo 'Packages/CraCore/Sources/CraCore/BackForwardMenu.swift')
+        (Join-Path $repo 'Sources/Cra/UI/Sidebar/ArcMenuMotion.swift')
+        (Join-Path $PSScriptRoot 'Tests/OriginalHistoryMenu/main.swift')
+    )
+    $historyProof = Join-Path $appOutput 'CraOriginalHistoryMenuTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraOriginalHistoryMenuTests `
+        -o $historyProof @historySources @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $historyProof $appOutput
+    Write-Host "Built $historyProof from the original history and sidebar menus."
+
     $mainWindowPresentation = Join-Path $repo 'Sources/Cra/UI/Windows/MainWindowPresentation.swift'
     $presentationTest = Join-Path $PSScriptRoot 'Tests/WindowPresentation/main.swift'
     $presentationProof = Join-Path $appOutput 'CraWindowPresentationTests.exe'

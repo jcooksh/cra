@@ -133,6 +133,7 @@ jobs:
           $tests = @(
             "$output/frameworks/app/CraFrameworkTests.exe"
             "$output/frameworks/app/CraInfoBarTests.exe"
+            "$output/frameworks/app/CraOriginalHistoryMenuTests.exe"
             "$output/frameworks/app/CraLibraryAnimationTests.exe"
           )
           if ($env:CHECK_CEF -eq 'true') { $tests += "$output/cef/app/CraCefLinkSummaryTests.exe" }

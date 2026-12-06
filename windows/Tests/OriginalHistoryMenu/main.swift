@@ -32,12 +32,12 @@ final class HistoryMenuChecks: NSApplicationDelegate {
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [self] in
-            checkHistory(history, title: title, content: content)
-            checkSidebar(anchor: anchor, content: content)
+            checkHistory(history, title: title)
+            checkSidebar(anchor: anchor)
         }
     }
 
-    private func checkHistory(_ history: BackForwardMenuView, title: String, content: NSView) {
+    private func checkHistory(_ history: BackForwardMenuView, title: String) {
         guard let hwnd = window.nativeWindowHandle?.assumingMemoryBound(to: HWND__.self),
               GetForegroundWindow() == hwnd, IsZoomed(hwnd),
               MonitorFromWindow(hwnd, DWORD(MONITOR_DEFAULTTOPRIMARY)) ==
@@ -51,8 +51,11 @@ final class HistoryMenuChecks: NSApplicationDelegate {
               "original history title fits using point drawing metrics")
         typealias L = BackForwardMenu.Layout
         let first = L.rowRect(0)
-        let ink = history.convert(NSRect(x: first.minX + L.titleX, y: first.minY + 4, width: 66, height: first.height - 8), to: nil)
-        let blank = history.convert(NSRect(x: first.midX - 23, y: first.minY + 4, width: 53, height: first.height - 8), to: nil)
+        let titleX = L.margin + L.titleX
+        let titleWidth = ("First article" as NSString).size(withAttributes: attributes).width
+        let ink = history.convert(NSRect(x: titleX, y: first.minY + 4, width: titleWidth, height: first.height - 8), to: nil)
+        let blankX = max(titleX + titleWidth + 5, first.midX)
+        let blank = history.convert(NSRect(x: blankX, y: first.minY + 4, width: 32, height: first.height - 8), to: nil)
         check(lightPixels(in: ink, hwnd: hwnd) > 10 && lightPixels(in: blank, hwnd: hwnd) == 0,
               "original white history title draws once at its original x coordinate")
 
@@ -75,7 +78,7 @@ final class HistoryMenuChecks: NSApplicationDelegate {
         history.removeFromSuperview()
     }
 
-    private func checkSidebar(anchor: NSButton, content: NSView) {
+    private func checkSidebar(anchor: NSButton) {
         let items = [
             SidebarCreationMenuItem(title: "Disabled", symbol: "plus", shortcut: "", enabled: false, action: {}),
             SidebarCreationMenuItem(title: "New Tab", symbol: "plus", shortcut: "⌃⇧=", enabled: true,
@@ -103,12 +106,12 @@ final class HistoryMenuChecks: NSApplicationDelegate {
         }
     }
 
-    private func mouse(_ message: UINT, point: NSPoint, hwnd: HWND, flags: WPARAM = 0) {
+    private func mouse(_ message: Int32, point: NSPoint, hwnd: HWND, flags: WPARAM = 0) {
         let scale = window.backingScaleFactor
         let x = Int16(clamping: Int((point.x * scale).rounded()))
         let y = Int16(clamping: Int(((window.frame.height - point.y) * scale).rounded()))
         let position = LPARAM(UInt32(UInt16(bitPattern: x)) | (UInt32(UInt16(bitPattern: y)) << 16))
-        _ = SendMessageW(hwnd, message, flags, position)
+        _ = SendMessageW(hwnd, UINT(message), flags, position)
     }
 
     private func lightPixels(in rect: NSRect, hwnd: HWND) -> Int {

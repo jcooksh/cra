@@ -86,7 +86,7 @@ public final class NSGraphicsContext {
                         paintBitmap(layer, in: view.drawnBounds, flipped: view.isFlipped, opacity: opacity, context: ctx)
                         paintText(layer, in: view.drawnBounds, flipped: view.isFlipped, opacity: opacity, context: ctx)
                     }
-                    func drawView() {
+                    @MainActor func drawView() {
                         if let customDraw { customDraw() }
                         else { view.draw(dirty) }
                     }
