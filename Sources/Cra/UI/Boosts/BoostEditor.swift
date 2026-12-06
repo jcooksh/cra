@@ -144,7 +144,7 @@ final class BoostEditorController {
         if let panel { panel.parent?.removeChildWindow(panel); panel.orderOut(nil) }
         panel = nil
         model = nil
-        panelDrag = nil
+        panelDrag = BoostPanelDrag()
     }
 
     var isOpen: Bool { panel != nil }
