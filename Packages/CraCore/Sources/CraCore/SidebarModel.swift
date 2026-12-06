@@ -219,6 +219,12 @@ public struct SidebarItem: Identifiable, Codable, Equatable {
     /// a custom color as its Display P3 hex. Saved only when set, so a Cra that predates it reads the folder as a plain
     /// one; none inherits the nearest group around it that has one, or is neutral (`GroupColor.drawn`).
     public var groupColor: GroupColor? = nil
+    /// The icon picked in a group's Change Icon… on Open folders on cards (`GroupIcon`): a favicon cache
+    /// key, as a tab's `customIconKey` is. Saved only when set, so a Cra that predates it reads the folder as a plain one.
+    public var groupIconKey: String? = nil
+    /// The title of the engine's error page, the failed page's host, while a tab shows it (ErrorPageTitle). The row
+    /// shows it, as Arc's does. Never saved: sidebar.json keeps the title of the last page that loaded.
+    public var errorPageTitle: String? = nil
 
     public init(id: UUID, parentID: UUID?, title: String?, children: [UUID], isUnread: Bool, createdAt: Date, data: ItemData,
                 folderIcon: FolderIconStyle? = nil, folderSymbol: FolderSymbol? = nil, liveFolder: LiveFolderData? = nil, tabGroup: Bool? = nil) {
@@ -237,7 +243,7 @@ public struct SidebarItem: Identifiable, Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case id, parentID, title, children, isUnread, createdAt, data, folderIcon, folderSymbol, folderSystemSymbol, liveFolder, pluginFolder, tabGroup, linkGroup, linkGroupSource,
-             groupColor
+             groupColor, groupIconKey
     }
 
     public init(from decoder: Decoder) throws {
@@ -259,6 +265,7 @@ public struct SidebarItem: Identifiable, Codable, Equatable {
         linkGroupSource = try c.decodeIfPresent(UUID.self, forKey: .linkGroupSource)
         // A color a newer Cra adds loads as none, not as a sidebar.json that can't be read.
         groupColor = try c.decodeIfPresent(String.self, forKey: .groupColor).flatMap(GroupColor.init(rawValue:))
+        groupIconKey = try c.decodeIfPresent(String.self, forKey: .groupIconKey)
     }
 
     /// A folder from a plugin with no GitHub or GitLab source of its own (Jira, an installed plugin)
@@ -281,6 +288,7 @@ public struct SidebarItem: Identifiable, Codable, Equatable {
         try c.encodeIfPresent(linkGroup, forKey: .linkGroup)
         try c.encodeIfPresent(linkGroupSource, forKey: .linkGroupSource)
         try c.encodeIfPresent(groupColor, forKey: .groupColor)
+        try c.encodeIfPresent(groupIconKey, forKey: .groupIconKey)
     }
 
     public var tab: TabData? {
@@ -304,18 +312,30 @@ public struct SidebarItem: Identifiable, Codable, Equatable {
         return nil
     }
 
-    /// What the sidebar shows: the custom name wins over the page title,
+    /// What the sidebar shows: the custom name wins over the page title (the error page's while it shows),
     /// which wins over the host.
     public var displayTitle: String {
         if let t = title, !t.isEmpty { return t }
         if let tab {
             if isEmptyTab { return "New Tab" }
+            if let errorPageTitle, !errorPageTitle.isEmpty { return errorPageTitle }
             if !tab.savedTitle.isEmpty { return tab.savedTitle }
             if let host = URL(string: tab.url)?.host { return host }
             return tab.url
         }
         if isSplit { return "Split View" }
         return "Untitled"
+    }
+
+    /// A title the tab's page set. The engine's error page's (ErrorPageTitle) only shows in the row, as in Arc: the
+    /// saved title, and a pinned tab's home name, keep the last page's. Any other page's names the tab
+    /// (TabData.noteTitle).
+    public mutating func notePageTitle(_ title: String, errorPage: Bool, pinned: Bool) {
+        guard case .tab(var tab) = data else { return }
+        errorPageTitle = errorPage ? title : nil
+        guard !errorPage else { return }
+        tab.noteTitle(title, pinned: pinned)
+        data = .tab(tab)
     }
 
     public static func split(parent: UUID?) -> SidebarItem {
@@ -887,6 +907,10 @@ public struct AppSettings: Codable, Equatable {
     /// Chrome's; asked on X, Victor 5 Dec 2026), off by default: ⌘L and a click on the toolbar's address edit it where it
     /// is, the suggestions under it (`ToolbarAddressPanel`). Off is Arc's centred command bar.
     public var suggestionsUnderToolbarAddress: Bool = false
+    /// Settings ▸ General ▸ Address bar ▸ "Show the Reader button" (#1253), off by default as Arc has no Reader on the
+    /// Mac: Reader's button in the toolbar, after the Extensions button, and in the sidebar's URL field
+    /// (`ToolbarComposition.ReaderButton.shown`). ⌥⌘R, View ▸ Show Reader and the command bar open Reader either way.
+    public var showReaderButton: Bool = false
     /// Settings ▸ Tabs ▸ Space header (not in Arc; SherpaScott on Discord, 30 Nov 2026): off, no space shows its
     /// header, with any number of spaces (SpaceHeaderVisibility). On by default.
     public var showSpaceHeader: Bool = true
@@ -968,6 +992,10 @@ public struct AppSettings: Codable, Equatable {
     /// LinkGroupFolder) gets a short name from its tabs by the Mac's Apple Intelligence model (LinkGroupNames).
     /// Off by default, as Max's other renames are.
     public var tidyGroupNames: Bool = false
+    /// Max ▸ Add color to new tab groups (Cra's own): on Open folders on cards, a group that first holds tabs from two or
+    /// more sites gets one of Dia's colors from its pages' colors, picked with its tab titles by the Mac's Apple
+    /// Intelligence model (GroupAutoColor). Off by default, as Max's other features that change the sidebar are.
+    public var groupAutoColor: Bool = false
     /// Arc Max's 5-Second Previews (fiveSecondPreviewsEnabled / fiveSecondPreviews): hover or Shift-hover
     /// on a link generates a summary of the webpage using the Mac's Apple Intelligence model.
     /// Off by default, like Arc Max.
@@ -1333,6 +1361,7 @@ extension AppSettings {
         commandBarSiteColor = try c.decodeIfPresent(Bool.self, forKey: .commandBarSiteColor) ?? false
         editAddressInPlace = try c.decodeIfPresent(Bool.self, forKey: .editAddressInPlace) ?? false
         suggestionsUnderToolbarAddress = try c.decodeIfPresent(Bool.self, forKey: .suggestionsUnderToolbarAddress) ?? false
+        showReaderButton = try c.decodeIfPresent(Bool.self, forKey: .showReaderButton) ?? false
         showSpaceHeaderOnSingleSpace = try c.decodeIfPresent(Bool.self, forKey: .showSpaceHeaderOnSingleSpace) ?? true
         showSpaceHeader = (try? c.decodeIfPresent(Bool.self, forKey: .showSpaceHeader)) ?? true
         sharedFavorites = try c.decodeIfPresent(Bool.self, forKey: .sharedFavorites) ?? false
@@ -1359,6 +1388,7 @@ extension AppSettings {
         tidyTabTitles = try c.decodeIfPresent(Bool.self, forKey: .tidyTabTitles) ?? false
         tidyDownloads = try c.decodeIfPresent(Bool.self, forKey: .tidyDownloads) ?? false
         tidyGroupNames = try c.decodeIfPresent(Bool.self, forKey: .tidyGroupNames) ?? false
+        groupAutoColor = try c.decodeIfPresent(Bool.self, forKey: .groupAutoColor) ?? false
         fiveSecondPreviews = try c.decodeIfPresent(Bool.self, forKey: .fiveSecondPreviews) ?? false
         askOnPage = try c.decodeIfPresent(Bool.self, forKey: .askOnPage) ?? false
         instantLinks = try c.decodeIfPresent(Bool.self, forKey: .instantLinks) ?? false

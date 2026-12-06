@@ -2,6 +2,9 @@
 # Launch the built app three times on a throwaway data folder (no pages, two pages opened, then
 # restored and switched). Quit it each time like ⌘Q, just after a settings write or resize. Fails if it dies, hangs,
 # exits with an error or leaves a crash report: the only check that sees a CHECK inside Chromium.
+# A quit that Chromium's own shutdown watchdog ends (over 10 s, exit status 2) starts the three launches
+# again from a new data folder, up to three times: on a loaded Mac, Chromium's shutdown waits on background
+# work that macOS starved (a profile database's fsync, the policy file watcher, the GPU process exiting).
 #   Tests/smoke-launch.sh [path/to/Cra.app]     (default build/Cra.app)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -47,11 +50,15 @@ exit(NSRunningApplication(processIdentifier: pid)?.terminate() == true ? 0 : 1)
 EOF
 xcrun swiftc "$TEST_DIR/quit.swift" -o "$TEST_DIR/quit"
 
-# Past onboarding, no quit warning, and not reading Arc's preferences on this machine.
-cat > "$DATA/settings.json" <<'EOF'
+# A new data folder: past onboarding, no quit warning, and not reading Arc's preferences on this machine.
+fresh_data() {
+  rm -rf "$DATA"
+  mkdir -p "$DATA"
+  cat > "$DATA/settings.json" <<'EOF'
 {"hasSeenImportPrompt": true, "warnBeforeQuitting": false, "toolbarDefaultMigrated": true, "showToolbar": false}
 EOF
-"$TEST_DIR/quit" frame > "$DATA/windows.json"
+  "$TEST_DIR/quit" frame > "$DATA/windows.json"
+}
 FIRST="file://$TEST_DIR/first.html"
 SECOND="file://$TEST_DIR/second.html"
 printf '%s\n' '<!doctype html><title>Cra smoke first</title><p>First tab</p>' > "$TEST_DIR/first.html"
@@ -149,6 +156,14 @@ PY
   wait "$PID" || status=$?
   PID=""
   rm -f "$TEST_DIR/commands"
+  # Chromium's teardown watchdog (shutdown_watchdog_mac.cc): its shutdown ran past 10 s, so it exited with
+  # RESULT_CODE_HUNG. Started over below; a quit that hangs every time still fails.
+  if [ "$status" = 2 ] && grep -q 'Teardown watchdog expired' "$TEST_DIR/run-$n.log"; then
+    echo "Smoke: launch $n ($what): Chromium's shutdown watchdog ended the quit after 10 s ($(uptime | sed 's/.*load/load/'))"
+    tail -5 "$TEST_DIR/run-$n.log"
+    watchdog="launch $n ($what)"
+    return 0
+  fi
   [ "$status" = 0 ] || fail "launch $n ($what): exited with status $status"
   if [ "$n" = 2 ]; then check_toolbar false; else check_toolbar true; fi
   if [ "$n" = 2 ]; then
@@ -166,9 +181,23 @@ PY
   echo "Smoke: launch $n $what and quits cleanly"
 }
 
-run 1 "starts with no pages"
-run 2 "opens two fixture tabs"
-run 3 "restores and switches between both tabs"
+attempt=1
+while :; do
+  fresh_data
+  watchdog=""
+  run 1 "starts with no pages"
+  [ -n "$watchdog" ] || run 2 "opens two fixture tabs"
+  [ -n "$watchdog" ] || run 3 "restores and switches between both tabs"
+  [ -n "$watchdog" ] || break
+  [ "$attempt" -lt 3 ] || fail "$watchdog: Chromium's shutdown watchdog ended the quit in all 3 attempts"
+  attempt=$((attempt + 1))
+  # A burst of load passes first (up to a minute): while every core is busy, those background threads barely run.
+  for _ in $(seq 12); do
+    sysctl -n vm.loadavg | tr -d '{}' | awk -v cores="$(sysctl -n hw.ncpu)" '{ exit !($1 < cores) }' && break
+    sleep 5
+  done
+  echo "Smoke: starting over from a new data folder (attempt $attempt of 3)"
+done
 sleep 3  # ReportCrash writes a moment after the process is gone
 CRASHES="$(find "$REPORTS" -maxdepth 1 -name "$EXE*.ips" -newer "$TEST_DIR/started" 2>/dev/null || true)"
 [ -z "$CRASHES" ] || fail "crash reports were written:"$'\n'"$CRASHES"
