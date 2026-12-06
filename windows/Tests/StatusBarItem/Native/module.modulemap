@@ -1,0 +1,4 @@
+module StatusBarProbe {
+    header "StatusBarProbe.h"
+    export *
+}

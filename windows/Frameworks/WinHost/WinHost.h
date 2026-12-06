@@ -139,6 +139,14 @@ void *craCreateWindowIcon(const uint8_t *pixels, uint32_t width, uint32_t height
 void craDestroyWindowIcon(void *icon);
 /* On the HWND owner thread, takes ownership of both icons and updates current/future windows. */
 void craSetApplicationIcons(void *largeIcon, void *smallIcon);
+/* Only the HWND owner thread may update or remove a status item. */
+typedef void (*CraStatusItemEvent)(void *context, void *window, int appearanceChanged, int32_t x, int32_t y);
+void *craStatusItemCreate(void *context, CraStatusItemEvent event);
+/* Takes ownership of the HICON and copies the tooltip. */
+void craStatusItemSetIcon(void *handle, void *icon, const uint16_t *label, size_t length);
+void craStatusItemDestroy(void *handle);
+void craStatusItemRestoreFocus(void *handle);
+uint32_t craStatusItemForeground(void);
 int craWindowCanFullscreen(void *window);
 int craWindowHasHostedFullscreen(void *window);
 int craWindowSetFullscreen(void *window, int fullscreen);

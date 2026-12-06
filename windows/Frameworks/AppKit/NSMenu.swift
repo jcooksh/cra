@@ -170,6 +170,23 @@ public final class NSMenu: NSObject {
         _ = menu.popUp(positioning: nil, at: view.convert(event.locationInWindow, from: nil), in: view)
     }
 
+    @MainActor
+    func showStatusItemMenu(at point: POINT, owner: HWND) {
+        guard Self.trackingMenu == nil, GetWindowThreadProcessId(owner, nil) == GetCurrentThreadId() else { return }
+        let window = NSApplication.shared.keyWindow
+        // Explorer forwards the tray gesture to a hidden top-level owner window.
+        _ = SetForegroundWindow(owner)
+        let selection = track(at: point, owner: owner)
+        guard IsWindow(owner) else { return }
+        // Win32 requires a posted message after a notification-area menu tracks.
+        _ = PostMessageW(owner, UINT(WM_NULL), 0, 0)
+        if let (menu, item) = selection, menu.descends(from: self, enabledOnly: true) {
+            menu.perform(item, window: window)
+        } else if GetForegroundWindow() == owner {
+            craStatusItemRestoreFocus(owner)
+        }
+    }
+
     @MainActor public func cancelTracking() {
         guard Self.trackingMenu === self else { return }
         _ = EndMenu()

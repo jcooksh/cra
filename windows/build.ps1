@@ -249,6 +249,7 @@ $nativeSources = @(
     @{ Directory = $native; File = 'WinSaveDialog.c'; Standard = '/std:c17' }
     @{ Directory = $native; File = 'WinDefaultBrowser.c'; Standard = '/std:c17' }
     @{ Directory = $native; File = 'WinWorkspace.cpp'; Standard = '/std:c++17' }
+    @{ Directory = $native; File = 'WinStatusItem.c'; Standard = '/std:c17' }
     @{ Directory = $native; File = 'WinDisplayLink.c'; Standard = '/std:c17' }
     @{ Directory = $native; File = 'WinAppearance.cpp'; Standard = '/std:c++17' }
     @{ Directory = $native; File = 'WinHaptics.cpp'; Standard = '/std:c++17' }
@@ -416,6 +417,16 @@ Copy-CraSwiftRuntime $swift $executable $appOutput
 Write-Host "Built $executable from $($sourcePaths.Count) original Cra Swift files."
 
 if ($IncludeTranslatedControls) {
+    $statusProbe = Join-Path $PSScriptRoot 'Tests/StatusBarItem/Native'
+    $statusProbeObject = Join-Path $work 'StatusBarProbe.obj'
+    & $cl /nologo /c /MD /EHsc /std:c++17 /utf-8 "/Fo$statusProbeObject" (Join-Path $statusProbe 'StatusBarProbe.cpp')
+    $statusProof = Join-Path $appOutput 'CraStatusBarTests.exe'
+    & $swift @common -I $statusProbe -whole-module-optimization -emit-executable -module-name CraStatusBarTests `
+        -o $statusProof (Join-Path $PSScriptRoot 'Tests/StatusBarItem/main.swift') `
+        (Join-Path $repo 'Sources/Cra/App/MenuBarItem.swift') $statusProbeObject @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $statusProof $appOutput
+    Write-Host "Built $statusProof from the original MenuBarItem and the Windows notification area."
+
     if ($FullCore) {
         $perfProof = Join-Path $appOutput 'CraProcessSamplerTests.exe'
         $perfSources = @('Sources/Cra/App/CraCoreExports.swift','Sources/Cra/Perf/WindowsProcessSampler.swift',

@@ -117,7 +117,7 @@ public final class NSApplication: NSObject {
 
     private var selectedIcon: NSImage?
 
-    private static func makeIcon(_ image: NSImage, small: Bool) -> UnsafeMutableRawPointer? {
+    static func makeIcon(_ image: NSImage, small: Bool, tint: UInt32? = nil) -> UnsafeMutableRawPointer? {
         let dimensions = craApplicationIconSize(small ? 1 : 0)
         let width = Int(dimensions.width), height = Int(dimensions.height)
         guard image.size.width > 0, image.size.height > 0,
@@ -134,6 +134,18 @@ public final class NSApplication: NSObject {
         context.imageInterpolation = .high
         image.draw(in: NSRect(origin: origin, size: size))
         guard let data = bitmap.bitmapData else { return nil }
+        if let tint {
+            let red = UInt16(tint & 255), green = UInt16(tint >> 8 & 255), blue = UInt16(tint >> 16 & 255)
+            for row in 0..<height {
+                for column in 0..<width {
+                    let pixel = data.advanced(by: row * bitmap.bytesPerRow + column * 4)
+                    let alpha = UInt16(pixel[3])
+                    pixel[0] = UInt8((red * alpha + 127) / 255)
+                    pixel[1] = UInt8((green * alpha + 127) / 255)
+                    pixel[2] = UInt8((blue * alpha + 127) / 255)
+                }
+            }
+        }
         return craCreateWindowIcon(data, dimensions.width, dimensions.height, UInt32(bitmap.bytesPerRow))
     }
     #endif
