@@ -180,6 +180,29 @@ fetch(resource, {{mode:'no-cors', cache:'no-store'}}).then(
             body = b"profile cookie confirmed" if authenticated else b"sign in required"
             self.reply(200 if authenticated else 401, body, "text/plain")
             return
+        if self.path == "/preview-feed":
+            if "cra_plugin_fixture=selected" not in self.headers.get("Cookie", ""):
+                self.reply(401, b"sign in required", "text/plain")
+                return
+            self.reply(200, b"<feed><fullcount>1</fullcount><entry><title>Fixture &amp; mail</title>"
+                       b"<author><name>Cra fixture</name></author></entry></feed>", "application/atom+xml")
+            return
+        if self.path in ("/preview-redirect", "/preview-cross-origin"):
+            self.send_response(302)
+            destination = ("/preview-feed" if self.path == "/preview-redirect"
+                           else f"http://localhost:{self.server.server_port}/preview-cross-origin-target")
+            self.send_header("Location", destination)
+            self.end_headers()
+            return
+        if self.path == "/preview-cross-origin-target":
+            clean = (not self.headers.get("Cookie") and not self.headers.get("X-Cra-Fixture")
+                     and self.headers["Host"].startswith("localhost:"))
+            self.reply(200 if clean else 400, b"clean redirect" if clean else b"unexpected headers", "text/plain")
+            return
+        if self.path in ("/preview-large", "/preview-too-large"):
+            size = (6 if self.path == "/preview-large" else 64) * 1024 * 1024 + 1
+            self.reply(200, b"a" * size, "text/plain")
+            return
         if self.path == "/plugin-redirect":
             self.send_response(302)
             self.send_header("Location", "/plugin-must-not-visit")

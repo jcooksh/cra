@@ -23,6 +23,12 @@ __declspec(dllexport) CraHostedPluginFetch* __cdecl CraStartHostedPluginFetch(
     const wchar_t* folder, const char* url, const uint8_t* headers,
     size_t headers_size, void* context, CraHostedPluginFetchReply reply);
 
+// The original app's live preview GET follows ordinary HTTP(S) redirects in
+// Chromium. It uses the same loaded profile, ownership and callback contract.
+__declspec(dllexport) CraHostedPluginFetch* __cdecl CraStartHostedPreviewFetch(
+    const wchar_t* folder, const char* url, const uint8_t* headers,
+    size_t headers_size, void* context, CraHostedPluginFetchReply reply);
+
 // Releases the caller-owned request on Chromium's UI thread. Cancels an
 // in-progress load and suppresses any pending reply.
 __declspec(dllexport) void __cdecl CraReleaseHostedPluginFetch(

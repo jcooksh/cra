@@ -1746,6 +1746,40 @@ private final class HostedChromiumTest: CraBrowserDelegate, NSWindowDelegate {
         }
         note("PASS Plugin redirects were returned without following, oversized bodies failed, and untrusted TLS was rejected")
 
+        #if !CRA_INSTALLED_UPGRADE
+        func preview(_ path: String, headers: [String: String]? = nil, profile: String? = nil) async -> Reply {
+            await withCheckedContinuation { continuation in
+                CraCEFRuntime.fetchURL(base.appendingPathComponent(path).absoluteString, headers: headers, profilePath: profile) {
+                    status, url, mime, body in
+                    continuation.resume(returning: Reply(status: status, url: url, mime: mime, body: body))
+                }
+            }
+        }
+        let defaultProfile = cache.appendingPathComponent("Default").path
+        let namedProfile = cache.appendingPathComponent("Profile 1").path
+        let feed = await preview("preview-redirect", profile: defaultProfile)
+        let namedFeed = await preview("preview-redirect", profile: namedProfile)
+        let parsed = GmailPreview.parse(feed.body)
+        guard feed.status == 200, feed.mime == "application/atom+xml",
+              feed.url == base.appendingPathComponent("preview-feed").absoluteString, parsed?.unread == 1,
+              parsed?.mails.first?.subject == "Fixture & mail", parsed?.mails.first?.from == "Cra fixture",
+              namedFeed.status == 401, GmailPreview.parse(namedFeed.body) == nil else {
+            fail("Favorite Preview did not parse the feed from the exact selected profile after a redirect (default \(feed.status), named \(namedFeed.status))")
+            return
+        }
+        let cross = await preview("preview-cross-origin", headers: headers, profile: defaultProfile)
+        let invalid = await preview("preview-feed", headers: ["Authorization": "synthetic-test-value"])
+        let large = await preview("preview-large")
+        let tooLarge = await preview("preview-too-large")
+        guard cross.status == 200, URL(string: cross.url)?.host == "localhost", cross.body == "clean redirect",
+              invalid.status == 0, large.status == 200, large.body.utf8.count == 6 * 1024 * 1024 + 1,
+              tooLarge.status == 0, tooLarge.body.isEmpty else {
+            fail("Favorite Preview redirect isolation or body bounds failed (cross \(cross.status), large \(large.status), oversized \(tooLarge.status))")
+            return
+        }
+        note("PASS Original Favorite Preview API and Gmail parser exercised profile isolation, safe redirects and response bounds")
+        #endif
+
         var delivered = false
         let cancel = CraCEFRuntime.startPluginURLFetch(base.appendingPathComponent("plugin-cancel").absoluteString,
                                                       headers: nil, profilePath: nil) { _, _, _, _ in

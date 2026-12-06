@@ -98,7 +98,7 @@ $inputs += 'Sources/Cra/App/WindowsBrowserEntry.swift', 'Sources/Cra/App/Windows
     'Sources/Cra/App/EngineFramework.swift', 'windows/Frameworks/FoundationSupport/Compatibility.swift',
     'Packages/CraCore/Sources/CraCore/EngineVersion.swift', 'Packages/CraCore/Sources/CraCore/PageTranslation.swift',
     'Packages/CraCore/Sources/CraCore/LinkMenu.swift', 'Packages/CraCore/Sources/CraCore/PageMenuLabels.swift',
-    'Packages/CraCore/Sources/CraCore/PageZoomSteps.swift',
+    'Packages/CraCore/Sources/CraCore/PageZoomSteps.swift', 'Packages/CraCore/Sources/CraCore/GmailPreview.swift',
     'windows/Frameworks/Darwin/Files.swift' | ForEach-Object { Join-Path $source $_ }
 $pointer = Join-Path $source 'Sources/Cra/App/WindowsHostedPointer.swift'
 if (Test-Path -LiteralPath $pointer) { $inputs += $pointer }

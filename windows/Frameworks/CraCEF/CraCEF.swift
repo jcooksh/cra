@@ -11,6 +11,12 @@ public enum CraCEFRuntime {
         testedEngineVersion = nil
     }
 
+    public static func fetchURL(_ url: String, headers: [String: String]?, profilePath: String?,
+                                completion: @escaping (Int, String, String, String) -> Void) {
+        _ = NativeHostedPluginFetch.start(url: url, headers: headers, profilePath: profilePath,
+                                         mode: .preview, completion: completion)
+    }
+
     public static func fetchPluginURL(_ url: String, headers: [String: String]?, profilePath: String?,
                                       completion: @escaping (Int, String, String, String) -> Void) {
         _ = startPluginURLFetch(url, headers: headers, profilePath: profilePath, completion: completion)

@@ -4,6 +4,11 @@ import WinSDK
 
 @MainActor
 enum NativeHostedPluginFetch {
+    enum Mode: String {
+        case plugin = "CraStartHostedPluginFetch"
+        case preview = "CraStartHostedPreviewFetch"
+    }
+
     private typealias Reply = @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafePointer<CChar>?,
         UnsafePointer<CChar>?, UnsafePointer<UInt8>?, Int) -> Void
     private typealias Start = @convention(c) (UnsafePointer<UInt16>?, UnsafePointer<CChar>?, UnsafePointer<UInt8>?,
@@ -27,11 +32,11 @@ enum NativeHostedPluginFetch {
     private static var nextToken: UInt = 0
     private static var requests: [UInt: Request] = [:]
 
-    static func start(url: String, headers: [String: String]?, profilePath: String?,
+    static func start(url: String, headers: [String: String]?, profilePath: String?, mode: Mode = .plugin,
                       completion: @escaping (Int, String, String, String) -> Void) -> (@MainActor () -> Void) {
         guard !NativeHostedPages.stopping, let engine = CraWindowsBrowserHost.chromeModule,
               let profile = NativeHostedPages.api, profile.module == engine, !url.utf8.contains(0),
-              let begin = GetProcAddress(engine, "CraStartHostedPluginFetch"),
+              let begin = GetProcAddress(engine, mode.rawValue),
               let end = GetProcAddress(engine, "CraReleaseHostedPluginFetch"),
               let encoded = try? JSONEncoder().encode(headers ?? [:]) else {
             completion(0, url, "", "")
@@ -104,7 +109,7 @@ enum NativeHostedPluginFetch {
         let finalURL = url.map { String(cString: $0) }
         let contentType = mime.map { String(cString: $0) } ?? ""
         let text = body.flatMap { bytes -> String? in
-            guard (0...(4 * 1024 * 1024)).contains(count) else { return nil }
+            guard (0...(64 * 1024 * 1024)).contains(count) else { return nil }
             return String(bytes: UnsafeBufferPointer(start: bytes, count: count), encoding: .utf8)
         } ?? ""
         DispatchQueue.main.async { finish(token, status: Int(status), url: finalURL, mime: contentType, body: text) }

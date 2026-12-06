@@ -26,13 +26,17 @@
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
+#include "services/network/public/cpp/simple_url_loader_stream_consumer.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
 namespace {
 
-constexpr size_t kMaxBodyBytes = 4 * 1024 * 1024;
+constexpr size_t kMaxPluginBodyBytes = 4 * 1024 * 1024;
+constexpr size_t kMaxPreviewBodyBytes = 64 * 1024 * 1024;
+
+enum class FetchMode { kPlugin, kPreview };
 constexpr size_t kMaxHeaderJSONBytes = 64 * 1024;
 
 constexpr net::NetworkTrafficAnnotationTag kTraffic =
@@ -82,6 +86,11 @@ bool ReadHeaders(const uint8_t* json, size_t size,
   return true;
 }
 
+bool IsHTTPDestination(const GURL& url) {
+  return url.is_valid() && url.SchemeIsHTTPOrHTTPS() && url.has_host() &&
+         !url.has_username() && !url.has_password();
+}
+
 int Status(const network::mojom::URLResponseHead* response) {
   return response && response->headers ? response->headers->response_code()
                                        : 0;
@@ -89,32 +98,70 @@ int Status(const network::mojom::URLResponseHead* response) {
 
 }  // namespace
 
-struct CraHostedPluginFetch {
+struct CraHostedPluginFetch final : network::SimpleURLLoaderStreamConsumer {
   CraHostedPluginFetch(std::unique_ptr<network::SimpleURLLoader> loader,
                        GURL url,
                        void* context,
                        CraHostedPluginFetchReply reply,
-                       network::SharedURLLoaderFactory& factory)
+                       network::SharedURLLoaderFactory& factory,
+                       FetchMode mode,
+                       std::vector<std::string> header_names)
       : loader_(std::move(loader)),
         url_(std::move(url)),
         context_(context),
-        reply_(reply) {
+        reply_(reply),
+        mode_(mode),
+        header_names_(std::move(header_names)) {
     loader_->SetAllowHttpErrorResults(true);
     loader_->SetTimeoutDuration(base::Seconds(20));
     loader_->SetOnRedirectCallback(base::BindRepeating(
         &CraHostedPluginFetch::Redirect, base::Unretained(this)));
-    loader_->DownloadToString(
-        &factory,
-        base::BindOnce(&CraHostedPluginFetch::Complete, base::Unretained(this)),
-        kMaxBodyBytes);
+    if (mode == FetchMode::kPlugin) {
+      loader_->DownloadToString(
+          &factory,
+          base::BindOnce(&CraHostedPluginFetch::Complete, base::Unretained(this)),
+          kMaxPluginBodyBytes);
+    } else {
+      // Chromium's DownloadToString caps bounded downloads at 5 MiB. Use
+      // the streaming API to enforce the original previews' 64 MiB limit.
+      loader_->DownloadAsStream(&factory, this);
+    }
   }
 
  private:
-  void Redirect(const GURL&,
+  void Redirect(const GURL& previous,
                 const net::RedirectInfo& redirect,
                 const network::mojom::URLResponseHead& response,
-                std::vector<std::string>*) {
-    Reply(Status(&response), redirect.new_url, response.mime_type, {});
+                std::vector<std::string>* removed_headers) {
+    if (mode_ == FetchMode::kPlugin) {
+      Reply(Status(&response), redirect.new_url, response.mime_type, {});
+    } else if (!IsHTTPDestination(redirect.new_url)) {
+      Reply(0, url_, {}, {});
+    } else if (!url::Origin::Create(previous).IsSameOriginWith(redirect.new_url)) {
+      // The profile's network context computes cookies for the redirected
+      // destination. Never forward caller-provided headers to another origin.
+      removed_headers->insert(removed_headers->end(), header_names_.begin(),
+                              header_names_.end());
+      header_names_.clear();
+    }
+  }
+
+  void OnDataReceived(std::string_view bytes, base::OnceClosure resume) override {
+    if (bytes.size() > kMaxPreviewBodyBytes - body_.size()) {
+      Complete(std::nullopt);
+      return;
+    }
+    body_.append(bytes);
+    std::move(resume).Run();
+  }
+
+  void OnComplete(bool success) override {
+    Complete(success ? std::make_optional(std::move(body_)) : std::nullopt);
+  }
+
+  void OnRetry(base::OnceClosure start_retry) override {
+    body_.clear();
+    std::move(start_retry).Run();
   }
 
   void Complete(std::optional<std::string> body) {
@@ -128,7 +175,7 @@ struct CraHostedPluginFetch {
   void Reply(int status, GURL final_url, std::string mime, std::string body) {
     auto reply = std::exchange(reply_, nullptr);
     // SimpleURLLoader permits destruction in its redirect callback. Destroy
-    // it here, before it can follow the redirect with this profile's cookies.
+    // it here when returning a manual redirect or refusing a destination.
     loader_.reset();
     reply(context_, status, final_url.spec().c_str(), mime.c_str(),
           reinterpret_cast<const uint8_t*>(body.data()), body.size());
@@ -138,22 +185,27 @@ struct CraHostedPluginFetch {
   const GURL url_;
   RAW_PTR_EXCLUSION void* const context_;
   CraHostedPluginFetchReply reply_;
+  const FetchMode mode_;
+  std::vector<std::string> header_names_;
+  std::string body_;
 };
 
-CraHostedPluginFetch* __cdecl CraStartHostedPluginFetch(
+namespace {
+
+CraHostedPluginFetch* StartHostedFetch(
     const wchar_t* folder,
     const char* url,
     const uint8_t* headers,
     size_t headers_size,
     void* context,
-    CraHostedPluginFetchReply reply) {
+    CraHostedPluginFetchReply reply,
+    FetchMode mode) {
   Profile* profile = cra::GetLoadedHostedProfile(folder);
   if (!profile || !url || !reply) {
     return nullptr;
   }
   GURL target(url);
-  if (!target.is_valid() || !target.SchemeIsHTTPOrHTTPS() ||
-      !target.has_host() || target.has_username() || target.has_password()) {
+  if (!IsHTTPDestination(target)) {
     return nullptr;
   }
 
@@ -168,6 +220,13 @@ CraHostedPluginFetch* __cdecl CraStartHostedPluginFetch(
   request->request_initiator = origin;
   request->credentials_mode = network::mojom::CredentialsMode::kInclude;
   request->load_flags = net::LOAD_BYPASS_CACHE;
+  std::vector<std::string> header_names;
+  if (mode == FetchMode::kPreview) {
+    request->do_not_prompt_for_login = true;
+    for (const auto& header : request->headers.GetHeaderVector()) {
+      header_names.push_back(header.key);
+    }
+  }
   // Treat the request as first-party in the selected storage partition.
   request->trusted_params.emplace();
   request->trusted_params->isolation_info =
@@ -180,7 +239,23 @@ CraHostedPluginFetch* __cdecl CraStartHostedPluginFetch(
   }
   return new CraHostedPluginFetch(
       network::SimpleURLLoader::Create(std::move(request), kTraffic),
-      std::move(target), context, reply, *factory);
+      std::move(target), context, reply, *factory, mode, std::move(header_names));
+}
+
+}  // namespace
+
+CraHostedPluginFetch* __cdecl CraStartHostedPluginFetch(
+    const wchar_t* folder, const char* url, const uint8_t* headers,
+    size_t headers_size, void* context, CraHostedPluginFetchReply reply) {
+  return StartHostedFetch(folder, url, headers, headers_size, context, reply,
+                          FetchMode::kPlugin);
+}
+
+CraHostedPluginFetch* __cdecl CraStartHostedPreviewFetch(
+    const wchar_t* folder, const char* url, const uint8_t* headers,
+    size_t headers_size, void* context, CraHostedPluginFetchReply reply) {
+  return StartHostedFetch(folder, url, headers, headers_size, context, reply,
+                          FetchMode::kPreview);
 }
 
 void __cdecl CraReleaseHostedPluginFetch(CraHostedPluginFetch* request) {

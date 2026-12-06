@@ -450,8 +450,9 @@ try {
         throw 'The browser exited without the screenshot, navigation and verified-sandbox result.'
     }
     if ($PluginFetch -and ((Test-Path -LiteralPath (Join-Path $result 'plugin.redirect-followed')) -or
-            !(Select-String -LiteralPath (Join-Path $result 'component.log') -Pattern '^PASS Live profile plugin fetch check completed$' -Quiet))) {
-        throw 'The live profile plugin fetch did not pass or followed a redirect.'
+            !(Select-String -LiteralPath (Join-Path $result 'component.log') -Pattern '^PASS Live profile plugin fetch check completed$' -Quiet) -or
+            !(Select-String -LiteralPath (Join-Path $result 'component.log') -SimpleMatch 'PASS Original Favorite Preview API and Gmail parser' -Quiet))) {
+        throw 'The live profile fetch checks failed or a plugin followed a redirect.'
     }
     if ($SecureDNS -and !(Select-String -LiteralPath (Join-Path $result 'component.log') -Pattern '^PASS Original Secure DNS setting changed and restored Chromium Local State' -Quiet)) {
         throw 'The original Secure DNS settings did not pass on the live browser.'
