@@ -1290,7 +1290,7 @@ enum CaptureSound {
     static func play() {
         guard enabled else { return }
         #if os(Windows)
-        _ = MessageBeep(UINT(MB_OK))
+        NSSound.beep()
         #else
         if let id { AudioServicesPlaySystemSound(id) }
         #endif
