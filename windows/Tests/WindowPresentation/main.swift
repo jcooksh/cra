@@ -86,11 +86,37 @@ final class WindowPresentationChecks: NSApplicationDelegate {
             check(!IsWindow(observer), "session observer unregisters and destroys its native window")
         }
         exerciseTaggedRows()
+        exerciseBackgroundDrag(hwnd)
         exerciseWindowEvents()
         exerciseWindowLifetime()
     }
 
     private func check(_ passed: Bool, _ label: String) { results.append((passed ? "PASS " : "FAIL ") + label) }
+
+    private func exerciseBackgroundDrag(_ hwnd: HWND) {
+        let button = NSButton(frame: NSRect(x: 120, y: 130, width: 95, height: 55))
+        window.contentView?.addSubview(button)
+        defer { button.removeFromSuperview() }
+        func hit(_ point: NSPoint) -> LRESULT {
+            let scale = CGFloat(GetDpiForWindow(hwnd)) / 96
+            var physical = POINT(x: Int32((point.x * scale).rounded()),
+                                 y: Int32(((window.frame.height - point.y) * scale).rounded()))
+            guard ClientToScreen(hwnd, &physical) else { return 0 }
+            let packed = UInt32(UInt16(truncatingIfNeeded: physical.x)) |
+                         UInt32(UInt16(truncatingIfNeeded: physical.y)) << 16
+            return SendMessageW(hwnd, UINT(WM_NCHITTEST), 0, LPARAM(packed))
+        }
+        let openSpace = NSPoint(x: 50, y: 160)
+        let onButton = CGPoint(x: button.frame.midX, y: button.frame.midY)
+        check(hit(openSpace) == HTCLIENT, "background leaves input in the client by default")
+        window.isMovableByWindowBackground = true
+        check(hit(openSpace) == HTCAPTION && hit(onButton) == HTCLIENT,
+              "native background dragging uses window move while keeping button input")
+        window.isMovable = false
+        check(hit(openSpace) == HTCLIENT, "immovable windows decline background dragging immediately")
+        window.isMovable = true
+        window.isMovableByWindowBackground = false
+    }
 
     private func exerciseWindowEvents() {
         let frame = NSRect(x: 120, y: 120, width: 260, height: 160)
@@ -183,7 +209,7 @@ final class WindowPresentationChecks: NSApplicationDelegate {
     }
 
     private func finish() {
-        let success = results.count == 20 && results.allSatisfy { $0.hasPrefix("PASS ") }
+        let success = results.count == 23 && results.allSatisfy { $0.hasPrefix("PASS ") }
         if success { results.append("PASS framework integration finished") }
         let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
         try? (results.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)

@@ -122,6 +122,7 @@ enum CraCaptionAppearance {
     CraCaptionHideTitle = 1 << 0, CraCaptionTransparent = 1 << 1
 };
 void craWindowSetCaptionAppearance(CraWindow *window, unsigned appearance);
+void craWindowSetBackgroundDraggable(CraWindow *window, int enabled);
 void craWindowPaintClientCaption(CraWindow *window, void *dc, int dark);
 int craWindowCaptionHeight(void *window, unsigned dpi);
 int craWindowAdjustContentInsets(void *window, unsigned dpi, CraRect *insets);

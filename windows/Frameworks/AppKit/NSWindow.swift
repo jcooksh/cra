@@ -359,6 +359,9 @@ open class NSWindow: NSResponder {
         }
     }
     public var isMovable = true
+    open var isMovableByWindowBackground = false {
+        didSet { platformHost?.updateBackgroundDragging() }
+    }
     public enum TitleVisibility { case visible, hidden }
     open var titleVisibility: TitleVisibility = .visible {
         didSet { if oldValue != titleVisibility { refreshCaption() } }

@@ -37,6 +37,7 @@ struct CraWindow {
     BOOL captionConfigured;
     unsigned captionStyle, captionHidden, captionDisabled, captionAppearance;
     BOOL clientCaption;
+    BOOL backgroundDraggable;
     unsigned panelOptions;
     BOOL floatingLevel;
     BOOL activationSuppressed;
@@ -1046,23 +1047,25 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_NCPAINT:
         if (w->fullscreen || GetPropW(hwnd, hostedFullscreenProperty)) return 0;
         break;
-    case WM_NCHITTEST:
-        if (w->fullscreen) return HTCLIENT;
-        if (hasClientCaption(w)) {
-            const POINT screen = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-            POINT client = screen;
-            const int height = captionHeight(hwnd, GetDpiForWindow(hwnd));
-            const BOOL nearCaption = ScreenToClient(hwnd, &client) && client.y >= -height && client.y < height;
-            if (nearCaption) {
-                const LRESULT button = captionButtonHit(w, screen);
-                if (button != HTNOWHERE) return button;
-            }
-            const LRESULT hit = DefWindowProcW(hwnd, msg, wp, lp);
-            if (hit != HTCLIENT && hit != HTCAPTION && hit != HTSYSMENU) return hit;
-            if (nearCaption && client.y >= 0 && emitAt(w, CraCaptionHit, client, 0, 0, 0)) return HTCAPTION;
-            return HTCLIENT;
+    case WM_NCHITTEST: {
+        if (w->fullscreen || GetPropW(hwnd, hostedFullscreenProperty)) return HTCLIENT;
+        const BOOL clientCaption = hasClientCaption(w);
+        if (!clientCaption && !w->backgroundDraggable) break;
+        const POINT screen = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        POINT client = screen;
+        if (!ScreenToClient(hwnd, &client)) break;
+        const int height = clientCaption ? captionHeight(hwnd, GetDpiForWindow(hwnd)) : 0;
+        const BOOL nearCaption = clientCaption && client.y >= -height && client.y < height;
+        if (nearCaption) {
+            const LRESULT button = captionButtonHit(w, screen);
+            if (button != HTNOWHERE) return button;
         }
-        break;
+        const LRESULT hit = DefWindowProcW(hwnd, msg, wp, lp);
+        if (hit != HTCLIENT && (!clientCaption || (hit != HTCAPTION && hit != HTSYSMENU))) return hit;
+        if (client.y >= 0 && (nearCaption || w->backgroundDraggable) &&
+            IsWindowEnabled(hwnd) && emitAt(w, CraCaptionHit, client, 0, 0, 0)) return HTCAPTION;
+        return HTCLIENT;
+    }
     case WM_SIZE:
     case WM_MOVE:
     case WM_SHOWWINDOW:
@@ -1546,6 +1549,10 @@ void craWindowSetCaptionAppearance(CraWindow *w, unsigned appearance) {
     const HWND hwnd = w->hwnd;
     applyWindowChrome(w);
     if (findApplicationWindow(hwnd) == w) InvalidateRect(hwnd, NULL, FALSE);
+}
+
+void craWindowSetBackgroundDraggable(CraWindow *w, int enabled) {
+    if (w && !w->closing) w->backgroundDraggable = enabled != 0;
 }
 
 int craWindowCaptionHeight(void *handle, unsigned dpi) {

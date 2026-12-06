@@ -80,6 +80,7 @@ public final class PlatformWindow {
                 if let panel = window as? NSPanel { configure(panel: panel) }
                 updateLevel()
                 updateCaption()
+                updateBackgroundDragging()
                 updateAnimationBehavior()
                 updateShadow()
                 updateMinimumSize()
@@ -195,6 +196,10 @@ public final class PlatformWindow {
 
     func updateAnimationBehavior() {
         if let host { craWindowSetTransitionsDisabled(host, window.animationBehavior == .none ? 1 : 0) }
+    }
+
+    func updateBackgroundDragging() {
+        if let host { craWindowSetBackgroundDraggable(host, window.isMovableByWindowBackground ? 1 : 0) }
     }
 
     func updateWindowActivation(_ active: Bool) {
