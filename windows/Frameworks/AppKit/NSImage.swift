@@ -22,6 +22,7 @@ public final class NSImage: NSCopying {
         symbolColors = source.symbolColors
         #if os(Windows)
         bitmap = source.bitmap
+        addedRepresentations = source.addedRepresentations
         drawing = source.drawing
         drawingIsFlipped = source.drawingIsFlipped
         #endif
@@ -32,8 +33,23 @@ public final class NSImage: NSCopying {
 
     #if os(Windows)
     private let bitmap: CGImage?
+    private lazy var originalRepresentation: NSBitmapImageRep? = {
+        guard let bitmap, bitmap.hasValidWindowsBitmap else { return nil }
+        let rep = NSBitmapImageRep(cgImage: bitmap)
+        rep.size = size
+        return rep
+    }()
+    private var addedRepresentations: [NSBitmapImageRep] = []
     private var drawing: ((NSRect) -> Bool)?
     private var drawingIsFlipped = false
+
+    public init(size: NSSize) {
+        self.size = size
+        bitmap = nil
+        sourceURL = nil
+        systemSymbolName = nil
+        accessibilityDescription = nil
+    }
 
     public init(size: NSSize, flipped: Bool, drawingHandler: @escaping (NSRect) -> Bool) {
         self.size = size
@@ -92,8 +108,33 @@ public final class NSImage: NSCopying {
         self.init(bitmap: bitmap)
     }
 
+    public var representations: [NSBitmapImageRep] {
+        if let originalRepresentation { return [originalRepresentation] + addedRepresentations }
+        return addedRepresentations
+    }
+
+    public func addRepresentation(_ representation: NSBitmapImageRep) {
+        addedRepresentations.append(representation)
+    }
+
+    private func bitmapForDisplay(width: CGFloat, height: CGFloat) -> CGImage? {
+        if addedRepresentations.isEmpty { return originalRepresentation?.cgImage }
+        func covers(_ rep: NSBitmapImageRep) -> Bool {
+            CGFloat(rep.pixelsWide) >= width && CGFloat(rep.pixelsHigh) >= height
+        }
+        let valid = representations.filter { $0.pixelsWide > 0 && $0.pixelsHigh > 0 }
+        let best = valid.min { a, b in
+            let aCovers = covers(a), bCovers = covers(b)
+            if aCovers != bCovers { return aCovers }
+            let aPixels = a.pixelsWide * a.pixelsHigh
+            let bPixels = b.pixelsWide * b.pixelsHigh
+            return aCovers ? aPixels < bPixels : aPixels > bPixels
+        }
+        return best?.cgImage
+    }
+
     @_spi(WindowsDrawing) public var windowsBitmap: CGImage? {
-        if let bitmap { return bitmap.hasValidWindowsBitmap ? bitmap : nil }
+        if let bitmap = bitmapForDisplay(width: size.width, height: size.height) { return bitmap }
         return renderBitmap(size: size, scaleX: 1, scaleY: 1)
     }
 
@@ -111,7 +152,6 @@ public final class NSImage: NSCopying {
 
     public func cgImage(forProposedRect proposedRect: UnsafeMutablePointer<NSRect>?, context: NSGraphicsContext?,
                         hints: [NSImageHintKey: Any]?) -> CGImage? {
-        if bitmap != nil { return windowsBitmap }
         let logicalSize = proposedRect?.pointee.size ?? size
         let scale: (CGFloat, CGFloat)
         if let transform = hints?[.ctm] as? AffineTransform {
@@ -120,6 +160,9 @@ public final class NSImage: NSCopying {
             scale = (hypot(transform.a, transform.b), hypot(transform.c, transform.d))
         } else {
             scale = (1, 1)
+        }
+        if let bitmap = bitmapForDisplay(width: logicalSize.width * scale.0, height: logicalSize.height * scale.1) {
+            return bitmap
         }
         return renderBitmap(size: logicalSize, scaleX: scale.0, scaleY: scale.1)
     }
@@ -158,7 +201,7 @@ public final class NSImage: NSCopying {
     }
 
     public func gaussianBlurredImage(width: UInt32, sigma: Float) -> NSImage? {
-        guard let bitmap, bitmap.hasValidWindowsBitmap else { return nil }
+        guard let bitmap = windowsBitmap, bitmap.hasValidWindowsBitmap else { return nil }
         var output = CraImagePixels()
         let rendered = bitmap.windowsBGRA.withUnsafeBytes { bytes in
             craCreateBlurredImage(bytes.baseAddress?.assumingMemoryBound(to: UInt8.self),
@@ -175,7 +218,8 @@ public final class NSImage: NSCopying {
         if let image = drawing != nil ? renderBitmap(size: rect.size, scaleX: hypot(context.ctm.a, context.ctm.b),
                                                        scaleY: hypot(context.ctm.c, context.ctm.d)) : nil {
             drawBitmap(image.windowsBGRA, width: image.width, height: image.height, in: rect, context: context, tint: tint)
-        } else if let bitmap, bitmap.hasValidWindowsBitmap {
+        } else if let bitmap = bitmapForDisplay(width: rect.width * hypot(context.ctm.a, context.ctm.b),
+                                                height: rect.height * hypot(context.ctm.c, context.ctm.d)) {
             drawBitmap(bitmap.windowsBGRA, width: bitmap.width, height: bitmap.height, in: rect, context: context, tint: tint)
         } else if let systemSymbolName {
             let side = min(rect.width, rect.height)
@@ -530,16 +574,16 @@ public enum NSImageHintKey: Hashable { case ctm }
 extension NSImage: NSPasteboardWriting {
     public convenience init?(pasteboard: NSPasteboard) {
         guard let source = pasteboard.pasteboardItems?.lazy.compactMap(\.image).first,
-              let bitmap = source.bitmap else { return nil }
+              let bitmap = source.windowsBitmap else { return nil }
         self.init(cgImage: bitmap, size: source.size)
     }
 
     public func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
-        bitmap?.hasValidWindowsBitmap == true ? [.png, .windowsDIB] : []
+        bitmapForDisplay(width: size.width, height: size.height) != nil ? [.png, .windowsDIB] : []
     }
 
     public func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
-        guard let bitmap, bitmap.hasValidWindowsBitmap else { return nil }
+        guard let bitmap = bitmapForDisplay(width: size.width, height: size.height) else { return nil }
         if type == .windowsDIB {
             return WindowsClipboardBitmap.makeDIB(fromBGRA: bitmap.windowsBGRA, width: bitmap.width, height: bitmap.height)
         }

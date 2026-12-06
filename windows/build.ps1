@@ -376,6 +376,8 @@ Copy-Item -LiteralPath $builtExecutable -Destination $executable -Force
 
 $imageRoundTripSources = @(
     (Join-Path $repo 'Sources/Cra/UI/Windows/CaptureImageComposition.swift')
+    (Join-Path $repo 'Sources/Cra/Services/Import/ExtensionImporter.swift')
+    (Join-Path $repo 'Packages/CraCore/Sources/CraCore/ExtensionIcons.swift')
     (Join-Path $PSScriptRoot 'Tests/ImageRoundTrip/Checks.swift')
     (Join-Path $PSScriptRoot 'Tests/ImageRoundTrip/main.swift')
 )

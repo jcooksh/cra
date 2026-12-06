@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Foundation
 import ImageIO
 
 @MainActor
@@ -30,7 +31,7 @@ enum ImageRoundTripChecks {
     struct Result {
         var checks: [String]
         var displayed: NSImage?
-        var passed: Bool { checks.count == 11 && checks.allSatisfy { $0.hasPrefix("PASS ") } }
+        var passed: Bool { checks.count == 12 && checks.allSatisfy { $0.hasPrefix("PASS ") } }
     }
 
     static func exercise() -> Result {
@@ -47,6 +48,7 @@ enum ImageRoundTripChecks {
         context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: 6, height: 4))
         guard let source = context.makeImage() else { return result }
+        check(checkExtensionIcon(source), "the original extension icon loader selects its 1x and 2x bitmap representations")
 
         let image = NSImage(cgImage: source, size: NSSize(width: 6, height: 4))
         let backing = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
@@ -140,5 +142,32 @@ enum ImageRoundTripChecks {
               "the original Capture Editor composites at capture resolution (paint \(paint), expected \(expectedComposite), actual \(pixel(flattened, x: 3, y: 6)), clear \(pixel(flattened, x: 8, y: 6)))")
         result.displayed = flattened.map { NSImage(cgImage: $0, size: NSSize(width: 6, height: 4)) }
         return result
+    }
+
+    private static func checkExtensionIcon(_ low: CGImage) -> Bool {
+        guard let context = CGContext(data: nil, width: width * 2, height: height * 2, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.draw(low, in: CGRect(x: 0, y: 0, width: width * 2, height: height * 2))
+        guard let high = context.makeImage(),
+              let one = NSBitmapImageRep(cgImage: low).representation(using: .png, properties: [:]),
+              let two = NSBitmapImageRep(cgImage: high).representation(using: .png, properties: [:]) else { return false }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            try one.write(to: folder.appendingPathComponent("one.png"))
+            try two.write(to: folder.appendingPathComponent("two.png"))
+            guard let icon = ExtensionImporter.icon(["12": "one.png", "24": "two.png"], folder: folder, points: 12) else {
+                return false
+            }
+            let retina = AffineTransform(scaleByX: 2, byY: 2)
+            return icon.representations.map(\.pixelsWide) == [12, 24] &&
+                icon.representations.allSatisfy { $0.size == NSSize(width: 12, height: 8) } &&
+                icon.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width == 12 &&
+                icon.cgImage(forProposedRect: nil, context: nil, hints: [.ctm: retina])?.width == 24
+        } catch {
+            return false
+        }
     }
 }
