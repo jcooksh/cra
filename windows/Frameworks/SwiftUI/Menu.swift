@@ -27,6 +27,10 @@ public enum Visibility {
 }
 
 public extension View {
+    func contextMenu<Items: View>(@ViewBuilder menuItems: () -> Items) -> ContextMenuView<Self, Items> {
+        ContextMenuView(content: self, items: menuItems())
+    }
+
     func menuStyle(_ style: MenuStyle) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .menuStyle(style))
     }
@@ -34,6 +38,13 @@ public extension View {
     func menuIndicator(_ visibility: Visibility) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .menuIndicator(visibility))
     }
+}
+
+public struct ContextMenuView<Content: View, Items: View>: View {
+    let content: Content
+    let items: Items
+
+    public var body: Never { fatalError("Context menu is rendered by its host") }
 }
 
 struct HostedMenu {

@@ -20,6 +20,7 @@ private final class Routes {
     var menuScope = 1
     @ObservationIgnored var reportedScopes: [[Int]] = []
     @ObservationIgnored var reportedWork: [Bool] = []
+    @ObservationIgnored var contextActions = 0
     var name: String
 
     init(_ name: String) { self.name = name }
@@ -77,6 +78,11 @@ private struct RouteEditor: View {
                 store.reportedScopes.append([old, new])
             }
             .onChange(of: store.includeWork) { store.reportedWork.append(store.includeWork) }
+            Text("More options")
+                .contextMenu {
+                    Button("Use this option") { store.contextActions += 1 }
+                    Button("Unavailable option") { store.contextActions += 10 }.disabled(true)
+                }
             Button("Close") { dismiss() }
         }
         .frame(width: 300, height: 320)
@@ -245,9 +251,31 @@ private final class Checks: NSApplicationDelegate {
             DispatchQueue.main.async {
                 self.expect(self.settings.reportedScopes == [[1, 1], [1, 0]],
                             "two-argument onChange retains the old value across redraws")
+                self.verifyContextMenu(handle)
                 self.finish()
             }
         }
+    }
+
+    private func verifyContextMenu(_ handle: UnsafeMutableRawPointer) {
+        guard let label = fields.first(where: { $0.stringValue == "More options" }) else {
+            return expect(false, "mount the SwiftUI context menu anchor")
+        }
+        let point = label.convert(NSPoint(x: label.bounds.midX, y: label.bounds.midY), to: nil)
+        let scale = sheet.backingScaleFactor
+        let x = Int32((point.x * scale).rounded())
+        let y = Int32(((sheet.frame.height - point.y) * scale).rounded())
+        guard testMenuBegin(handle, 0, -1, x, y) != 0 else {
+            return expect(false, "install the right-click popup probe")
+        }
+        let packed = UInt32(UInt16(truncatingIfNeeded: x)) | UInt32(UInt16(truncatingIfNeeded: y)) << 16
+        let hwnd = handle.assumingMemoryBound(to: HWND__.self)
+        _ = SendMessageW(hwnd, UINT(WM_RBUTTONDOWN), WPARAM(MK_RBUTTON), LPARAM(packed))
+        _ = SendMessageW(hwnd, UINT(WM_RBUTTONUP), 0, LPARAM(packed))
+        let receipt = testMenuEnd(handle)
+        expect(receipt.visible == 1 && receipt.anchorMatches == 1 && receipt.count == 2 &&
+               receipt.disabledRows == 2 && receipt.sentInput == 1 && receipt.destroyed == 1 && settings.contextActions == 1,
+               "native right-click opens the SwiftUI context menu at the pointer and invokes one enabled action")
     }
 
     private func finish() {

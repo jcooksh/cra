@@ -1003,6 +1003,7 @@ struct HostedPresentation {
     var structuralPath: [HostedPosition] = []
     var alignment = Alignment.center
     var controlSize: NSControl.ControlSize?
+    var contextMenuRows: [HostedMenuRow] = []
     var borderless = false
     var clipPath: (@MainActor (CGRect) -> Path)?
     var help: String?
@@ -1482,6 +1483,19 @@ extension Menu: HostedView {
         }
         anchor.content = .menu(menu)
         return anchor
+    }
+}
+
+extension ContextMenuView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        guard let base = content.hostedPresentation(at: identity.child(.ordinal(0))) else { return nil }
+        guard let menu = items.hostedPresentation(at: identity.child(.ordinal(1))) else { return base }
+        let rows = HostedMenuRow.rows(in: menu)
+        return base.mapGroupMembers { member, _ in
+            var member = member
+            member.contextMenuRows = rows
+            return member
+        }
     }
 }
 

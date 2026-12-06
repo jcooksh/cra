@@ -21,6 +21,10 @@ private final class HostingButtonTarget {
     var invoke: (() -> Void)?
 }
 
+@MainActor private final class HostingMenuTarget {
+    static let shared = HostingMenuTarget()
+}
+
 private final class HostingButton: NSButton, HostingMountContainer {
     var shortcut: KeyboardShortcut?
     private let hostedLabel = HostedMount()
@@ -149,37 +153,30 @@ private final class HostingDivider: NSView {
 }
 
 @MainActor
-private func openDropdown(_ rows: [HostedMenuRow], from view: NSButton) {
-    var targets: [HostingButtonTarget] = []
-    func makeMenu(_ rows: [HostedMenuRow]) -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        for row in rows {
-            guard let title = row.title else {
-                menu.addItem(.separator())
-                continue
-            }
-            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            item.isEnabled = row.isSelectable
-            item.state = row.checked ? .on : .off
-            item.image = row.image
-            if !row.submenu.isEmpty {
-                item.submenu = makeMenu(row.submenu)
-            } else if let action = row.action {
-                let target = HostingButtonTarget()
-                target.invoke = action
-                item.target = target
-                item.action = Selector(HostingButtonTarget.self) { $0.invoke?() }
-                targets.append(target)
-            }
-            menu.addItem(item)
+private func makeHostedMenu(_ rows: [HostedMenuRow]) -> NSMenu {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    for row in rows {
+        guard let title = row.title else {
+            menu.addItem(.separator())
+            continue
         }
-        return menu
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = row.isSelectable
+        item.state = row.checked ? .on : .off
+        item.image = row.image
+        if !row.submenu.isEmpty {
+            item.submenu = makeHostedMenu(row.submenu)
+        } else if let action = row.action {
+            item.target = HostingMenuTarget.shared
+            item.representedObject = action
+            item.action = Selector(HostingMenuTarget.self, sender: NSMenuItem.self) { _, sender in
+                (sender.representedObject as? () -> Void)?()
+            }
+        }
+        menu.addItem(item)
     }
-    let menu = makeMenu(rows)
-    withExtendedLifetime(targets) {
-        _ = menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.minX, y: view.bounds.minY), in: view)
-    }
+    return menu
 }
 
 private final class HostingShapeView: NSView {
@@ -688,6 +685,11 @@ private final class HostedMount {
             self.hover = nil
         }
         view?.toolTip = description?.help
+        if let rows = description?.contextMenuRows, !rows.isEmpty, !isDisabled {
+            view?.hostedContextMenu = { makeHostedMenu(rows) }
+        } else {
+            view?.hostedContextMenu = nil
+        }
         view?.setAccessibilityLabel(description?.label)
         view?.setAccessibilityValue(description?.accessibilityValue)
         view?.setAccessibilitySelected(description?.accessibilityTraits.contains(.isSelected) == true)
@@ -727,7 +729,10 @@ private final class HostedMount {
         let view = configureButton(label, checked: nil, disabled: disabled || !rows.contains(where: \.isSelectable))
         buttonTarget.invoke = { [weak view] in
             guard let view else { return }
-            MainActor.assumeIsolated { openDropdown(rows, from: view) }
+            MainActor.assumeIsolated {
+                let menu = makeHostedMenu(rows)
+                _ = menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.minX, y: view.bounds.minY), in: view)
+            }
         }
         mount(view, in: parent)
     }
