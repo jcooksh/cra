@@ -148,7 +148,9 @@ struct CraHostedPluginFetch final : network::SimpleURLLoaderStreamConsumer {
 
   void OnDataReceived(std::string_view bytes, base::OnceClosure resume) override {
     if (bytes.size() > kMaxPreviewBodyBytes - body_.size()) {
-      Complete(std::nullopt);
+      // This aborts an active stream. Completion-only loader getters are
+      // unavailable until Chromium has finished the request.
+      Reply(0, url_, {}, {});
       return;
     }
     body_.append(bytes);
