@@ -515,6 +515,28 @@ int craVisitVisibleWindowNumbers(unsigned options, CraApplicationWindowVisitor v
     return result != FALSE;
 }
 
+int craWindowIsOnActiveDesktop(void *window) {
+    const HWND hwnd = (HWND)window;
+    if (!findApplicationWindow(hwnd)) return -1;
+    const HRESULT apartment = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (SUCCEEDED(apartment) || apartment == RPC_E_CHANGED_MODE) {
+        IVirtualDesktopManager *manager = NULL;
+        HRESULT result = CoCreateInstance(&CLSID_VirtualDesktopManager, NULL, CLSCTX_INPROC_SERVER,
+                                          &IID_IVirtualDesktopManager, (void **)&manager);
+        BOOL active = FALSE;
+        if (SUCCEEDED(result)) {
+            result = manager->lpVtbl->IsWindowOnCurrentVirtualDesktop(manager, hwnd, &active);
+            manager->lpVtbl->Release(manager);
+        }
+        if (SUCCEEDED(apartment)) CoUninitialize();
+        if (SUCCEEDED(result)) return active != FALSE;
+    }
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) &&
+        (cloaked & DWM_CLOAKED_SHELL)) return 0;
+    return -1;
+}
+
 struct DesktopWindowVisit {
     CraDesktopWindowVisitor visit;
     void *context;

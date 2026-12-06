@@ -212,6 +212,15 @@ open class NSWindow: NSResponder {
 
     public private(set) var occlusionState: OcclusionState = []
 
+    public var isOnActiveSpace: Bool {
+        if let handle = nativeWindowHandle {
+            let placement = craWindowIsOnActiveDesktop(handle)
+            if placement >= 0 { return placement != 0 }
+        }
+        // An unhosted window is shown on the current desktop or with its owner.
+        return parent?.isOnActiveSpace ?? true
+    }
+
     @MainActor func updateOcclusionState(visible: Bool) {
         let next: OcclusionState = visible ? .visible : []
         guard occlusionState != next else { return }

@@ -1,6 +1,7 @@
 import AppKit
 import Dispatch
 import Foundation
+import WinHost
 import WinSDK
 
 // Use independent desktop HWNDs to exercise WinEvent delivery across processes.
@@ -41,6 +42,7 @@ private final class OcclusionChecks: NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         record(!visible, "unopened NSWindow has no exposure")
+        record(window.isOnActiveSpace, "ordering an unhosted window would use the active desktop")
         window.delegate = self
         observer = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
                                                           object: window, queue: nil) { [weak self] note in
@@ -84,6 +86,8 @@ private final class OcclusionChecks: NSApplicationDelegate, NSWindowDelegate {
         record(GetForegroundWindow() == hwnd && IsZoomed(hwnd) &&
                MonitorFromWindow(hwnd, DWORD(MONITOR_DEFAULTTONULL)) == primary && visible,
                "exposed, maximized original window is foreground on primary desktop")
+        record(craWindowIsOnActiveDesktop(UnsafeMutableRawPointer(hwnd)) == 1 && window.isOnActiveSpace,
+               "Windows virtual desktop manager identifies the active original window")
         record(covers.allSatisfy { handle in
             var owner: DWORD = 0
             GetWindowThreadProcessId(handle, &owner)
@@ -130,6 +134,8 @@ private final class OcclusionChecks: NSApplicationDelegate, NSWindowDelegate {
         ShowWindow(hwnd, SW_MINIMIZE)
         await compositorTurn()
         record(!visible && IsIconic(hwnd), "native minimization clears window exposure")
+        record(craWindowIsOnActiveDesktop(UnsafeMutableRawPointer(hwnd)) == 1 && window.isOnActiveSpace,
+               "minimization leaves the window on the active virtual desktop")
         ShowWindow(hwnd, SW_MAXIMIZE)
         await compositorTurn()
         record(visible && delegateStates == [true, false, true, false, true, false, true] &&
@@ -153,7 +159,7 @@ private final class OcclusionChecks: NSApplicationDelegate, NSWindowDelegate {
     private func finish() {
         if child.isRunning { child.terminate() }
         if let observer { NotificationCenter.default.removeObserver(observer) }
-        let success = lines.count == 11 && lines.allSatisfy { $0.hasPrefix("PASS ") }
+        let success = lines.count == 14 && lines.allSatisfy { $0.hasPrefix("PASS ") }
         if success { lines.append("PASS framework integration finished") }
         let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
         try? (lines.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)
