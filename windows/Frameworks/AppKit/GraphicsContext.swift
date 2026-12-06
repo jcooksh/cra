@@ -42,17 +42,21 @@ public final class NSGraphicsContext {
     }
 
     public let cgContext: CGContext
+    public let isFlipped: Bool
 
     public var imageInterpolation: NSImageInterpolation {
         get { cgContext.interpolationQuality }
         set { cgContext.interpolationQuality = newValue }
     }
 
-    private init(_ context: CGContext) { cgContext = context }
+    private init(_ context: CGContext, flipped: Bool = false) {
+        cgContext = context
+        isFlipped = flipped
+    }
 
-    static func withCurrent<T>(_ context: CGContext, _ draw: () -> T) -> T {
+    static func withCurrent<T>(_ context: CGContext, flipped: Bool = false, _ draw: () -> T) -> T {
         let previous = current
-        current = NSGraphicsContext(context)
+        current = NSGraphicsContext(context, flipped: flipped)
         defer { current = previous }
         return draw()
     }
@@ -69,26 +73,30 @@ public final class NSGraphicsContext {
     }
 
     static func paint(_ view: NSView, in dc: UnsafeMutableRawPointer, clip: NSRect, opacity: CGFloat,
-                      windowHeight: CGFloat, scale: CGFloat) {
+                      windowHeight: CGFloat, scale: CGFloat, customDraw: (@MainActor () -> Void)? = nil) {
         guard let transform = deviceTransform(of: view, windowHeight: windowHeight, scale: scale) else { return }
         let deviceClip = deviceClip(clip, windowHeight: windowHeight, scale: scale)
         guard let geometry = view.backingGeometry() else { return }
         let dirty = clip.applying(geometry.transform.inverted())
         WindowsCoreGraphics.draw(in: dc, clip: deviceClip, transform: transform) { ctx in
             MainActor.assumeIsolated {
-                withCurrent(ctx) {
-                    if let layer = view.layer, !layer.isHidden {
+                withCurrent(ctx, flipped: view.isFlipped) {
+                    if customDraw == nil, let layer = view.layer, !layer.isHidden {
                         paintGradient(layer, in: view.drawnBounds, flipped: view.isFlipped, opacity: opacity, context: ctx)
                         paintBitmap(layer, in: view.drawnBounds, flipped: view.isFlipped, opacity: opacity, context: ctx)
                         paintText(layer, in: view.drawnBounds, flipped: view.isFlipped, opacity: opacity, context: ctx)
                     }
+                    func drawView() {
+                        if let customDraw { customDraw() }
+                        else { view.draw(dirty) }
+                    }
                     if opacity < 1 {
                         ctx.setAlpha(opacity)
                         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-                        view.draw(dirty)
+                        drawView()
                         ctx.endTransparencyLayer()
                     } else {
-                        view.draw(dirty)
+                        drawView()
                     }
                 }
             }

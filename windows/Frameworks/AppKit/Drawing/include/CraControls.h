@@ -58,7 +58,9 @@ typedef struct {
     int32_t offset, length;
     int32_t fontPixels, weight, monospaced, underline;
     uint32_t foregroundARGB;
+    float kern;
 } CraAttributedRun;
+CraLabelSize craMeasureLayerText(const uint16_t *text, uint32_t textLength, const CraAttributedRun *runs, uint32_t runCount);
 int32_t craRasterizeLayerText(uint8_t *bgra, uint32_t width, uint32_t height, const uint16_t *text,
                               uint32_t textLength, const CraAttributedRun *runs, uint32_t runCount,
                               int32_t alignment, int32_t truncateTail, int32_t wrapped);

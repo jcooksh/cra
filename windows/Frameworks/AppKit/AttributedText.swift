@@ -1,15 +1,21 @@
 import Foundation
 import CraControls
+@_spi(WindowsDrawing) import CoreGraphics
 
 public enum NSUnderlineStyle: Int { case single = 1 }
 
 public extension NSAttributedString.Key {
     static let underlineStyle = Self("NSUnderline")
+    static let kern = Self("NSKern")
 }
 
 public extension NSString {
     func size(withAttributes attributes: [NSAttributedString.Key: Any]? = nil) -> NSSize {
         NSAttributedString(string: self as String, attributes: attributes).size()
+    }
+
+    func draw(at point: NSPoint, withAttributes attributes: [NSAttributedString.Key: Any]? = nil) {
+        NSAttributedString(string: self as String, attributes: attributes).draw(at: point)
     }
 }
 
@@ -26,10 +32,12 @@ struct NativeAttributedLine {
             let font = attributes[.font] as? NSFont ?? defaultFont
             let color = attributes[.foregroundColor] as? NSColor ?? defaultColor
             let alpha = UInt32((color.alpha * 255).rounded())
+            let kern = Float(((attributes[.kern] as? NSNumber)?.doubleValue ?? 0) * scale)
             runs.append(CraAttributedRun(offset: offset, length: length, fontPixels: Int32((font.pointSize * scale).rounded()),
                                          weight: font.weight.rawValue, monospaced: font.monospaced ? 1 : 0,
                                          underline: attributes[.underlineStyle] as? Int == NSUnderlineStyle.single.rawValue ? 1 : 0,
-                                         foregroundARGB: (alpha << 24) | color.nativeRGB))
+                                         foregroundARGB: (alpha << 24) | color.nativeRGB,
+                                         kern: kern.isFinite ? kern : 0))
         }
         self.runs = runs
     }
@@ -43,6 +51,17 @@ struct NativeAttributedLine {
         return NSSize(width: CGFloat(size.width), height: CGFloat(size.height))
     }
 
+    var drawingSize: NSSize {
+        guard let textCount = UInt32(exactly: text.count), let runCount = UInt32(exactly: runs.count),
+              textCount > 0, runCount > 0 else { return .zero }
+        let metrics = text.withUnsafeBufferPointer { text in
+            runs.withUnsafeBufferPointer { runs in
+                craMeasureLayerText(text.baseAddress, textCount, runs.baseAddress, runCount)
+            }
+        }
+        return NSSize(width: CGFloat(metrics.width), height: CGFloat(metrics.height))
+    }
+
     func draw(in dc: UnsafeMutableRawPointer, frame: CraControlRect, clip: CraControlRect, truncateTail: Bool,
               alignment: NSTextAlignment) {
         text.withUnsafeBufferPointer { characters in
@@ -52,11 +71,48 @@ struct NativeAttributedLine {
             }
         }
     }
+
+    func raster(size: LayerRasterSize, alignment: CATextLayerAlignmentMode, truncateTail: Bool, wraps: Bool) -> Data? {
+        guard let textCount = UInt32(exactly: text.count), let runCount = UInt32(exactly: runs.count),
+              textCount > 0, runCount > 0 else { return nil }
+        var pixels = Data(count: size.width * size.height * 4)
+        let rendered = pixels.withUnsafeMutableBytes { buffer in
+            text.withUnsafeBufferPointer { text in
+                runs.withUnsafeBufferPointer { runs in
+                    craRasterizeLayerText(buffer.bindMemory(to: UInt8.self).baseAddress, UInt32(size.width), UInt32(size.height),
+                                          text.baseAddress, textCount, runs.baseAddress, runCount, alignment.rawValue,
+                                          truncateTail ? 1 : 0, wraps ? 1 : 0)
+                }
+            }
+        }
+        return rendered != 0 ? pixels : nil
+    }
 }
 
 public extension NSAttributedString {
     func size() -> NSSize {
-        NativeAttributedLine(self, defaultFont: .systemFont(ofSize: 13), defaultColor: .labelColor).size
+        NativeAttributedLine(self, defaultFont: .systemFont(ofSize: 13), defaultColor: .labelColor).drawingSize
+    }
+
+    func draw(at point: NSPoint) {
+        guard length > 0, point.x.isFinite, point.y.isFinite,
+              let graphics = NSGraphicsContext.current else { return }
+        let context = graphics.cgContext
+        let transform = context.ctm
+        let scale = max(hypot(transform.a, transform.b), hypot(transform.c, transform.d))
+        guard scale.isFinite, scale > 0 else { return }
+        let line = NativeAttributedLine(self, defaultFont: .systemFont(ofSize: 13), defaultColor: .labelColor, scale: scale)
+        let measuredSize = line.drawingSize
+        guard let size = LayerRasterSize(measuredSize, transform: .identity),
+              let pixels = line.raster(size: size, alignment: .left, truncateTail: false, wraps: false) else { return }
+        let bounds = NSRect(origin: point, size: NSSize(width: CGFloat(size.width) / scale, height: CGFloat(size.height) / scale))
+        context.saveGState()
+        defer { context.restoreGState() }
+        if graphics.isFlipped {
+            context.translateBy(x: 0, y: bounds.minY + bounds.maxY)
+            context.scaleBy(x: 1, y: -1)
+        }
+        context.drawWindowsBGRA(pixels, width: size.width, height: size.height, in: bounds)
     }
 }
 

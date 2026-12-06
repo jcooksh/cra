@@ -1,5 +1,4 @@
 import CoreGraphics
-import CraControls
 import Foundation
 
 public enum CATextLayerAlignmentMode: Int32 { case left, center, right, justified, natural }
@@ -67,17 +66,8 @@ public final class CATextLayer: CALayer {
 
         let line = NativeAttributedLine(value, defaultFont: defaultFont, defaultColor: defaultColor,
                                         scale: CGFloat(size.height) / bounds.height)
-        var pixels = Data(count: size.width * size.height * 4)
-        let rendered = pixels.withUnsafeMutableBytes { buffer in
-            line.text.withUnsafeBufferPointer { text in
-                line.runs.withUnsafeBufferPointer { runs in
-                    craRasterizeLayerText(buffer.bindMemory(to: UInt8.self).baseAddress, UInt32(size.width), UInt32(size.height),
-                                          text.baseAddress, UInt32(text.count), runs.baseAddress, UInt32(runs.count),
-                                          alignmentMode.rawValue, truncationMode == .end ? 1 : 0, isWrapped ? 1 : 0)
-                }
-            }
-        }
-        guard rendered != 0 else { return nil }
+        guard let pixels = line.raster(size: size, alignment: alignmentMode, truncateTail: truncationMode == .end,
+                                       wraps: isWrapped) else { return nil }
         cachedRaster = (size, bounds, appearance, pixels)
         return (size, pixels)
     }

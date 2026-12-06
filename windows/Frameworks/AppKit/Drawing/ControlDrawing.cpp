@@ -2,7 +2,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <d2d1.h>
-#include <dwrite.h>
+#include <dwrite_1.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <mutex>
@@ -433,26 +433,28 @@ ID2D1Factory* textRasterFactory() {
 D2D1_COLOR_F textColor(uint32_t argb) {
     return D2D1::ColorF(argb & 0xFFFFFF, static_cast<float>(argb >> 24) / 255);
 }
-} // namespace
+DWRITE_TEXT_RANGE attributedRange(const CraAttributedRun &run, uint32_t textLength) {
+    if (run.offset < 0 || run.length <= 0 || static_cast<uint32_t>(run.offset) >= textLength) return {};
+    const auto offset = static_cast<uint32_t>(run.offset);
+    return {offset, std::min(static_cast<uint32_t>(run.length), textLength - offset)};
+}
 
-int32_t craRasterizeLayerText(uint8_t *bgra, uint32_t width, uint32_t height, const uint16_t *text,
-                              uint32_t textLength, const CraAttributedRun *runs, uint32_t runCount,
-                              int32_t alignment, int32_t truncateTail, int32_t wrapped) {
-    if (!bgra || !width || !height || width > 4096 || height > 4096 ||
-        !text || !textLength || !runs || !runCount) return 0;
+ComPtr<IDWriteTextLayout> attributedTextLayout(const uint16_t *text, uint32_t textLength,
+                                              const CraAttributedRun *runs, uint32_t runCount,
+                                              float width, float height, int32_t alignment,
+                                              bool truncateTail, bool wrapped) {
     auto *write = textFactory();
-    auto *drawing = textRasterFactory();
-    if (!write || !drawing) return 0;
+    if (!write || !text || !textLength || !runs || !runCount) return {};
 
     const auto &base = runs[0];
     ComPtr<IDWriteTextFormat> format;
     if (FAILED(write->CreateTextFormat(controlFamily(base.monospaced != 0), nullptr,
                static_cast<DWRITE_FONT_WEIGHT>(base.weight), DWRITE_FONT_STYLE_NORMAL,
                DWRITE_FONT_STRETCH_NORMAL, static_cast<float>(std::max(1, base.fontPixels)), L"",
-               format.GetAddressOf()))) return 0;
+               format.GetAddressOf()))) return {};
     ComPtr<IDWriteTextLayout> layout;
     if (FAILED(write->CreateTextLayout(reinterpret_cast<const wchar_t *>(text), textLength, format.Get(),
-               static_cast<float>(width), static_cast<float>(height), layout.GetAddressOf()))) return 0;
+               width, height, layout.GetAddressOf()))) return {};
 
     switch (alignment) {
         case 1: layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER); break;
@@ -469,6 +471,44 @@ int32_t craRasterizeLayerText(uint8_t *bgra, uint32_t width, uint32_t height, co
         }
     }
 
+    ComPtr<IDWriteTextLayout1> expandedLayout;
+    for (uint32_t n = 0; n < runCount; ++n) {
+        const auto &run = runs[n];
+        const auto range = attributedRange(run, textLength);
+        if (!range.length) continue;
+        if (run.monospaced != base.monospaced) layout->SetFontFamilyName(controlFamily(run.monospaced != 0), range);
+        if (run.weight != base.weight) layout->SetFontWeight(static_cast<DWRITE_FONT_WEIGHT>(run.weight), range);
+        if (run.fontPixels != base.fontPixels) layout->SetFontSize(static_cast<float>(std::max(1, run.fontPixels)), range);
+        if (run.underline) layout->SetUnderline(TRUE, range);
+        if (run.kern != 0 && std::isfinite(run.kern) &&
+            (expandedLayout || SUCCEEDED(layout.As(&expandedLayout)))) {
+            expandedLayout->SetCharacterSpacing(0, run.kern, 0, range);
+        }
+    }
+    return layout;
+}
+} // namespace
+
+CraLabelSize craMeasureLayerText(const uint16_t *text, uint32_t textLength, const CraAttributedRun *runs, uint32_t runCount) {
+    const float unbounded = static_cast<float>(INT_MAX);
+    auto layout = attributedTextLayout(text, textLength, runs, runCount, unbounded, unbounded, 0, false, false);
+    DWRITE_TEXT_METRICS metrics{};
+    if (!layout || FAILED(layout->GetMetrics(&metrics)) ||
+        !(metrics.widthIncludingTrailingWhitespace < unbounded && metrics.height < unbounded)) return {};
+    return {static_cast<int32_t>(std::ceil(metrics.widthIncludingTrailingWhitespace)),
+            static_cast<int32_t>(std::ceil(metrics.height))};
+}
+
+int32_t craRasterizeLayerText(uint8_t *bgra, uint32_t width, uint32_t height, const uint16_t *text,
+                              uint32_t textLength, const CraAttributedRun *runs, uint32_t runCount,
+                              int32_t alignment, int32_t truncateTail, int32_t wrapped) {
+    if (!bgra || !width || !height || width > 4096 || height > 4096) return 0;
+    auto *drawing = textRasterFactory();
+    if (!drawing) return 0;
+    auto layout = attributedTextLayout(text, textLength, runs, runCount, static_cast<float>(width),
+                                       static_cast<float>(height), alignment, truncateTail != 0, wrapped != 0);
+    if (!layout) return 0;
+    const auto &base = runs[0];
     const TextRasterApartment apartment;
     if (!apartment) return 0;
     ComPtr<IWICImagingFactory> imaging;
@@ -489,13 +529,8 @@ int32_t craRasterizeLayerText(uint8_t *bgra, uint32_t width, uint32_t height, co
     if (FAILED(target->CreateSolidColorBrush(textColor(base.foregroundARGB), ink.GetAddressOf()))) return 0;
     for (uint32_t n = 0; n < runCount; ++n) {
         const auto &run = runs[n];
-        if (run.offset < 0 || run.length <= 0 || static_cast<uint32_t>(run.offset) >= textLength) continue;
-        const auto offset = static_cast<uint32_t>(run.offset);
-        const DWRITE_TEXT_RANGE range{offset, std::min(static_cast<uint32_t>(run.length), textLength - offset)};
-        if (run.monospaced != base.monospaced) layout->SetFontFamilyName(controlFamily(run.monospaced != 0), range);
-        if (run.weight != base.weight) layout->SetFontWeight(static_cast<DWRITE_FONT_WEIGHT>(run.weight), range);
-        if (run.fontPixels != base.fontPixels) layout->SetFontSize(static_cast<float>(std::max(1, run.fontPixels)), range);
-        if (run.underline) layout->SetUnderline(TRUE, range);
+        const auto range = attributedRange(run, textLength);
+        if (!range.length) continue;
         if (run.foregroundARGB != base.foregroundARGB) {
             ComPtr<ID2D1SolidColorBrush> brush;
             if (FAILED(target->CreateSolidColorBrush(textColor(run.foregroundARGB), brush.GetAddressOf())) ||

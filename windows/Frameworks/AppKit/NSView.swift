@@ -158,7 +158,7 @@ open class NSView: NSResponder {
         return true
     }
 
-    private func invalidateAccessibility() { window?.platformHost?.invalidateAccessibility() }
+    func invalidateAccessibility() { window?.platformHost?.invalidateAccessibility() }
 
     func helpView(at point: NSPoint) -> NSView? {
         guard !isHidden, visibleRect.contains(convert(point, from: nil)) else { return nil }

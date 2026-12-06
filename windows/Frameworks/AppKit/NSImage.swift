@@ -133,7 +133,7 @@ public final class NSImage: NSCopying {
                                       bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue |
                                           CGImageAlphaInfo.premultipliedFirst.rawValue) else { return nil }
-        let rendered = NSGraphicsContext.withCurrent(context) {
+        let rendered = NSGraphicsContext.withCurrent(context, flipped: drawingIsFlipped) {
             let bounds = NSRect(origin: .zero, size: size)
             context.scaleBy(x: width / size.width, y: height / size.height)
             if let drawing {

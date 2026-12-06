@@ -485,6 +485,26 @@ extension NSTextField: NativeControlDrawing {
     }
 }
 
+open class NSButtonCell: NSObject {
+    public fileprivate(set) weak var controlView: NSView?
+    public var title: String {
+        didSet {
+            controlView?.needsDisplay = true
+            controlView?.invalidateAccessibility()
+        }
+    }
+
+    public init(textCell: String) {
+        title = textCell
+        super.init()
+    }
+
+    @MainActor open func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
+        guard let button = controlView as? NSButton else { return }
+        button.drawDefaultCell(in: cellFrame)
+    }
+}
+
 open class NSButton: NSControl {
     fileprivate override var defaultTag: Int { -1 }
     public enum BezelStyle { case push }
@@ -495,7 +515,25 @@ open class NSButton: NSControl {
     public var state: StateValue = .off { didSet { needsDisplay = true } }
     public func setButtonType(_ type: ButtonType) { buttonType = type; needsDisplay = true }
 
-    public var title = "" { didSet { needsDisplay = true } }
+    public var title: String {
+        get { cell?.title ?? "" }
+        set { cell?.title = newValue }
+    }
+
+    public lazy var cell: NSButtonCell? = {
+        let cell = NSButtonCell(textCell: "")
+        cell.controlView = self
+        return cell
+    }() {
+        didSet {
+            guard oldValue !== cell else { return }
+            if oldValue?.controlView === self { oldValue?.controlView = nil }
+            if let previous = cell?.controlView as? NSButton, previous !== self { previous.cell = nil }
+            cell?.controlView = self
+            needsDisplay = true
+            invalidateAccessibility()
+        }
+    }
     public var showsTitle = true { didSet { needsDisplay = true } }
     public var bezelStyle: BezelStyle = .push { didSet { needsDisplay = true } }
     public var isBordered = true { didSet { needsDisplay = true } }
@@ -550,12 +588,33 @@ open class NSButton: NSControl {
     }
 
     @MainActor open override func draw(_ dirtyRect: NSRect) {
+        guard let cell, type(of: cell) == NSButtonCell.self, imagePosition == .imageOnly else { return }
+        cell.draw(withFrame: bounds, in: self)
+    }
+
+    private var nativeCellDraw: ((NSRect) -> Void)?
+
+    @MainActor fileprivate func drawDefaultCell(in rect: NSRect) {
+        if let nativeCellDraw {
+            nativeCellDraw(rect)
+            return
+        }
+        drawCellImage(in: rect)
+    }
+
+    @MainActor fileprivate func drawCellImage(in rect: NSRect) {
         guard imagePosition == .imageOnly, let image else { return }
         let size = image.size
-        let x = bounds.midX - size.width / 2
-        let y = bounds.midY - size.height / 2
+        let x = rect.midX - size.width / 2
+        let y = rect.midY - size.height / 2
         image.draw(in: NSRect(x: x, y: y, width: size.width, height: size.height),
                    tint: isEnabled ? contentTintColor ?? .labelColor : .secondaryLabelColor)
+    }
+
+    @MainActor fileprivate func drawCustomCell(_ cell: NSButtonCell, drawingDefault: @escaping (NSRect) -> Void) {
+        nativeCellDraw = drawingDefault
+        defer { nativeCellDraw = nil }
+        cell.draw(withFrame: bounds, in: self)
     }
 
     @MainActor open override var acceptsFirstResponder: Bool { isEnabled }
@@ -627,9 +686,29 @@ public extension NSWindow {
 
         renderControls(in: dc, windowHeight: windowHeight, scale: scale) { view, frame, clip, opacity in
             guard opacity > 0, let control = view as? any NativeControlDrawing,
-                  (view as? NSTextField)?.nativeEditor?.isPlaced != true,
-                  (view as? NSButton)?.imagePosition != .imageOnly else { return }
+                  (view as? NSTextField)?.nativeEditor?.isPlaced != true else { return }
             let appearance = control.controlAppearance
+            func paintDefault(_ textFrame: NSRect) {
+                (Array(appearance.text.utf16) + [0]).withUnsafeBufferPointer {
+                    craPaintControl(dc, pixels(textFrame), pixels(clip), $0.baseAddress, Int32((appearance.font.pointSize * scale).rounded()),
+                                    appearance.color.nativeRGB, appearance.truncate ? 1 : 0, appearance.alignment.rawValue,
+                                    appearance.button, appearance.pressed ? 1 : 0, appearance.closeIcon ? 1 : 0,
+                                    appearance.wraps ? 1 : 0, appearance.font.weight.rawValue, appearance.enabled ? 1 : 0)
+                }
+            }
+            if let button = view as? NSButton {
+                guard let cell = button.cell else { return }
+                if type(of: cell) != NSButtonCell.self {
+                    NSGraphicsContext.paint(button, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale, customDraw: {
+                        button.drawCustomCell(cell) { localFrame in
+                            if button.imagePosition == .imageOnly { button.drawCellImage(in: localFrame) }
+                            else { paintDefault(button.convert(localFrame, to: nil)) }
+                        }
+                    })
+                    return
+                }
+                if button.imagePosition == .imageOnly { return }
+            }
             if let field = view as? NSTextField, field.drawsBackground {
                 func nativeRect(_ rect: NSRect) -> CraRect {
                     let raw = pixels(rect)
@@ -653,9 +732,8 @@ public extension NSWindow {
                           alignment: appearance.alignment)
                 return
             }
-            let text = Array(appearance.text.utf16) + [0]
             if let paragraph = (view as? NSTextField)?.paragraphStyle(width: frame.width) {
-                text.withUnsafeBufferPointer {
+                (Array(appearance.text.utf16) + [0]).withUnsafeBufferPointer {
                     craPaintParagraph(dc, pixels(frame), pixels(clip), $0.baseAddress, paragraph,
                                       Double(scale), appearance.color.nativeRGB, appearance.alignment.rawValue)
                 }
@@ -666,12 +744,7 @@ public extension NSWindow {
                 textFrame.origin.y = frame.maxY - height
                 textFrame.size.height = height
             }
-            text.withUnsafeBufferPointer {
-                craPaintControl(dc, pixels(textFrame), pixels(clip), $0.baseAddress, Int32((appearance.font.pointSize * scale).rounded()),
-                                appearance.color.nativeRGB, appearance.truncate ? 1 : 0, appearance.alignment.rawValue,
-                                appearance.button, appearance.pressed ? 1 : 0, appearance.closeIcon ? 1 : 0,
-                                appearance.wraps ? 1 : 0, appearance.font.weight.rawValue, appearance.enabled ? 1 : 0)
-            }
+            paintDefault(textFrame)
         }
     }
 }
