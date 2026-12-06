@@ -449,7 +449,19 @@ open class NSTextField: NSControl {
         isBordered = false
     }
 
+    public convenience init(wrappingLabelWithString value: String) {
+        self.init(labelWithString: value)
+        wraps = true
+        lineBreakMode = .byWordWrapping
+    }
+
     open override var fittingSize: NSSize { fittingSize(proposedWidth: nil) }
+
+    public func sizeThatFits(_ size: NSSize) -> NSSize {
+        let measured = fittingSize(proposedWidth: size.width.isFinite ? max(0, size.width) : nil)
+        return NSSize(width: min(measured.width, max(0, size.width)),
+                      height: min(measured.height, max(0, size.height)))
+    }
 
     public func fittingSize(proposedWidth: CGFloat?) -> NSSize {
         if let attributedLabel {

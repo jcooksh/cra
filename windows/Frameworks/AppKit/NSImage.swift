@@ -420,6 +420,12 @@ public final class NSImage: NSCopying {
                 path.move(to: point(-side * 0.34, -side * 0.015))
                 path.addLine(to: point(-side * 0.10, -side * 0.25))
                 path.addLine(to: point(side * 0.36, side * 0.27))
+            case "textformat.alt":
+                path.move(to: point(-side * 0.38, -side * 0.32))
+                path.addLine(to: point(0, side * 0.33))
+                path.addLine(to: point(side * 0.38, -side * 0.32))
+                path.move(to: point(-side * 0.24, -side * 0.08))
+                path.addLine(to: point(side * 0.24, -side * 0.08))
             case "star":
                 for index in 0..<10 {
                     let angle = CGFloat.pi / 2 + CGFloat(index) * .pi / 5
@@ -567,7 +573,7 @@ public final class NSImage: NSCopying {
                "arrow.up.left.and.arrow.down.right", "envelope", "envelope.fill", "cursorarrow", "pin.fill",
                "folder", "computermouse.fill", "calendar", "phone", "message", "star.circle.fill", "circle.fill",
                "ellipsis", "arrow.down", "checkmark", "sidebar.left", "sidebar.right", "arrow.clockwise",
-               "plus", "puzzlepiece.extension", "star", "square.grid.2x2"].contains(systemSymbolName) else { return nil }
+               "plus", "puzzlepiece.extension", "star", "square.grid.2x2", "textformat.alt"].contains(systemSymbolName) else { return nil }
         self.init(symbolName: systemSymbolName, description: accessibilityDescription, size: 12, stroke: 0.13)
     }
 
