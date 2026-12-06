@@ -52,6 +52,19 @@ open class NSView: NSResponder {
     public var isHiddenOrHasHiddenAncestor: Bool { isHidden || superview?.isHiddenOrHasHiddenAncestor == true }
     public var identifier: NSUserInterfaceItemIdentifier?
     open var fittingSize: NSSize { bounds.size }
+    open var safeAreaInsets: NSEdgeInsets {
+        guard let window, window.styleMask.contains(.fullSizeContentView), window.captionContentInset > 0 else {
+            return NSEdgeInsets()
+        }
+        let available = convert(window.contentLayoutRect, from: nil)
+        let overlap = isFlipped ? available.minY - bounds.minY : bounds.maxY - available.maxY
+        return NSEdgeInsets(top: min(bounds.height, max(0, overlap)))
+    }
+
+    func invalidateSafeAreaLayout() {
+        needsLayout = true
+        for child in subviews { child.invalidateSafeAreaLayout() }
+    }
     #if os(Windows)
     public var appearance: NSAppearance? {
         didSet { updateAppearance(from: oldValue ?? inheritedAppearance) }

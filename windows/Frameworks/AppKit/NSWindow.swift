@@ -423,6 +423,13 @@ open class NSWindow: NSResponder {
 
     public override convenience init() { self.init(contentRect: .zero, styleMask: [], backing: .buffered, defer: false) }
 
+    public convenience init(contentViewController: NSViewController) {
+        let contentRect = NSRect(origin: .zero, size: contentViewController.view.frame.size)
+        self.init(contentRect: contentRect, styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                  backing: .buffered, defer: false)
+        self.contentViewController = contentViewController
+    }
+
     public init(contentRect: NSRect, styleMask: StyleMask, backing: NSBackingStoreType, defer flag: Bool) {
         frame = contentRect
         self.styleMask = styleMask
@@ -630,8 +637,16 @@ open class NSWindow: NSResponder {
         closeWindowAttachments()
     }
 
+    private var lastContentSafeTop: CGFloat = 0
+
     private func sizeContentView() {
-        content?.frame = styleMask.contains(.fullSizeContentView) ? NSRect(origin: .zero, size: frame.size) : contentLayoutRect
+        let extendsIntoCaption = styleMask.contains(.fullSizeContentView)
+        content?.frame = extendsIntoCaption ? NSRect(origin: .zero, size: frame.size) : contentLayoutRect
+        let safeTop = extendsIntoCaption ? captionContentInset : 0
+        if safeTop != lastContentSafeTop {
+            lastContentSafeTop = safeTop
+            content?.invalidateSafeAreaLayout()
+        }
     }
 
     public func convertPoint(toScreen point: NSPoint) -> NSPoint {

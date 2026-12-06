@@ -1193,6 +1193,14 @@ private final class PresentedHostingSheet {
 
 open class NSHostingView<Content: View>: NSView, HostingGeometryRoot {
     public var rootView: Content { didSet { render() } }
+    public var safeAreaRegions: SafeAreaRegions = .all {
+        didSet {
+            if safeAreaRegions != oldValue {
+                needsLayout = true
+                needsDisplay = true
+            }
+        }
+    }
     @_spi(WindowsHosting) public var onFittingSizeChange: (@MainActor (NSSize) -> Void)?
     private var lastFittingSize: NSSize?
     private let mounted = HostedMount()
@@ -1232,10 +1240,18 @@ open class NSHostingView<Content: View>: NSView, HostingGeometryRoot {
 
     open override func layout() {
         super.layout()
-        let ideal = mounted.minimumSize(horizontal: true, proposedWidth: bounds.width, proposedHeight: bounds.height)
-        let width = mounted.expands(horizontal: true) ? bounds.width : min(ideal.width, bounds.width)
-        let height = mounted.expands(horizontal: false) ? bounds.height : min(ideal.height, bounds.height)
-        mounted.place(in: NSRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2,
+        var available = bounds
+        if safeAreaRegions.contains(.container) {
+            let insets = safeAreaInsets
+            available.origin.x += insets.left
+            available.origin.y += isFlipped ? insets.top : insets.bottom
+            available.size.width = max(0, available.width - insets.left - insets.right)
+            available.size.height = max(0, available.height - insets.top - insets.bottom)
+        }
+        let ideal = mounted.minimumSize(horizontal: true, proposedWidth: available.width, proposedHeight: available.height)
+        let width = mounted.expands(horizontal: true) ? available.width : min(ideal.width, available.width)
+        let height = mounted.expands(horizontal: false) ? available.height : min(ideal.height, available.height)
+        mounted.place(in: NSRect(x: available.midX - width / 2, y: available.midY - height / 2,
                                  width: width, height: height))
     }
 
@@ -1246,6 +1262,7 @@ open class NSHostingView<Content: View>: NSView, HostingGeometryRoot {
 
     @MainActor open override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        needsLayout = true
         if let window, window.backingScaleFactor != 1 { render() }
         state.updateSubscriptions(attached: window != nil)
         state.updateVisibility(window != nil)
@@ -1354,6 +1371,10 @@ public struct NSHostingSizingOptions: OptionSet, Sendable {
 open class NSHostingController<Content: View>: NSViewController {
     private let hostingView: NSHostingView<Content>
     public var sizingOptions: NSHostingSizingOptions = [.preferredContentSize]
+    public var safeAreaRegions: SafeAreaRegions {
+        get { hostingView.safeAreaRegions }
+        set { hostingView.safeAreaRegions = newValue }
+    }
 
     public var rootView: Content {
         get { hostingView.rootView }

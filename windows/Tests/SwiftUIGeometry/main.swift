@@ -73,12 +73,43 @@ private struct MotionPreferenceProbe: View {
             self.record(self.reading?.frame(in: .global) == CGRect(x: 147, y: 91, width: 76, height: 36) &&
                         self.reading?.frame(in: .named("card")).origin == CGPoint(x: 17, y: 11),
                         "resizing updates the global origin and preserves named coordinates")
-            let success = self.passed.allSatisfy { $0.hasPrefix("PASS ") }
-            if success { self.passed.append("PASS framework integration finished") }
-            let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
-            try? (self.passed.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)
-            exit(success ? 0 : 1)
+            self.checkSafeArea()
         }
+    }
+
+    private func checkSafeArea() {
+        let controller = NSHostingController(rootView: Color.red.frame(width: 270, height: 342))
+        let controllerWindow = NSWindow(contentViewController: controller)
+        record(controllerWindow.contentViewController === controller && controllerWindow.contentView === controller.view &&
+               controllerWindow.frame.size == CGSize(width: 270, height: 342) &&
+               controllerWindow.styleMask == [.titled, .closable, .miniaturizable, .resizable],
+               "content-controller window uses its existing view, preferred frame and default caption")
+        let hosting = NSHostingView(rootView: Rectangle().fill(Color.red))
+        controllerWindow.close()
+        window.styleMask.insert(.fullSizeContentView)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.contentView = hosting
+        window.layoutIfNeeded()
+        let top = hosting.safeAreaInsets.top
+        record(top > 0 && hosting.safeAreaRegions == .all &&
+               hosting.subviews.first?.frame.maxY == hosting.bounds.maxY - top,
+               "default hosting layout stays below the real client caption")
+        hosting.safeAreaRegions = []
+        window.layoutIfNeeded()
+        record(hosting.subviews.first?.frame.maxY == hosting.bounds.maxY,
+               "disabling safe-area regions allows content through the caption band")
+        hosting.safeAreaRegions = .all
+        window.titlebarAppearsTransparent = false
+        window.titleVisibility = .visible
+        window.layoutIfNeeded()
+        record(hosting.safeAreaInsets == NSEdgeInsets() && hosting.subviews.first?.frame.maxY == hosting.bounds.maxY,
+               "native nonclient caption does not reserve another strip of client area")
+        let success = passed.allSatisfy { $0.hasPrefix("PASS ") }
+        if success { passed.append("PASS framework integration finished") }
+        let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
+        try? (passed.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)
+        exit(success ? 0 : 1)
     }
 
     private func record(_ result: Bool, _ label: String) { passed.append((result ? "PASS " : "FAIL ") + label) }
