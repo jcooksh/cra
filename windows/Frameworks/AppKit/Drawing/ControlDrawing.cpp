@@ -253,8 +253,16 @@ void craPaintControl(void *rawDC, CraControlRect frame, CraControlRect clip, con
         RECT bounds = rect(frame);
         const COLORREF ink = colour(foregroundRGB);
         const UINT state = (pressed ? DFCS_PUSHED : 0) | (enabled ? 0 : DFCS_INACTIVE);
-        if (button == CraPushButton) {
+        const bool pushButton = button == CraPushButton || button == CraDefaultPushButton;
+        if (pushButton) {
             RECT box = bounds;
+            if (button == CraDefaultPushButton) {
+                const int border = std::max(1, MulDiv(fontPixels, 1, 13));
+                for (int index = 0; index < border; ++index) {
+                    FrameRect(dc, &box, GetSysColorBrush(COLOR_WINDOWFRAME));
+                    InflateRect(&box, -1, -1);
+                }
+            }
             DrawFrameControl(dc, &box, DFC_BUTTON, DFCS_BUTTONPUSH | state);
             InflateRect(&bounds, -4, -1);
         } else if (button == CraCheckbox || button == CraCheckedCheckbox) {
@@ -274,7 +282,7 @@ void craPaintControl(void *rawDC, CraControlRect frame, CraControlRect clip, con
                 if (previous && previous != HGDI_ERROR) {
                     SetBkMode(dc, TRANSPARENT);
                     SetTextColor(dc, ink);
-                    if (pressed && button == CraPushButton) OffsetRect(&bounds, 1, 1);
+                    if (pressed && pushButton) OffsetRect(&bounds, 1, 1);
                     UINT format = (wraps ? DT_WORDBREAK : DT_SINGLELINE | DT_VCENTER) | DT_NOPREFIX |
                                   (alignment == 1 ? DT_CENTER : alignment == 2 ? DT_RIGHT : DT_LEFT);
                     if (truncate) format |= DT_END_ELLIPSIS;

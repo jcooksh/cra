@@ -165,6 +165,7 @@ typedef int (*CraRunLoopContinue)(void);
 int craRunModalEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitObserver observeWait,
                          CraRunLoopContinue shouldContinue);
 void craWindowClose(CraWindow *window);
+void craWindowCloseSynchronously(CraWindow *window);
 void craWindowInvalidate(CraWindow *window);
 // -1 means the current session's lock state could not be queried.
 int craSessionLockState(void);

@@ -1148,15 +1148,21 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_SIZE:
     case WM_MOVE:
-    case WM_SHOWWINDOW:
-    case WM_ACTIVATE: {
-        CraHostEvent e = eventFor(hwnd, msg == WM_ACTIVATE ? CraActive : CraGeometry);
-        if (msg == WM_ACTIVATE) {
-            e.active = e.visible && LOWORD(wp) != WA_INACTIVE;
-            if (hasClientCaption(w)) InvalidateRect(hwnd, NULL, FALSE);
-        }
+    case WM_SHOWWINDOW: {
+        CraHostEvent e = eventFor(hwnd, CraGeometry);
         w->callback(w, &e, w->context);
         break;
+    }
+    case WM_ACTIVATE: {
+        // Let Win32 assign default keyboard focus before an AppKit responder takes it.
+        const LRESULT result = DefWindowProcW(hwnd, msg, wp, lp);
+        w = findApplicationWindow(hwnd);
+        if (!w) return result;
+        CraHostEvent e = eventFor(hwnd, CraActive);
+        e.active = e.visible && LOWORD(wp) != WA_INACTIVE;
+        if (hasClientCaption(w)) InvalidateRect(hwnd, NULL, FALSE);
+        w->callback(w, &e, w->context);
+        return result;
     }
     case WM_WINDOWPOSCHANGED: {
         const WINDOWPOS *position = (const WINDOWPOS *)lp;
@@ -1945,6 +1951,7 @@ int craSystemShowsArrowCursor(void) {
 
 void *craWindowHandle(CraWindow *w) { return w->hwnd; }
 void craWindowClose(CraWindow *w) { PostMessageW(w->hwnd, closeFromApp, 0, 0); }
+void craWindowCloseSynchronously(CraWindow *w) { SendMessageW(w->hwnd, closeFromApp, 0, 0); }
 void craWindowInvalidate(CraWindow *w) { InvalidateRect(w->hwnd, NULL, FALSE); }
 void craWindowSetTimer(CraWindow *w, unsigned ms) { SetTimer(w->hwnd, timerID, ms, NULL); }
 void craWindowStopTimer(CraWindow *w) { KillTimer(w->hwnd, timerID); }

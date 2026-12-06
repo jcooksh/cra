@@ -679,6 +679,15 @@ open class NSWindow: NSResponder {
         return keyboardView
     }
 
+    public weak var initialFirstResponder: NSView?
+
+    @MainActor var firstResponderOnInitialActivation: NSResponder? { initialFirstResponder }
+
+    @MainActor func focusInitialFirstResponder() {
+        guard isKeyWindow, keyboardView == nil, let initial = firstResponderOnInitialActivation else { return }
+        _ = makeFirstResponder(initial)
+    }
+
     @MainActor @discardableResult
     open func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         var view: NSView?

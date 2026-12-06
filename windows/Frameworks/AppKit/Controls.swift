@@ -311,13 +311,13 @@ open class NSTextField: NSControl {
         get { cell?.font }
         set { cell?.font = newValue }
     }
-    public var isEditable = false { didSet { refreshNativeEditor(); nativeEditor?.updateOptions() } }
-    public var isSelectable = false { didSet { if oldValue != isSelectable { refreshNativeEditor() } } }
+    public var isEditable = true { didSet { refreshNativeEditor(); nativeEditor?.updateOptions() } }
+    public var isSelectable = true { didSet { if oldValue != isSelectable { refreshNativeEditor() } } }
     @_spi(WindowsHosting) public var usesSelectionEditorOnFocus = false {
         didSet { if oldValue != usesSelectionEditorOnFocus { refreshNativeEditor() } }
     }
     public var isBordered = true { didSet { nativeEditor?.updateOptions() } }
-    public var drawsBackground = false { didSet { needsDisplay = true; nativeEditor?.updateOptions() } }
+    public var drawsBackground = true { didSet { needsDisplay = true; nativeEditor?.updateOptions() } }
     public var backgroundColor: NSColor? { didSet { needsDisplay = true; nativeEditor?.updateOptions() } }
     public var focusRingType: NSFocusRingType = .default { didSet { nativeEditor?.updateOptions() } }
     public var isBezeled: Bool {
@@ -337,9 +337,6 @@ open class NSTextField: NSControl {
     public convenience init(string value: String) {
         self.init(frame: .zero)
         stringValue = value
-        isEditable = true
-        isSelectable = true
-        drawsBackground = true
     }
 
     open var intrinsicContentSize: NSSize { fittingSize }
@@ -446,6 +443,10 @@ open class NSTextField: NSControl {
     public convenience init(labelWithString value: String) {
         self.init(frame: .zero)
         stringValue = value
+        isEditable = false
+        isSelectable = false
+        drawsBackground = false
+        isBordered = false
     }
 
     open override var fittingSize: NSSize { fittingSize(proposedWidth: nil) }
@@ -550,6 +551,9 @@ open class NSButton: NSControl {
     public var imagePosition: ImagePosition = .noImage { didSet { needsDisplay = true } }
     public var contentTintColor: NSColor? { didSet { needsDisplay = true } }
     public var isEnabled = true { didSet { needsDisplay = true } }
+    public var hasDestructiveAction = false { didSet { needsDisplay = true } }
+    public var keyEquivalent = "" { didSet { needsDisplay = true } }
+    public var keyEquivalentModifierMask: NSEvent.ModifierFlags = [] { didSet { needsDisplay = true } }
     public weak var target: AnyObject?
     public var action: Selector?
 
@@ -628,6 +632,15 @@ open class NSButton: NSControl {
 
     @MainActor open override var acceptsFirstResponder: Bool { isEnabled }
 
+    @MainActor open override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard isEnabled, !isHidden, event.type == .keyDown, !keyEquivalent.isEmpty else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .control, .option, .function])
+        let characters = event.keyCode == 76 ? "\r" : event.charactersIgnoringModifiers ?? event.characters
+        guard modifiers == keyEquivalentModifierMask, characters?.lowercased() == keyEquivalent.lowercased() else { return false }
+        if !event.isARepeat { performClick(self) }
+        return true
+    }
+
     @MainActor open override func keyDown(with event: NSEvent) {
         guard [36, 49, 76].contains(event.keyCode),
               event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
@@ -673,10 +686,13 @@ extension NSButton: NativeControlDrawing {
     fileprivate var controlAppearance: ControlAppearance {
         let nativeButton: CraControlButton
         if buttonType == .switch { nativeButton = state == .on ? CraCheckedCheckbox : CraCheckbox }
-        else { nativeButton = isBordered ? CraPushButton : CraNotAButton }
+        else if !isBordered { nativeButton = CraNotAButton }
+        else if keyEquivalent == "\r", keyEquivalentModifierMask.isEmpty { nativeButton = CraDefaultPushButton }
+        else { nativeButton = CraPushButton }
         // Win32 draws a native push-button face using its system palette.
-        let titleColor: NSColor = nativeButton == CraPushButton ? .system(CraLabelInk) : .labelColor
-        let disabledColor: NSColor = nativeButton == CraPushButton ? .system(CraSecondaryInk) : .secondaryLabelColor
+        let pushes = nativeButton == CraPushButton || nativeButton == CraDefaultPushButton
+        let titleColor: NSColor = hasDestructiveAction ? .systemRed : pushes ? .system(CraLabelInk) : .labelColor
+        let disabledColor: NSColor = pushes ? .system(CraSecondaryInk) : .secondaryLabelColor
         let color = isEnabled ? contentTintColor ?? titleColor : disabledColor
         return ControlAppearance(text: showsTitle ? title : "", font: buttonFont, color: color, alignment: buttonType == .switch ? .left : .center,
                                  button: nativeButton, pressed: pressed,

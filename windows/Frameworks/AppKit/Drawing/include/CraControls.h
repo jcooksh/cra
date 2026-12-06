@@ -52,7 +52,8 @@ enum CraControlButton {
     CraNotAButton,
     CraPushButton,
     CraCheckbox,
-    CraCheckedCheckbox
+    CraCheckedCheckbox,
+    CraDefaultPushButton
 };
 typedef struct {
     int32_t offset, length;

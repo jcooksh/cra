@@ -557,7 +557,7 @@ private final class HostedMount {
             }
             mount(view, in: parent)
         case .text(let text):
-            let view = self.view.flatMap { $0 is HostingTextField ? nil : $0 as? NSTextField } ?? NSTextField()
+            let view = self.view.flatMap { $0 is HostingTextField ? nil : $0 as? NSTextField } ?? NSTextField(labelWithString: "")
             if let attributed = text.nativeAttributedLabel() {
                 if !view.attributedStringValue.isEqual(to: attributed) { view.attributedStringValue = attributed }
             } else {

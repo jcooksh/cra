@@ -247,6 +247,7 @@ public final class PlatformWindow {
     }
 
     public func close() { if let host { craWindowClose(host) } }
+    func closeSynchronously() { if let host { craWindowCloseSynchronously(host) } }
     public func invalidate() {
         if let host { craWindowInvalidate(host) }
         invalidateAccessibility()
@@ -369,6 +370,7 @@ public final class PlatformWindow {
             size = contentFrame.size
             window.updatePlatformGeometry(contentFrameInScreen: contentFrame, backingScaleFactor: scale)
             window.updatePlatformState(isVisible: e.visible != 0, isKeyWindow: e.active != 0)
+            if e.kind == CraActive { window.focusInitialFirstResponder() }
             invalidateAccessibility()
             if resized { didResize?(size) }
             #if os(Windows)
