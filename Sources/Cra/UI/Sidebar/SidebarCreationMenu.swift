@@ -79,7 +79,9 @@ final class SidebarCreationMenuController {
         popup.isReleasedWhenClosed = false
         popup.hidesOnDeactivate = false
         popup.animationBehavior = .default
+        #if os(macOS)
         popup.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
+        #endif
         popup.contentView = menu
         panel = popup
         self.anchor = anchor
@@ -106,13 +108,20 @@ final class SidebarCreationMenuController {
         }
         // A click in another app closes it, as in Arc. Not in a test copy behind other apps (CRA_TEST_BACKGROUND):
         // those clicks are the person's at the Mac, never meant for it, and closed a scenario's menu mid-test.
+        #if os(macOS)
         if ProcessInfo.processInfo.environment["CRA_TEST_BACKGROUND"] != "1" {
             globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
                 MainActor.assumeIsolated { self?.close() }
             }
         }
+        #endif
         let center = NotificationCenter.default
-        for name in [NSWindow.willCloseNotification, NSWindow.willMoveNotification, NSWindow.didResizeNotification] {
+        #if os(Windows)
+        let parentMoved = NSWindow.didMoveNotification
+        #else
+        let parentMoved = NSWindow.willMoveNotification
+        #endif
+        for name in [NSWindow.willCloseNotification, parentMoved, NSWindow.didResizeNotification] {
             observers.append(center.addObserver(forName: name, object: parent, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.close(animated: false) }
             })
@@ -168,7 +177,11 @@ private final class SidebarCreationMenuWindow: NSWindow, CAAnimationDelegate {
         contentView?.layer?.removeAnimation(forKey: "creationMenuTransform")
         contentView?.layer?.removeAnimation(forKey: "creationMenuOpacity")
         parent?.removeChildWindow(self)
+        #if os(Windows)
+        close()
+        #else
         orderOut(nil)
+        #endif
     }
 }
 
