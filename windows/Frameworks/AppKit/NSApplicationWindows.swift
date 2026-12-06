@@ -80,6 +80,22 @@ public extension NSApplication {
         if let handle = target?.nativeWindowHandle { _ = craActivateApplicationWindow(handle) }
         checkActivationSoon()
     }
+
+    @discardableResult
+    func requestUserAttention(_ requestType: RequestUserAttentionType) -> Int {
+        if let handle = (mainWindow ?? orderedWindows.first ?? windows.first)?.nativeWindowHandle {
+            var info = FLASHWINFO()
+            info.cbSize = UINT(MemoryLayout<FLASHWINFO>.size)
+            info.hwnd = handle.assumingMemoryBound(to: HWND__.self)
+            info.dwFlags = DWORD(FLASHW_ALL | FLASHW_TIMERNOFG)
+            info.uCount = requestType == .criticalRequest ? 5 : 1
+            info.dwTimeout = 0
+            _ = FlashWindowEx(&info)
+        }
+        return 0
+    }
+
+    func cancelUserAttentionRequest(_ request: Int) {}
 }
 
 extension NSApplication {

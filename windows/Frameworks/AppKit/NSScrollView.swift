@@ -1,21 +1,11 @@
 import Foundation
 import WinSDK
 
-public struct NSEdgeInsets: Equatable, Sendable {
-    public var top: CGFloat
-    public var left: CGFloat
-    public var bottom: CGFloat
-    public var right: CGFloat
-
-    public init(top: CGFloat = 0, left: CGFloat = 0, bottom: CGFloat = 0, right: CGFloat = 0) {
-        self.top = top
-        self.left = left
-        self.bottom = bottom
-        self.right = right
+extension Foundation.NSEdgeInsets: @retroactive Equatable {
+    public static func == (lhs: NSEdgeInsets, rhs: NSEdgeInsets) -> Bool {
+        lhs.top == rhs.top && lhs.left == rhs.left && lhs.bottom == rhs.bottom && lhs.right == rhs.right
     }
 }
-
-public let NSEdgeInsetsZero = NSEdgeInsets()
 
 open class NSClipView: NSView {
     fileprivate weak var scrollOwner: NSScrollView?

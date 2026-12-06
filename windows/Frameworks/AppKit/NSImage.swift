@@ -5,13 +5,14 @@ import CraDrawing
 #endif
 
 /// An image backed by decoded bitmap pixels, a drawing closure, or a supported system glyph.
-public final class NSImage: NSCopying, Equatable {
+public final class NSImage: NSCopying, Hashable {
     public enum ResizingMode: Int, Sendable {
         case tile = 0
         case stretch = 1
     }
 
     public static func == (lhs: NSImage, rhs: NSImage) -> Bool { lhs === rhs }
+    public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 
     public let sourceURL: URL?
     public let systemSymbolName: String?
@@ -154,6 +155,13 @@ public final class NSImage: NSCopying, Equatable {
     }
 
     public var isValid: Bool { windowsBitmap?.hasValidWindowsBitmap == true }
+
+    public func recommendedLayerContentsScale(_ preferredContentsScale: CGFloat) -> CGFloat {
+        if preferredContentsScale.isFinite, preferredContentsScale > 0 {
+            return preferredContentsScale
+        }
+        return 1
+    }
 
     public func layerContents(forContentsScale scale: CGFloat) -> Any? {
         guard scale.isFinite, scale > 0 else { return nil }

@@ -48,7 +48,7 @@ public final class NSSharingService: NSObject {
     public func perform(withItems items: [Any]) {}
 }
 
-@MainActor
+@preconcurrency @MainActor
 public protocol NSSharingServicePickerDelegate: AnyObject {
     func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker,
                               sharingServicesForItems items: [Any],
@@ -68,7 +68,7 @@ public extension NSSharingServicePickerDelegate {
                               didChoose service: NSSharingService?) {}
 }
 
-@MainActor
+@preconcurrency @MainActor
 public final class NSSharingServicePicker: NSObject {
     public weak var delegate: (any NSSharingServicePickerDelegate)?
     private let items: [Any]

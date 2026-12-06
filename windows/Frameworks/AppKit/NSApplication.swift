@@ -1,7 +1,7 @@
 import Foundation
 import WinHost
 
-@MainActor
+@preconcurrency @MainActor
 public protocol NSApplicationDelegate: AnyObject {
     func applicationWillFinishLaunching(_ notification: Notification)
     func applicationDidFinishLaunching(_ notification: Notification)
@@ -26,15 +26,20 @@ public extension NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {}
 }
 
-@MainActor
+@preconcurrency @MainActor
 public var NSApp: NSApplication! { NSApplication.shared }
 
-@MainActor
+@preconcurrency @MainActor
 public final class NSApplication: NSObject {
     public enum TerminateReply: UInt {
         case terminateCancel = 0
         case terminateNow = 1
         case terminateLater = 2
+    }
+
+    public enum RequestUserAttentionType: UInt, Sendable {
+        case criticalRequest = 0
+        case informationalRequest = 10
     }
 
     public nonisolated static let willFinishLaunchingNotification = Notification.Name("NSApplicationWillFinishLaunchingNotification")
@@ -98,24 +103,26 @@ public final class NSApplication: NSObject {
     }
 
     /// Sets the icon on existing and future HWNDs owned by the application thread.
-    public var applicationIconImage: NSImage? {
-        get { selectedIcon }
+    public var applicationIconImage: NSImage! {
+        get { selectedIcon ?? defaultApplicationIcon }
         set {
-            if let image = newValue {
+            if let image = newValue, image !== defaultApplicationIcon {
                 guard let large = Self.makeIcon(image, small: false) else { return }
                 guard let small = Self.makeIcon(image, small: true) else {
                     craDestroyWindowIcon(large)
                     return
                 }
                 craSetApplicationIcons(large, small)
+                selectedIcon = image
             } else {
                 craSetApplicationIcons(nil, nil)
+                selectedIcon = nil
             }
-            selectedIcon = newValue
         }
     }
 
     private var selectedIcon: NSImage?
+    private lazy var defaultApplicationIcon = NSImage(size: NSSize(width: 64, height: 64))
 
     static func makeIcon(_ image: NSImage, small: Bool, tint: UInt32? = nil) -> UnsafeMutableRawPointer? {
         let dimensions = craApplicationIconSize(small ? 1 : 0)

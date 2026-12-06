@@ -79,6 +79,25 @@ public struct NSFontTraitMask: OptionSet, Sendable {
 }
 
 public final class NSFontDescriptor: NSObject {
+    public struct AttributeName: RawRepresentable, Equatable, Hashable, Sendable {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public init(_ rawValue: String) { self.init(rawValue: rawValue) }
+
+        public static let family = Self("NSFontFamilyAttribute")
+        public static let name = Self("NSFontNameAttribute")
+        public static let face = Self("NSFontFaceAttribute")
+        public static let size = Self("NSFontSizeAttribute")
+        public static let visibleName = Self("NSFontVisibleNameAttribute")
+        public static let matrix = Self("NSFontMatrixAttribute")
+        public static let variation = Self("NSCTFontVariationAttribute")
+        public static let characterSet = Self("NSFontCharacterSetAttribute")
+        public static let cascadeList = Self("NSFontCascadeListAttribute")
+        public static let traits = Self("NSFontTraitsAttribute")
+        public static let fixedAdvance = Self("NSFontFixedAdvanceAttribute")
+        public static let featureSettings = Self("NSFontFeatureSettingsAttribute")
+    }
+
     public enum SystemDesign: String, Sendable {
         case `default`, serif, rounded, monospaced
     }
@@ -98,27 +117,55 @@ public final class NSFontDescriptor: NSObject {
     let design: SystemDesign
     let familyName: String?
     public let symbolicTraits: SymbolicTraits
+    public let fontAttributes: [AttributeName: Any]
 
     init(pointSize: CGFloat, weight: NSFont.Weight, design: SystemDesign = .default,
-         familyName: String? = nil, symbolicTraits: SymbolicTraits = []) {
+         familyName: String? = nil, symbolicTraits: SymbolicTraits = [],
+         fontAttributes: [AttributeName: Any] = [:]) {
         self.pointSize = pointSize
         self.weight = weight
         self.design = design
         self.familyName = familyName
         self.symbolicTraits = symbolicTraits
+        self.fontAttributes = fontAttributes
         super.init()
+    }
+
+    public convenience init(fontAttributes attributes: [AttributeName: Any] = [:]) {
+        let size = (attributes[.size] as? CGFloat)
+            ?? (attributes[.size] as? Double).map { CGFloat($0) }
+            ?? (attributes[.size] as? NSNumber).map { CGFloat($0.doubleValue) }
+            ?? 0
+        let family = (attributes[.family] as? String) ?? (attributes[.name] as? String)
+        self.init(pointSize: size, weight: .regular, design: .default,
+                  familyName: family, symbolicTraits: [], fontAttributes: attributes)
+    }
+
+    public func addingAttributes(_ attributes: [AttributeName: Any] = [:]) -> NSFontDescriptor {
+        var merged = fontAttributes
+        for (key, value) in attributes { merged[key] = value }
+        let nextSize = (attributes[.size] as? CGFloat)
+            ?? (attributes[.size] as? Double).map { CGFloat($0) }
+            ?? (attributes[.size] as? NSNumber).map { CGFloat($0.doubleValue) }
+            ?? pointSize
+        let nextFamily = (attributes[.family] as? String) ?? (attributes[.name] as? String) ?? familyName
+        return NSFontDescriptor(pointSize: nextSize, weight: weight, design: design,
+                                familyName: nextFamily, symbolicTraits: symbolicTraits,
+                                fontAttributes: merged)
     }
 
     public func withDesign(_ design: SystemDesign) -> NSFontDescriptor? {
         NSFontDescriptor(pointSize: pointSize, weight: weight, design: design,
-                         familyName: familyName, symbolicTraits: symbolicTraits)
+                         familyName: familyName, symbolicTraits: symbolicTraits,
+                         fontAttributes: fontAttributes)
     }
 
     public func withSymbolicTraits(_ symbolicTraits: SymbolicTraits) -> NSFontDescriptor {
         let nextWeight: NSFont.Weight = symbolicTraits.contains(.bold) ? .bold : weight
         let nextDesign: SystemDesign = symbolicTraits.contains(.monoSpace) ? .monospaced : design
         return NSFontDescriptor(pointSize: pointSize, weight: nextWeight, design: nextDesign,
-                                familyName: familyName, symbolicTraits: symbolicTraits)
+                                familyName: familyName, symbolicTraits: symbolicTraits,
+                                fontAttributes: fontAttributes)
     }
 }
 
@@ -356,6 +403,7 @@ open class NSTextFieldCell: NSObject {
     public var truncatesLastVisibleLine = false { didSet { field?.needsDisplay = true } }
     public var lineBreakMode: NSLineBreakMode = .byClipping { didSet { field?.cellAppearanceChanged() } }
     private var field: NSTextField? { controlView as? NSTextField }
+    private var accessibilitySelectedRange = NSRange(location: 0, length: 0)
 
     public init(textCell: String) {
         stringValue = textCell
@@ -370,6 +418,52 @@ open class NSTextFieldCell: NSObject {
         let size = field?.fittingSize(proposedWidth: bounds.width)
             ?? measured(stringValue, using: resolvedFont, wrapWidth: wrapsText ? bounds.width : nil)
         return NSSize(width: min(bounds.width, size.width), height: min(bounds.height, size.height))
+    }
+
+    @preconcurrency @MainActor open func accessibilityNumberOfCharacters() -> Int {
+        if let editor = field?.currentEditor() { return editor.string.utf16.count }
+        return stringValue.utf16.count
+    }
+
+    @preconcurrency @MainActor open func accessibilitySelectedTextRange() -> NSRange {
+        if let editor = field?.currentEditor() { return editor.selectedRange }
+        return accessibilitySelectedRange
+    }
+
+    @preconcurrency @MainActor open func setAccessibilitySelectedTextRange(_ selectedTextRange: NSRange) {
+        accessibilitySelectedRange = selectedTextRange
+        field?.currentEditor()?.setSelectedRange(selectedTextRange)
+    }
+
+    @preconcurrency @MainActor open func accessibilitySelectedText() -> String? {
+        let text = field?.currentEditor()?.string ?? stringValue
+        let range = accessibilitySelectedTextRange()
+        let utf16 = text.utf16
+        let start = max(0, min(range.location, utf16.count))
+        let end = max(start, min(start + max(0, range.length), utf16.count))
+        let startIndex = utf16.index(utf16.startIndex, offsetBy: start)
+        let endIndex = utf16.index(utf16.startIndex, offsetBy: end)
+        return String(text[startIndex..<endIndex])
+    }
+
+    @preconcurrency @MainActor open func setAccessibilitySelectedText(_ selectedText: String?) {
+        let replacement = selectedText ?? ""
+        if let editor = field?.currentEditor() {
+            let text = editor.string as NSString
+            let range = editor.selectedRange
+            let start = max(0, min(range.location, text.length))
+            let length = max(0, min(range.length, text.length - start))
+            editor.string = text.replacingCharacters(in: NSRange(location: start, length: length), with: replacement)
+            let nextRange = NSRange(location: start + replacement.utf16.count, length: 0)
+            editor.setSelectedRange(nextRange)
+            accessibilitySelectedRange = nextRange
+            return
+        }
+        let text = stringValue as NSString
+        let start = max(0, min(accessibilitySelectedRange.location, text.length))
+        let length = max(0, min(accessibilitySelectedRange.length, text.length - start))
+        stringValue = text.replacingCharacters(in: NSRange(location: start, length: length), with: replacement)
+        accessibilitySelectedRange = NSRange(location: start + replacement.utf16.count, length: 0)
     }
 }
 

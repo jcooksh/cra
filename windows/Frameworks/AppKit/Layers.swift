@@ -394,7 +394,7 @@ open class CALayer {
         let gradient = self as? CAGradientLayer
         guard viewFrame != nil || viewOpacity != nil || positionTransition != nil || boundsTransition != nil ||
               opacityTransition != nil || !animations.isEmpty || shape?.hasRunningStrokeTransition == true else { return nil }
-        let layer: CALayer = shape?.snapshotShape() ?? gradient?.snapshotGradient() ?? CALayer()
+        let layer: CALayer = shape?.snapshotShape() ?? gradient?.snapshotGradient() ?? CALayer(snapshot: ())
         let geometry = presentationGeometry()
         layer.modelBounds = geometry.bounds
         layer.modelPosition = geometry.position
@@ -436,9 +436,11 @@ open class CALayer {
     var presentedViewFrame: (() -> CGRect?)?
     var presentedViewOpacity: (() -> Float?)?
 
-    public init() {}
+    internal init(snapshot: Void) {}
 
-    public init(layer: Any) {
+    @preconcurrency @MainActor public init() {}
+
+    @preconcurrency @MainActor public init(layer: Any) {
         if let source = layer as? CALayer {
             name = source.name
             isOpaque = source.isOpaque
@@ -473,7 +475,7 @@ open class CALayer {
         }
     }
 
-    public required init?(coder: NSCoder) { return nil }
+    @preconcurrency @MainActor public required init?(coder: NSCoder) { return nil }
 
     open func layoutSublayers() {}
     open func preferredFrameSize() -> CGSize { bounds.size }
@@ -689,7 +691,7 @@ public final class CAShapeLayer: CALayer {
     public override func presentation() -> CAShapeLayer? { super.presentation() as? CAShapeLayer }
 
     fileprivate func snapshotShape() -> CAShapeLayer {
-        let snapshot = CAShapeLayer()
+        let snapshot = CAShapeLayer(snapshot: ())
         snapshot.path = path
         snapshot.fillColor = fillColor
         snapshot.strokeColor = strokeColor
@@ -774,12 +776,43 @@ public final class NSViewAnimator {
         }
     }
 
+    public var bounds: NSRect {
+        get { view?.bounds ?? .zero }
+        set {
+            guard let view else { return }
+            animate { view.bounds = newValue }
+        }
+    }
+
     public var alphaValue: CGFloat {
         get { view?.alphaValue ?? 0 }
         set {
             guard let view else { return }
             animate { view.alphaValue = newValue }
         }
+    }
+
+    public var isHidden: Bool {
+        get { view?.isHidden ?? false }
+        set {
+            guard let view else { return }
+            animate { view.isHidden = newValue }
+        }
+    }
+
+    public func setBoundsOrigin(_ newOrigin: NSPoint) {
+        guard let view else { return }
+        animate { view.setBoundsOrigin(newOrigin) }
+    }
+
+    public func setFrameOrigin(_ newOrigin: NSPoint) {
+        guard let view else { return }
+        animate { view.setFrameOrigin(newOrigin) }
+    }
+
+    public func setFrameSize(_ newSize: NSSize) {
+        guard let view else { return }
+        animate { view.setFrameSize(newSize) }
     }
 
     private func animate(_ change: () -> Void) {

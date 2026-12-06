@@ -28,7 +28,7 @@ public final class CAGradientLayer: CALayer {
     public override func presentation() -> CAGradientLayer? { super.presentation() as? CAGradientLayer }
 
     func snapshotGradient() -> CAGradientLayer {
-        let snapshot = CAGradientLayer()
+        let snapshot = CAGradientLayer(snapshot: ())
         snapshot.colors = colors
         snapshot.locations = locations
         snapshot.startPoint = startPoint

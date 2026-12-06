@@ -1,3 +1,4 @@
+@_exported import CoreFoundation
 @_exported import Foundation
 @_exported import Observation
 #if os(macOS)

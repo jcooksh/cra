@@ -92,6 +92,17 @@ public enum NSAccessibility {
         public static let help = Self("AXHelp")
         public static let children = Self("AXChildren")
         public static let identifier = Self("AXIdentifier")
+        public static let position = Self("AXPosition")
+        public static let size = Self("AXSize")
+        public static let frame = Self("AXFrame")
+        public static let hidden = Self("AXHidden")
+        public static let closeButton = Self("AXCloseButton")
+        public static let minimizeButton = Self("AXMinimizeButton")
+        public static let enabled = Self("AXEnabled")
+        public static let focused = Self("AXFocused")
+        public static let selectedText = Self("AXSelectedText")
+        public static let selectedTextRange = Self("AXSelectedTextRange")
+        public static let numberOfCharacters = Self("AXNumberOfCharacters")
     }
 
     public struct Notification: RawRepresentable, Equatable, Hashable, Sendable {
@@ -118,9 +129,10 @@ public enum NSAccessibility {
                             userInfo: [NotificationUserInfoKey: Any]? = nil) {}
 }
 
-@MainActor
+@preconcurrency @MainActor
 public protocol NSAccessibilityProtocol: AnyObject {
     func isAccessibilityElement() -> Bool
+    func isAccessibilityHidden() -> Bool
     func accessibilityRole() -> NSAccessibility.Role?
     func accessibilitySubrole() -> NSAccessibility.Subrole?
     func accessibilityRoleDescription() -> String?
@@ -131,6 +143,9 @@ public protocol NSAccessibilityProtocol: AnyObject {
     func accessibilityIdentifier() -> String
     func accessibilityChildren() -> [Any]?
     func accessibilityCustomActions() -> [NSAccessibilityCustomAction]?
+    func accessibilityCloseButton() -> Any?
+    func accessibilityMinimizeButton() -> Any?
+    func accessibilityFrame() -> NSRect
     func isAccessibilityEnabled() -> Bool
     func isAccessibilitySelected() -> Bool
     func isAccessibilityExpanded() -> Bool
@@ -150,6 +165,15 @@ public protocol NSAccessibilityProtocol: AnyObject {
     func setAccessibilityExpanded(_ expanded: Bool)
     func accessibilityPerformPress() -> Bool
     func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any?
+    func accessibilityIsAttributeSettable(_ attribute: NSAccessibility.Attribute) -> Bool
+}
+
+public extension NSAccessibilityProtocol {
+    func isAccessibilityHidden() -> Bool { false }
+    func accessibilityCloseButton() -> Any? { nil }
+    func accessibilityMinimizeButton() -> Any? { nil }
+    func accessibilityFrame() -> NSRect { .zero }
+    func accessibilityIsAttributeSettable(_ attribute: NSAccessibility.Attribute) -> Bool { false }
 }
 
 @MainActor

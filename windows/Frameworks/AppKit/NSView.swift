@@ -105,7 +105,7 @@ open class NSView: NSResponder, NSAccessibilityProtocol {
         }
         let available = convert(window.contentLayoutRect, from: nil)
         let overlap = isFlipped ? available.minY - bounds.minY : bounds.maxY - available.maxY
-        return NSEdgeInsets(top: min(bounds.height, max(0, overlap)))
+        return NSEdgeInsets(top: min(bounds.height, max(0, overlap)), left: 0, bottom: 0, right: 0)
     }
 
     func invalidateSafeAreaLayout() {
@@ -177,6 +177,20 @@ open class NSView: NSResponder, NSAccessibilityProtocol {
     open func isAccessibilityElement() -> Bool {
         accessibilityElementOverride ?? (accessibilityRole() != nil)
     }
+
+    open func isAccessibilityHidden() -> Bool {
+        isHiddenOrHasHiddenAncestor || accessibilityHiddenFromTree
+    }
+
+    open func accessibilityCloseButton() -> Any? { nil }
+    open func accessibilityMinimizeButton() -> Any? { nil }
+
+    open func accessibilityFrame() -> NSRect {
+        let inWindow = convert(bounds, to: nil)
+        return window?.convertToScreen(inWindow) ?? inWindow
+    }
+
+    open func accessibilityIsAttributeSettable(_ attribute: NSAccessibility.Attribute) -> Bool { false }
 
     open func accessibilityRole() -> NSAccessibility.Role? {
         if let accessibilityRoleOverride { return accessibilityRoleOverride }

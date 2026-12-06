@@ -564,6 +564,7 @@ open class NSWindow: NSResponder, NSAccessibilityProtocol {
     private var accessibilityExpanded = false
 
     open func isAccessibilityElement() -> Bool { accessibilityElementOverride ?? true }
+    open func isAccessibilityHidden() -> Bool { !isVisible }
     open func accessibilityRole() -> NSAccessibility.Role? { accessibilityRoleOverride ?? .window }
     open func accessibilitySubrole() -> NSAccessibility.Subrole? {
         accessibilitySubroleOverride ?? (styleMask.contains(.titled) ? .standardWindow : .unknown)
@@ -579,6 +580,9 @@ open class NSWindow: NSResponder, NSAccessibilityProtocol {
         return contentView.map { [$0] }
     }
     open func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? { accessibilityCustomActionsOverride }
+    open func accessibilityCloseButton() -> Any? { standardWindowButton(.closeButton) }
+    open func accessibilityMinimizeButton() -> Any? { standardWindowButton(.miniaturizeButton) }
+    open func accessibilityFrame() -> NSRect { frame }
     open func isAccessibilityEnabled() -> Bool { accessibilityEnabledOverride ?? true }
     open func isAccessibilitySelected() -> Bool { accessibilitySelected }
     open func isAccessibilityExpanded() -> Bool { accessibilityExpanded }
@@ -608,7 +612,21 @@ open class NSWindow: NSResponder, NSAccessibilityProtocol {
         case .help: return accessibilityHelp()
         case .children: return accessibilityChildren()
         case .identifier: return accessibilityIdentifier()
+        case .position: return frame.origin
+        case .size: return frame.size
+        case .frame: return frame
+        case .hidden: return isAccessibilityHidden()
+        case .closeButton: return accessibilityCloseButton()
+        case .minimizeButton: return accessibilityMinimizeButton()
         default: return nil
+        }
+    }
+
+    open func accessibilityIsAttributeSettable(_ attribute: NSAccessibility.Attribute) -> Bool {
+        switch attribute {
+        case .position: return isMovable
+        case .size: return styleMask.contains(.resizable)
+        default: return false
         }
     }
 
