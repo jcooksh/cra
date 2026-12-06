@@ -142,6 +142,7 @@ long State(uint32_t flags) {
     if (flags & CraAXFocused) result |= STATE_SYSTEM_FOCUSED;
     if (flags & CraAXOffscreen) result |= STATE_SYSTEM_OFFSCREEN;
     if (flags & CraAXReadOnly) result |= STATE_SYSTEM_READONLY;
+    if (flags & CraAXSelected) result |= STATE_SYSTEM_SELECTED;
     return result;
 }
 

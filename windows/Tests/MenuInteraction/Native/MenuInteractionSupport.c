@@ -1,9 +1,14 @@
 #define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
 #include <windows.h>
 #include <commctrl.h>
+#include <oleacc.h>
 #include <stdlib.h>
 #include <wchar.h>
 #include "MenuInteractionSupport.h"
+
+#pragma comment(lib, "oleacc.lib")
+#pragma comment(lib, "oleaut32.lib")
 
 static const UINT_PTR probeID = 2101;
 static HMENU popup, submenu;
@@ -167,4 +172,31 @@ TestMenuReceipt testMenuEnd(void *owner) {
     }
     popup = submenu = NULL;
     return receipt;
+}
+
+int testAccessibleSelection(void *owner, int x, int y) {
+    POINT point = {x, y};
+    IAccessible *root = NULL;
+    if (!ClientToScreen(owner, &point) || FAILED(AccessibleObjectFromWindow(owner, OBJID_CLIENT,
+            &IID_IAccessible, (void **)&root)) || !root) return -1;
+
+    int selected = -1;
+    VARIANT hit = {0}, state = {0};
+    if (IAccessible_accHitTest(root, point.x, point.y, &hit) == S_OK) {
+        if (hit.vt == VT_DISPATCH && hit.pdispVal) {
+            IAccessible *child = NULL;
+            if (SUCCEEDED(IDispatch_QueryInterface(hit.pdispVal, &IID_IAccessible, (void **)&child)) && child) {
+                VARIANT self = {.vt = VT_I4, .lVal = CHILDID_SELF};
+                IAccessible_get_accState(child, self, &state);
+                IAccessible_Release(child);
+            }
+        } else if (hit.vt == VT_I4) {
+            IAccessible_get_accState(root, hit, &state);
+        }
+        if (state.vt == VT_I4) selected = (state.lVal & STATE_SYSTEM_SELECTED) != 0;
+    }
+    VariantClear(&state);
+    VariantClear(&hit);
+    IAccessible_Release(root);
+    return selected;
 }

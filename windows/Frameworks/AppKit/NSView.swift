@@ -115,6 +115,7 @@ open class NSView: NSResponder {
     private var accessibilityHelpOverride: String?
     private var accessibilityValueOverride: Any?
     private var accessibilityEnabledOverride: Bool?
+    private var accessibilitySelected = false
     public var accessibilityHiddenFromTree = false {
         didSet { if accessibilityHiddenFromTree != oldValue { invalidateAccessibility() } }
     }
@@ -148,6 +149,7 @@ open class NSView: NSResponder {
         return nil
     }
     open func isAccessibilityEnabled() -> Bool { accessibilityEnabledOverride ?? ((self as? NSButton)?.isEnabled ?? true) }
+    open func isAccessibilitySelected() -> Bool { accessibilitySelected }
 
     open func setAccessibilityElement(_ value: Bool) { accessibilityElementOverride = value; invalidateAccessibility() }
     open func setAccessibilityRole(_ role: NSAccessibility.Role?) { accessibilityRoleOverride = role; invalidateAccessibility() }
@@ -155,6 +157,11 @@ open class NSView: NSResponder {
     open func setAccessibilityHelp(_ help: String?) { accessibilityHelpOverride = help; invalidateAccessibility() }
     open func setAccessibilityValue(_ value: Any?) { accessibilityValueOverride = value; invalidateAccessibility() }
     open func setAccessibilityEnabled(_ enabled: Bool) { accessibilityEnabledOverride = enabled; invalidateAccessibility() }
+    open func setAccessibilitySelected(_ selected: Bool) {
+        guard selected != accessibilitySelected else { return }
+        accessibilitySelected = selected
+        invalidateAccessibility()
+    }
 
     @_spi(WindowsHosting) public var combinesAccessibilityChildren = false {
         didSet { if oldValue != combinesAccessibilityChildren { invalidateAccessibility() } }

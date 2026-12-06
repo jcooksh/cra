@@ -77,10 +77,12 @@ public struct ScrollViewReader<Content: View>: View {
 public struct OnChangeView<Content: View, Value: Equatable>: View {
     final class Values {
         var previous: Value?
+        var didAppear = false
     }
 
     let content: Content
     let value: Value
+    let initial: Bool
     let action: (Value, Value) -> Void
 
     public var body: Never { fatalError("OnChangeView is rendered by its host") }
@@ -90,15 +92,27 @@ public struct OnChangeView<Content: View, Value: Equatable>: View {
         let key = HostingStateContext.Key(path: identity.path, view: ObjectIdentifier(Self.self), field: 0)
         let values = state.retain(Values(), at: key)
         let previous = values.previous
-        values.previous = value
-        if let previous, previous != value {
+        values.previous = .some(value)
+        if initial {
+            state.onAppear(at: identity.path) {
+                values.didAppear = true
+                action(value, value)
+            }
+        }
+        if let previous, previous != value, !initial || values.didAppear {
             state.afterUpdate { action(previous, value) }
         }
     }
 }
 
 public extension View {
-    func onChange<Value: Equatable>(of value: Value, _ action: @escaping (Value, Value) -> Void) -> OnChangeView<Self, Value> {
-        OnChangeView(content: self, value: value, action: action)
+    func onChange<Value: Equatable>(of value: Value, initial: Bool = false,
+                                    _ action: @escaping (Value, Value) -> Void) -> OnChangeView<Self, Value> {
+        OnChangeView(content: self, value: value, initial: initial, action: action)
+    }
+
+    func onChange<Value: Equatable>(of value: Value, initial: Bool = false,
+                                    _ action: @escaping () -> Void) -> OnChangeView<Self, Value> {
+        onChange(of: value, initial: initial) { _, _ in action() }
     }
 }

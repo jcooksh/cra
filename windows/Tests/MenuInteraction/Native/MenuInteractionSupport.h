@@ -29,3 +29,4 @@ typedef struct {
 
 int testMenuBegin(void *owner, int rowToClick, int submenuRowToClick, int x, int y);
 TestMenuReceipt testMenuEnd(void *owner);
+int testAccessibleSelection(void *owner, int x, int y);

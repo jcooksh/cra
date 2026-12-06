@@ -687,6 +687,7 @@ private final class HostedMount {
         view?.toolTip = description?.help
         view?.setAccessibilityLabel(description?.label)
         view?.setAccessibilityValue(description?.accessibilityValue)
+        view?.setAccessibilitySelected(description?.accessibilityTraits.contains(.isSelected) == true)
         view?.accessibilityHiddenFromTree = description?.accessibilityHidden == true
         switch description?.content {
         case .picker, .menu: view?.setAccessibilityRole(.popUpButton)

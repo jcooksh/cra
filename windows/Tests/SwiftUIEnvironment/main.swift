@@ -18,6 +18,8 @@ private final class Routes {
     var patterns: [Foundation.UUID: String] = [:]
     var includeWork = true
     var menuScope = 1
+    @ObservationIgnored var reportedScopes: [[Int]] = []
+    @ObservationIgnored var reportedWork: [Bool] = []
     var name: String
 
     init(_ name: String) { self.name = name }
@@ -70,6 +72,11 @@ private struct RouteEditor: View {
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
+            .accessibilityAddTraits(store.includeWork ? .isSelected : [])
+            .onChange(of: store.menuScope, initial: true) { old, new in
+                store.reportedScopes.append([old, new])
+            }
+            .onChange(of: store.includeWork) { store.reportedWork.append(store.includeWork) }
             Button("Close") { dismiss() }
         }
         .frame(width: 300, height: 320)
@@ -214,6 +221,15 @@ private final class Checks: NSApplicationDelegate {
             finish()
             return
         }
+        func selection() -> Int32 {
+            let point = popup.convert(NSPoint(x: popup.bounds.midX, y: popup.bounds.midY), to: nil)
+            let scale = sheet.backingScaleFactor
+            return testAccessibleSelection(handle, Int32((point.x * scale).rounded()),
+                Int32(((sheet.frame.height - point.y) * scale).rounded()))
+        }
+        expect(selection() == 1, "Windows accessibility exposes the SwiftUI selected trait")
+        expect(settings.reportedScopes == [[1, 1]] && settings.reportedWork.isEmpty,
+               "initial onChange fires once with the initial pair and default observers wait")
         let first = selectRow(0, from: popup, in: handle)
         expect(first?.count == 5 && first?.checkedRows == 17 && first?.images == 24 &&
                first?.separators == 4 && (first?.disabledRows ?? 0) & 2 == 2 && first?.visible == 1,
@@ -221,10 +237,16 @@ private final class Checks: NSApplicationDelegate {
         expect(first?.sentInput == 1 && first?.destroyed == 1 && !settings.includeWork,
                "native toggle click writes its SwiftUI binding and closes the popup")
         DispatchQueue.main.async {
+            self.expect(selection() == 0, "Windows accessibility observes the selected trait clearing on the same control")
+            self.expect(self.settings.reportedWork == [false], "zero-argument onChange fires for the changed menu toggle")
             let second = self.selectRow(3, from: popup, in: handle)
             self.expect(second?.checkedRows == 16 && second?.sentInput == 1 && self.settings.menuScope == 0,
                         "reopened menu observes the toggle change and writes the inline Picker tag")
-            self.finish()
+            DispatchQueue.main.async {
+                self.expect(self.settings.reportedScopes == [[1, 1], [1, 0]],
+                            "two-argument onChange retains the old value across redraws")
+                self.finish()
+            }
         }
     }
 

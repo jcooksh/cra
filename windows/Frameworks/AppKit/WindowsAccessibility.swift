@@ -94,6 +94,7 @@ final class WindowsAccessibility {
                 current[reference.id] = reference
                 var flags: UInt32 = 0
                 if !view.isAccessibilityEnabled() { flags |= UInt32(CraAXDisabled) }
+                if view.isAccessibilitySelected() { flags |= UInt32(CraAXSelected) }
                 if let button = view as? NSButton, button.buttonType == .switch, button.state == .on {
                     flags |= UInt32(CraAXChecked)
                 }

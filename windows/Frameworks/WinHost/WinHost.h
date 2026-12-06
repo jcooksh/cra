@@ -62,7 +62,7 @@ typedef enum {
 } CraAXRole;
 enum {
     CraAXDisabled = 1, CraAXChecked = 2, CraAXFocusable = 4, CraAXFocused = 8,
-    CraAXOffscreen = 16, CraAXReadOnly = 32, CraAXPressable = 64
+    CraAXOffscreen = 16, CraAXReadOnly = 32, CraAXPressable = 64, CraAXSelected = 128
 };
 typedef struct {
     int32_t id, parent;
