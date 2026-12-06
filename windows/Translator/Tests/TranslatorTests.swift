@@ -281,6 +281,105 @@ final class TranslatorTests: XCTestCase {
         XCTAssertTrue(littleOut.contains("static func cornerRadius(of window: NSWindow) -> CGFloat { LittleMetrics.cornerRadius }"))
     }
 
+    func testWindowServerCGSPrivateAPIs() throws {
+        let pip = """
+        import AppKit
+        @MainActor
+        enum BackgroundCursor {
+            private typealias MainConnection = @convention(c) () -> Int32
+            private typealias SetProperty = @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
+            private static let calls: (MainConnection, SetProperty)? = {
+                let any = UnsafeMutableRawPointer(bitPattern: -2)   // RTLD_DEFAULT
+                guard let main = dlsym(any, "CGSMainConnectionID"), let set = dlsym(any, "CGSSetConnectionProperty") else { return nil }
+                return (unsafeBitCast(main, to: MainConnection.self), unsafeBitCast(set, to: SetProperty.self))
+            }()
+            private static var isAllowed = false
+
+            static func allow(_ on: Bool) {
+                guard on != isAllowed, let calls else { return }
+                isAllowed = on
+                let cid = calls.0()
+                _ = calls.1(cid, cid, "SetsCursorInBackground" as CFString, (on ? kCFBooleanTrue : kCFBooleanFalse) as CFTypeRef)
+            }
+        }
+        """
+        let pipResult = try runTranslator(fileName: "PictureInPictureChrome.swift", source: pip)
+        XCTAssertEqual(pipResult.status, 0, pipResult.stderr)
+        let pipOut = try XCTUnwrap(pipResult.output)
+        XCTAssertFalse(pipOut.contains("@convention(c)"))
+        XCTAssertFalse(pipOut.contains("CFString"))
+        XCTAssertFalse(pipOut.contains("CFTypeRef"))
+        XCTAssertFalse(pipOut.contains("kCFBooleanTrue"))
+        XCTAssertFalse(pipOut.contains("dlsym"))
+        XCTAssertTrue(pipOut.contains("@MainActor"))
+        XCTAssertTrue(pipOut.contains("enum BackgroundCursor {"))
+        XCTAssertTrue(pipOut.contains("private static var isAllowed = false"))
+        XCTAssertTrue(pipOut.contains("static func allow(_ on: Bool) { guard on != isAllowed else { return }; isAllowed = on }"))
+        // Exact line count preserved inside #sourceLocation wrapper (wrapper adds 2 lines: header + footer).
+        let pipInputLines = pip.components(separatedBy: "\n").count
+        let pipOutputLines = pipOut.components(separatedBy: "\n").count
+        XCTAssertEqual(pipOutputLines - 3, pipInputLines)
+        // Idempotent on second run.
+        let pipSecond = try runTranslator(fileName: "PictureInPictureChrome.swift", source: pipOut)
+        XCTAssertEqual(pipSecond.status, 0, pipSecond.stderr)
+        XCTAssertNil(pipSecond.output)
+
+        let spaces = """
+        import AppKit
+
+        @MainActor
+        enum WindowSpaces {
+            private typealias MainConnection = @convention(c) () -> Int32
+            private typealias SpacesForWindows = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+            private typealias SpaceType = @convention(c) (Int32, UInt64) -> Int32
+            private static func symbol<T>(_ name: String, as: T.Type) -> T? {
+                dlsym(UnsafeMutableRawPointer(bitPattern: -2), name).map { unsafeBitCast($0, to: T.self) }   // RTLD_DEFAULT
+            }
+            private static let connection = symbol("CGSMainConnectionID", as: MainConnection.self)
+            private static let spacesForWindows = symbol("CGSCopySpacesForWindows", as: SpacesForWindows.self)
+            private static let spaceType = symbol("CGSSpaceGetType", as: SpaceType.self)
+
+            private typealias ManagedSpaces = @convention(c) (Int32) -> Unmanaged<CFArray>?
+            private static let managedSpaces = symbol("CGSCopyManagedDisplaySpaces", as: ManagedSpaces.self)
+
+            static func fullScreenSpaceCount() -> Int? {
+                guard let connection, let managedSpaces,
+                      let displays = managedSpaces(connection())?.takeRetainedValue() as? [[String: Any]] else { return nil }
+                return displays.reduce(0) { n, d in
+                    n + ((d["Spaces"] as? [[String: Any]]) ?? []).filter { ($0["type"] as? Int) == 4 }.count
+                }
+            }
+
+            static func space(of window: NSWindow) -> LittleWindowActivation.Space {
+                guard let connection, let spacesForWindows, let spaceType, window.windowNumber > 0,
+                      let list = spacesForWindows(connection(), 7, [window.windowNumber] as CFArray)?.takeRetainedValue() as? [NSNumber]
+                else { return .unknown }
+                let cid = connection()
+                return LittleWindowActivation.space(types: list.map { spaceType(cid, $0.uint64Value) })
+            }
+        }
+        """
+        let spacesResult = try runTranslator(fileName: "WindowSpaces.swift", source: spaces)
+        XCTAssertEqual(spacesResult.status, 0, spacesResult.stderr)
+        let spacesOut = try XCTUnwrap(spacesResult.output)
+        XCTAssertFalse(spacesOut.contains("@convention(c)"))
+        XCTAssertFalse(spacesOut.contains("CFArray"))
+        XCTAssertFalse(spacesOut.contains("Unmanaged"))
+        XCTAssertFalse(spacesOut.contains("dlsym"))
+        XCTAssertTrue(spacesOut.contains("@MainActor"))
+        XCTAssertTrue(spacesOut.contains("enum WindowSpaces {"))
+        XCTAssertTrue(spacesOut.contains("static func fullScreenSpaceCount() -> Int? { nil }"))
+        XCTAssertTrue(spacesOut.contains("static func space(of window: NSWindow) -> LittleWindowActivation.Space { .unknown }"))
+        // Exact line count preserved inside #sourceLocation wrapper.
+        let spacesInputLines = spaces.components(separatedBy: "\n").count
+        let spacesOutputLines = spacesOut.components(separatedBy: "\n").count
+        XCTAssertEqual(spacesOutputLines - 3, spacesInputLines)
+        // Idempotent on second run.
+        let spacesSecond = try runTranslator(fileName: "WindowSpaces.swift", source: spacesOut)
+        XCTAssertEqual(spacesSecond.status, 0, spacesSecond.stderr)
+        XCTAssertNil(spacesSecond.output)
+    }
+
     func testStrictModeStillRejectsUnsupportedObjC() throws {
         let source = """
         import AppKit

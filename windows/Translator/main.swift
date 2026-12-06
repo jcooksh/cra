@@ -152,6 +152,60 @@ private final class CompatibilityEdits: SyntaxVisitor {
         return .visitChildren
     }
 
+    override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind {
+        guard prepareApplication else { return .visitChildren }
+        // macOS private WindowServer CGS APIs are unavailable on Windows.
+        if fileName == "PictureInPictureChrome.swift", node.name.text == "BackgroundCursor",
+           node.memberBlock.trimmedDescription.contains("@convention(c)") {
+            for member in node.memberBlock.members {
+                if let alias = member.decl.as(TypeAliasDeclSyntax.self),
+                   ["MainConnection", "SetProperty"].contains(alias.name.text) {
+                    edits.append(Edit(alias, ""))
+                } else if let variable = member.decl.as(VariableDeclSyntax.self),
+                          variable.bindings.count == 1,
+                          variable.bindings.first?.pattern.trimmedDescription == "calls" {
+                    edits.append(Edit(variable, ""))
+                } else if let function = member.decl.as(FunctionDeclSyntax.self),
+                          function.name.text == "allow",
+                          let body = function.body {
+                    edits.append(Edit(body, "{ guard on != isAllowed else { return }; isAllowed = on }"))
+                }
+            }
+            return .skipChildren
+        }
+        if fileName == "WindowSpaces.swift", node.name.text == "WindowSpaces",
+           node.memberBlock.trimmedDescription.contains("@convention(c)") {
+            for member in node.memberBlock.members {
+                if let alias = member.decl.as(TypeAliasDeclSyntax.self),
+                   ["MainConnection", "SpacesForWindows", "SpaceType", "ManagedSpaces"].contains(alias.name.text) {
+                    edits.append(Edit(alias, ""))
+                } else if let variable = member.decl.as(VariableDeclSyntax.self),
+                          variable.bindings.count == 1,
+                          let name = variable.bindings.first?.pattern.trimmedDescription,
+                          ["connection", "spacesForWindows", "spaceType", "managedSpaces"].contains(name) {
+                    edits.append(Edit(variable, ""))
+                } else if let function = member.decl.as(FunctionDeclSyntax.self) {
+                    switch function.name.text {
+                    case "symbol":
+                        edits.append(Edit(function, ""))
+                    case "fullScreenSpaceCount":
+                        if let body = function.body {
+                            edits.append(Edit(body, "{ nil }"))
+                        }
+                    case "space":
+                        if let body = function.body {
+                            edits.append(Edit(body, "{ .unknown }"))
+                        }
+                    default:
+                        break
+                    }
+                }
+            }
+            return .skipChildren
+        }
+        return .visitChildren
+    }
+
     override func visit(_ node: TypeAliasDeclSyntax) -> SyntaxVisitorContinueKind {
         if prepareApplication, fileName == "WindowColourProbe.swift", node.name.text == "CaptureFn",
            let owner = ancestor(EnumDeclSyntax.self, from: Syntax(node)), owner.name.text == "WindowColourProbe",
