@@ -448,6 +448,10 @@ if ($IncludeTranslatedControls) {
     & $swift @common -whole-module-optimization -emit-executable -module-name CraWindowPresentationTests `
         -o $presentationProof $mainWindowPresentation $presentationTest @objects @frameworkObjects @system
     Copy-CraSwiftRuntime $swift $presentationProof $appOutput
+    $occlusionProof = Join-Path $appOutput 'CraWindowOcclusionTests.exe'
+    & $swift @common -whole-module-optimization -emit-executable -module-name CraWindowOcclusionTests `
+        -o $occlusionProof $mainWindowPresentation (Join-Path $PSScriptRoot 'Tests/WindowOcclusion/main.swift') @objects @frameworkObjects @system
+    Copy-CraSwiftRuntime $swift $occlusionProof $appOutput
     $geometryReaderProof = Join-Path $appOutput 'CraSwiftUIGeometryTests.exe'
     & $swift @common -whole-module-optimization -emit-executable -module-name CraSwiftUIGeometryTests `
         -o $geometryReaderProof (Join-Path $PSScriptRoot 'Tests/SwiftUIGeometry/main.swift') @objects @frameworkObjects @system

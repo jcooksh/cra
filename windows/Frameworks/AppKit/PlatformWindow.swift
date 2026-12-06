@@ -74,6 +74,7 @@ public final class PlatformWindow {
                 let app = NSApplication.shared
                 app.rememberWindow(window)
                 app.hostedWindows[handle] = window
+                app.hostedWindowSetChanged()
                 accessibility.install(on: handle)
                 dropDestination.install(on: handle)
                 if let panel = window as? NSPanel { configure(panel: panel) }
@@ -374,7 +375,10 @@ public final class PlatformWindow {
         case CraAppearanceChanged:
             MainActor.assumeIsolated { NSApplication.shared.scheduleSystemAppearanceRefresh() }
         case CraDisplayChanged:
-            MainActor.assumeIsolated { NSScreen.displayConfigurationChanged() }
+            MainActor.assumeIsolated {
+                NSScreen.displayConfigurationChanged()
+                NSApplication.shared.checkWindowOcclusionSoon()
+            }
         #endif
         case CraPaint:
             guard let dc = e.dc else { break }
@@ -506,6 +510,7 @@ public final class PlatformWindow {
                 MainActor.assumeIsolated {
                     let app = NSApplication.shared
                     app.hostedWindows.removeValue(forKey: handle)
+                    app.hostedWindowSetChanged()
                     app.checkActivationSoon()
                 }
             }
@@ -515,6 +520,7 @@ public final class PlatformWindow {
             window.platformHost = nil
             window.updatePlatformState(isVisible: false, isKeyWindow: false)
             host = nil
+            MainActor.assumeIsolated { window.updateOcclusionState(visible: false) }
             didClose?()
         default: break
         }

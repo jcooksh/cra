@@ -80,6 +80,37 @@ public extension NSApplication {
 }
 
 extension NSApplication {
+    func hostedWindowSetChanged() {
+        if hostedWindows.isEmpty {
+            craSetWindowOcclusionInvalidation(nil)
+        } else {
+            craSetWindowOcclusionInvalidation {
+                MainActor.assumeIsolated { NSApplication.shared.checkWindowOcclusionSoon() }
+            }
+            checkWindowOcclusionSoon()
+        }
+    }
+
+    func checkWindowOcclusionSoon() {
+        guard !hostedWindows.isEmpty, !occlusionCheckPending else { return }
+        occlusionCheckPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(40)) {
+            self.occlusionCheckPending = false
+            var snapshot: [(UnsafeMutableRawPointer, Bool)] = []
+            let valid = withUnsafeMutablePointer(to: &snapshot) { result in
+                craVisitWindowOcclusion({ context, handle, visible in
+                    guard let context, let handle else { return }
+                    let output = context.assumingMemoryBound(to: [(UnsafeMutableRawPointer, Bool)].self)
+                    output.pointee.append((handle, visible != 0))
+                }, UnsafeMutableRawPointer(result))
+            }
+            guard valid != 0 else { return }
+            for (handle, visible) in snapshot {
+                self.hostedWindows[handle]?.updateOcclusionState(visible: visible)
+            }
+        }
+    }
+
     func rememberWindow(_ window: NSWindow) {
         knownWindows.removeAll { $0.window == nil }
         if !knownWindows.contains(where: { $0.window === window }) {

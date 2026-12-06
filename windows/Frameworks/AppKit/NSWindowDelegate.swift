@@ -10,6 +10,7 @@ public protocol NSWindowDelegate: AnyObject {
     func windowDidResignMain(_ notification: Notification)
     func windowDidBecomeKey(_ notification: Notification)
     func windowDidResignKey(_ notification: Notification)
+    func windowDidChangeOcclusionState(_ notification: Notification)
     func windowWillEnterFullScreen(_ notification: Notification)
     func windowDidEnterFullScreen(_ notification: Notification)
     func windowWillExitFullScreen(_ notification: Notification)
@@ -28,6 +29,7 @@ public extension NSWindowDelegate {
     func windowDidResignMain(_ notification: Notification) {}
     func windowDidBecomeKey(_ notification: Notification) {}
     func windowDidResignKey(_ notification: Notification) {}
+    func windowDidChangeOcclusionState(_ notification: Notification) {}
     func windowWillEnterFullScreen(_ notification: Notification) {}
     func windowDidEnterFullScreen(_ notification: Notification) {}
     func windowWillExitFullScreen(_ notification: Notification) {}

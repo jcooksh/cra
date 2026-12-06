@@ -13,6 +13,7 @@ open class NSWindow: NSResponder {
     public static let didResignMainNotification = Notification.Name("NSWindowDidResignMainNotification")
     public static let didBecomeKeyNotification = Notification.Name("NSWindowDidBecomeKeyNotification")
     public static let didResignKeyNotification = Notification.Name("NSWindowDidResignKeyNotification")
+    public static let didChangeOcclusionStateNotification = Notification.Name("NSWindowDidChangeOcclusionStateNotification")
     public static let didMiniaturizeNotification = Notification.Name("NSWindowDidMiniaturizeNotification")
     public static let didDeminiaturizeNotification = Notification.Name("NSWindowDidDeminiaturizeNotification")
     #if os(Windows)
@@ -203,6 +204,22 @@ open class NSWindow: NSResponder {
     }
 
     public private(set) var isVisible = false
+    public struct OcclusionState: OptionSet {
+        public let rawValue: UInt
+        public init(rawValue: UInt) { self.rawValue = rawValue }
+        public static let visible = Self(rawValue: 1 << 1)
+    }
+
+    public private(set) var occlusionState: OcclusionState = []
+
+    @MainActor func updateOcclusionState(visible: Bool) {
+        let next: OcclusionState = visible ? .visible : []
+        guard occlusionState != next else { return }
+        occlusionState = next
+        let notification = Notification(name: Self.didChangeOcclusionStateNotification, object: self)
+        delegate?.windowDidChangeOcclusionState(notification)
+        NotificationCenter.default.post(notification)
+    }
     public private(set) var isKeyWindow = false
     #if os(Windows)
     private var reportedMiniaturized = false

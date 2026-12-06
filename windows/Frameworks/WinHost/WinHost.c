@@ -65,6 +65,7 @@ static __declspec(thread) HICON applicationLargeIcon, applicationSmallIcon;
 static __declspec(thread) CraLastWindowClosedCallback lastWindowClosed;
 static __declspec(thread) HHOOK fullscreenKeyboardHook;
 static __declspec(thread) BOOL forwardingFullscreenKey;
+static __declspec(thread) CraWindowOcclusionInvalidation occlusionInvalidation;
 static const wchar_t className[] = L"CraFrameworkWindow";
 // The existing Chromium viewport owns the frame while this property is set.
 static const wchar_t hostedFullscreenProperty[] = L"CraHostedContentFullscreen";
@@ -103,6 +104,7 @@ static LRESULT CALLBACK sessionObserverProc(HWND hwnd, UINT message, WPARAM reas
         case WTS_REMOTE_DISCONNECT:
         case WTS_SESSION_DESKTOP_READY:
             sessionLockState = querySessionLock(observedSession);
+            if (occlusionInvalidation) occlusionInvalidation();
             break;
         }
         return 0;
@@ -233,9 +235,11 @@ static BOOL setClientComposition(CraWindow *window, BOOL acrylic, BOOL transpare
         if (!applied) applyShadowPolicy(window, setAttribute, window->desktopBackdrop || window->transparentClient || hasClientCaption(window));
     }
     if (applied) {
+        const BOOL changed = window->desktopBackdrop != acrylic || window->transparentClient != transparent;
         window->desktopBackdrop = acrylic;
         window->transparentClient = transparent;
         window->compositionNeedsRefresh = FALSE;
+        if (changed && occlusionInvalidation) occlusionInvalidation();
     }
     FreeLibrary(dwm);
     return applied;
@@ -555,6 +559,139 @@ int craVisitDesktopWindows(CraDesktopWindowVisitor visit, void *context) {
     BOOL ok = EnumWindows(visitDesktopWindow, (LPARAM)&request);
     if (dwm) FreeLibrary(dwm);
     return ok != FALSE;
+}
+
+// Z-order and monitor rectangles use the same physical coordinates as DWM.
+// Unknown alpha or a failed region query must never hide a visible Cra window.
+struct WindowOcclusion {
+    HWND handle;
+    BOOL visible;
+};
+
+struct WindowOcclusionVisit {
+    struct WindowOcclusion *windows;
+    size_t count;
+    HRGN remaining, shape, exposed;
+};
+
+static BOOL CALLBACK collectMonitorRegion(HMONITOR monitor, HDC dc, RECT *rect, LPARAM parameter) {
+    HRGN monitorRegion = CreateRectRgnIndirect(rect);
+    if (!monitorRegion) return FALSE;
+    const int result = CombineRgn((HRGN)parameter, (HRGN)parameter, monitorRegion, RGN_OR);
+    DeleteObject(monitorRegion);
+    return result != ERROR;
+}
+
+static BOOL windowCoversPixels(HWND hwnd, const CraWindow *window) {
+    if (window && (window->desktopBackdrop || window->transparentClient)) return FALSE;
+    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (style & WS_EX_TRANSPARENT) return FALSE;
+    if (!(style & WS_EX_LAYERED)) return TRUE;
+    BYTE alpha = 0;
+    DWORD flags = 0;
+    // A per-pixel alpha window has no uniform opacity we can rely on.
+    return GetLayeredWindowAttributes(hwnd, NULL, &alpha, &flags) &&
+        (flags & LWA_ALPHA) && !(flags & LWA_COLORKEY) && alpha == 255;
+}
+
+static BOOL CALLBACK visitWindowOcclusion(HWND hwnd, LPARAM parameter) {
+    struct WindowOcclusionVisit *request = (struct WindowOcclusionVisit *)parameter;
+    if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return TRUE;
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return TRUE;
+    struct WindowOcclusion *own = NULL;
+    for (size_t i = 0; i < request->count; ++i) {
+        if (request->windows[i].handle == hwnd) { own = &request->windows[i]; break; }
+    }
+    RECT outer, bounds;
+    if (!GetWindowRect(hwnd, &outer)) {
+        if (own) own->visible = TRUE;
+        return TRUE;
+    }
+    if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds)))) bounds = outer;
+    if (IsRectEmpty(&bounds)) return TRUE;
+
+    if (!SetRectRgn(request->exposed, bounds.left, bounds.top, bounds.right, bounds.bottom)) {
+        if (own) own->visible = TRUE;
+        return TRUE;
+    }
+    if (own) {
+        // AppKit considers a window visible when even part of its bounds is exposed.
+        own->visible = CombineRgn(request->exposed, request->exposed, request->remaining, RGN_AND) != NULLREGION;
+    }
+    if (!windowCoversPixels(hwnd, own ? findApplicationWindow(hwnd) : NULL)) return TRUE;
+
+    if (!SetRectRgn(request->exposed, bounds.left, bounds.top, bounds.right, bounds.bottom)) return TRUE;
+    const int shape = GetWindowRgn(hwnd, request->shape);
+    if (shape == NULLREGION) return TRUE;
+    if (shape != ERROR) {
+        if (OffsetRgn(request->shape, outer.left, outer.top) == ERROR ||
+            CombineRgn(request->exposed, request->exposed, request->shape, RGN_AND) == ERROR)
+            return TRUE;
+    }
+    CombineRgn(request->remaining, request->remaining, request->exposed, RGN_DIFF);
+    return TRUE;
+}
+
+int craVisitWindowOcclusion(CraApplicationWindowVisitor visit, void *context) {
+    if (!visit || !windowCount) return 0;
+    struct WindowOcclusion *tracked = calloc(windowCount, sizeof(*tracked));
+    if (!tracked) return 0;
+    size_t count = 0;
+    for (CraWindow *w = windows; w; w = w->next) tracked[count++].handle = w->hwnd;
+    struct WindowOcclusionVisit request = {
+        tracked, count, CreateRectRgn(0, 0, 0, 0), CreateRectRgn(0, 0, 0, 0), CreateRectRgn(0, 0, 0, 0)
+    };
+    const BOOL valid = request.remaining && request.shape && request.exposed &&
+        (sessionLockState == 1 ||
+         (EnumDisplayMonitors(NULL, NULL, collectMonitorRegion, (LPARAM)request.remaining) &&
+          EnumWindows(visitWindowOcclusion, (LPARAM)&request)));
+    if (valid) {
+        for (size_t i = 0; i < count; ++i)
+            visit(context, tracked[i].handle, tracked[i].visible);
+    }
+    if (request.remaining) DeleteObject(request.remaining);
+    if (request.shape) DeleteObject(request.shape);
+    if (request.exposed) DeleteObject(request.exposed);
+    free(tracked);
+    return valid;
+}
+
+static const DWORD occlusionEventRanges[][2] = {
+    {EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND},
+    {EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND},
+    {EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND},
+    {EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH},
+    {EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER},
+    {EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE},
+    {EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED},
+};
+static __declspec(thread) HWINEVENTHOOK occlusionHooks[ARRAYSIZE(occlusionEventRanges)];
+
+static void CALLBACK windowOcclusionEvent(HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG object,
+                                          LONG child, DWORD thread, DWORD timestamp) {
+    if (!occlusionInvalidation) return;
+    if (event >= EVENT_OBJECT_DESTROY) {
+        if (!hwnd || object != OBJID_WINDOW || child != CHILDID_SELF) return;
+        HWND root = GetAncestor(hwnd, GA_ROOT);
+        if (root != hwnd && (root || event != EVENT_OBJECT_DESTROY)) return;
+    }
+    occlusionInvalidation();
+}
+
+void craSetWindowOcclusionInvalidation(CraWindowOcclusionInvalidation invalidate) {
+    if (!!invalidate == !!occlusionInvalidation) return;
+    occlusionInvalidation = invalidate;
+    for (size_t i = 0; i < ARRAYSIZE(occlusionHooks); ++i) {
+        if (invalidate) {
+            occlusionHooks[i] = SetWinEventHook(occlusionEventRanges[i][0], occlusionEventRanges[i][1],
+                                               NULL, windowOcclusionEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
+        } else if (occlusionHooks[i]) {
+            UnhookWinEvent(occlusionHooks[i]);
+            occlusionHooks[i] = NULL;
+        }
+    }
+    if (invalidate) craSessionLockState();
 }
 
 void *craForegroundApplicationWindow(void) {
@@ -1579,6 +1716,7 @@ void craWindowOrderBack(CraWindow *w) {
 void craWindowSetLayeredInput(CraWindow *w, uint8_t alpha, int ignoresMouse) {
     if (!w || w->closing) return;
     const HWND hwnd = w->hwnd;
+    const BOOL usedToCover = occlusionInvalidation && windowCoversPixels(hwnd, w);
     const LONG_PTR oldStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     // A layered WS_EX_TRANSPARENT window passes clicks through even across threads.
     const LONG_PTR required = ignoresMouse ? WS_EX_LAYERED | WS_EX_TRANSPARENT :
@@ -1595,6 +1733,7 @@ void craWindowSetLayeredInput(CraWindow *w, uint8_t alpha, int ignoresMouse) {
     } else if (oldStyle & WS_EX_LAYERED) {
         RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
     }
+    if (occlusionInvalidation && usedToCover != windowCoversPixels(hwnd, w)) occlusionInvalidation();
 }
 
 void craWindowFocus(CraWindow *window) {

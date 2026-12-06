@@ -148,6 +148,7 @@ public final class NSApplication: NSObject {
     let modalInputBlocks = WindowInputBlocks()
     var lastReportedActivation = false
     var activationCheckPending = false
+    var occlusionCheckPending = false
 
     public var mainMenu: NSMenu? {
         didSet {

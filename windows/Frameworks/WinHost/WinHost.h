@@ -167,6 +167,9 @@ void craClearDesktopBackdrop(void *dc, CraRect rect);
 void *craWindowHandle(CraWindow *window);
 /* Owned WinHost windows only, in the desktop's front-to-back order. */
 typedef void (*CraApplicationWindowVisitor)(void *context, void *hwnd, int visible);
+typedef void (*CraWindowOcclusionInvalidation)(void);
+void craSetWindowOcclusionInvalidation(CraWindowOcclusionInvalidation invalidate);
+int craVisitWindowOcclusion(CraApplicationWindowVisitor visit, void *context);
 void craVisitApplicationWindows(CraApplicationWindowVisitor visit, void *context);
 typedef struct {
     void *handle;
