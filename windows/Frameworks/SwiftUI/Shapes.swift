@@ -47,6 +47,8 @@ public struct Path {
 
     public init() {}
 
+    public init(_ build: (inout Self) -> Void) { build(&self) }
+
     public mutating func move(to point: CGPoint) { native.move(to: point) }
     public mutating func addLine(to point: CGPoint) { native.addLine(to: point) }
     public mutating func addQuadCurve(to point: CGPoint, control: CGPoint) { native.addQuadCurve(to: point, control: control) }
@@ -150,33 +152,13 @@ public struct RoundedRectangle: Shape {
     public func path(in rect: CGRect) -> Path {
         let radius = max(0, min(cornerRadius, rect.width / 2, rect.height / 2))
         if radius == 0 { return Rectangle().path(in: rect) }
-        let path = Path()
         if style == .circular {
+            let path = Path()
             path.native.addRoundedRect(in: rect, cornerWidth: radius, cornerHeight: radius)
             return path
         }
-        // Longer tangents blend the corners gradually into the straight sides.
-        let tangent = radius * 0.76
-        let left = rect.minX, right = rect.maxX, top = rect.minY, bottom = rect.maxY
-        path.native.move(to: CGPoint(x: left + radius, y: top))
-        path.native.addLine(to: CGPoint(x: right - radius, y: top))
-        path.native.addCurve(to: CGPoint(x: right, y: top + radius),
-                             control1: CGPoint(x: right - radius + tangent, y: top),
-                             control2: CGPoint(x: right, y: top + radius - tangent))
-        path.native.addLine(to: CGPoint(x: right, y: bottom - radius))
-        path.native.addCurve(to: CGPoint(x: right - radius, y: bottom),
-                             control1: CGPoint(x: right, y: bottom - radius + tangent),
-                             control2: CGPoint(x: right - radius + tangent, y: bottom))
-        path.native.addLine(to: CGPoint(x: left + radius, y: bottom))
-        path.native.addCurve(to: CGPoint(x: left, y: bottom - radius),
-                             control1: CGPoint(x: left + radius - tangent, y: bottom),
-                             control2: CGPoint(x: left, y: bottom - radius + tangent))
-        path.native.addLine(to: CGPoint(x: left, y: top + radius))
-        path.native.addCurve(to: CGPoint(x: left + radius, y: top),
-                             control1: CGPoint(x: left, y: top + radius - tangent),
-                             control2: CGPoint(x: left + radius - tangent, y: top))
-        path.native.closeSubpath()
-        return path
+        return UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: radius,
+                                      bottomTrailingRadius: radius, topTrailingRadius: radius, style: style).path(in: rect)
     }
 }
 

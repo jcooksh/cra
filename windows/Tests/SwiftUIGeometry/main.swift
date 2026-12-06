@@ -125,12 +125,34 @@ private struct MotionPreferenceProbe: View {
         window.layoutIfNeeded()
         record(hosting.safeAreaInsets == NSEdgeInsets() && hosting.subviews.first?.frame.maxY == hosting.bounds.maxY,
                "native nonclient caption does not reserve another strip of client area")
+        checkUnevenCorners()
         checkViewBitmap()
         let success = passed.allSatisfy { $0.hasPrefix("PASS ") }
         if success { passed.append("PASS framework integration finished") }
         let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
         try? (passed.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)
         exit(success ? 0 : 1)
+    }
+
+    private func checkUnevenCorners() {
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 18, bottomTrailingRadius: 18, style: .continuous)
+        let rounded = NSHostingView(rootView: shape.fill(Color.red).frame(width: 70, height: 50))
+        rounded.frame = CGRect(x: 70, y: 80, width: 70, height: 50)
+        window.contentView?.addSubview(rounded)
+        defer { rounded.removeFromSuperview() }
+        rounded.layoutSubtreeIfNeeded()
+        guard let rep = rounded.bitmapImageRepForCachingDisplay(in: rounded.bounds) else {
+            return record(false, "capture uneven SwiftUI corner geometry")
+        }
+        rounded.cacheDisplay(in: rounded.bounds, to: rep)
+        let width = rep.pixelsWide, height = rep.pixelsHigh
+        guard let bytes = rep.bitmapData, width > 8, height > 8 else {
+            return record(false, "capture uneven SwiftUI corner pixels")
+        }
+        func alpha(_ x: Int, _ y: Int) -> UInt8 { bytes[y * rep.bytesPerRow + x * 4 + 3] }
+        record(alpha(1, 1) == 0 && alpha(width - 2, 1) == 255 &&
+               alpha(1, height - 2) == 255 && alpha(width - 2, height - 2) == 0,
+               "uneven SwiftUI shape rounds only its top-leading and bottom-trailing corners")
     }
 
     private func checkViewBitmap() {
