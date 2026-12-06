@@ -275,7 +275,7 @@ private final class Checks: NSApplicationDelegate {
         let receipt = testMenuEnd(handle)
         expect(receipt.visible == 1 && receipt.anchorMatches == 1 && receipt.count == 2 &&
                receipt.disabledRows == 2 && receipt.sentInput == 1 && receipt.destroyed == 1 && settings.contextActions == 1,
-               "native right-click opens the SwiftUI context menu at the pointer and invokes one enabled action")
+               "native right-click opens the SwiftUI context menu at the pointer and invokes one enabled action (\(receipt), actions=\(settings.contextActions))")
     }
 
     private func finish() {

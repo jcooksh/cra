@@ -483,7 +483,7 @@ open class NSTextField: NSControl {
     }
 
     open override func hitTest(_ point: NSPoint) -> NSView? {
-        isEditable || isSelectable ? super.hitTest(point) : nil
+        isEditable || isSelectable || hostedContextMenu != nil || menu != nil ? super.hitTest(point) : nil
     }
 }
 

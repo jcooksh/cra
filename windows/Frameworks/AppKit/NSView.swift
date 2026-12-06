@@ -677,7 +677,7 @@ open class NSView: NSResponder {
     open func mouseDragged(with event: NSEvent) {}
     open func mouseUp(with event: NSEvent) {}
     open var menu: NSMenu?
-    @_spi(WindowsHosting) public var hostedContextMenu: (@MainActor () -> NSMenu)?
+    @_spi(WindowsHosting) public var hostedContextMenu: (() -> NSMenu)?
     @MainActor open func menu(for event: NSEvent) -> NSMenu? { hostedContextMenu?() ?? menu }
     @MainActor open func rightMouseDown(with event: NSEvent) {
         if let menu = menu(for: event) { NSMenu.popUpContextMenu(menu, with: event, for: self) }

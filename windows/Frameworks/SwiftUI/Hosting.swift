@@ -230,7 +230,9 @@ private final class HostingShapeView: NSView {
 
     override var isFlipped: Bool { true }
 
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        hostedContextMenu == nil ? nil : super.hitTest(point)
+    }
 
     override var fittingSize: NSSize { NSSize(width: 10, height: 10) }
 
@@ -703,7 +705,7 @@ private final class HostedMount {
         }
         view?.toolTip = description?.help
         if let rows = description?.contextMenuRows, !rows.isEmpty, !isDisabled {
-            view?.hostedContextMenu = { @MainActor in makeHostedMenu(rows) }
+            view?.hostedContextMenu = { MainActor.assumeIsolated { makeHostedMenu(rows) } }
         } else {
             view?.hostedContextMenu = nil
         }
