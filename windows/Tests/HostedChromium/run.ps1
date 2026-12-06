@@ -142,6 +142,8 @@ public static class CraRendererSandbox {
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(long origin, uint flags);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window, int id);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
@@ -214,13 +216,15 @@ public static class CraRendererSandbox {
             GetWindowThreadProcessId(window, out pid);
             if (pid != id || !IsWindowVisible(window)) continue;
             IntPtr foreground = GetForegroundWindow();
-            if (window == foreground && IsZoomed(window)) return true;
+            bool onPrimary = MonitorFromWindow(window, 2) == MonitorFromPoint(0, 1);
+            if (window == foreground && IsZoomed(window) && onPrimary) return true;
             uint thread = GetWindowThreadProcessId(foreground, out pid), current = GetCurrentThreadId();
             bool attached = thread != 0 && thread != current && AttachThreadInput(current, thread, true);
             try {
                 ShowWindowAsync(window, 3);
                 SetForegroundWindow(window);
-                return GetForegroundWindow() == window && IsZoomed(window);
+                return GetForegroundWindow() == window && IsZoomed(window) &&
+                    MonitorFromWindow(window, 2) == MonitorFromPoint(0, 1);
             } finally { if (attached) AttachThreadInput(current, thread, false); }
         }
         return false;
@@ -362,7 +366,12 @@ try {
             }
             if ($launcher.HasExited -and $launcher.ExitCode -ne 0) { throw "Cra.exe exited with $($launcher.ExitCode)." }
         } elseif ($browser.HasExited) { break }
-        elseif (!$focused) { $focused = [CraRendererSandbox]::Focus([uint32]$browser.Id) }
+        elseif (!$focused) {
+            $focused = [CraRendererSandbox]::Focus([uint32]$browser.Id)
+            if ($focused) {
+                Add-Content -LiteralPath (Join-Path $result 'supervisor.log') -Value 'PASS Maximized Cra is foreground on the primary Windows desktop'
+            }
+        }
         elseif (!$sandboxVerified -and (Test-Path -LiteralPath (Join-Path $result 'sandbox.request'))) {
             $reportedID = [int](Get-Content -LiteralPath (Join-Path $result 'browser.pid') -Raw)
             if ($reportedID -ne $browser.Id) { throw 'The startup receipt does not belong to the production launcher child.' }
