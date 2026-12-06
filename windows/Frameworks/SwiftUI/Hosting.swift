@@ -149,27 +149,34 @@ private final class HostingDivider: NSView {
 }
 
 @MainActor
-private func openPicker(_ picker: HostedPicker, from view: NSButton) {
-    let menu = NSMenu()
-    menu.autoenablesItems = false
+private func openDropdown(_ rows: [HostedMenuRow], from view: NSButton) {
     var targets: [HostingButtonTarget] = []
-    for row in picker.rows {
-        guard let title = row.title else {
-            menu.addItem(.separator())
-            continue
+    func makeMenu(_ rows: [HostedMenuRow]) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for row in rows {
+            guard let title = row.title else {
+                menu.addItem(.separator())
+                continue
+            }
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.isEnabled = row.isSelectable
+            item.state = row.checked ? .on : .off
+            item.image = row.image
+            if !row.submenu.isEmpty {
+                item.submenu = makeMenu(row.submenu)
+            } else if let action = row.action {
+                let target = HostingButtonTarget()
+                target.invoke = action
+                item.target = target
+                item.action = Selector(HostingButtonTarget.self) { $0.invoke?() }
+                targets.append(target)
+            }
+            menu.addItem(item)
         }
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.isEnabled = row.select != nil
-        item.state = row.selected ? .on : .off
-        if let select = row.select {
-            let target = HostingButtonTarget()
-            target.invoke = select
-            item.target = target
-            item.action = Selector(HostingButtonTarget.self) { $0.invoke?() }
-            targets.append(target)
-        }
-        menu.addItem(item)
+        return menu
     }
+    let menu = makeMenu(rows)
     withExtendedLifetime(targets) {
         _ = menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.minX, y: view.bounds.minY), in: view)
     }
@@ -554,25 +561,9 @@ private final class HostedMount {
             mount(view, in: parent)
             MainActor.assumeIsolated { view.render(base, request: request, disabled: isDisabled) }
         case .picker(let picker):
-            let view = self.view as? HostingButton ?? HostingButton()
-            view.title = picker.title
-            view.showsTitle = true
-            view.image = nil
-            view.imagePosition = .noImage
-            view.contentTintColor = nil
-            view.font = nil
-            view.controlSize = description?.controlSize ?? .regular
-            view.isBordered = true
-            view.isEnabled = !isDisabled && picker.rows.contains { $0.select != nil }
-            view.setButtonType(.momentaryPushIn)
-            view.shortcut = description?.shortcut
-            buttonTarget.invoke = { [weak view] in
-                guard let view else { return }
-                MainActor.assumeIsolated { openPicker(picker, from: view) }
-            }
-            view.target = buttonTarget
-            view.action = Selector(HostingButtonTarget.self) { $0.invoke?() }
-            mount(view, in: parent)
+            mountDropdown(.text(Text(picker.label)), rows: picker.rows, in: parent, disabled: isDisabled)
+        case .menu(let menu):
+            mountDropdown(menu.buttonLabel, rows: menu.rows, in: parent, disabled: isDisabled)
         case .divider:
             mount(view as? HostingDivider ?? HostingDivider(), in: parent)
         case .overlay(let base, let accessory, let alignment):
@@ -605,39 +596,8 @@ private final class HostedMount {
             let content = HostedChild(position: .ordinal(1), description: child)
             renderStack(.vertical(.leading, 8), children: [header, content], parent: parent, disabled: isDisabled)
         case .button(let label, let checked, let action):
-            let view = self.view as? HostingButton ?? HostingButton()
-            switch label {
-            case .text(let text):
-                view.setLabel(nil, disabled: isDisabled)
-                view.title = text.string
-                view.image = nil
-                view.imagePosition = .noImage
-                view.font = text.nativeLabelFont()
-                view.contentTintColor = text.foregroundColor ?? (text.foreground == .secondary ? .secondaryLabelColor : nil)
-            case .image(let image):
-                view.setLabel(nil, disabled: isDisabled)
-                view.title = description?.label ?? image.image?.accessibilityDescription ?? ""
-                view.image = image.image
-                view.imagePosition = .imageOnly
-                view.font = nil
-                view.contentTintColor = image.foregroundColor ?? (image.foreground == .secondary ? .secondaryLabelColor : nil)
-            case .content(let label):
-                view.setLabel(label, disabled: isDisabled)
-                view.title = description?.label ?? ""
-                view.image = nil
-                view.imagePosition = .noImage
-            }
-            view.controlSize = description?.controlSize ?? .regular
-            view.isBordered = description?.borderless != true
-            if case .content = label { view.showsTitle = false }
-            else { view.showsTitle = description?.hidesButtonTitle != true }
-            view.isEnabled = !isDisabled
-            view.setButtonType(checked == nil ? .momentaryPushIn : .switch)
-            view.state = checked == true ? .on : .off
-            view.shortcut = description?.shortcut
+            let view = configureButton(label, checked: checked, disabled: isDisabled)
             buttonTarget.invoke = action
-            view.target = buttonTarget
-            view.action = Selector(HostingButtonTarget.self) { $0.invoke?() }
             mount(view, in: parent)
         case .stack(let stack, let children):
             renderStack(stack, children: children, parent: parent, disabled: isDisabled)
@@ -675,10 +635,12 @@ private final class HostedMount {
         view?.setAccessibilityLabel(description?.label)
         view?.setAccessibilityValue(description?.accessibilityValue)
         view?.accessibilityHiddenFromTree = description?.accessibilityHidden == true
-        if case .picker = description?.content { view?.setAccessibilityRole(.popUpButton) }
-        else if description?.accessibilityTraits.contains(.isButton) == true { view?.setAccessibilityRole(.button) }
-        else if description?.accessibilityChildren == .combine { view?.setAccessibilityRole(.group) }
-        else { view?.setAccessibilityRole(nil) }
+        switch description?.content {
+        case .picker, .menu: view?.setAccessibilityRole(.popUpButton)
+        case _ where description?.accessibilityTraits.contains(.isButton) == true: view?.setAccessibilityRole(.button)
+        case _ where description?.accessibilityChildren == .combine: view?.setAccessibilityRole(.group)
+        default: view?.setAccessibilityRole(nil)
+        }
         view?.combinesAccessibilityChildren = description?.accessibilityChildren == .combine
         if let activate = description?.accessibilityAction, !isDisabled {
             view?.accessibilityActivation = { MainActor.assumeIsolated { activate() } }
@@ -694,6 +656,51 @@ private final class HostedMount {
             insertion = (effect, animation)
         }
         view?.alphaValue = description?.opacity ?? 1
+    }
+
+    private func mountDropdown(_ label: HostedButtonLabel, rows: [HostedMenuRow], in parent: NSView, disabled: Bool) {
+        let view = configureButton(label, checked: nil, disabled: disabled || !rows.contains(where: \.isSelectable))
+        buttonTarget.invoke = { [weak view] in
+            guard let view else { return }
+            MainActor.assumeIsolated { openDropdown(rows, from: view) }
+        }
+        mount(view, in: parent)
+    }
+
+    private func configureButton(_ label: HostedButtonLabel, checked: Bool?, disabled: Bool) -> HostingButton {
+        let view = self.view as? HostingButton ?? HostingButton()
+        switch label {
+        case .text(let text):
+            view.setLabel(nil, disabled: disabled)
+            view.title = text.string
+            view.image = nil
+            view.imagePosition = .noImage
+            view.font = text.nativeLabelFont()
+            view.contentTintColor = text.foregroundColor ?? (text.foreground == .secondary ? .secondaryLabelColor : nil)
+        case .image(let image):
+            view.setLabel(nil, disabled: disabled)
+            view.title = description?.label ?? image.image?.accessibilityDescription ?? ""
+            view.image = image.image
+            view.imagePosition = .imageOnly
+            view.font = nil
+            view.contentTintColor = image.foregroundColor ?? (image.foreground == .secondary ? .secondaryLabelColor : nil)
+        case .content(let label):
+            view.setLabel(label, disabled: disabled)
+            view.title = description?.label ?? ""
+            view.image = nil
+            view.imagePosition = .noImage
+        }
+        view.controlSize = description?.controlSize ?? .regular
+        view.isBordered = description?.borderless != true
+        if case .content = label { view.showsTitle = false }
+        else { view.showsTitle = description?.hidesButtonTitle != true }
+        view.isEnabled = !disabled
+        view.setButtonType(checked == nil ? .momentaryPushIn : .switch)
+        view.state = checked == true ? .on : .off
+        view.shortcut = description?.shortcut
+        view.target = buttonTarget
+        view.action = Selector(HostingButtonTarget.self) { $0.invoke?() }
+        return view
     }
 
     private func applyClip() {

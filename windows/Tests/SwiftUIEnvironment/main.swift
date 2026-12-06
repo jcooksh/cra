@@ -16,6 +16,8 @@ private final class Routes {
     var options = Options()
     var entries: [Foundation.UUID] = [Foundation.UUID()]
     var patterns: [Foundation.UUID: String] = [:]
+    var includeWork = true
+    var menuScope = 1
     var name: String
 
     init(_ name: String) { self.name = name }
@@ -55,6 +57,19 @@ private struct RouteEditor: View {
                 Text("Little Window").tag(Foundation.UUID?.some(Routes.littleWindowID))
             }
             .labelsHidden()
+            Menu("Profiles") {
+                Toggle("Work", isOn: $store.includeWork)
+                Button("Unavailable", action: { store.includeWork = true }).disabled(true)
+                Divider()
+                Picker("Scope", selection: $store.menuScope) {
+                    Label("Suggested", systemImage: "star").tag(0)
+                    Label("All Symbols", systemImage: "square.grid.2x2").tag(1)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
             Button("Close") { dismiss() }
         }
         .frame(width: 300, height: 320)
@@ -164,13 +179,7 @@ private final class Checks: NSApplicationDelegate {
             return
         }
         func select(_ row: Int32) -> TestMenuReceipt? {
-            let anchor = popup.convert(NSPoint(x: popup.bounds.minX, y: popup.bounds.minY), to: nil)
-            let scale = sheet.backingScaleFactor
-            let x = Int32((anchor.x * scale).rounded())
-            let y = Int32(((sheet.frame.height - anchor.y) * scale).rounded())
-            guard testMenuBegin(handle, row, -1, x, y) != 0 else { return nil }
-            popup.performClick(nil)
-            return testMenuEnd(handle)
+            selectRow(row, from: popup, in: handle)
         }
         let first = select(2)
         expect(first?.count == 5 && first?.visible == 1 && first?.destroyed == 1,
@@ -184,6 +193,37 @@ private final class Checks: NSApplicationDelegate {
             let second = select(1)
             self.expect(second?.checkedRows == 4 && second?.sentInput == 1 && self.settings.options.destination == nil,
                         "a real native menu selection restores the nil default destination")
+            self.verifyDropdown(handle)
+        }
+    }
+
+    private func selectRow(_ row: Int32, from popup: NSButton, in handle: UnsafeMutableRawPointer) -> TestMenuReceipt? {
+        let anchor = popup.convert(NSPoint(x: popup.bounds.minX, y: popup.bounds.minY), to: nil)
+        let scale = sheet.backingScaleFactor
+        let x = Int32((anchor.x * scale).rounded())
+        let y = Int32(((sheet.frame.height - anchor.y) * scale).rounded())
+        guard testMenuBegin(handle, row, -1, x, y) != 0 else { return nil }
+        popup.performClick(nil)
+        return testMenuEnd(handle)
+    }
+
+    private func verifyDropdown(_ handle: UnsafeMutableRawPointer) {
+        guard let popup = descendants(sheet.contentView).compactMap({ $0 as? NSButton })
+            .first(where: { $0.title == "Profiles" && !$0.isBordered }) else {
+            expect(false, "SwiftUI Menu mounts a borderless action with hidden indicator")
+            finish()
+            return
+        }
+        let first = selectRow(0, from: popup, in: handle)
+        expect(first?.count == 5 && first?.checkedRows == 17 && first?.images == 24 &&
+               first?.separators == 4 && (first?.disabledRows ?? 0) & 2 == 2 && first?.visible == 1,
+               "SwiftUI menu preserves checked and disabled rows, separators and inline Picker icons (\(first.map { "rows=\($0.count) checks=\($0.checkedRows) images=\($0.images) disabled=\($0.disabledRows) separators=\($0.separators) visible=\($0.visible)" } ?? "no menu"))")
+        expect(first?.sentInput == 1 && first?.destroyed == 1 && !settings.includeWork,
+               "native toggle click writes its SwiftUI binding and closes the popup")
+        DispatchQueue.main.async {
+            let second = self.selectRow(3, from: popup, in: handle)
+            self.expect(second?.checkedRows == 16 && second?.sentInput == 1 && self.settings.menuScope == 0,
+                        "reopened menu observes the toggle change and writes the inline Picker tag")
             self.finish()
         }
     }

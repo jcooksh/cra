@@ -5,6 +5,7 @@ public struct Picker<SelectionValue: Hashable, Content: View>: View {
     let selection: Binding<SelectionValue>
     let content: Content
     private var hidesLabel = false
+    private var style = PickerStyle.automatic
 
     public init(_ title: String, selection: Binding<SelectionValue>, @ViewBuilder content: () -> Content) {
         self.title = title
@@ -20,23 +21,33 @@ public struct Picker<SelectionValue: Hashable, Content: View>: View {
         return copy
     }
 
+    public func pickerStyle(_ style: PickerStyle) -> Self {
+        var copy = self
+        copy.style = style
+        return copy
+    }
+
     func hostedPicker(at identity: HostedIdentity) -> HostedPicker {
         let selected = AnyHashable(selection.wrappedValue)
         let rows = content.hostedPresentation(at: identity.child()).map { children(in: $0, selected: selected) } ?? []
-        let value = rows.first { $0.selected }?.title
+        let value = rows.first { $0.checked }?.title
         let label = hidesLabel ? value ?? title : value.map { "\(title): \($0)" } ?? title
-        return HostedPicker(title: label + "  ▾", rows: rows)
+        return HostedPicker(title: title, label: label + "  ▾", rows: rows, inline: style == .inline)
     }
 
-    private func children(in presentation: HostedPresentation, selected: AnyHashable) -> [HostedPicker.Row] {
+    private func children(in presentation: HostedPresentation, selected: AnyHashable, enabled inherited: Bool = true) -> [HostedMenuRow] {
+        let enabled = inherited && !presentation.disabled
+        if let tag = presentation.tag, let value = tag.base as? SelectionValue {
+            let parts = presentation.menuLabel
+            guard let title = parts.title else { return [] }
+            return [.init(title: title, image: parts.image, checked: tag == selected,
+                          action: { selection.wrappedValue = value }, enabled: enabled)]
+        }
         switch presentation.content {
-        case .text(let text):
-            guard let tag = presentation.tag, let value = tag.base as? SelectionValue else { return [] }
-            return [.init(title: text.string, selected: tag == selected, select: { selection.wrappedValue = value })]
         case .list(let children), .group(let children):
-            return children.compactMap(\.description).flatMap { self.children(in: $0, selected: selected) }
+            return children.compactMap(\.description).flatMap { self.children(in: $0, selected: selected, enabled: enabled) }
         case .section(let title, let content):
-            return [.init(title: title)] + (content.map { children(in: $0, selected: selected) } ?? [])
+            return [.init(title: title)] + (content.map { children(in: $0, selected: selected, enabled: enabled) } ?? [])
         case .divider:
             return [.init(title: nil)]
         default:
@@ -46,15 +57,13 @@ public struct Picker<SelectionValue: Hashable, Content: View>: View {
 }
 
 struct HostedPicker {
-    struct Row {
-        let title: String?
-        var selected = false
-        var select: (() -> Void)?
-    }
-
     let title: String
-    let rows: [Row]
+    let label: String
+    let rows: [HostedMenuRow]
+    let inline: Bool
 }
+
+public enum PickerStyle { case automatic, inline }
 
 public struct Section<Content: View>: View {
     let title: String

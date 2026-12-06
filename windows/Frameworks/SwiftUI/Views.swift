@@ -259,6 +259,8 @@ public struct ModifiedView<Content: View>: View {
         case foregroundColor(Color)
         case controlSize(NSControl.ControlSize)
         case plainButton
+        case menuStyle(MenuStyle)
+        case menuIndicator(Visibility)
         case offset(CGPoint)
         case scale(CGFloat)
         case opacity(Double)
@@ -472,7 +474,7 @@ public struct Text: View {
         }
     }
 
-    let string: String
+    var string: String
     var nativeFont: NSFont?
     var foreground: HierarchicalShapeStyle?
     var foregroundColor: NSColor?
@@ -928,6 +930,7 @@ struct HostedPresentation {
         case native(HostedNativeDescription)
         case popover(HostedPresentation?, HostedPopoverRequest)
         case picker(HostedPicker)
+        case menu(HostedMenu)
         case section(String, HostedPresentation?)
         case divider
         case scroll(HostedPresentation?, HostedScrollCoordinator?, ScrollIndicatorVisibility, Axis.Set)
@@ -1005,6 +1008,14 @@ indirect enum HostedButtonLabel {
     case image(Image)
     case text(Text)
     case content(HostedPresentation)
+
+    init(_ presentation: HostedPresentation) {
+        switch presentation.content {
+        case .text(let text): self = .text(text)
+        case .image(let image): self = .image(image)
+        default: self = .content(presentation)
+        }
+    }
 }
 
 enum HostedStack {
@@ -1414,6 +1425,19 @@ extension Picker: HostedView {
     }
 }
 
+extension Menu: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        guard var anchor = label.hostedPresentation(at: identity.child(.ordinal(0))) else { return nil }
+        let rows = content.hostedPresentation(at: identity.child(.ordinal(1))).map { HostedMenuRow.rows(in: $0) } ?? []
+        let menu = HostedMenu(label: anchor, rows: rows)
+        if case .content = HostedButtonLabel(anchor) {
+            return HostedPresentation(content: .menu(menu), label: anchor.menuLabel.title, hitShape: anchor.hitShape)
+        }
+        anchor.content = .menu(menu)
+        return anchor
+    }
+}
+
 extension TextField: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         var copy = self
@@ -1427,11 +1451,8 @@ extension TextField: HostedView {
 extension Button: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         guard var presentation = label.hostedPresentation(at: identity.child()) else { return nil }
-        let rendered: HostedButtonLabel
-        switch presentation.content {
-        case .text(let text): rendered = .text(text)
-        case .image(let image): rendered = .image(image)
-        default:
+        let rendered = HostedButtonLabel(presentation)
+        if case .content = rendered {
             return HostedPresentation(content: .button(.content(presentation), checked: nil, action: action),
                                       hitShape: presentation.hitShape)
         }
@@ -1582,6 +1603,13 @@ extension ModifiedView: HostedView {
                 presentation.controlSize = size
             case .plainButton:
                 presentation.borderless = true
+            case .menuStyle(let style):
+                if style == .borderlessButton { presentation.borderless = true }
+            case .menuIndicator(let visibility):
+                if case .menu(var menu) = presentation.content {
+                    menu.indicator = visibility
+                    presentation.content = .menu(menu)
+                }
             case .id(let id):
                 presentation.id = id
             case .flexibleFrame(let minWidth, let maxWidth, let minHeight, let maxHeight, let alignment):

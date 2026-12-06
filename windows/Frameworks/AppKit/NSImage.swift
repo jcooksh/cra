@@ -420,6 +420,21 @@ public final class NSImage: NSCopying {
                 path.move(to: point(-side * 0.34, -side * 0.015))
                 path.addLine(to: point(-side * 0.10, -side * 0.25))
                 path.addLine(to: point(side * 0.36, side * 0.27))
+            case "star":
+                for index in 0..<10 {
+                    let angle = CGFloat.pi / 2 + CGFloat(index) * .pi / 5
+                    let radius = side * (index.isMultiple(of: 2) ? 0.39 : 0.18)
+                    let vertex = point(cos(angle) * radius, sin(angle) * radius)
+                    if index == 0 { path.move(to: vertex) } else { path.addLine(to: vertex) }
+                }
+                path.closeSubpath()
+            case "square.grid.2x2":
+                for x: CGFloat in [-0.34, 0.08] {
+                    for y: CGFloat in [-0.34, 0.08] {
+                        let cell = CGRect(origin: point(side * x, side * y), size: CGSize(width: side * 0.26, height: side * 0.26))
+                        path.addRoundedRect(in: cell, cornerWidth: side * 0.05, cornerHeight: side * 0.05)
+                    }
+                }
             case "sidebar.left", "sidebar.right":
                 path.addRoundedRect(in: rect.insetBy(dx: side * 0.10, dy: side * 0.18),
                                     cornerWidth: side * 0.12, cornerHeight: side * 0.12)
@@ -552,7 +567,7 @@ public final class NSImage: NSCopying {
                "arrow.up.left.and.arrow.down.right", "envelope", "envelope.fill", "cursorarrow", "pin.fill",
                "folder", "computermouse.fill", "calendar", "phone", "message", "star.circle.fill", "circle.fill",
                "ellipsis", "arrow.down", "checkmark", "sidebar.left", "sidebar.right", "arrow.clockwise",
-               "plus", "puzzlepiece.extension"].contains(systemSymbolName) else { return nil }
+               "plus", "puzzlepiece.extension", "star", "square.grid.2x2"].contains(systemSymbolName) else { return nil }
         self.init(symbolName: systemSymbolName, description: accessibilityDescription, size: 12, stroke: 0.13)
     }
 
