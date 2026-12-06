@@ -660,6 +660,15 @@ if ($IncludeTranslatedControls) {
             -o $rotationProof @rotationSources @coreArguments @objects @frameworkObjects @system
         Copy-CraSwiftRuntime $swift $rotationProof $appOutput
         Write-Host "Built $rotationProof from the original Settings Agents banner."
+
+        $dragSources = @('UI/Boosts/BoostPanelDrag', 'UI/Windows/GrainDialDrag' |
+            ForEach-Object { Join-Path $repo "Sources/Cra/$_.swift" })
+        $dragSources += Join-Path $PSScriptRoot 'Tests/SwiftUIDrag/main.swift'
+        $dragProof = Join-Path $appOutput 'CraSwiftUIDragTests.exe'
+        & $swift @common -whole-module-optimization -emit-executable -module-name CraSwiftUIDragTests `
+            -o $dragProof @dragSources @coreArguments @objects @frameworkObjects @system
+        Copy-CraSwiftRuntime $swift $dragProof $appOutput
+        Write-Host "Built $dragProof with the original Boost panel and grain dial gesture handlers."
     }
 
     $linksHeroSources = @(

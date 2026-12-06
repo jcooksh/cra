@@ -53,19 +53,11 @@ final class BoostEditorController {
         growIn(p, host)
     }
 
-    /// Where the drag that moves the panel started: the pointer on screen and the panel's origin then (#1045).
-    private var panelDrag: (pointer: NSPoint, origin: NSPoint)?
+    private var panelDrag = BoostPanelDrag()
 
     private func dragPanel(_ drag: (from: CGPoint, to: CGPoint)?) {
-        guard let panel, let drag else { panelDrag = nil; return }
-        func onScreen(_ p: CGPoint) -> NSPoint { NSPoint(x: panel.frame.minX + p.x, y: panel.frame.maxY - p.y) }
-        // The gesture's places are in the panel, which the drag moves; with the panel's frame now they are the
-        // pointer's places on screen, so the panel follows the pointer without feeding back on itself, and from the
-        // press rather than from where the gesture began 2 pt later.
-        let pointer = onScreen(drag.to)
-        let start = panelDrag ?? (onScreen(drag.from), panel.frame.origin)
-        panelDrag = start
-        panel.setFrameOrigin(NSPoint(x: start.origin.x + pointer.x - start.pointer.x, y: start.origin.y + pointer.y - start.pointer.y))
+        guard let panel else { panelDrag = BoostPanelDrag(); return }
+        if let origin = panelDrag.origin(for: drag, panel: panel.frame) { panel.setFrameOrigin(origin) }
     }
 
     /// cra://debug?boostDrag=x,y: a press at x,y in the panel (points from its top left), dragged 40 right and 30
@@ -351,7 +343,7 @@ private struct BoostEditorView: View {
 
     /// Where no control takes the press, on the header or the background, a drag moves the panel, as Arc's does (#1045).
     private var movesPanel: some Gesture {
-        DragGesture(minimumDistance: 2, coordinateSpace: .global).onChanged { model.onDragPanel(($0.startLocation, $0.location)) }.onEnded { _ in model.onDragPanel(nil) }
+        boostPanelDragGesture(model.onDragPanel)
     }
 
     /// The code panel's header is only Back and the CSS / JS switch, centred (Arc 1.172.1).

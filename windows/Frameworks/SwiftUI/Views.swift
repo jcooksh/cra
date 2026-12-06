@@ -985,6 +985,7 @@ struct HostedPresentation {
     var accessibilityTraits: AccessibilityTraits = []
     var accessibilityAction: (@MainActor () -> Void)?
     var hostedTap: (@MainActor (Int) -> Void)?
+    var hostedDrag: HostedDragAction?
     var transition: AnyTransition?
     var animationTransaction: HostedAnimationTransaction?
     var accessibilityHidden = false
@@ -1281,6 +1282,18 @@ extension BlurredView: HostedView {
         guard radius.isFinite, radius > 0 else { return base }
         return base.mapGroupMembers { child, _ in
             HostedPresentation(content: .effect(child, .blur(radius: radius, opaque: opaque)), structuralPath: child.structuralPath)
+        }
+    }
+}
+
+extension DragGestureView: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        guard let base = content.hostedPresentation(at: identity.child()) else { return nil }
+        let action = recognizer.native(spaces: identity.coordinateSpaces)
+        return base.mapGroupMembers { child, _ in
+            var child = child
+            if child.hostedDrag == nil { child.hostedDrag = action }
+            return child
         }
     }
 }

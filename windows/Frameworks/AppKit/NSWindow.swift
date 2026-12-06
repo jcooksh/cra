@@ -429,6 +429,7 @@ open class NSWindow: NSResponder {
         }
     }
     private var pointerTap: PointerTap?
+    private var hostedDrag: HostedDragSession?
     private final class SecondaryPress {
         weak var view: NSView?
         init(view: NSView) { self.view = view }
@@ -910,6 +911,9 @@ open class NSWindow: NSResponder {
 
     @MainActor private func clearUnroutedRelease(_ incoming: NSEvent, deliveredAs event: NSEvent?) {
         if incoming.type == .leftMouseUp && event?.type != .leftMouseUp {
+            let drag = hostedDrag
+            hostedDrag = nil
+            drag?.finish()
             pressedView?.cancelPointerTracking()
             pointerTap = nil
             pressedView = nil
@@ -968,6 +972,9 @@ open class NSWindow: NSResponder {
                         dragging: [.leftMouseDragged, .rightMouseDragged, .otherMouseDragged].contains(event.type))
         switch event.type {
         case .leftMouseDown:
+            let previousDrag = hostedDrag
+            hostedDrag = nil
+            previousDrag?.finish()
             pointerTap = nil
             if let hit, isKeyWindow || self is NSPanel || hit.acceptsFirstMouse(for: event) {
                 pressedView = hit
@@ -978,21 +985,30 @@ open class NSWindow: NSResponder {
                 if (isKeyWindow || !(self is NSPanel)) && hit.acceptsFirstResponder {
                     _ = makeFirstResponder(hit)
                 }
-                hit.mouseDown(with: event)
+                if let target = dragTarget(for: hit, at: point), let action = target.hostedDrag {
+                    hostedDrag = HostedDragSession(view: target, action: action, event: event, window: self)
+                }
+                if !updateHostedDrag(with: event) { hit.mouseDown(with: event) }
             }
         case .leftMouseDragged:
             if pointerTap?.contains(point) == false { pointerTap = nil }
-            pressedView?.mouseDragged(with: event)
+            if !updateHostedDrag(with: event) { pressedView?.mouseDragged(with: event) }
         case .leftMouseUp:
             let pressed = pressedView
             let tap = pointerTap
+            let drag = hostedDrag
+            hostedDrag = nil
             pressedView = nil
             pointerTap = nil
             heldCursor = nil
-            pressed?.mouseUp(with: event)
-            if let tap, let target = tap.view, let hit, tap.contains(point),
-               target.window === self, hit.window === self, tapTarget(for: hit) === target {
-                target.hostedTap?(tap.count)
+            if let drag, drag.hasRecognized {
+                drag.finish(at: event)
+            } else {
+                pressed?.mouseUp(with: event)
+                if let tap, let target = tap.view, let hit, tap.contains(point),
+                   target.window === self, hit.window === self, tapTarget(for: hit) === target {
+                    target.hostedTap?(tap.count)
+                }
             }
             self.cursor(at: point).set()
         case .rightMouseDown, .otherMouseDown:
@@ -1032,6 +1048,29 @@ open class NSWindow: NSResponder {
         return heldCursor ?? NSCursor.current
     }
 
+    @MainActor private func updateHostedDrag(with event: NSEvent) -> Bool {
+        guard let drag = hostedDrag else { return false }
+        guard drag.isReady(for: event, in: self) else { return drag.hasRecognized }
+        if !drag.hasRecognized {
+            pointerTap = nil
+            pressedView?.cancelPointerTracking()
+        }
+        drag.update(event)
+        return true
+    }
+
+    @MainActor private func dragTarget(for hit: NSView, at point: NSPoint) -> NSView? {
+        var view: NSView? = hit
+        while let candidate = view {
+            if candidate.hostedDrag != nil { return candidate }
+            if candidate is NSControl && candidate.acceptsFirstResponder { return nil }
+            if let background = candidate.hostedBackgroundDragView, background.hostedDrag != nil,
+               background.hitTest(candidate.convert(point, from: nil)) != nil { return background }
+            view = candidate.superview
+        }
+        return nil
+    }
+
     @MainActor private func tapTarget(for hit: NSView) -> NSView? {
         var view: NSView? = hit
         while let candidate = view {
@@ -1048,6 +1087,8 @@ open class NSWindow: NSResponder {
         clearHelp()
         let point = lastPoint ?? .zero
         let pressed = pressedView
+        let drag = hostedDrag
+        hostedDrag = nil
         pressedView = nil
         pointerTap = nil
         cancelSecondaryPointer()
@@ -1058,7 +1099,9 @@ open class NSWindow: NSResponder {
         for area in exited where area.options.contains(.mouseEnteredAndExited) {
             (area.owner as? NSResponder)?.mouseExited(with: NSEvent(type: .mouseExited, window: self, at: point, trackingArea: area))
         }
-        pressed?.mouseUp(with: NSEvent(type: .leftMouseUp, window: self, at: point, phase: .cancelled))
+        if let drag, MainActor.assumeIsolated({ drag.hasRecognized }) {
+            MainActor.assumeIsolated { drag.finish() }
+        } else { pressed?.mouseUp(with: NSEvent(type: .leftMouseUp, window: self, at: point, phase: .cancelled)) }
         NSCursor.arrow.set()
     }
 

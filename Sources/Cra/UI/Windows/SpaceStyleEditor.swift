@@ -510,11 +510,7 @@ private struct GrainDial: View {
             .opacity(enabled ? 1 : SpaceStyleControls.disabledOpacity)
             .allowsHitTesting(enabled)
             .contentShape(Circle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-                var a = atan2(g.location.y - c.y, g.location.x - c.x) + .pi / 2
-                if a < 0 { a += 2 * .pi }
-                value = a / (2 * .pi)
-            })
+            .gesture(grainDialDragGesture(center: c) { value = $0 })
         }
         // Arc's dial ticks as the grain crosses each fifth.
         .onChange(of: value) { old, new in

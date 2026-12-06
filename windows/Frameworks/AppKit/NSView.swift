@@ -683,6 +683,8 @@ open class NSView: NSResponder {
         setNeedsDisplay(bounds)
     }
 
+    @_spi(WindowsHosting) public var hostedDrag: HostedDragAction?
+    @_spi(WindowsHosting) public weak var hostedBackgroundDragView: NSView?
     @_spi(WindowsHosting) public var hostedTap: ((Int) -> Void)?
     @_spi(WindowsHosting) public var participatesInHitTesting = true
     @_spi(WindowsHosting) public var hitTestRegion: ((_ point: CGPoint) -> Bool)?

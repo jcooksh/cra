@@ -231,7 +231,7 @@ private final class HostingShapeView: NSView {
     override var isFlipped: Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        hostedContextMenu == nil ? nil : super.hitTest(point)
+        hostedContextMenu == nil && hostedDrag == nil ? nil : super.hitTest(point)
     }
 
     override var fittingSize: NSSize { NSSize(width: 10, height: 10) }
@@ -733,6 +733,7 @@ private final class HostedMount {
         } else {
             view?.accessibilityActivation = nil
         }
+        view?.hostedDrag = isDisabled ? nil : description?.hostedDrag
         if let tap = description?.hostedTap, !isDisabled {
             view?.hostedTap = { count in MainActor.assumeIsolated { tap(count) } }
         } else {
@@ -925,6 +926,7 @@ private final class HostingOverlayView: NSView, HostingMountContainer {
         }
         base.render(content, in: self, disabled: disabled)
         overlay.render(accessory, in: hostedOpacityMask ?? self, disabled: disabled, removalAnimation: animation)
+        hostedBackgroundDragView = behind ? overlay.view : nil
         if !masking {
             let front = behind ? base.view : overlay.view
             if let front, subviews.last !== front { addSubview(front) }
