@@ -166,11 +166,16 @@ public func fstatat(_ dirfd: Int32, _ path: String, _ buffer: UnsafeMutablePoint
     return Int(ucrt._write(fd, buffer, clamped))
 }
 
-@discardableResult public func close(_ fd: Int32) -> Int32 {
-    if craSocketIsKnown(fd) != 0 {
-        return craSocketClose(fd)
+// Exposed as a function-typed property rather than a `func` so Swift's overload
+// ranking unambiguously prefers Darwin's socket-aware `close` over `ucrt.close(_: Int32) -> Int32`
+// for both unqualified `close(fd)` and qualified `Darwin.close(fd)` calls.
+public var close: @Sendable (Int32) -> Int32 {
+    { fd in
+        if craSocketIsKnown(fd) != 0 {
+            return craSocketClose(fd)
+        }
+        return ucrt._close(fd)
     }
-    return ucrt._close(fd)
 }
 
 public func fcntl(_ fd: Int32, _ op: Int32, _ value: Int32 = 0) -> Int32 {
