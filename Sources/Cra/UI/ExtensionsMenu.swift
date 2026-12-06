@@ -10,6 +10,18 @@ import UniformTypeIdentifiers
 final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
     private unowned let app: AppDelegate
 
+    #if os(Windows)
+    private static let runItem = Selector(ExtensionsMenu.self, sender: NSMenuItem.self) { $0.runExtension($1) }
+    private static let addItem = Selector(ExtensionsMenu.self) { $0.addExtension() }
+    private static let manageItem = Selector(ExtensionsMenu.self) { $0.manageExtensions() }
+    private static let pinItem = Selector(ExtensionsMenu.self, sender: NSMenuItem.self) { $0.togglePin($1) }
+    #else
+    private static let runItem = #selector(ExtensionsMenu.runExtension(_:))
+    private static let addItem = #selector(ExtensionsMenu.addExtension)
+    private static let manageItem = #selector(ExtensionsMenu.manageExtensions)
+    private static let pinItem = #selector(ExtensionsMenu.togglePin(_:))
+    #endif
+
     init(app: AppDelegate) { self.app = app }
 
     func makeMenu() -> NSMenu {
@@ -25,7 +37,7 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
         let entries = app.main.extensionEntries.sorted { $0.name < $1.name }
         let profile = app.main.profileDirectoryName, tab = app.main.selectedTabID
         for e in entries {
-            let item = NSMenuItem(title: e.name, action: #selector(runExtension(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: e.name, action: Self.runItem, keyEquivalent: "")
             item.target = self
             item.representedObject = e.extensionID
             // Arc lists the manifest's action icon here, not the one the extension set (#106).
@@ -34,11 +46,11 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
         }
         if !entries.isEmpty { menu.addItem(.separator()) }
 
-        let add = NSMenuItem(title: "Add Extension…", action: #selector(addExtension), keyEquivalent: "")
+        let add = NSMenuItem(title: "Add Extension…", action: Self.addItem, keyEquivalent: "")
         add.target = self
         add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
         menu.addItem(add)
-        let manage = NSMenuItem(title: "Manage Extensions…", action: #selector(manageExtensions), keyEquivalent: "")
+        let manage = NSMenuItem(title: "Manage Extensions…", action: Self.manageItem, keyEquivalent: "")
         manage.target = self
         menu.addItem(manage)
 
@@ -48,7 +60,7 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
         for e in entries {
             let item = ExtensionMenuIcon.pinItem(name: e.name, icon: e.icon,
                                                  isPinned: store.isPinned(e.extensionID, inProfile: profile),
-                                                 action: #selector(togglePin(_:)))
+                                                 action: Self.pinItem)
             item.target = self
             item.representedObject = [e.extensionID, profile]
             pinMenu.addItem(item)
@@ -281,14 +293,17 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         // Extensions only run in Chrome-style pages.
         switch item.action {
-        case #selector(runExtension(_:)), #selector(manageExtensions): return app.store.settings.chromeEngine
+        case Self.runItem, Self.manageItem: return app.store.settings.chromeEngine
         default: return true
         }
     }
 
     // MARK: Actions
 
-    @objc private func runExtension(_ sender: NSMenuItem) {
+    #if os(macOS)
+    @objc
+    #endif
+    private func runExtension(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         runAction(id: id)
     }
@@ -299,11 +314,20 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
         app.main.runExtensionAction(id)
     }
 
-    @objc private func addExtension() { openTab("https://chromewebstore.google.com/category/extensions") }
+    #if os(macOS)
+    @objc
+    #endif
+    private func addExtension() { openTab("https://chromewebstore.google.com/category/extensions") }
 
-    @objc private func manageExtensions() { openTab("chrome://extensions") }
+    #if os(macOS)
+    @objc
+    #endif
+    private func manageExtensions() { openTab("chrome://extensions") }
 
-    @objc private func togglePin(_ sender: NSMenuItem) {
+    #if os(macOS)
+    @objc
+    #endif
+    private func togglePin(_ sender: NSMenuItem) {
         // The profile of the space the menu was opened in: the pins are that profile's (GitHub #107).
         guard let pair = sender.representedObject as? [String], pair.count == 2 else { return }
         ExtensionStore.shared.setPinned(pair[0], !ExtensionStore.shared.isPinned(pair[0], inProfile: pair[1]), inProfile: pair[1])

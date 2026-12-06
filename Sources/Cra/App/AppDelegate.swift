@@ -1533,7 +1533,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
         for (title, id) in [("New Window", "newWindow"), ("New Incognito Window", "newIncognitoWindow")] {
-            let item = NSMenuItem(title: title, action: #selector(menuAction(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: title, action: Self.menuItemAction, keyEquivalent: "")
             item.representedObject = id
             item.target = self
             menu.addItem(item)
@@ -5982,6 +5982,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: Actions
 
+    #if os(Windows)
+    static let menuItemAction = Selector(AppDelegate.self, sender: NSMenuItem.self, name: "menuAction:") { target, sender in
+        target.menuAction(sender)
+    }
+    #else
+    static let menuItemAction = #selector(AppDelegate.menuAction(_:))
+    #endif
+
     #if os(macOS)
     @objc
     #endif
@@ -6996,7 +7004,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let command = Selector(AppDelegate.self, sender: NSMenuItem.self) { app, sender in app.menuAction(sender) }
         let m = NSMenuItem(title: a.name, action: command, keyEquivalent: "")
         #else
-        let m = NSMenuItem(title: a.name, action: #selector(menuAction(_:)), keyEquivalent: "")
+        let m = NSMenuItem(title: a.name, action: Self.menuItemAction, keyEquivalent: "")
         #endif
         m.representedObject = a.id
         m.target = self

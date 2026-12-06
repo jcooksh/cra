@@ -6,6 +6,13 @@ import CraCore
 @MainActor
 final class SpacesMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
     private unowned let app: AppDelegate
+    #if os(Windows)
+    private static let navigateAction = Selector(SpacesMenu.self, sender: NSMenuItem.self, name: "navigateToSpace:") { target, sender in
+        target.navigateToSpace(sender)
+    }
+    #else
+    private static let navigateAction = #selector(SpacesMenu.navigateToSpace(_:))
+    #endif
 
     init(app: AppDelegate) { self.app = app }
 
@@ -34,7 +41,7 @@ final class SpacesMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        guard item.action == #selector(navigateToSpace(_:)),
+        guard item.action == Self.navigateAction,
               let spaceID = item.representedObject as? UUID,
               let space = app.store.space(spaceID) else { return false }
         // Validation can follow an icon edit while the menu is open; fetch the current icon again.
@@ -44,7 +51,7 @@ final class SpacesMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
 
     private func boundItem(_ id: String) -> NSMenuItem {
         guard let action = app.bindings.action(id) else { return NSMenuItem() }
-        let item = NSMenuItem(title: action.name, action: #selector(AppDelegate.menuAction(_:)), keyEquivalent: "")
+        let item = NSMenuItem(title: action.name, action: AppDelegate.menuItemAction, keyEquivalent: "")
         item.representedObject = action.id
         item.target = app
         item.showShortcut(of: id)
@@ -52,7 +59,7 @@ final class SpacesMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
     }
 
     private func spaceItem(_ row: SpacesMenuComposition.Row, space: Space) -> NSMenuItem {
-        let item = NSMenuItem(title: "", action: #selector(navigateToSpace(_:)), keyEquivalent: "")
+        let item = NSMenuItem(title: "", action: Self.navigateAction, keyEquivalent: "")
         item.representedObject = row.spaceID
         item.target = self
         if let shortcutID = row.shortcutID { item.showShortcut(of: shortcutID) }
@@ -67,7 +74,10 @@ final class SpacesMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
         return item
     }
 
-    @objc private func navigateToSpace(_ sender: NSMenuItem) {
+    #if os(macOS)
+    @objc
+    #endif
+    private func navigateToSpace(_ sender: NSMenuItem) {
         guard let spaceID = sender.representedObject as? UUID, app.store.space(spaceID) != nil else { return }
         app.store.focusSpace(spaceID)
     }
