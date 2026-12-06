@@ -16,6 +16,7 @@ public protocol EnvironmentKey {
 
 public struct EnvironmentValues {
     public var colorScheme = ColorScheme.light
+    public var accessibilityReduceMotion = false
     public internal(set) var displayScale: CGFloat = 1
     public internal(set) var isEnabled = true
     public internal(set) var dismiss = DismissAction(dismiss: {})

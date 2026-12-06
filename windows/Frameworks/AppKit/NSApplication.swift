@@ -53,6 +53,8 @@ public final class NSApplication: NSObject {
 
     #if os(Windows)
     public nonisolated static let appearanceDidChangeNotification = Notification.Name("NSApplicationAppearanceDidChange")
+    @_spi(WindowsHosting) public nonisolated static let reduceMotionDidChangeNotification =
+        Notification.Name("NSApplicationReduceMotionDidChange")
 
     public var appearance: NSAppearance? {
         didSet {
@@ -62,8 +64,14 @@ public final class NSApplication: NSObject {
     public private(set) var systemAppearance = NSAppearance.light
     public var effectiveAppearance: NSAppearance { appearance ?? systemAppearance }
     private var appearanceRefreshQueued = false
+    private var systemReduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
     public func refreshSystemAppearance() {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if reduceMotion != systemReduceMotion {
+            systemReduceMotion = reduceMotion
+            NotificationCenter.default.post(name: Self.reduceMotionDidChangeNotification, object: self)
+        }
         let dark = craReadSystemDarkAppearance()
         guard dark >= 0 else { return }
         let next = dark == 0 ? NSAppearance.light : NSAppearance.dark

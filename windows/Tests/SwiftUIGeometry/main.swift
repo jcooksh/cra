@@ -21,6 +21,16 @@ private struct Card: View {
     }
 }
 
+private struct MotionPreferenceProbe: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let report: (Bool) -> Void
+
+    var body: some View {
+        let _ = report(reduceMotion)
+        return Color.clear.frame(width: 1, height: 1)
+    }
+}
+
 @MainActor private final class Checks: NSApplicationDelegate {
     let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 700, height: 500),
                           styleMask: [.titled, .resizable], backing: .buffered, defer: false)
@@ -47,6 +57,17 @@ private struct Card: View {
                "offset measured from the named ancestor's top left")
         record(reading?.frame(in: .global) == CGRect(x: 87, y: 61, width: 76, height: 36),
                "global frame measured from the hosting root")
+        var systemValue: Bool?
+        let nativeValue = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let raw = MotionPreferenceProbe { systemValue = $0 }
+        let systemMotion = NSHostingView(rootView: raw)
+        window.contentView?.addSubview(systemMotion)
+        record(systemValue == nativeValue, "host injects Windows' actual animation accessibility option")
+        var localValue: Bool?
+        let overridden = MotionPreferenceProbe { localValue = $0 }.environment(\.accessibilityReduceMotion, !nativeValue)
+        let localMotion = NSHostingView(rootView: overridden)
+        window.contentView?.addSubview(localMotion)
+        record(localValue == !nativeValue && systemValue == nativeValue, "an environment override stays in its SwiftUI subtree")
         host.frame.size = CGSize(width: 440, height: 260)
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(450)) {
             self.record(self.reading?.frame(in: .global) == CGRect(x: 147, y: 91, width: 76, height: 36) &&

@@ -1197,6 +1197,7 @@ open class NSHostingView<Content: View>: NSView, HostingGeometryRoot {
     private var lastFittingSize: NSSize?
     private let mounted = HostedMount()
     private let state = HostingStateContext()
+    private var reduceMotionObserver: NSObjectProtocol?
     private var renderGeneration = 0
     private var updateSheetsPending = false
     private var presentedSheets: [[HostedPosition]: PresentedHostingSheet] = [:]
@@ -1205,6 +1206,11 @@ open class NSHostingView<Content: View>: NSView, HostingGeometryRoot {
         self.rootView = rootView
         super.init(frame: .zero)
         clipsToBounds = true
+        reduceMotionObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.reduceMotionDidChangeNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.render() }
+        }
         render()
         frame.size = fittingSize
         lastFittingSize = frame.size
@@ -1213,6 +1219,7 @@ open class NSHostingView<Content: View>: NSView, HostingGeometryRoot {
     public required init?(coder: NSCoder) { return nil }
 
     deinit {
+        if let reduceMotionObserver { NotificationCenter.default.removeObserver(reduceMotionObserver) }
         mounted.unmount()
     }
 
@@ -1301,6 +1308,7 @@ open class NSHostingView<Content: View>: NSView, HostingGeometryRoot {
         renderGeneration += 1
         let generation = renderGeneration
         var environment = EnvironmentValues()
+        environment.accessibilityReduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         environment.displayScale = window?.backingScaleFactor ?? 1
         environment.colorScheme = MainActor.assumeIsolated {
             effectiveAppearance.name == .darkAqua ? .dark : .light
