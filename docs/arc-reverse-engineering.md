@@ -34,6 +34,11 @@ Legend: [O] observed in shipped artifact or data file, [I] inference, [U] unknow
 - [O] Every space owns one pinned container and one unpinned ("Today") container; ordering = childrenIds; folders nest via parentID.
 - [O] A pinned tab keeps savedURL/savedTitle as its home; strings: resetTab, resetCurrentTab, replacePinnedTab,
   PinnedTabNavigationProfile, renamePinnedTabsEnabled=1.
+- [O live] Arc 1.177.0, 5 Dec 2026 (a page on 127.0.0.1, then its server stopped and a reload failed with connection
+  refused): while the error page shows, the row shows the host, 127.0.0.1. StorableSidebar.json keeps the last good
+  page's savedTitle through the failure, and the row shows that title again when the page loads. Cra saved the error
+  page's title as the tab's name. Cra: ErrorPageTitle and SidebarItem.errorPageTitle, pinned by ErrorPageTitleTests
+  and Tests/Scenarios/failed-page-keeps-title.scenario.
 - [O] Section chrome: UnpinnedSectionDivider/Header (the line between pinned and Today), SidebarClearButton,
   SidebarTidyButton, SidebarPlusButton (new tab button with menu: newTab/newFolder/newEasel/newNote/newSpace),
   PinnedSectionExpansionState, spacesWithCollapsedPinnedSections.
@@ -5302,6 +5307,10 @@ ScreenCaptureKit region recorder that also drives the pointer and logs each move
   during the wait; it used to delay the first frame), and the spring starts 25 ms late so its first frames reach
   the screen (they appeared 25–55 % out). Cra measured after (120 fps, built-in display): first frame ~165–185 ms
   after the pointer arrives, at 16 %, then Arc's curve a frame ahead; the 86 ms brush shows nothing.
+  #1229 (reporter, 60 fps, same Mac: Arc ~0.25 s, Cra ~0.38 s from the edge to the first move): a pointer resting
+  in the strip sends no events, so the wait ended at the poll's next look, 0–43 ms after the 0.1 s with its 10 ms
+  tolerance (~20 ms on average). `FloatingSidebarRevealDwell.due` now says when it ends and the controller looks
+  once then, with no tolerance (`lookWhenTheWaitEnds`).
 - [O 120 fps] Reveal motion (right edge per frame, jump-in): 2, 64, 99, 132, 162, 188, 209, 227, 241, ·, 260, 265,
   269, 271, 273 (peak ~117 ms), back to 269 by ~230 ms. Fitted spring (mass 1): stiffness 759, damping 46.3,
   initial velocity 23.3 (ζ 0.84), every frame within 9 pt.
