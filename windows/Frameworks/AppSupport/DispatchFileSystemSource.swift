@@ -5,26 +5,9 @@ import Foundation
 import WinSDK
 
 extension DispatchSource {
-    public struct FileSystemEvent: OptionSet, RawRepresentable, Sendable {
-        public let rawValue: UInt
-        public init(rawValue: UInt) { self.rawValue = rawValue }
-
-        public static let delete = FileSystemEvent(rawValue: 0x1)
-        public static let write = FileSystemEvent(rawValue: 0x2)
-        public static let extend = FileSystemEvent(rawValue: 0x4)
-        public static let attrib = FileSystemEvent(rawValue: 0x8)
-        public static let link = FileSystemEvent(rawValue: 0x10)
-        public static let rename = FileSystemEvent(rawValue: 0x20)
-        public static let revoke = FileSystemEvent(rawValue: 0x40)
-        public static let funlock = FileSystemEvent(rawValue: 0x100)
-        public static let all: FileSystemEvent = [
-            .delete, .write, .extend, .attrib, .link, .rename, .revoke, .funlock
-        ]
-    }
-
     public static func makeFileSystemObjectSource(
         fileDescriptor: Int32,
-        eventMask: FileSystemEvent,
+        eventMask: Dispatch.DispatchSource.FileSystemEvent,
         queue: DispatchQueue? = nil
     ) -> DispatchSourceFileSystemObject {
         DispatchSourceFileSystemObject(
@@ -45,14 +28,14 @@ public final class DispatchSourceFileSystemObject: @unchecked Sendable {
 
     private let lock = NSLock()
     private let fileDescriptor: Int32
-    private let eventMask: DispatchSource.FileSystemEvent
+    private let eventMask: Dispatch.DispatchSource.FileSystemEvent
     private let queue: DispatchQueue
 
     private var eventHandler: (() -> Void)?
     private var cancelHandler: (() -> Void)?
     private var registrationHandler: (() -> Void)?
 
-    private var latestData: DispatchSource.FileSystemEvent = []
+    private var latestData: Dispatch.DispatchSource.FileSystemEvent = []
     private var suspendedCount = 1
     private var started = false
     private var cancelled = false
@@ -61,13 +44,13 @@ public final class DispatchSourceFileSystemObject: @unchecked Sendable {
     private var changedEvent: HANDLE?
 
     public var handle: Int32 { fileDescriptor }
-    public var mask: DispatchSource.FileSystemEvent { eventMask }
-    public var data: DispatchSource.FileSystemEvent { lock.withLock { latestData } }
+    public var mask: Dispatch.DispatchSource.FileSystemEvent { eventMask }
+    public var data: Dispatch.DispatchSource.FileSystemEvent { lock.withLock { latestData } }
     public var isCancelled: Bool { lock.withLock { cancelled } }
 
     fileprivate init(
         fileDescriptor: Int32,
-        eventMask: DispatchSource.FileSystemEvent,
+        eventMask: Dispatch.DispatchSource.FileSystemEvent,
         queue: DispatchQueue
     ) {
         self.fileDescriptor = fileDescriptor
@@ -131,7 +114,7 @@ public final class DispatchSourceFileSystemObject: @unchecked Sendable {
     }
 
     public func cancel() {
-        let pendingCancel: (() -> Void)? = lock.withLock {
+        let pendingCancel: (() -> Void)? = lock.withLock { () -> (() -> Void)? in
             guard !cancelled else { return nil }
             cancelled = true
             if let stopEvent { _ = SetEvent(stopEvent) }
@@ -196,7 +179,7 @@ public final class DispatchSourceFileSystemObject: @unchecked Sendable {
             defer {
                 var cancelToRun: (() -> Void)?
                 if let self {
-                    cancelToRun = self.lock.withLock {
+                    cancelToRun = self.lock.withLock { () -> (() -> Void)? in
                         self.cancelled = true
                         self.stopEvent = nil
                         self.changedEvent = nil
@@ -220,7 +203,7 @@ public final class DispatchSourceFileSystemObject: @unchecked Sendable {
             }) == WAIT_OBJECT_0 + 1 {
                 guard let self, !self.isCancelled else { return }
                 guard FindNextChangeNotification(wait.changed) else { return }
-                let handler: (() -> Void)? = self.lock.withLock {
+                let handler: (() -> Void)? = self.lock.withLock { () -> (() -> Void)? in
                     guard !self.cancelled, self.suspendedCount == 0 else { return nil }
                     self.latestData = mask
                     return self.eventHandler
@@ -245,7 +228,7 @@ public final class DispatchSourceFileSystemObject: @unchecked Sendable {
         return path
     }
 
-    private static func notifyFilter(for mask: DispatchSource.FileSystemEvent) -> DWORD {
+    private static func notifyFilter(for mask: Dispatch.DispatchSource.FileSystemEvent) -> DWORD {
         var filter: UInt32 = 0
         if mask.contains(.write) || mask.contains(.extend) {
             filter |= UInt32(FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE)

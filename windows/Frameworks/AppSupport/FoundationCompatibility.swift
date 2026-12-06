@@ -277,4 +277,61 @@ extension NSMutableAttributedString {
         self.init(string: "")
     }
 }
+
+// MARK: - NSPredicate
+
+extension NSPredicate {
+    public convenience init(format predicateFormat: String, argumentArray arguments: [Any]?) {
+        let trimmed = predicateFormat.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let result = trimmed != "FALSEPREDICATE"
+        self.init(block: { _, _ in result })
+    }
+
+    public convenience init(format predicateFormat: String, _ args: Any...) {
+        self.init(format: predicateFormat, argumentArray: args)
+    }
+}
+
+// MARK: - AttributeScopes & AttributedString
+
+extension AttributeScopes {
+    public struct AppKitAttributes: AttributeScope {
+        public let foundation: FoundationAttributes
+        public typealias DecodingConfiguration = AttributeScopeCodableConfiguration
+        public typealias EncodingConfiguration = AttributeScopeCodableConfiguration
+    }
+
+    public var appKit: AppKitAttributes.Type { AppKitAttributes.self }
+}
+
+extension AttributedString {
+    public init<S: AttributeScope>(
+        _ nsStr: NSAttributedString,
+        including scope: S.Type
+    ) throws {
+        var result = AttributedString(nsStr.string)
+        let fullRange = NSRange(location: 0, length: nsStr.length)
+        let linkKey = NSAttributedString.Key("NSLink")
+        nsStr.enumerateAttributes(in: fullRange, options: []) { attrs, range, _ in
+            guard let swiftRange = Range(range, in: nsStr.string),
+                  let lower = AttributedString.Index(swiftRange.lowerBound, within: result),
+                  let upper = AttributedString.Index(swiftRange.upperBound, within: result) else {
+                return
+            }
+            if let link = attrs[linkKey] as? URL {
+                result[lower..<upper].link = link
+            } else if let linkString = attrs[linkKey] as? String, let link = URL(string: linkString) {
+                result[lower..<upper].link = link
+            }
+        }
+        self = result
+    }
+
+    public init<S: AttributeScope>(
+        _ nsStr: NSAttributedString,
+        including scope: KeyPath<AttributeScopes, S.Type>
+    ) throws {
+        try self.init(nsStr, including: S.self)
+    }
+}
 #endif
