@@ -3096,32 +3096,6 @@ final class NewTabRowView: SidebarRowView {
     }
 }
 
-/// The clipboard's text as a new tab (Zen's ⌘ + New Tab; Chrome's "Paste and Go" / "Paste and Search").
-struct ClipboardPaste: Equatable {
-    let isAddress: Bool
-    /// The text itself where it can be read without macOS's paste alert, else nil.
-    let text: String?
-
-    var title: String { isAddress ? "Paste and Go" : "Paste and Search" }
-
-    /// What the clipboard holds. Since macOS 15.4 reading it unasked raises an alert unless the user
-    /// allowed Cra always; asking what kind of text it is never does.
-    @MainActor static func peek() async -> ClipboardPaste? {
-        let board = NSPasteboard.general
-        guard board.types?.contains(.string) == true else { return nil }
-        if #available(macOS 15.4, *), board.accessBehavior != .alwaysAllow {
-            guard let found = try? await board.detectedPatterns(for: [\.probableWebURL, \.probableWebSearch]), !found.isEmpty else { return nil }
-            return ClipboardPaste(isAddress: found.contains(\.probableWebURL), text: nil)
-        }
-        return read().map { ClipboardPaste(isAddress: TypedURL.looksLikeURL($0), text: $0) }
-    }
-
-    /// The clipboard's text on one line, nil when it holds none.
-    @MainActor static func read() -> String? {
-        PasteAndGo.line(NSPasteboard.general.string(forType: .string))
-    }
-}
-
 /// Tidy on the divider: off, offered (shown on hover), or sorting (shown, squiggling).
 enum DividerTidy: Equatable {
     case none, offered, running
