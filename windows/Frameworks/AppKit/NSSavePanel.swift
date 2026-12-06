@@ -11,6 +11,9 @@ public class NSSavePanel: NSObject {
     public var directoryURL: URL?
     public var nameFieldStringValue = ""
     public var allowedContentTypes: [UTType] = []
+    public var canCreateDirectories = true
+    public var isExtensionHidden = false
+    public var accessoryView: NSView?
     public var url: URL? { selection.first }
     fileprivate private(set) var selection: [URL] = []
     fileprivate var selectionMode: CraFileDialogMode? { CraSaveFile }

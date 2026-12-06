@@ -1,6 +1,6 @@
 import CoreGraphics
 
-public struct UnevenRoundedRectangle: Shape {
+public struct UnevenRoundedRectangle: InsettableShape {
     private let topLeading: CGFloat
     private let bottomLeading: CGFloat
     private let bottomTrailing: CGFloat
@@ -15,6 +15,10 @@ public struct UnevenRoundedRectangle: Shape {
         bottomTrailing = bottomTrailingRadius
         topTrailing = topTrailingRadius
         self.style = style
+    }
+
+    public func inset(by amount: CGFloat) -> InsetShape<UnevenRoundedRectangle> {
+        InsetShape(base: self, insetAmount: amount)
     }
 
     public func path(in rect: CGRect) -> Path {

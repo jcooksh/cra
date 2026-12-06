@@ -1,11 +1,39 @@
 import Foundation
 
+public enum CGColorSpaceModel: Int32, Equatable, Sendable {
+    case unknown = -1
+    case monochrome = 0
+    case rgb = 1
+    case cmyk = 2
+    case lab = 3
+    case deviceN = 4
+    case indexed = 5
+    case pattern = 6
+}
+
 public struct CGColorSpace: Equatable, Sendable {
     public static let sRGB = "kCGColorSpaceSRGB"
+    public static let displayP3 = "kCGColorSpaceDisplayP3"
+    public static let extendedSRGB = "kCGColorSpaceExtendedSRGB"
+    public static let linearSRGB = "kCGColorSpaceLinearSRGB"
+    public static let extendedLinearSRGB = "kCGColorSpaceExtendedLinearSRGB"
+    public static let extendedDisplayP3 = "kCGColorSpaceExtendedDisplayP3"
+    public static let genericRGBLinear = "kCGColorSpaceGenericRGBLinear"
+    public static let genericGrayGamma2_2 = "kCGColorSpaceGenericGrayGamma2_2"
     public let name: String
 
+    private static let supportedRGBNames: Set<String> = [
+        sRGB, displayP3, extendedSRGB, linearSRGB, extendedLinearSRGB, extendedDisplayP3, genericRGBLinear,
+    ]
+
+    public var model: CGColorSpaceModel {
+        name == Self.genericGrayGamma2_2 ? .monochrome : .rgb
+    }
+
+    var isSupportedRGB: Bool { Self.supportedRGBNames.contains(name) }
+
     public init?(name: String) {
-        guard name == Self.sRGB else { return nil }
+        guard Self.supportedRGBNames.contains(name) || name == Self.genericGrayGamma2_2 else { return nil }
         self.init(supportedName: name)
     }
 
@@ -13,6 +41,7 @@ public struct CGColorSpace: Equatable, Sendable {
 }
 
 public func CGColorSpaceCreateDeviceRGB() -> CGColorSpace { CGColorSpace(supportedName: CGColorSpace.sRGB) }
+public func CGColorSpaceCreateDeviceGray() -> CGColorSpace { CGColorSpace(supportedName: CGColorSpace.genericGrayGamma2_2) }
 
 public enum CGColorRenderingIntent { case defaultIntent }
 
@@ -37,6 +66,10 @@ public struct CGColor: Equatable, Sendable {
         self.init(red: gray, green: gray, blue: gray, alpha: alpha)
     }
 
+    public static let clear = CGColor(gray: 0, alpha: 0)
+    public static let white = CGColor(gray: 1, alpha: 1)
+    public static let black = CGColor(gray: 0, alpha: 1)
+
     public var components: [CGFloat]? { [red, green, blue, alpha] }
 
     public func copy(alpha: CGFloat) -> CGColor? {
@@ -45,7 +78,7 @@ public struct CGColor: Equatable, Sendable {
 
     public func converted(to space: CGColorSpace, intent _: CGColorRenderingIntent,
                           options _: [String: Any]?) -> CGColor? {
-        space.name == CGColorSpace.sRGB ? self : nil
+        space.isSupportedRGB ? self : nil
     }
 
     private static func component(_ value: CGFloat) -> CGFloat { value.isFinite ? min(1, max(0, value)) : 0 }
@@ -104,6 +137,8 @@ public final class CGContext {
     private var savedStates: [CGGraphicsState] = []
     private var layers: [Layer] = []
     private var path = CGMutablePath()
+    public var textPosition: CGPoint = .zero
+    public var textMatrix: CGAffineTransform = .identity
 
     public init(output: @escaping (CGDrawingCommand) -> Void) { self.output = output }
 
@@ -154,6 +189,7 @@ public final class CGContext {
     public func concatenate(_ transform: CGAffineTransform) { state.transform = transform.concatenating(state.transform) }
     public func translateBy(x: CGFloat, y: CGFloat) { concatenate(CGAffineTransform(translationX: x, y: y)) }
     public func scaleBy(x: CGFloat, y: CGFloat) { concatenate(CGAffineTransform(scaleX: x, y: y)) }
+    public func rotate(by angle: CGFloat) { concatenate(CGAffineTransform(rotationAngle: angle)) }
     public var interpolationQuality: CGInterpolationQuality {
         get { state.interpolationQuality }
         set { state.interpolationQuality = newValue }
@@ -184,13 +220,41 @@ public final class CGContext {
     }
 
     public func setFillColor(_ color: CGColor) { state.fillColor = color }
+    public func setFillColor(gray: CGFloat, alpha: CGFloat) { state.fillColor = CGColor(gray: gray, alpha: alpha) }
+    public func setFillColor(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
+        state.fillColor = CGColor(red: red, green: green, blue: blue, alpha: alpha)
+    }
     public func setStrokeColor(_ color: CGColor) { state.strokeColor = color }
+    public func setStrokeColor(gray: CGFloat, alpha: CGFloat) { state.strokeColor = CGColor(gray: gray, alpha: alpha) }
+    public func setStrokeColor(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
+        state.strokeColor = CGColor(red: red, green: green, blue: blue, alpha: alpha)
+    }
     public func setLineWidth(_ width: CGFloat) { if width.isFinite, width >= 0 { state.lineWidth = width } }
     public func setLineCap(_ cap: CGLineCap) { state.lineCap = cap }
     public func setLineJoin(_ join: CGLineJoin) { state.lineJoin = join }
     public func setBlendMode(_ mode: CGBlendMode) { state.blendMode = mode }
 
+    public func beginPath() { path = CGMutablePath() }
     public func addPath(_ newPath: CGPath) { path.addPath(newPath, transform: state.transform) }
+    public func move(to point: CGPoint) { path.move(to: point, transform: state.transform) }
+    public func addLine(to point: CGPoint) { path.addLine(to: point, transform: state.transform) }
+    public func addLines(between points: [CGPoint]) { path.addLines(between: points, transform: state.transform) }
+    public func addQuadCurve(to end: CGPoint, control: CGPoint) {
+        path.addQuadCurve(to: end, control: control, transform: state.transform)
+    }
+    public func addCurve(to end: CGPoint, control1: CGPoint, control2: CGPoint) {
+        path.addCurve(to: end, control1: control1, control2: control2, transform: state.transform)
+    }
+    public func addRect(_ rect: CGRect) { path.addRect(rect, transform: state.transform) }
+    public func addEllipse(in rect: CGRect) { path.addEllipse(in: rect, transform: state.transform) }
+    public func addArc(center: CGPoint, radius: CGFloat, startAngle: CGFloat, endAngle: CGFloat, clockwise: Bool) {
+        path.addArc(center: center, radius: radius, startAngle: startAngle, endAngle: endAngle,
+                    clockwise: clockwise, transform: state.transform)
+    }
+    public func addArc(tangent1End: CGPoint, tangent2End: CGPoint, radius: CGFloat) {
+        path.addArc(tangent1End: tangent1End, tangent2End: tangent2End, radius: radius, transform: state.transform)
+    }
+    public func closePath() { path.closeSubpath() }
 
     public func fillPath(using rule: CGPathFillRule = .winding) {
         drawPath(using: rule == .winding ? .fill : .eoFill)
@@ -204,6 +268,12 @@ public final class CGContext {
         output(.draw(path: rectPath, mode: .fill, state: state))
     }
 
+    public func stroke(_ rect: CGRect) {
+        var transform = state.transform
+        let rectPath = CGPath(rect: rect, transform: &transform)
+        output(.draw(path: rectPath, mode: .stroke, state: state))
+    }
+
     public func clear(_ rect: CGRect) {
         saveGState()
         setBlendMode(.clear)
@@ -213,6 +283,10 @@ public final class CGContext {
 
     public func fillEllipse(in rect: CGRect) {
         draw(CGPath(ellipseIn: rect, transform: nil), using: .fill)
+    }
+
+    public func strokeEllipse(in rect: CGRect) {
+        draw(CGPath(ellipseIn: rect, transform: nil), using: .stroke)
     }
 
     /// Draw an independent shape without consuming the CGContext's current path.
@@ -265,6 +339,11 @@ public final class CGContext {
         output(.beginTransparencyLayer(state: state))
         state.alpha = 1
         state.blendMode = .normal
+    }
+
+    public func beginTransparencyLayer(in rect: CGRect, auxiliaryInfo info: [String: Any]?) {
+        beginTransparencyLayer(auxiliaryInfo: info)
+        clip(to: rect)
     }
 
     public func endTransparencyLayer() {

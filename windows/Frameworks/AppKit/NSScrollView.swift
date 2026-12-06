@@ -124,6 +124,18 @@ open class NSClipView: NSView {
 }
 
 open class NSScrollView: NSView {
+    public enum Elasticity: Int, Sendable {
+        case automatic = 0
+        case none = 1
+        case allowed = 2
+    }
+
+    public static let willStartLiveScrollNotification = Notification.Name("NSScrollViewWillStartLiveScrollNotification")
+    public static let didLiveScrollNotification = Notification.Name("NSScrollViewDidLiveScrollNotification")
+    public static let didEndLiveScrollNotification = Notification.Name("NSScrollViewDidEndLiveScrollNotification")
+    public static let willStartLiveMagnifyNotification = Notification.Name("NSScrollViewWillStartLiveMagnifyNotification")
+    public static let didEndLiveMagnifyNotification = Notification.Name("NSScrollViewDidEndLiveMagnifyNotification")
+
     public let contentView = NSClipView(frame: .zero)
     public var contentSize: NSSize { contentView.bounds.size }
     public var documentVisibleRect: NSRect { contentView.documentVisibleRect }
@@ -144,6 +156,18 @@ open class NSScrollView: NSView {
     }
 
     public var contentInsets = NSEdgeInsetsZero { didSet { needsLayout = true } }
+    public var automaticallyAdjustsContentInsets = true
+    public var verticalScrollElasticity: Elasticity = .automatic
+    public var horizontalScrollElasticity: Elasticity = .automatic
+    public var allowsMagnification = false
+    public var minMagnification: CGFloat = 0.25
+    public var maxMagnification: CGFloat = 4.0
+    public var magnification: CGFloat = 1.0 {
+        didSet {
+            magnification = min(maxMagnification, max(minMagnification, magnification))
+            needsLayout = true
+        }
+    }
     public var hasVerticalScroller = false { didSet { needsLayout = true } }
     public var hasHorizontalScroller = false { didSet { needsLayout = true } }
     public var autohidesScrollers = false { didSet { needsLayout = true } }

@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-public enum NSColorSpace: Sendable { case sRGB, displayP3, genericRGB, genericGray }
+public enum NSColorSpace: Sendable { case sRGB, extendedSRGB, displayP3, genericRGB, genericGray }
 
 /// The HWND painter consumes sRGB. Keep the source components as well so Cra
 /// can read a group color in Display P3 without losing out-of-gamut values.
@@ -95,6 +95,30 @@ public struct NSColor: Equatable, Sendable {
         self.init(red: cgColor.red, green: cgColor.green, blue: cgColor.blue, alpha: cgColor.alpha)
     }
 
+    public init(colorSpace space: NSColorSpace, components: UnsafePointer<CGFloat>, count numberOfComponents: Int) {
+        let r = numberOfComponents > 0 ? components[0] : 0
+        let g = numberOfComponents > 1 ? components[1] : r
+        let b = numberOfComponents > 2 ? components[2] : r
+        let a = numberOfComponents > 3 ? components[3] : (numberOfComponents == 2 ? components[1] : 1)
+        switch space {
+        case .displayP3:
+            self.init(displayP3Red: r, green: g, blue: b, alpha: a)
+        case .genericGray:
+            self.init(white: r, alpha: a)
+            fixedSpace = .genericGray
+        default:
+            self.init(red: r, green: g, blue: b, alpha: a)
+            fixedSpace = space
+            if space == .extendedSRGB {
+                sourceComponents = Components(red: r, green: g, blue: b)
+            }
+        }
+    }
+
+    public init(patternImage image: NSImage) {
+        self.init(white: 0.5, alpha: 0.1)
+    }
+
     public var hueComponent: CGFloat { hsbComponents.hue }
     public var saturationComponent: CGFloat { hsbComponents.saturation }
     public var brightnessComponent: CGFloat { hsbComponents.brightness }
@@ -162,8 +186,10 @@ public struct NSColor: Equatable, Sendable {
         if let dynamicColor { return dynamicColor.usingColorSpace(target) }
         if target == fixedSpace { return self }
         switch target {
-        case .sRGB:
-            return NSColor(red: red, green: green, blue: blue, alpha: alpha)
+        case .sRGB, .extendedSRGB:
+            var out = NSColor(red: red, green: green, blue: blue, alpha: alpha)
+            out.fixedSpace = target
+            return out
         case .displayP3:
             if colorSpace == .genericRGB {
                 let r = Self.genericLinear(redComponent), g = Self.genericLinear(greenComponent), b = Self.genericLinear(blueComponent)

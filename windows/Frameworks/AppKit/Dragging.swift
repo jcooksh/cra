@@ -107,6 +107,19 @@ public final class NSDraggingSession {
     public var animatesToStartingPositionsOnCancelOrFail = true
     public var draggingFormation: NSDraggingFormation = .default
     public private(set) var wasCancelled = true
+    public var draggingLocation: NSPoint { NSEvent.mouseLocation }
+
+    public func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?,
+                                       classes: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+                                       using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {
+        var stop = ObjCBool(false)
+        for (index, item) in items.enumerated() {
+            if classes.isEmpty || classes.contains(where: { type(of: item.item as AnyObject) === $0 || item.item is NSPasteboardItem }) {
+                block(item, index, &stop)
+                if stop.boolValue { break }
+            }
+        }
+    }
 
     fileprivate let source: NSDraggingSource
     fileprivate let items: [NSDraggingItem]

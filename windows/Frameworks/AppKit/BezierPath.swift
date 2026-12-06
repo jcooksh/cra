@@ -13,6 +13,17 @@ public final class NSBezierPath {
     public var lineCapStyle: LineCapStyle = .butt
     public var lineJoinStyle: LineJoinStyle = .miter
     public var windingRule: WindingRule = .nonZero
+    private var lineDashPattern: [CGFloat] = []
+    private var lineDashPhase: CGFloat = 0
+
+    public func setLineDash(_ pattern: UnsafePointer<CGFloat>?, count: Int, phase: CGFloat) {
+        if let pattern, count > 0 {
+            lineDashPattern = Array(UnsafeBufferPointer(start: pattern, count: count))
+        } else {
+            lineDashPattern = []
+        }
+        lineDashPhase = phase
+    }
 
     public init() {}
 
@@ -51,4 +62,12 @@ public final class NSBezierPath {
 
 public extension CGRect {
     func fill() { NSGraphicsContext.current?.cgContext.fill(self) }
+
+    func fill(using operation: NSCompositingOperation) {
+        guard let cg = NSGraphicsContext.current?.cgContext else { return }
+        cg.saveGState()
+        defer { cg.restoreGState() }
+        cg.setBlendMode(operation == .clear ? .clear : .normal)
+        cg.fill(self)
+    }
 }

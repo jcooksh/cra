@@ -6,6 +6,30 @@ public final class CASpringAnimation: CABasicAnimation {
     public var damping: CGFloat = 10
     public var initialVelocity: CGFloat = 0
 
+    public convenience init(perceptualDuration: TimeInterval, bounce: CGFloat) {
+        self.init(keyPath: nil)
+        let duration = max(0.001, perceptualDuration)
+        let omega = 2 * .pi / duration
+        mass = 1
+        stiffness = CGFloat(omega * omega)
+        let clampedBounce = min(0.99, max(-0.99, Double(bounce)))
+        let dampingRatio = clampedBounce >= 0 ? 1 - clampedBounce : 1 / (1 + clampedBounce)
+        damping = CGFloat(2 * dampingRatio * omega)
+    }
+
+    public override func copy() -> Any {
+        let clone = CASpringAnimation(keyPath: keyPath)
+        copyBaseProperties(to: clone)
+        clone.fromValue = fromValue
+        clone.toValue = toValue
+        clone.byValue = byValue
+        clone.mass = mass
+        clone.stiffness = stiffness
+        clone.damping = damping
+        clone.initialVelocity = initialVelocity
+        return clone
+    }
+
     public var settlingDuration: CFTimeInterval {
         guard let response else { return 0 }
         // Use an envelope so a passing zero crossing cannot end a ringing spring.

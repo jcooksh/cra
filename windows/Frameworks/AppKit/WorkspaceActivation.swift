@@ -5,6 +5,7 @@ import WinHost
 
 public extension NSWorkspace {
     static let didActivateApplicationNotification = Notification.Name("NSWorkspaceDidActivateApplicationNotification")
+    static let activeSpaceDidChangeNotification = Notification.Name("NSWorkspaceActiveSpaceDidChangeNotification")
     static let applicationUserInfoKey = "NSWorkspaceApplicationKey"
 
     /// The lock state of this process's own Windows session. nil means Windows

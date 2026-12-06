@@ -43,7 +43,15 @@ public extension NSWindow {
         setFrame(NSRect(origin: origin, size: frame.size), display: false)
     }
 
+    @MainActor func setFrameTopLeftPoint(_ point: NSPoint) {
+        setFrameOrigin(NSPoint(x: point.x, y: point.y - frame.height))
+    }
+
     @MainActor func setFrame(_ frame: NSRect, display: Bool) {
+        setFrame(frame, display: display, on: nil)
+    }
+
+    @MainActor func setFrame(_ frame: NSRect, display: Bool, animate: Bool) {
         setFrame(frame, display: display, on: nil)
     }
 

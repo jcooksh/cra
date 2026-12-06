@@ -61,8 +61,100 @@ public struct Selector: Equatable {
     public func perform(on target: AnyObject, sender: AnyObject? = nil) -> Bool { action(target, sender) }
 }
 
+public struct NSFontTraitMask: OptionSet, Sendable {
+    public let rawValue: UInt
+    public init(rawValue: UInt) { self.rawValue = rawValue }
+    public static let italicFontMask = Self(rawValue: 1 << 0)
+    public static let boldFontMask = Self(rawValue: 1 << 1)
+    public static let unboldFontMask = Self(rawValue: 1 << 2)
+    public static let nonStandardCharacterSetFontMask = Self(rawValue: 1 << 3)
+    public static let narrowFontMask = Self(rawValue: 1 << 4)
+    public static let expandedFontMask = Self(rawValue: 1 << 5)
+    public static let condensedFontMask = Self(rawValue: 1 << 6)
+    public static let smallCapsFontMask = Self(rawValue: 1 << 7)
+    public static let posterFontMask = Self(rawValue: 1 << 8)
+    public static let compressedFontMask = Self(rawValue: 1 << 9)
+    public static let fixedPitchFontMask = Self(rawValue: 1 << 10)
+    public static let unitalicFontMask = Self(rawValue: 1 << 24)
+}
+
+public final class NSFontDescriptor: NSObject {
+    public enum SystemDesign: String, Sendable {
+        case `default`, serif, rounded, monospaced
+    }
+
+    public struct SymbolicTraits: OptionSet, Sendable {
+        public let rawValue: UInt32
+        public init(rawValue: UInt32) { self.rawValue = rawValue }
+        public static let italic = Self(rawValue: 1 << 0)
+        public static let bold = Self(rawValue: 1 << 1)
+        public static let expanded = Self(rawValue: 1 << 5)
+        public static let condensed = Self(rawValue: 1 << 6)
+        public static let monoSpace = Self(rawValue: 1 << 10)
+    }
+
+    public let pointSize: CGFloat
+    let weight: NSFont.Weight
+    let design: SystemDesign
+    let familyName: String?
+    public let symbolicTraits: SymbolicTraits
+
+    init(pointSize: CGFloat, weight: NSFont.Weight, design: SystemDesign = .default,
+         familyName: String? = nil, symbolicTraits: SymbolicTraits = []) {
+        self.pointSize = pointSize
+        self.weight = weight
+        self.design = design
+        self.familyName = familyName
+        self.symbolicTraits = symbolicTraits
+        super.init()
+    }
+
+    public func withDesign(_ design: SystemDesign) -> NSFontDescriptor? {
+        NSFontDescriptor(pointSize: pointSize, weight: weight, design: design,
+                         familyName: familyName, symbolicTraits: symbolicTraits)
+    }
+
+    public func withSymbolicTraits(_ symbolicTraits: SymbolicTraits) -> NSFontDescriptor {
+        let nextWeight: NSFont.Weight = symbolicTraits.contains(.bold) ? .bold : weight
+        let nextDesign: SystemDesign = symbolicTraits.contains(.monoSpace) ? .monospaced : design
+        return NSFontDescriptor(pointSize: pointSize, weight: nextWeight, design: nextDesign,
+                                familyName: familyName, symbolicTraits: symbolicTraits)
+    }
+}
+
+public final class NSFontManager: NSObject {
+    public static let shared = NSFontManager()
+
+    public func font(withFamily family: String, traits fontTraitMask: NSFontTraitMask,
+                     weight: Int, size: CGFloat) -> NSFont? {
+        let resolvedWeight: NSFont.Weight
+        if fontTraitMask.contains(.boldFontMask) || weight >= 9 { resolvedWeight = .bold }
+        else if weight >= 7 { resolvedWeight = .semibold }
+        else if weight >= 6 { resolvedWeight = .medium }
+        else if weight <= 3 { resolvedWeight = .light }
+        else { resolvedWeight = .regular }
+        let lower = family.lowercased()
+        if lower.contains("mono") || lower.contains("courier") || lower.contains("consolas") || fontTraitMask.contains(.fixedPitchFontMask) {
+            return .monospacedSystemFont(ofSize: size, weight: resolvedWeight)
+        }
+        if lower.contains("serif") || lower.contains("georgia") || lower.contains("times") {
+            return .serifSystemFont(ofSize: size, weight: resolvedWeight)
+        }
+        return .systemFont(ofSize: size, weight: resolvedWeight)
+    }
+}
+
 public struct NSFont: Equatable {
     public enum Weight: Int32 { case light = 300, regular = 400, medium = 500, semibold = 600, bold = 700, heavy = 800, black = 900 }
+    public struct Width: RawRepresentable, Equatable, Hashable, Sendable {
+        public let rawValue: CGFloat
+        public init(rawValue: CGFloat) { self.rawValue = rawValue }
+        public init(_ rawValue: CGFloat) { self.rawValue = rawValue }
+        public static let compressed = Self(-0.5)
+        public static let condensed = Self(-0.25)
+        public static let standard = Self(0)
+        public static let expanded = Self(0.25)
+    }
     public static func systemFontSize(for size: NSControl.ControlSize) -> CGFloat {
         switch size {
         case .mini: return 9
@@ -85,10 +177,34 @@ public struct NSFont: Equatable {
     public var capHeight: CGFloat { pointSize * CGFloat(metrics.capHeight) }
     public var xHeight: CGFloat { pointSize * CGFloat(metrics.xHeight) }
 
+    public var fontDescriptor: NSFontDescriptor {
+        let design: NSFontDescriptor.SystemDesign = nativeFamily == 1 ? .monospaced : (nativeFamily == 2 ? .serif : .default)
+        return NSFontDescriptor(pointSize: pointSize, weight: weight, design: design)
+    }
+
     private init(pointSize: CGFloat, weight: Weight, family: Int32) {
         self.pointSize = pointSize.isFinite ? min(2048, max(1, pointSize)) : 13
         self.weight = weight
         nativeFamily = family
+    }
+
+    public init?(name fontName: String, size fontSize: CGFloat) {
+        let lower = fontName.lowercased()
+        let family: Int32 = (lower.contains("mono") || lower.contains("courier") || lower.contains("consolas")) ? 1 :
+            ((lower.contains("serif") || lower.contains("georgia") || lower.contains("times")) ? 2 : 0)
+        let weight: Weight = lower.contains("bold") ? .bold : (lower.contains("medium") ? .medium : .regular)
+        self.init(pointSize: fontSize > 0 ? fontSize : 13, weight: weight, family: family)
+    }
+
+    public init?(descriptor fontDescriptor: NSFontDescriptor, size: CGFloat) {
+        let family: Int32
+        switch fontDescriptor.design {
+        case .monospaced: family = 1
+        case .serif: family = 2
+        case .default, .rounded: family = 0
+        }
+        let resolvedSize = size > 0 ? size : fontDescriptor.pointSize
+        self.init(pointSize: resolvedSize, weight: fontDescriptor.weight, family: family)
     }
 
     @_spi(WindowsHosting)
@@ -100,8 +216,20 @@ public struct NSFont: Equatable {
         NSFont(pointSize: pointSize, weight: weight, family: 0)
     }
 
+    public static func systemFont(ofSize pointSize: CGFloat, weight: Weight, width: Width) -> NSFont {
+        NSFont(pointSize: pointSize, weight: weight, family: 0)
+    }
+
+    public static func boldSystemFont(ofSize pointSize: CGFloat) -> NSFont {
+        NSFont(pointSize: pointSize, weight: .bold, family: 0)
+    }
+
     public static func monospacedSystemFont(ofSize pointSize: CGFloat, weight: Weight = .regular) -> NSFont {
         NSFont(pointSize: pointSize, weight: weight, family: 1)
+    }
+
+    public static func monospacedDigitSystemFont(ofSize pointSize: CGFloat, weight: Weight = .regular) -> NSFont {
+        NSFont(pointSize: pointSize, weight: weight, family: 0)
     }
 
     @_spi(WindowsHosting) public static func serifSystemFont(ofSize pointSize: CGFloat, weight: Weight = .regular) -> NSFont {
@@ -109,10 +237,10 @@ public struct NSFont: Equatable {
     }
 }
 
-public enum NSTextAlignment: Int32 { case left, center, right }
+public enum NSTextAlignment: Int32 { case left, center, right, justified, natural }
 
 public enum NSLineBreakMode {
-    case byClipping, byTruncatingHead, byTruncatingMiddle, byTruncatingTail, byWordWrapping
+    case byClipping, byTruncatingHead, byTruncatingMiddle, byTruncatingTail, byWordWrapping, byCharWrapping
 }
 
 public extension NSColor {
@@ -339,7 +467,14 @@ open class NSTextField: NSControl {
         stringValue = value
     }
 
-    open var intrinsicContentSize: NSSize { fittingSize }
+    open override var intrinsicContentSize: NSSize { fittingSize }
+    open override var firstBaselineOffsetFromTop: CGFloat { resolvedFont.ascender }
+
+    open func selectText(_ sender: Any?) {
+        guard isEditable || isSelectable else { return }
+        _ = window?.makeFirstResponder(self)
+        nativeEditor?.textView.selectAll(sender)
+    }
 
     @MainActor open override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -529,7 +664,9 @@ open class NSButtonCell: NSObject {
 
 open class NSButton: NSControl {
     fileprivate override var defaultTag: Int { -1 }
-    public enum BezelStyle { case push }
+    public enum BezelStyle {
+        case push, regularSquare, rounded, texturedRounded, inline, recessed, roundRect, smallSquare, circular, accessoryBar, accessoryBarAction
+    }
     public enum ImagePosition { case noImage, imageOnly }
     public enum ButtonType { case momentaryPushIn, momentaryChange, `switch` }
 
@@ -540,6 +677,16 @@ open class NSButton: NSControl {
     public var title: String {
         get { cell?.title ?? "" }
         set { cell?.title = newValue }
+    }
+
+    private var storedAttributedTitle: NSAttributedString?
+    public var attributedTitle: NSAttributedString {
+        get { storedAttributedTitle ?? NSAttributedString(string: title, attributes: [.font: buttonFont]) }
+        set {
+            storedAttributedTitle = NSAttributedString(attributedString: newValue)
+            title = newValue.string
+            needsDisplay = true
+        }
     }
 
     public lazy var cell: NSButtonCell? = {

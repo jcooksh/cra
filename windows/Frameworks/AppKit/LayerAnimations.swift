@@ -21,7 +21,7 @@ public extension CAAnimationDelegate {
     func animationDidStop(_ animation: CAAnimation, finished: Bool) {}
 }
 
-public class CAAnimation: CAAction {
+open class CAAnimation: CAAction, NSCopying {
     public func run(forKey event: String, object: Any, arguments: [AnyHashable: Any]?) {
         (object as? CALayer)?.add(self, forKey: event)
     }
@@ -36,26 +36,112 @@ public class CAAnimation: CAAction {
     public var timeOffset: CFTimeInterval = 0
     public var keyPath: String?
     public var delegate: (any CAAnimationDelegate)?
+    public var isAdditive = false
+    public var isCumulative = false
 
     public init(keyPath: String? = nil) { self.keyPath = keyPath }
+
+    func copyBaseProperties(to copy: CAAnimation) {
+        copy.duration = duration
+        copy.timingFunction = timingFunction
+        copy.repeatCount = repeatCount
+        copy.beginTime = beginTime
+        copy.autoreverses = autoreverses
+        copy.fillMode = fillMode
+        copy.isRemovedOnCompletion = isRemovedOnCompletion
+        copy.timeOffset = timeOffset
+        copy.keyPath = keyPath
+        copy.delegate = delegate
+        copy.isAdditive = isAdditive
+        copy.isCumulative = isCumulative
+    }
+
+    open func copy() -> Any {
+        let clone = CAAnimation(keyPath: keyPath)
+        copyBaseProperties(to: clone)
+        return clone
+    }
+
+    open func copy(with zone: NSZone?) -> Any { copy() }
 }
 
 public final class CAAnimationGroup: CAAnimation {
     public var animations: [CAAnimation]?
+
+    public override func copy() -> Any {
+        let clone = CAAnimationGroup(keyPath: keyPath)
+        copyBaseProperties(to: clone)
+        clone.animations = animations?.compactMap { $0.copy() as? CAAnimation }
+        return clone
+    }
 }
 
-public class CABasicAnimation: CAAnimation {
+open class CABasicAnimation: CAAnimation {
     public var fromValue: Any?
     public var toValue: Any?
     public var byValue: Any?
+
+    open override func copy() -> Any {
+        let clone = CABasicAnimation(keyPath: keyPath)
+        copyBaseProperties(to: clone)
+        clone.fromValue = fromValue
+        clone.toValue = toValue
+        clone.byValue = byValue
+        return clone
+    }
 }
 
 public final class CAKeyframeAnimation: CAAnimation {
-    public enum CalculationMode { case linear }
+    public enum CalculationMode { case linear, discrete, paced, cubic, cubicPaced }
     public var values: [Any]?
     public var keyTimes: [NSNumber]?
     public var timingFunctions: [CAMediaTimingFunction]?
     public var calculationMode: CalculationMode = .linear
+
+    public override func copy() -> Any {
+        let clone = CAKeyframeAnimation(keyPath: keyPath)
+        copyBaseProperties(to: clone)
+        clone.values = values
+        clone.keyTimes = keyTimes
+        clone.timingFunctions = timingFunctions
+        clone.calculationMode = calculationMode
+        return clone
+    }
+}
+
+public struct CATransitionType: RawRepresentable, Equatable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let fade = Self(rawValue: "fade")
+    public static let moveIn = Self(rawValue: "moveIn")
+    public static let push = Self(rawValue: "push")
+    public static let reveal = Self(rawValue: "reveal")
+}
+
+public struct CATransitionSubtype: RawRepresentable, Equatable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let fromRight = Self(rawValue: "fromRight")
+    public static let fromLeft = Self(rawValue: "fromLeft")
+    public static let fromTop = Self(rawValue: "fromTop")
+    public static let fromBottom = Self(rawValue: "fromBottom")
+}
+
+open class CATransition: CAAnimation {
+    public var type: CATransitionType = .fade
+    public var subtype: CATransitionSubtype?
+    public var startProgress: Float = 0
+    public var endProgress: Float = 1
+
+    open override func copy() -> Any {
+        let clone = CATransition(keyPath: keyPath)
+        copyBaseProperties(to: clone)
+        clone.type = type
+        clone.subtype = subtype
+        clone.startProgress = startProgress
+        clone.endProgress = endProgress
+        return clone
+    }
 }
 
 enum LayerAnimationProperty: String {

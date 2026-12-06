@@ -23,6 +23,33 @@ public extension NSTextFieldDelegate {
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool { false }
 }
 
+@MainActor
+public protocol NSTextViewDelegate: AnyObject {
+    func textDidBeginEditing(_ notification: Notification)
+    func textDidEndEditing(_ notification: Notification)
+    func textDidChange(_ notification: Notification)
+    func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool
+}
+
+public extension NSTextViewDelegate {
+    func textDidBeginEditing(_ notification: Notification) {}
+    func textDidEndEditing(_ notification: Notification) {}
+    func textDidChange(_ notification: Notification) {}
+    func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool { false }
+}
+
+public final class NSTextContainer: NSObject {
+    public var containerSize: NSSize
+    public var widthTracksTextView = false
+    public var heightTracksTextView = false
+    public var lineFragmentPadding: CGFloat = 5
+
+    public init(size: NSSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)) {
+        containerSize = size
+        super.init()
+    }
+}
+
 public typealias NSText = NSTextView
 
 public protocol NSTextInputClient: AnyObject {
@@ -37,8 +64,29 @@ public extension NSTextInputClient where Self: NSTextView {
 
 open class NSTextView: NSView, NSTextInputClient {
     weak var field: NSTextField?
-    public var delegate: AnyObject? { field }
+    private weak var customDelegate: AnyObject?
+    public var delegate: AnyObject? {
+        get { customDelegate ?? field }
+        set { customDelegate = newValue }
+    }
     public var allowsUndo = true
+    public var minSize: NSSize = .zero
+    public var maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+    public var isVerticallyResizable = true
+    public var isHorizontallyResizable = false
+    public var textContainer: NSTextContainer? = NSTextContainer()
+    public var font: NSFont?
+    public var isAutomaticQuoteSubstitutionEnabled = true
+    public var isAutomaticDashSubstitutionEnabled = true
+    public var isAutomaticSpellingCorrectionEnabled = true
+    public var isAutomaticTextReplacementEnabled = true
+    public var isRichText = true
+    public var isEditable = true
+    public var isSelectable = true
+    public var drawsBackground = true
+    public var backgroundColor: NSColor = .windowBackgroundColor
+    public var textColor: NSColor?
+    public var textContainerInset: NSSize = .zero
     public var selectedTextAttributes: [NSAttributedString.Key: Any] = [
         .backgroundColor: NSColor.selectedTextBackgroundColor, .foregroundColor: NSColor.selectedTextColor
     ] { didSet { field?.nativeEditor?.updateSelectionColors() } }
@@ -46,19 +94,39 @@ open class NSTextView: NSView, NSTextInputClient {
         didSet { field?.nativeEditor?.updateSelectionColors() }
     }
 
+    private var standaloneText = ""
     public var string: String {
-        get { field?.stringValue ?? "" }
-        set { field?.stringValue = newValue }
+        get { field?.stringValue ?? standaloneText }
+        set {
+            if let field { field.stringValue = newValue }
+            else { standaloneText = newValue }
+        }
     }
 
+    private var standaloneSelection = NSRange(location: 0, length: 0)
     public var selectedRange: NSRange {
-        get { field?.nativeEditor?.selection ?? NSRange(location: 0, length: 0) }
-        set { field?.nativeEditor?.selection = newValue }
+        get { field?.nativeEditor?.selection ?? standaloneSelection }
+        set {
+            if let editor = field?.nativeEditor { editor.selection = newValue }
+            else { standaloneSelection = newValue }
+        }
     }
 
     public func setSelectedRange(_ range: NSRange) { selectedRange = range }
-    public func selectAll(_ sender: Any?) {
+    open override func selectAll(_ sender: Any?) {
         selectedRange = NSRange(location: 0, length: string.utf16.count)
+    }
+
+    open override func insertNewline(_ sender: Any?) {
+        insertNewlineIgnoringFieldEditor(sender)
+    }
+
+    open override func insertNewlineIgnoringFieldEditor(_ sender: Any?) {
+        let range = selectedRange
+        let ns = string as NSString
+        let clamped = NSIntersectionRange(range, NSRange(location: 0, length: ns.length))
+        string = ns.replacingCharacters(in: clamped, with: "\n")
+        selectedRange = NSRange(location: clamped.location + 1, length: 0)
     }
 
     public func selectAllAtStart() { field?.nativeEditor?.selectAllAtStart() }

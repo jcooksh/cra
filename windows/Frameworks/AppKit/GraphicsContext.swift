@@ -7,6 +7,24 @@ import WinSDK
 
 public typealias NSImageInterpolation = CGInterpolationQuality
 
+public enum NSCompositingOperation: UInt, Sendable {
+    case clear, copy, sourceOver, sourceIn, sourceOut, sourceAtop
+    case destinationOver, destinationIn, destinationOut, destinationAtop
+    case xor, plusDarker, plusLighter
+    case multiply, screen, overlay, darken, lighten
+    case colorDodge, colorBurn, softLight, hardLight
+    case difference, exclusion, hue, saturation, color, luminosity
+}
+
+public extension NSAffineTransform {
+    func concat() {
+        let s = transformStruct
+        NSGraphicsContext.current?.cgContext.concatenate(
+            CGAffineTransform(a: s.m11, b: s.m12, c: s.m21, d: s.m22, tx: s.tX, ty: s.tY)
+        )
+    }
+}
+
 /// The graphics context scoped to the current thread's drawing operation.
 public final class NSGraphicsContext {
     private static let currentKey = "Cra.AppKit.graphicsContext"
@@ -48,6 +66,16 @@ public final class NSGraphicsContext {
     public var imageInterpolation: NSImageInterpolation {
         get { cgContext.interpolationQuality }
         set { cgContext.interpolationQuality = newValue }
+    }
+
+    public var compositingOperation: NSCompositingOperation = .sourceOver {
+        didSet {
+            cgContext.setBlendMode(compositingOperation == .clear ? .clear : .normal)
+        }
+    }
+
+    public convenience init(cgContext: CGContext, flipped initialFlippedState: Bool) {
+        self.init(cgContext, flipped: initialFlippedState)
     }
 
     private init(_ context: CGContext, flipped: Bool = false, backingScale: CGFloat? = nil) {

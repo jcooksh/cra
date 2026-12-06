@@ -1,10 +1,51 @@
 @_spi(WindowsDrawing) import AppKit
 import CoreGraphics
 
-public enum ColorScheme { case light, dark }
+public protocol ShapeStyle {}
 
-public struct Color: View {
-    public enum RGBColorSpace { case sRGB }
+public struct BackgroundStyle: ShapeStyle, Equatable, Sendable {
+    public init() {}
+}
+
+public struct Material: ShapeStyle, Equatable, Sendable {
+    let nativeColor: NSColor
+}
+
+public struct ImagePaint: ShapeStyle {
+    public var image: Image
+    public var sourceRect: CGRect
+    public var scale: CGFloat
+
+    public init(image: Image, sourceRect: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1), scale: CGFloat = 1) {
+        self.image = image
+        self.sourceRect = sourceRect
+        self.scale = scale
+    }
+}
+
+public extension ShapeStyle where Self == BackgroundStyle {
+    static var background: BackgroundStyle { BackgroundStyle() }
+}
+
+public extension ShapeStyle where Self == Material {
+    static var ultraThinMaterial: Material { Material(nativeColor: NSColor.windowBackgroundColor.multiplyingAlpha(by: 0.65)) }
+    static var thinMaterial: Material { Material(nativeColor: NSColor.windowBackgroundColor.multiplyingAlpha(by: 0.75)) }
+    static var regularMaterial: Material { Material(nativeColor: NSColor.windowBackgroundColor.multiplyingAlpha(by: 0.85)) }
+    static var thickMaterial: Material { Material(nativeColor: NSColor.windowBackgroundColor.multiplyingAlpha(by: 0.92)) }
+    static var ultraThickMaterial: Material { Material(nativeColor: NSColor.windowBackgroundColor.multiplyingAlpha(by: 0.96)) }
+    static var bar: Material { Material(nativeColor: NSColor.windowBackgroundColor.multiplyingAlpha(by: 0.85)) }
+}
+
+public extension ShapeStyle where Self == HierarchicalShapeStyle {
+    static var primary: HierarchicalShapeStyle { HierarchicalShapeStyle(.primary) }
+    static var secondary: HierarchicalShapeStyle { HierarchicalShapeStyle(.secondary) }
+    static var tertiary: HierarchicalShapeStyle { HierarchicalShapeStyle(.tertiary) }
+}
+
+public enum ColorScheme: Equatable, Hashable, Sendable { case light, dark }
+
+public struct Color: View, Equatable, Sendable, ShapeStyle {
+    public enum RGBColorSpace: Equatable, Sendable { case sRGB, sRGBLinear, displayP3 }
 
     let native: NSColor
 
@@ -12,11 +53,19 @@ public struct Color: View {
     public init(_ color: NSColor) { native = color }
 
     public init(_ colorSpace: RGBColorSpace = .sRGB, red: Double, green: Double, blue: Double, opacity: Double = 1) {
-        native = NSColor(red: red, green: green, blue: blue, alpha: opacity)
+        if colorSpace == .displayP3 {
+            native = NSColor(displayP3Red: red, green: green, blue: blue, alpha: opacity)
+        } else {
+            native = NSColor(red: red, green: green, blue: blue, alpha: opacity)
+        }
     }
 
-    public init(white: Double, opacity: Double = 1) {
-        self.init(red: white, green: white, blue: white, opacity: opacity)
+    public init(_ colorSpace: RGBColorSpace = .sRGB, white: Double, opacity: Double = 1) {
+        self.init(colorSpace, red: white, green: white, blue: white, opacity: opacity)
+    }
+
+    public init(hue: Double, saturation: Double, brightness: Double, opacity: Double = 1) {
+        native = NSColor(hue: hue, saturation: saturation, brightness: brightness, alpha: opacity)
     }
 
     public static var white: Color { Color(red: 1, green: 1, blue: 1) }
@@ -30,9 +79,22 @@ public struct Color: View {
     public static let green = Color(nsColor: .systemGreen)
     public static let orange = Color(nsColor: .systemOrange)
     public static let red = Color(nsColor: .systemRed)
+    public static let yellow = Color(nsColor: .systemYellow)
+    public static let purple = Color(nsColor: .systemPurple)
+    public static let teal = Color(nsColor: .systemTeal)
+    public static let blue = Color(red: 0.0, green: 0.478, blue: 1.0)
+    public static let pink = Color(red: 1.0, green: 0.176, blue: 0.333)
+    public static let cyan = Color(red: 0.196, green: 0.678, blue: 0.902)
+    public static let indigo = Color(red: 0.345, green: 0.337, blue: 0.839)
+    public static let mint = Color(red: 0.0, green: 0.78, blue: 0.745)
+    public static let brown = Color(red: 0.635, green: 0.518, blue: 0.369)
 
     public func opacity(_ opacity: Double) -> Color {
         Color(nsColor: native.multiplyingAlpha(by: max(0, min(1, opacity))))
+    }
+
+    public nonisolated static func == (lhs: Color, rhs: Color) -> Bool {
+        lhs.native == rhs.native
     }
 
     public var body: Never { fatalError("Color is rendered by its host") }
@@ -42,12 +104,41 @@ public extension NSColor {
     init(_ color: Color) { self = color.native }
 }
 
-public struct Path {
-    let native = CGMutablePath()
+public struct Path: Shape {
+    let native: CGMutablePath
 
-    public init() {}
+    public init() { native = CGMutablePath() }
 
-    public init(_ build: (inout Self) -> Void) { build(&self) }
+    init(native: CGMutablePath) { self.native = native }
+
+    public init(_ build: (inout Self) -> Void) {
+        native = CGMutablePath()
+        build(&self)
+    }
+
+    public init(_ rect: CGRect) {
+        native = CGMutablePath()
+        native.addRect(rect)
+    }
+
+    public init(ellipseIn rect: CGRect) {
+        native = CGMutablePath()
+        native.addEllipse(in: rect)
+    }
+
+    public init(roundedRect rect: CGRect, cornerRadius: CGFloat, style: RoundedCornerStyle = .circular) {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: style).path(in: rect)
+        native = shape.native
+    }
+
+    public init(roundedRect rect: CGRect, cornerSize: CGSize, style: RoundedCornerStyle = .circular) {
+        native = CGMutablePath()
+        let rx = max(0, min(cornerSize.width, rect.width / 2))
+        let ry = max(0, min(cornerSize.height, rect.height / 2))
+        native.addRoundedRect(in: rect, cornerWidth: rx, cornerHeight: ry)
+    }
+
+    public func path(in rect: CGRect) -> Path { self }
 
     public mutating func move(to point: CGPoint) { native.move(to: point) }
     public mutating func addLine(to point: CGPoint) { native.addLine(to: point) }
@@ -55,32 +146,105 @@ public struct Path {
     public mutating func addCurve(to point: CGPoint, control1: CGPoint, control2: CGPoint) {
         native.addCurve(to: point, control1: control1, control2: control2)
     }
+    public mutating func addRect(_ rect: CGRect, transform: CGAffineTransform = .identity) {
+        native.addRect(rect, transform: transform)
+    }
+    public mutating func addRoundedRect(in rect: CGRect, cornerSize: CGSize, style: RoundedCornerStyle = .circular,
+                                        transform: CGAffineTransform = .identity) {
+        let rx = max(0, min(cornerSize.width, rect.width / 2))
+        let ry = max(0, min(cornerSize.height, rect.height / 2))
+        native.addRoundedRect(in: rect, cornerWidth: rx, cornerHeight: ry, transform: transform)
+    }
+    public mutating func addEllipse(in rect: CGRect, transform: CGAffineTransform = .identity) {
+        native.addEllipse(in: rect, transform: transform)
+    }
+    public mutating func addArc(center: CGPoint, radius: CGFloat, startAngle: Angle, endAngle: Angle,
+                                clockwise: Bool, transform: CGAffineTransform = .identity) {
+        native.addArc(center: center, radius: radius, startAngle: startAngle.radians,
+                      endAngle: endAngle.radians, clockwise: clockwise, transform: transform)
+    }
+    public mutating func addPath(_ path: Path, transform: CGAffineTransform = .identity) {
+        native.addPath(path.native, transform: transform)
+    }
     public mutating func closeSubpath() { native.closeSubpath() }
+
+    public func applying(_ transform: CGAffineTransform) -> Path {
+        let copy = CGMutablePath()
+        copy.addPath(native, transform: transform)
+        return Path(native: copy)
+    }
+
+    public func offsetBy(dx: CGFloat, dy: CGFloat) -> Path {
+        applying(CGAffineTransform(translationX: dx, y: dy))
+    }
 }
 
 public protocol Shape: View {
     func path(in rect: CGRect) -> Path
 }
 
-public struct StrokeStyle {
+public protocol InsettableShape: Shape {
+    associatedtype InsetShape: InsettableShape
+    func inset(by amount: CGFloat) -> Self.InsetShape
+}
+
+public struct InsetShape<Base: Shape>: InsettableShape {
+    let base: Base
+    let insetAmount: CGFloat
+
+    public func path(in rect: CGRect) -> Path {
+        base.path(in: rect.insetBy(dx: insetAmount, dy: insetAmount))
+    }
+
+    public func inset(by amount: CGFloat) -> InsetShape<Base> {
+        InsetShape(base: base, insetAmount: insetAmount + amount)
+    }
+}
+
+public struct StrokeStyle: Equatable, Sendable {
     public var lineWidth: CGFloat
     public var lineCap: CGLineCap
+    public var lineJoin: CGLineJoin
+    public var miterLimit: CGFloat
     public var dash: [CGFloat]
     public var dashPhase: CGFloat
 
-    public init(lineWidth: CGFloat = 1, lineCap: CGLineCap = .butt, dash: [CGFloat] = [], dashPhase: CGFloat = 0) {
+    public init(lineWidth: CGFloat = 1, lineCap: CGLineCap = .butt, lineJoin: CGLineJoin = .miter,
+                miterLimit: CGFloat = 10, dash: [CGFloat] = [], dashPhase: CGFloat = 0) {
         self.lineWidth = lineWidth
         self.lineCap = lineCap
+        self.lineJoin = lineJoin
+        self.miterLimit = miterLimit
         self.dash = dash
         self.dashPhase = dashPhase
     }
 }
 
 public extension Shape {
-    var body: some View { fill(Color(nsColor: .labelColor)) }
+    var body: some View { fill() }
+
+    func fill() -> ShapePaint<Self> {
+        ShapePaint(shape: self, fill: nil, strokeStyle: nil)
+    }
 
     func fill(_ color: Color) -> ShapePaint<Self> {
         ShapePaint(shape: self, fill: color, strokeStyle: nil)
+    }
+
+    func fill(_ material: Material) -> ShapePaint<Self> {
+        ShapePaint(shape: self, fill: Color(nsColor: material.nativeColor), strokeStyle: nil)
+    }
+
+    func fill(_ paint: ImagePaint) -> ShapePaint<Self> {
+        ShapePaint(shape: self, fill: .clear, strokeStyle: nil)
+    }
+
+    func stroke(lineWidth: CGFloat = 1) -> ShapePaint<Self> {
+        stroke(style: StrokeStyle(lineWidth: lineWidth))
+    }
+
+    func stroke(style: StrokeStyle) -> ShapePaint<Self> {
+        ShapePaint(shape: self, fill: nil, strokeStyle: style)
     }
 
     func stroke(_ color: Color, lineWidth: CGFloat = 1) -> ShapePaint<Self> {
@@ -89,6 +253,14 @@ public extension Shape {
 
     func stroke(_ color: Color, style: StrokeStyle) -> ShapePaint<Self> {
         ShapePaint(shape: self, fill: color, strokeStyle: style)
+    }
+
+    func strokeBorder(lineWidth: CGFloat = 1) -> ShapePaint<Self> {
+        strokeBorder(style: StrokeStyle(lineWidth: lineWidth))
+    }
+
+    func strokeBorder(style: StrokeStyle) -> ShapePaint<Self> {
+        ShapePaint(shape: self, fill: nil, strokeStyle: style, inset: style.lineWidth / 2)
     }
 
     func strokeBorder(_ color: Color, lineWidth: CGFloat = 1) -> ShapePaint<Self> {
@@ -102,14 +274,14 @@ public extension Shape {
 
 public struct ShapePaint<PaintedShape: Shape>: View {
     let shape: PaintedShape
-    let fill: Color
+    let fill: Color?
     let strokeStyle: StrokeStyle?
     var inset: CGFloat = 0
 
     public var body: Never { fatalError("ShapePaint is rendered by its host") }
 }
 
-public struct Rectangle: Shape {
+public struct Rectangle: InsettableShape {
     public init() {}
 
     public func path(in rect: CGRect) -> Path {
@@ -117,9 +289,13 @@ public struct Rectangle: Shape {
         path.native.addRect(rect)
         return path
     }
+
+    public func inset(by amount: CGFloat) -> InsetShape<Rectangle> {
+        InsetShape(base: self, insetAmount: amount)
+    }
 }
 
-public struct Circle: Shape {
+public struct Circle: InsettableShape {
     public init() {}
 
     public func path(in rect: CGRect) -> Path {
@@ -128,19 +304,41 @@ public struct Circle: Shape {
         path.native.addEllipse(in: CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side))
         return path
     }
+
+    public func inset(by amount: CGFloat) -> InsetShape<Circle> {
+        InsetShape(base: self, insetAmount: amount)
+    }
 }
 
-public struct Capsule: Shape {
+public struct Ellipse: InsettableShape {
+    public init() {}
+
+    public func path(in rect: CGRect) -> Path {
+        let path = Path()
+        path.native.addEllipse(in: rect)
+        return path
+    }
+
+    public func inset(by amount: CGFloat) -> InsetShape<Ellipse> {
+        InsetShape(base: self, insetAmount: amount)
+    }
+}
+
+public struct Capsule: InsettableShape {
     public init() {}
 
     public func path(in rect: CGRect) -> Path {
         RoundedRectangle(cornerRadius: min(rect.width, rect.height) / 2).path(in: rect)
     }
+
+    public func inset(by amount: CGFloat) -> InsetShape<Capsule> {
+        InsetShape(base: self, insetAmount: amount)
+    }
 }
 
-public enum RoundedCornerStyle { case circular, continuous }
+public enum RoundedCornerStyle: Equatable, Sendable { case circular, continuous }
 
-public struct RoundedRectangle: Shape {
+public struct RoundedRectangle: InsettableShape {
     let cornerRadius: CGFloat
     let style: RoundedCornerStyle
 
@@ -159,6 +357,10 @@ public struct RoundedRectangle: Shape {
         }
         return UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: radius,
                                       bottomTrailingRadius: radius, topTrailingRadius: radius, style: style).path(in: rect)
+    }
+
+    public func inset(by amount: CGFloat) -> InsetShape<RoundedRectangle> {
+        InsetShape(base: self, insetAmount: amount)
     }
 }
 

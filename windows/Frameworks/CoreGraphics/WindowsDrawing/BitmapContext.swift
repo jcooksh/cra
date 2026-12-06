@@ -39,7 +39,7 @@ final class WindowsBitmapContext {
 
     init?(data: UnsafeMutableRawPointer?, width: Int, height: Int, bitsPerComponent: Int,
           bytesPerRow: Int, space: CGColorSpace, bitmapInfo: UInt32) {
-        guard bitsPerComponent == 8, space.name == CGColorSpace.sRGB,
+        guard bitsPerComponent == 8, space.isSupportedRGB,
               (1...16_777_216).contains(width), (1...16_777_216).contains(height),
               width * height <= 16_777_216,
               let order = Self.pixelOrder(for: bitmapInfo) else { return nil }

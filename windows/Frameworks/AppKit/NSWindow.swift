@@ -1,11 +1,19 @@
 import Dispatch
 import Foundation
 import WinHost
-#if os(macOS)
+#if os(Windows)
+import WinSDK
+#elseif os(macOS)
 import CoreGraphics
 #endif
 
-open class NSWindow: NSResponder {
+public extension RunLoop.Mode {
+    static let eventTracking = RunLoop.Mode(rawValue: "NSEventTrackingRunLoopMode")
+}
+
+open class NSWindow: NSResponder, NSAccessibilityProtocol {
+    public typealias BackingStoreType = NSBackingStoreType
+    public static let willMoveNotification = Notification.Name("NSWindowWillMoveNotification")
     public static let didMoveNotification = Notification.Name("NSWindowDidMoveNotification")
     public static let didResizeNotification = Notification.Name("NSWindowDidResizeNotification")
     public static let willCloseNotification = Notification.Name("NSWindowWillCloseNotification")
@@ -173,6 +181,27 @@ open class NSWindow: NSResponder {
     public var minSize: NSSize = .zero {
         didSet { platformHost?.updateMinimumSize() }
     }
+    open var contentMinSize: NSSize {
+        get { minSize }
+        set { minSize = newValue }
+    }
+    open var contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+    open var acceptsMouseMovedEvents = false
+
+    public enum TitlebarSeparatorStyle: Int, Sendable {
+        case automatic = 0
+        case none = 1
+        case line = 2
+        case shadow = 3
+    }
+    open var titlebarSeparatorStyle: TitlebarSeparatorStyle = .automatic
+
+    public enum TabbingMode: Int, Sendable {
+        case automatic = 0
+        case preferred = 1
+        case disallowed = 2
+    }
+    open var tabbingMode: TabbingMode = .automatic
 
     var minimumContentSize: NSSize {
         func points(_ value: CGFloat) -> CGFloat {
@@ -258,18 +287,18 @@ open class NSWindow: NSResponder {
         let update: @MainActor () -> Void
         let focusedResponder: (@MainActor () -> NSResponder?)?
     }
-    private var platformPresentationObservers: [UUID: PresentationObserver] = [:]
+    private var platformPresentationObservers: [Foundation.UUID: PresentationObserver] = [:]
 
     @MainActor
     public func addPlatformPresentationObserver(focusedResponder: (@MainActor () -> NSResponder?)? = nil,
-                                                _ update: @escaping @MainActor () -> Void) -> UUID {
-        let id = UUID()
+                                                _ update: @escaping @MainActor () -> Void) -> Foundation.UUID {
+        let id = Foundation.UUID()
         platformPresentationObservers[id] = PresentationObserver(update: update, focusedResponder: focusedResponder)
         return id
     }
 
     @MainActor
-    public func removePlatformPresentationObserver(_ id: UUID) {
+    public func removePlatformPresentationObserver(_ id: Foundation.UUID) {
         platformPresentationObservers.removeValue(forKey: id)
     }
 
@@ -358,9 +387,27 @@ open class NSWindow: NSResponder {
     open func performZoom(_ sender: Any?) { performNativeCaptionAction(.zoomButton) }
 
     open func miniaturize(_ sender: Any?) { performMiniaturize(sender) }
+    open func deminiaturize(_ sender: Any?) {
+        #if os(Windows)
+        if let handle = nativeWindowHandle?.assumingMemoryBound(to: HWND__.self) {
+            _ = ShowWindow(handle, SW_RESTORE)
+        }
+        #endif
+    }
     open func zoom(_ sender: Any?) { performZoom(sender) }
 
     open func layoutIfNeeded() { contentView?.layoutSubtreeIfNeeded() }
+    open func display() {
+        contentView?.layoutSubtreeIfNeeded()
+        platformHost?.invalidate()
+    }
+    open func displayIfNeeded() { contentView?.layoutSubtreeIfNeeded() }
+    open func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    open func contentRect(forFrameRect frameRect: NSRect) -> NSRect { NSRect(origin: .zero, size: frameRect.size) }
+    open func animationResizeTime(_ newFrame: NSRect) -> TimeInterval { 0.2 }
+
+    @MainActor open func nextEvent(matching mask: NSEvent.EventTypeMask, until expiration: Date?,
+                                   inMode mode: RunLoop.Mode, dequeue deqFlag: Bool) -> NSEvent? { nil }
 
     private func performNativeCaptionAction(_ button: ButtonType) {
         guard let nativeWindowHandle else { return }
@@ -486,9 +533,84 @@ open class NSWindow: NSResponder {
         if let handle = nativeWindowHandle { _ = craActivateApplicationWindow(handle) }
     }
 
+    open func resignKey() {}
+
     open func makeKeyAndOrderFront(_ sender: Any?) { show(activate: canBecomeKey) }
 
     open func orderFront(_ sender: Any?) { show(activate: false) }
+    open func orderFrontRegardless() { orderFront(nil) }
+
+    open func order(_ place: OrderingMode, relativeTo otherWin: Int) {
+        switch place {
+        case .out: orderOut(nil)
+        case .above: orderFront(nil)
+        case .below: orderBack(nil)
+        }
+    }
+
+    private var accessibilityElementOverride: Bool?
+    private var accessibilityRoleOverride: NSAccessibility.Role?
+    private var accessibilitySubroleOverride: NSAccessibility.Subrole?
+    private var accessibilityRoleDescriptionOverride: String?
+    private var accessibilityTitleOverride: String?
+    private var accessibilityLabelOverride: String?
+    private var accessibilityHelpOverride: String?
+    private var accessibilityValueOverride: Any?
+    private var accessibilityIdentifierOverride: String?
+    private var accessibilityChildrenOverride: [Any]?
+    private var accessibilityCustomActionsOverride: [NSAccessibilityCustomAction]?
+    private var accessibilityEnabledOverride: Bool?
+    private var accessibilitySelected = false
+    private var accessibilityExpanded = false
+
+    open func isAccessibilityElement() -> Bool { accessibilityElementOverride ?? true }
+    open func accessibilityRole() -> NSAccessibility.Role? { accessibilityRoleOverride ?? .window }
+    open func accessibilitySubrole() -> NSAccessibility.Subrole? {
+        accessibilitySubroleOverride ?? (styleMask.contains(.titled) ? .standardWindow : .unknown)
+    }
+    open func accessibilityRoleDescription() -> String? { accessibilityRoleDescriptionOverride }
+    open func accessibilityTitle() -> String? { accessibilityTitleOverride ?? title }
+    open func accessibilityLabel() -> String? { accessibilityLabelOverride ?? title }
+    open func accessibilityHelp() -> String? { accessibilityHelpOverride }
+    open func accessibilityValue() -> Any? { accessibilityValueOverride }
+    open func accessibilityIdentifier() -> String { accessibilityIdentifierOverride ?? "" }
+    open func accessibilityChildren() -> [Any]? {
+        if let accessibilityChildrenOverride { return accessibilityChildrenOverride }
+        return contentView.map { [$0] }
+    }
+    open func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? { accessibilityCustomActionsOverride }
+    open func isAccessibilityEnabled() -> Bool { accessibilityEnabledOverride ?? true }
+    open func isAccessibilitySelected() -> Bool { accessibilitySelected }
+    open func isAccessibilityExpanded() -> Bool { accessibilityExpanded }
+    open func setAccessibilityElement(_ value: Bool) { accessibilityElementOverride = value }
+    open func setAccessibilityRole(_ role: NSAccessibility.Role?) { accessibilityRoleOverride = role }
+    open func setAccessibilitySubrole(_ subrole: NSAccessibility.Subrole?) { accessibilitySubroleOverride = subrole }
+    open func setAccessibilityRoleDescription(_ description: String?) { accessibilityRoleDescriptionOverride = description }
+    open func setAccessibilityTitle(_ title: String?) { accessibilityTitleOverride = title }
+    open func setAccessibilityLabel(_ label: String?) { accessibilityLabelOverride = label }
+    open func setAccessibilityHelp(_ help: String?) { accessibilityHelpOverride = help }
+    open func setAccessibilityValue(_ value: Any?) { accessibilityValueOverride = value }
+    open func setAccessibilityIdentifier(_ identifier: String?) { accessibilityIdentifierOverride = identifier }
+    open func setAccessibilityChildren(_ children: [Any]?) { accessibilityChildrenOverride = children }
+    open func setAccessibilityCustomActions(_ actions: [NSAccessibilityCustomAction]?) { accessibilityCustomActionsOverride = actions }
+    open func setAccessibilityEnabled(_ enabled: Bool) { accessibilityEnabledOverride = enabled }
+    open func setAccessibilitySelected(_ selected: Bool) { accessibilitySelected = selected }
+    open func setAccessibilityExpanded(_ expanded: Bool) { accessibilityExpanded = expanded }
+    open func accessibilityPerformPress() -> Bool { false }
+    open func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+        switch attribute {
+        case .role: return accessibilityRole()?.rawValue
+        case .subrole: return accessibilitySubrole()?.rawValue
+        case .roleDescription: return accessibilityRoleDescription()
+        case .title: return accessibilityTitle()
+        case .description: return accessibilityLabel()
+        case .value: return accessibilityValue()
+        case .help: return accessibilityHelp()
+        case .children: return accessibilityChildren()
+        case .identifier: return accessibilityIdentifier()
+        default: return nil
+        }
+    }
 
     open func orderBack(_ sender: Any?) {
         guard !closingAttachment, attachedParent == nil || attachedParent?.nativeWindowHandle != nil else { return }
@@ -902,7 +1024,9 @@ open class NSWindow: NSResponder {
             case .mouseExited:
                 resetPointer()
                 return EventResult(cursor: .arrow)
-            case .mouseEntered: break
+            case .magnify:
+                content?.hitTest(event.locationInWindow)?.magnify(with: event)
+            case .mouseEntered, .swipe: break
             }
             return EventResult()
         }
@@ -1042,7 +1166,7 @@ open class NSWindow: NSResponder {
             }
         case .cursorUpdate:
             hit?.cursorUpdate(with: event)
-        case .mouseEntered, .mouseExited, .scrollWheel, .keyDown, .keyUp, .flagsChanged:
+        case .mouseEntered, .mouseExited, .scrollWheel, .keyDown, .keyUp, .flagsChanged, .magnify, .swipe:
             break
         }
         return heldCursor ?? NSCursor.current

@@ -9,7 +9,7 @@ public enum Axis {
     }
 }
 
-public struct UnitPoint {
+public struct UnitPoint: Equatable, Hashable, Sendable {
     public var x: CGFloat
     public var y: CGFloat
 
@@ -114,5 +114,13 @@ public extension View {
     func onChange<Value: Equatable>(of value: Value, initial: Bool = false,
                                     _ action: @escaping () -> Void) -> OnChangeView<Self, Value> {
         onChange(of: value, initial: initial) { _, _ in action() }
+    }
+
+    func scrollIndicatorsFlash(onAppear: Bool) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .noop)
+    }
+
+    func scrollIndicatorsFlash(trigger value: some Equatable) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .noop)
     }
 }

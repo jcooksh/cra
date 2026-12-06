@@ -5,6 +5,11 @@ import WinSocketSupport
 public typealias pid_t = Int32
 public typealias useconds_t = UInt32
 
+internal var errno: Int32 {
+    get { ucrt._errno().pointee }
+    set { _ = ucrt._set_errno(newValue) }
+}
+
 public typealias in_addr = CraIPv4Address
 public typealias in6_addr = CraIPv6Address
 public let AF_INET: Int32 = 2

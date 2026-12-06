@@ -5,6 +5,14 @@ import Foundation
 
 public enum NSColorSpaceName { case deviceRGB }
 
+public enum NSColorRenderingIntent: Int, Sendable {
+    case `default` = 0
+    case absoluteColorimetric = 1
+    case relativeColorimetric = 2
+    case perceptual = 3
+    case saturation = 4
+}
+
 public final class NSBitmapImageRep {
     public enum FileType { case png }
     public struct PropertyKey: Hashable { public let rawValue: String }
@@ -91,6 +99,43 @@ public final class NSBitmapImageRep {
         }
         guard encoded != 0, let bytes else { return nil }
         return Data(bytesNoCopy: bytes, count: Int(length), deallocator: .custom { buffer, _ in craFreeImageBuffer(buffer) })
+    }
+
+    public func converting(to targetSpace: NSColorSpace, renderingIntent: NSColorRenderingIntent) -> NSBitmapImageRep? {
+        self
+    }
+
+    public func colorAt(x: Int, y: Int) -> NSColor? {
+        guard x >= 0, x < pixelsWide, y >= 0, y < pixelsHigh else { return nil }
+        if let original {
+            let offset = (y * pixelsWide + x) * 4
+            guard offset + 3 < original.windowsBGRA.count else { return nil }
+            let b = CGFloat(original.windowsBGRA[offset]) / 255
+            let g = CGFloat(original.windowsBGRA[offset + 1]) / 255
+            let r = CGFloat(original.windowsBGRA[offset + 2]) / 255
+            let a = CGFloat(original.windowsBGRA[offset + 3]) / 255
+            if a > 0 { return NSColor(red: min(1, r / a), green: min(1, g / a), blue: min(1, b / a), alpha: a) }
+            return NSColor(red: 0, green: 0, blue: 0, alpha: 0)
+        }
+        guard let data = bitmapData else { return nil }
+        let offset = y * bytesPerRow + x * 4
+        let r = CGFloat(data[offset]) / 255
+        let g = CGFloat(data[offset + 1]) / 255
+        let b = CGFloat(data[offset + 2]) / 255
+        let a = CGFloat(data[offset + 3]) / 255
+        if a > 0 { return NSColor(red: min(1, r / a), green: min(1, g / a), blue: min(1, b / a), alpha: a) }
+        return NSColor(red: 0, green: 0, blue: 0, alpha: 0)
+    }
+
+    @discardableResult
+    public func draw(in dstSpacePortionRect: NSRect, from srcSpacePortionRect: NSRect,
+                     operation op: NSCompositingOperation, fraction requestedAlpha: CGFloat,
+                     respectFlipped respectContextIsFlipped: Bool, hints: [NSImageHintKey: Any]?) -> Bool {
+        guard let image = cgImage else { return false }
+        let wrapped = NSImage(cgImage: image, size: size)
+        wrapped.draw(in: dstSpacePortionRect, from: srcSpacePortionRect, operation: op,
+                     fraction: requestedAlpha, respectFlipped: respectContextIsFlipped, hints: hints)
+        return true
     }
 }
 #endif

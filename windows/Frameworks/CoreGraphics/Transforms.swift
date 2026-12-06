@@ -6,7 +6,10 @@ import CoreGraphics
 public struct CGVector: Hashable, Codable, Sendable {
     public var dx: CGFloat
     public var dy: CGFloat
+    public init() { self.dx = 0; self.dy = 0 }
     public init(dx: CGFloat, dy: CGFloat) { self.dx = dx; self.dy = dy }
+    public init(dx: Double, dy: Double) { self.dx = CGFloat(dx); self.dy = CGFloat(dy) }
+    public init(dx: Int, dy: Int) { self.dx = CGFloat(dx); self.dy = CGFloat(dy) }
     public static let zero = CGVector(dx: 0, dy: 0)
 }
 

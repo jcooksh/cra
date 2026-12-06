@@ -200,29 +200,33 @@ extension CraCEFRuntime {
                                                    fingerprinting.map { $0 ? 1 : 0 } ?? -1)
     }
 
-    public static func preference(_ name: String, forProfile path: String?) -> String? {
-        guard !name.utf8.contains(0) else { return nil }
-        return withPreferenceProfile(path, fallback: nil) { module, folder in
-            guard let address = GetProcAddress(module, "CraVisitHostedProfilePreference") else { return nil }
-            let read = unsafeBitCast(address, to: ReadPreference.self)
-            var result: String?
-            let ok = withUnsafeMutablePointer(to: &result) { destination in
-                read(folder, name, destination) { context, text, count in
-                    guard let context, let text, count >= 0 else { return }
-                    let bytes = UnsafeRawBufferPointer(start: text, count: count)
-                    context.assumingMemoryBound(to: String?.self).pointee = String(bytes: bytes, encoding: .utf8)
+    nonisolated public static func preference(_ name: String, forProfile path: String?) -> String? {
+        guard Thread.isMainThread, !name.utf8.contains(0) else { return nil }
+        return MainActor.assumeIsolated {
+            withPreferenceProfile(path, fallback: nil) { module, folder in
+                guard let address = GetProcAddress(module, "CraVisitHostedProfilePreference") else { return nil }
+                let read = unsafeBitCast(address, to: ReadPreference.self)
+                var result: String?
+                let ok = withUnsafeMutablePointer(to: &result) { destination in
+                    read(folder, name, destination) { context, text, count in
+                        guard let context, let text, count >= 0 else { return }
+                        let bytes = UnsafeRawBufferPointer(start: text, count: count)
+                        context.assumingMemoryBound(to: String?.self).pointee = String(bytes: bytes, encoding: .utf8)
+                    }
                 }
+                return ok == 1 ? result : nil
             }
-            return ok == 1 ? result : nil
         }
     }
 
-    @discardableResult public static func setPreference(_ name: String, json: String, forProfile path: String?) -> Bool {
-        updatePreference(name, json: json, path: path)
+    @discardableResult nonisolated public static func setPreference(_ name: String, json: String, forProfile path: String?) -> Bool {
+        guard Thread.isMainThread else { return false }
+        return MainActor.assumeIsolated { updatePreference(name, json: json, path: path) }
     }
 
-    @discardableResult public static func resetPreference(_ name: String, forProfile path: String?) -> Bool {
-        updatePreference(name, json: nil, path: path)
+    @discardableResult nonisolated public static func resetPreference(_ name: String, forProfile path: String?) -> Bool {
+        guard Thread.isMainThread else { return false }
+        return MainActor.assumeIsolated { updatePreference(name, json: nil, path: path) }
     }
 
     private static func updatePreference(_ name: String, json: String?, path: String?) -> Bool {

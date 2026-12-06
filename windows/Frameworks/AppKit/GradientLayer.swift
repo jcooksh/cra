@@ -25,6 +25,18 @@ public final class CAGradientLayer: CALayer {
         propertyChanged(key)
     }
 
+    public override func presentation() -> CAGradientLayer? { super.presentation() as? CAGradientLayer }
+
+    func snapshotGradient() -> CAGradientLayer {
+        let snapshot = CAGradientLayer()
+        snapshot.colors = colors
+        snapshot.locations = locations
+        snapshot.startPoint = startPoint
+        snapshot.endPoint = endPoint
+        snapshot.type = type
+        return snapshot
+    }
+
     func raster(in bounds: CGRect, transform: CGAffineTransform, flipped: Bool) -> GradientRaster? {
         guard let size = LayerRasterSize(bounds.size, transform: transform), let colors, !colors.isEmpty else { return nil }
         let aspect = bounds.width / bounds.height

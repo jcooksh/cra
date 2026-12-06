@@ -38,6 +38,14 @@ open class NSMenuItem: NSObject {
     }
     public var representedObject: Any?
     public var image: NSImage?
+    public var toolTip: String?
+    public var isAlternate = false
+    public var view: NSView? {
+        didSet {
+            if oldValue?.enclosingMenuItem === self { oldValue?.enclosingMenuItem = nil }
+            view?.enclosingMenuItem = self
+        }
+    }
     public var state: NSControl.StateValue = .off
     public private(set) var isSeparatorItem = false
     public fileprivate(set) weak var menu: NSMenu?
@@ -76,18 +84,29 @@ open class NSMenuItem: NSObject {
 }
 
 public final class NSMenu: NSObject {
+    public static let didBeginTrackingNotification = Notification.Name("NSMenuDidBeginTrackingNotification")
+    public static let didEndTrackingNotification = Notification.Name("NSMenuDidEndTrackingNotification")
     private typealias Selection = (menu: NSMenu, item: NSMenuItem)
     @MainActor private static weak var trackingMenu: NSMenu?
     fileprivate weak var parentItem: NSMenuItem?
     public var supermenu: NSMenu? { parentItem?.menu }
 
     public var title: String
+    public var appearance: NSAppearance?
     public weak var delegate: (any NSMenuDelegate)?
     public var autoenablesItems = true
     @MainActor private var updating = false
     @MainActor private var performingEquivalent = false
     public private(set) var items: [NSMenuItem] = []
     public var numberOfItems: Int { items.count }
+    public var size: NSSize {
+        let visible = items.filter { !$0.isHidden }
+        let height = visible.reduce(CGFloat(8)) { total, item in
+            if let view = item.view { return total + view.frame.height }
+            return total + (item.isSeparatorItem ? 9 : 22)
+        }
+        return NSSize(width: 200, height: height)
+    }
 
     private var rootMenu: NSMenu {
         var root = self
@@ -190,6 +209,10 @@ public final class NSMenu: NSObject {
     @MainActor public func cancelTracking() {
         guard Self.trackingMenu === self else { return }
         _ = EndMenu()
+    }
+
+    @MainActor public func cancelTrackingWithoutAnimation() {
+        cancelTracking()
     }
 
     private static func nativePoint(x: CGFloat, y: CGFloat) -> POINT? {

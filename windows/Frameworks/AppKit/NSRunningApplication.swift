@@ -10,6 +10,10 @@ public final class NSRunningApplication: @unchecked Sendable {
 
     public static let current = NSRunningApplication(processIdentifier: Int32(bitPattern: GetCurrentProcessId()))!
 
+    public static func runningApplications(withBundleIdentifier bundleIdentifier: String) -> [NSRunningApplication] {
+        []
+    }
+
     public let processIdentifier: Int32
     private let process: HANDLE
     private let preferredWindow: HWND?

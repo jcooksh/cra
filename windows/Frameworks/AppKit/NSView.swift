@@ -3,7 +3,31 @@ import Foundation
 import CoreGraphics
 #endif
 
-open class NSView: NSResponder {
+public enum NSUserInterfaceLayoutOrientation: Int, Sendable {
+    case horizontal = 0
+    case vertical = 1
+}
+
+public enum NSLayoutConstraint {
+    public typealias Orientation = NSUserInterfaceLayoutOrientation
+
+    public struct Priority: RawRepresentable, Equatable, Hashable, Comparable, Sendable {
+        public let rawValue: Float
+        public init(rawValue: Float) { self.rawValue = rawValue }
+        public init(_ rawValue: Float) { self.rawValue = rawValue }
+        public static func < (lhs: Priority, rhs: Priority) -> Bool { lhs.rawValue < rhs.rawValue }
+        public static let required = Self(1000)
+        public static let defaultHigh = Self(750)
+        public static let dragThatCanResizeWindow = Self(510)
+        public static let windowSizeStayPut = Self(500)
+        public static let dragThatCannotResizeWindow = Self(490)
+        public static let defaultLow = Self(250)
+        public static let fittingSizeCompression = Self(50)
+    }
+}
+
+open class NSView: NSResponder, NSAccessibilityProtocol {
+    public static let noIntrinsicMetric: CGFloat = -1
     public struct AutoresizingMask: OptionSet {
         public let rawValue: UInt
         public init(rawValue: UInt) { self.rawValue = rawValue }
@@ -44,14 +68,37 @@ open class NSView: NSResponder {
     open var isHidden = false {
         didSet {
             if oldValue != isHidden {
+                if isHidden { viewDidHide() } else { viewDidUnhide() }
                 setNeedsDisplay(bounds)
                 window?.invalidateCursorRects(for: self)
             }
         }
     }
+    open func viewDidHide() {}
+    open func viewDidUnhide() {}
     public var isHiddenOrHasHiddenAncestor: Bool { isHidden || superview?.isHiddenOrHasHiddenAncestor == true }
     public var identifier: NSUserInterfaceItemIdentifier?
     open var fittingSize: NSSize { bounds.size }
+    open var intrinsicContentSize: NSSize { NSSize(width: Self.noIntrinsicMetric, height: Self.noIntrinsicMetric) }
+    open var firstBaselineOffsetFromTop: CGFloat { 0 }
+    open var canBecomeKeyView: Bool { acceptsFirstResponder && !isHiddenOrHasHiddenAncestor }
+    open var focusRingMaskBounds: NSRect { .zero }
+    open func drawFocusRingMask() {}
+    open func noteFocusRingMaskChanged() { needsDisplay = true }
+    open func displayIfNeeded() { layoutSubtreeIfNeeded(); needsDisplay = false }
+    open func setContentHuggingPriority(_ priority: NSLayoutConstraint.Priority, for orientation: NSLayoutConstraint.Orientation) {}
+    open func setContentCompressionResistancePriority(_ priority: NSLayoutConstraint.Priority, for orientation: NSLayoutConstraint.Orientation) {}
+    public var layerUsesCoreImageFilters = false
+    public weak var enclosingMenuItem: NSMenuItem?
+    public private(set) var gestureRecognizers: [NSGestureRecognizer] = []
+    open func addGestureRecognizer(_ gestureRecognizer: NSGestureRecognizer) {
+        gestureRecognizer.view = self
+        gestureRecognizers.append(gestureRecognizer)
+    }
+    open func removeGestureRecognizer(_ gestureRecognizer: NSGestureRecognizer) {
+        gestureRecognizers.removeAll { $0 === gestureRecognizer }
+        if gestureRecognizer.view === self { gestureRecognizer.view = nil }
+    }
     open var safeAreaInsets: NSEdgeInsets {
         guard let window, window.styleMask.contains(.fullSizeContentView), window.captionContentInset > 0 else {
             return NSEdgeInsets()
@@ -111,11 +158,18 @@ open class NSView: NSResponder {
 
     private var accessibilityElementOverride: Bool?
     private var accessibilityRoleOverride: NSAccessibility.Role?
+    private var accessibilitySubroleOverride: NSAccessibility.Subrole?
+    private var accessibilityRoleDescriptionOverride: String?
+    private var accessibilityTitleOverride: String?
     private var accessibilityLabelOverride: String?
     private var accessibilityHelpOverride: String?
     private var accessibilityValueOverride: Any?
+    private var accessibilityIdentifierOverride: String?
+    private var accessibilityChildrenOverride: [Any]?
+    private var accessibilityCustomActionsOverride: [NSAccessibilityCustomAction]?
     private var accessibilityEnabledOverride: Bool?
     private var accessibilitySelected = false
+    private var accessibilityExpanded = false
     public var accessibilityHiddenFromTree = false {
         didSet { if accessibilityHiddenFromTree != oldValue { invalidateAccessibility() } }
     }
@@ -133,6 +187,10 @@ open class NSView: NSResponder {
         return accessibilityLabelOverride == nil ? nil : .group
     }
 
+    open func accessibilitySubrole() -> NSAccessibility.Subrole? { accessibilitySubroleOverride }
+    open func accessibilityRoleDescription() -> String? { accessibilityRoleDescriptionOverride }
+    open func accessibilityTitle() -> String? { accessibilityTitleOverride ?? (self as? NSButton)?.title }
+
     open func accessibilityLabel() -> String? {
         if let accessibilityLabelOverride { return accessibilityLabelOverride }
         if let button = self as? NSButton { return button.title }
@@ -148,19 +206,49 @@ open class NSView: NSResponder {
         if let field = self as? NSTextField, field.isEditable || field.isSelectable { return field.stringValue }
         return nil
     }
+    open func accessibilityIdentifier() -> String { accessibilityIdentifierOverride ?? identifier?.rawValue ?? "" }
+    open func accessibilityChildren() -> [Any]? { accessibilityChildrenOverride ?? subviews }
+    open func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? { accessibilityCustomActionsOverride }
     open func isAccessibilityEnabled() -> Bool { accessibilityEnabledOverride ?? ((self as? NSButton)?.isEnabled ?? true) }
     open func isAccessibilitySelected() -> Bool { accessibilitySelected }
+    open func isAccessibilityExpanded() -> Bool { accessibilityExpanded }
 
     open func setAccessibilityElement(_ value: Bool) { accessibilityElementOverride = value; invalidateAccessibility() }
     open func setAccessibilityRole(_ role: NSAccessibility.Role?) { accessibilityRoleOverride = role; invalidateAccessibility() }
+    open func setAccessibilitySubrole(_ subrole: NSAccessibility.Subrole?) { accessibilitySubroleOverride = subrole; invalidateAccessibility() }
+    open func setAccessibilityRoleDescription(_ description: String?) { accessibilityRoleDescriptionOverride = description; invalidateAccessibility() }
+    open func setAccessibilityTitle(_ title: String?) { accessibilityTitleOverride = title; invalidateAccessibility() }
     open func setAccessibilityLabel(_ label: String?) { accessibilityLabelOverride = label; invalidateAccessibility() }
     open func setAccessibilityHelp(_ help: String?) { accessibilityHelpOverride = help; invalidateAccessibility() }
     open func setAccessibilityValue(_ value: Any?) { accessibilityValueOverride = value; invalidateAccessibility() }
+    open func setAccessibilityIdentifier(_ identifier: String?) { accessibilityIdentifierOverride = identifier; invalidateAccessibility() }
+    open func setAccessibilityChildren(_ children: [Any]?) { accessibilityChildrenOverride = children; invalidateAccessibility() }
+    open func setAccessibilityCustomActions(_ actions: [NSAccessibilityCustomAction]?) { accessibilityCustomActionsOverride = actions; invalidateAccessibility() }
     open func setAccessibilityEnabled(_ enabled: Bool) { accessibilityEnabledOverride = enabled; invalidateAccessibility() }
     open func setAccessibilitySelected(_ selected: Bool) {
         guard selected != accessibilitySelected else { return }
         accessibilitySelected = selected
         invalidateAccessibility()
+    }
+    open func setAccessibilityExpanded(_ expanded: Bool) {
+        guard expanded != accessibilityExpanded else { return }
+        accessibilityExpanded = expanded
+        invalidateAccessibility()
+    }
+
+    open func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+        switch attribute {
+        case .role: return accessibilityRole()?.rawValue
+        case .subrole: return accessibilitySubrole()?.rawValue
+        case .roleDescription: return accessibilityRoleDescription()
+        case .title: return accessibilityTitle()
+        case .description: return accessibilityLabel()
+        case .value: return accessibilityValue()
+        case .help: return accessibilityHelp()
+        case .children: return accessibilityChildren()
+        case .identifier: return accessibilityIdentifier()
+        default: return nil
+        }
     }
 
     @_spi(WindowsHosting) public var combinesAccessibilityChildren = false {
@@ -213,9 +301,11 @@ open class NSView: NSResponder {
     }
     public var layer: CALayer? {
         didSet {
+            if oldValue?.delegate === self { oldValue?.delegate = nil }
             oldValue?.changed = nil
             oldValue?.presentedViewFrame = nil
             oldValue?.presentedViewOpacity = nil
+            layer?.delegate = self
             layer?.presentedViewOpacity = { [weak self] in self?.alphaTransition.map { Float($0.value) } }
             layer?.presentedViewFrame = { [weak self] in self?.frameTransition?.value }
             layer?.changed = { [weak self] in
@@ -248,7 +338,7 @@ open class NSView: NSResponder {
         layer?.shadowOpacity = backingShadow == nil ? 0 : 1
         setNeedsDisplay(bounds)
     }
-    public var alphaValue: CGFloat {
+    open var alphaValue: CGFloat {
         get { alpha }
         set { setAlpha(newValue) }
     }
@@ -457,6 +547,7 @@ open class NSView: NSResponder {
             view.superview = self
             let index = insertionIndex(place, sibling: sibling)
             subviews.insert(view, at: index)
+            didAddSubview(view)
             view.viewDidMoveToSuperview()
             if oldWindow !== newWindow { view.notifyWindowDidChange() }
             #if os(Windows)
@@ -536,6 +627,7 @@ open class NSView: NSResponder {
         for view in subviews { view.notifyBackingPropertiesChanged() }
     }
 
+    open func didAddSubview(_ subview: NSView) {}
     open func viewWillMove(toSuperview newSuperview: NSView?) {}
     open func viewDidMoveToSuperview() {}
     open func viewWillMove(toWindow newWindow: NSWindow?) {}
@@ -572,6 +664,45 @@ open class NSView: NSResponder {
     public func convert(_ rect: NSRect, to target: NSView?) -> NSRect {
         NSView.transformed(rect) { convert($0, to: target) }
     }
+
+    public func convert(_ size: NSSize, from source: NSView?) -> NSSize {
+        let a = convert(NSPoint.zero, from: source)
+        let b = convert(NSPoint(x: size.width, y: size.height), from: source)
+        return NSSize(width: abs(b.x - a.x), height: abs(b.y - a.y))
+    }
+
+    public func convert(_ size: NSSize, to target: NSView?) -> NSSize {
+        let a = convert(NSPoint.zero, to: target)
+        let b = convert(NSPoint(x: size.width, y: size.height), to: target)
+        return NSSize(width: abs(b.x - a.x), height: abs(b.y - a.y))
+    }
+
+    public func convertToLayer(_ point: NSPoint) -> NSPoint { point }
+    public func convertToLayer(_ size: NSSize) -> NSSize { size }
+    public func convertToLayer(_ rect: NSRect) -> NSRect { rect }
+    public func convertFromLayer(_ point: NSPoint) -> NSPoint { point }
+    public func convertFromLayer(_ size: NSSize) -> NSSize { size }
+    public func convertFromLayer(_ rect: NSRect) -> NSRect { rect }
+
+    public func backingAlignedRect(_ rect: NSRect, options: AlignmentOptions) -> NSRect {
+        let scale = window?.backingScaleFactor ?? 1
+        guard scale.isFinite, scale > 0 else { return rect }
+        let scaled = NSRect(x: rect.origin.x * scale, y: rect.origin.y * scale,
+                            width: rect.width * scale, height: rect.height * scale)
+        let minX = options.contains(.alignAllEdgesInward) ? ceil(scaled.minX) :
+            (options.contains(.alignAllEdgesOutward) ? floor(scaled.minX) : scaled.minX.rounded())
+        let minY = options.contains(.alignAllEdgesInward) ? ceil(scaled.minY) :
+            (options.contains(.alignAllEdgesOutward) ? floor(scaled.minY) : scaled.minY.rounded())
+        let maxX = options.contains(.alignAllEdgesInward) ? floor(scaled.maxX) :
+            (options.contains(.alignAllEdgesOutward) ? ceil(scaled.maxX) : scaled.maxX.rounded())
+        let maxY = options.contains(.alignAllEdgesInward) ? floor(scaled.maxY) :
+            (options.contains(.alignAllEdgesOutward) ? ceil(scaled.maxY) : scaled.maxY.rounded())
+        return NSRect(x: minX / scale, y: minY / scale,
+                      width: max(0, maxX - minX) / scale, height: max(0, maxY - minY) / scale)
+    }
+
+    @discardableResult
+    open func autoscroll(with event: NSEvent) -> Bool { false }
 
     private static func transformed(_ rect: NSRect, by transform: (NSPoint) -> NSPoint) -> NSRect {
         guard !rect.isNull else { return .null }
@@ -724,6 +855,8 @@ open class NSView: NSResponder {
     open var menu: NSMenu?
     @_spi(WindowsHosting) public var hostedContextMenu: (() -> NSMenu)?
     @MainActor open func menu(for event: NSEvent) -> NSMenu? { hostedContextMenu?() ?? menu }
+    @MainActor open func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {}
+    @MainActor open func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {}
     @MainActor open func rightMouseDown(with event: NSEvent) {
         if let menu = menu(for: event) { NSMenu.popUpContextMenu(menu, with: event, for: self) }
         else { superview?.rightMouseDown(with: event) }

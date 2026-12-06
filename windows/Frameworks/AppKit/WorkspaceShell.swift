@@ -6,7 +6,34 @@ import Foundation
 import WinHost
 
 public extension NSWorkspace {
+    final class OpenConfiguration: NSObject {
+        public var activates = true
+        public var hides = false
+        public var hidesOthers = false
+        public var addsToRecentItems = true
+        public var createsNewApplicationInstance = false
+        public var arguments: [String] = []
+        public var environment: [String: String] = [:]
+
+        public override init() { super.init() }
+    }
+
     private static let explorerQueue = DispatchQueue(label: "Cra.AppKit.Explorer")
+
+    func open(_ urls: [URL], withApplicationAt applicationURL: URL, configuration: OpenConfiguration,
+              completionHandler: ((NSRunningApplication?, Error?) -> Void)? = nil) {
+        var opened = false
+        for url in urls {
+            if open(url) { opened = true }
+        }
+        completionHandler?(nil, opened ? nil : CocoaError(.fileNoSuchFile))
+    }
+
+    func openApplication(at applicationURL: URL, configuration: OpenConfiguration,
+                         completionHandler: ((NSRunningApplication?, Error?) -> Void)? = nil) {
+        let opened = open(applicationURL)
+        completionHandler?(nil, opened ? nil : CocoaError(.fileNoSuchFile))
+    }
 
     func icon(forFile path: String) -> NSImage {
         let url = URL(fileURLWithPath: path)

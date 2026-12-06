@@ -1,6 +1,7 @@
 @_exported import AppKit
 @_spi(WindowsHosting) import AppKit
 @_exported import Foundation
+@_exported import ImageIO
 import CraDrawing
 import Observation
 
@@ -66,6 +67,10 @@ public enum ViewBuilder {
 
 extension Never: View {
     public var body: Never { self }
+}
+
+extension Optional: View where Wrapped: View {
+    public var body: Never { fatalError("Optional is rendered by the host") }
 }
 
 public struct EmptyView: View {
@@ -200,16 +205,33 @@ public struct AnyView: View {
 public enum ContentMode { case fit, fill }
 
 public struct Image: View {
-    public enum Interpolation: Int32 {
+    public enum Interpolation: Int32, Equatable, Sendable {
         case none, low, medium, high
+    }
+
+    public enum TemplateRenderingMode: Equatable, Sendable {
+        case original, template
+    }
+
+    public enum ResizingMode: Equatable, Sendable {
+        case tile, stretch
+    }
+
+    public struct SymbolRenderingMode: Equatable, Sendable {
+        let kind: Int
+        public static let monochrome = SymbolRenderingMode(kind: 0)
+        public static let hierarchical = SymbolRenderingMode(kind: 1)
+        public static let palette = SymbolRenderingMode(kind: 2)
+        public static let multicolor = SymbolRenderingMode(kind: 3)
     }
 
     var image: NSImage?
     var foreground: HierarchicalShapeStyle?
-    var foregroundColor: NSColor?
+    var imageForegroundColor: NSColor?
     var stretches = false
     var aspectMode: ContentMode?
     var sampling = Interpolation.medium
+    var templateRenderingMode: TemplateRenderingMode?
 
     public init(nsImage: NSImage) { image = nsImage }
 
@@ -227,10 +249,23 @@ public struct Image: View {
 
     public var body: Never { fatalError("Image is rendered by the host") }
 
-    public func resizable() -> Image {
+    public func resizable(capInsets: EdgeInsets = EdgeInsets(), resizingMode: ResizingMode = .stretch) -> Image {
         var copy = self
         copy.stretches = true
         return copy
+    }
+
+    public func renderingMode(_ renderingMode: TemplateRenderingMode?) -> Image {
+        var copy = self
+        copy.templateRenderingMode = renderingMode
+        if let renderingMode, let img = copy.image {
+            img.isTemplate = renderingMode == .template
+        }
+        return copy
+    }
+
+    public func symbolRenderingMode(_ mode: SymbolRenderingMode?) -> Image {
+        self
     }
 
     public func aspectRatio(contentMode: ContentMode) -> Image {
@@ -262,9 +297,12 @@ public struct ModifiedView<Content: View>: View {
         case accessibilityHidden(Bool)
         case disabled(Bool)
         case padding(Edge.Set, CGFloat)
+        case paddingInsets(EdgeInsets)
         case fixedSize(horizontal: Bool, vertical: Bool)
         case keyboardShortcut(KeyboardShortcut)
         case onAppear(() -> Void)
+        case onDisappear(() -> Void)
+        case transaction((inout Transaction) -> Void)
         case environment(ObjectIdentifier, AnyObject)
         case environmentValue((inout EnvironmentValues) -> Void)
         case help(String)
@@ -274,7 +312,8 @@ public struct ModifiedView<Content: View>: View {
         case foreground(HierarchicalShapeStyle)
         case foregroundColor(Color)
         case controlSize(NSControl.ControlSize)
-        case plainButton
+        case buttonStyle(borderless: Bool, custom: (@MainActor (ButtonStyleConfiguration) -> AnyView)?)
+        case labelsHidden
         case menuStyle(MenuStyle)
         case menuIndicator(Visibility)
         case offset(CGPoint)
@@ -292,6 +331,7 @@ public struct ModifiedView<Content: View>: View {
         case contentShape(@MainActor (CGRect) -> Path)
         case id(AnyHashable)
         case flexibleFrame(minWidth: CGFloat?, maxWidth: CGFloat?, minHeight: CGFloat?, maxHeight: CGFloat?, alignment: Alignment)
+        case noop
     }
 
     // A chain of value-typed modifiers otherwise embeds every preceding view
@@ -342,7 +382,7 @@ public extension View {
         ModifiedView(content: self, modifier: .offset(CGPoint(x: x, y: y)))
     }
 
-    func scaleEffect(_ scale: CGFloat) -> ModifiedView<Self> {
+    func scaleEffect(_ scale: CGFloat, anchor: UnitPoint = .center) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .scale(scale))
     }
 
@@ -356,12 +396,20 @@ public extension View {
 
     func padding(_ length: CGFloat) -> ModifiedView<Self> { padding(.all, length) }
 
+    func padding(_ insets: EdgeInsets) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .paddingInsets(insets))
+    }
+
     func fixedSize(horizontal: Bool = true, vertical: Bool = true) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .fixedSize(horizontal: horizontal, vertical: vertical))
     }
 
     func keyboardShortcut(_ shortcut: KeyboardShortcut) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .keyboardShortcut(shortcut))
+    }
+
+    func keyboardShortcut(_ key: KeyEquivalent, modifiers: EventModifiers = .command) -> ModifiedView<Self> {
+        keyboardShortcut(KeyboardShortcut(key, modifiers: modifiers))
     }
 
     func foregroundStyle(_ style: HierarchicalShapeStyle) -> ModifiedView<Self> {
@@ -373,12 +421,60 @@ public extension View {
         ModifiedView(content: self, modifier: .foregroundColor(color))
     }
 
+    func foregroundStyle(_ primary: Color, _ secondary: Color) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .foregroundColor(primary))
+    }
+
+    @_disfavoredOverload
+    func foregroundStyle<S1: ShapeStyle, S2: ShapeStyle>(_ primary: S1, _ secondary: S2) -> ModifiedView<Self> {
+        if let color = primary as? Color {
+            return ModifiedView(content: self, modifier: .foregroundColor(color))
+        }
+        if let style = primary as? HierarchicalShapeStyle {
+            return ModifiedView(content: self, modifier: .foreground(style))
+        }
+        if let style = secondary as? HierarchicalShapeStyle {
+            return ModifiedView(content: self, modifier: .foreground(style))
+        }
+        if let color = secondary as? Color {
+            return ModifiedView(content: self, modifier: .foregroundColor(color))
+        }
+        return ModifiedView(content: self, modifier: .noop)
+    }
+
+    func foregroundColor(_ color: Color?) -> ModifiedView<Self> {
+        if let color {
+            return ModifiedView(content: self, modifier: .foregroundColor(color))
+        }
+        return ModifiedView(content: self, modifier: .noop)
+    }
+
+    func symbolRenderingMode(_ mode: Image.SymbolRenderingMode?) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .noop)
+    }
+
     func controlSize(_ size: NSControl.ControlSize) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .controlSize(size))
     }
 
-    func buttonStyle(_ style: PlainButtonStyle) -> ModifiedView<Self> {
-        ModifiedView(content: self, modifier: .plainButton)
+    func buttonStyle<S: ButtonStyle>(_ style: S) -> ModifiedView<Self> {
+        if style is PlainButtonStyle || style is BorderlessButtonStyle || style is LinkButtonStyle {
+            return ModifiedView(content: self, modifier: .buttonStyle(borderless: true, custom: nil))
+        }
+        if style is DefaultButtonStyle || style is BorderedButtonStyle || style is BorderedProminentButtonStyle {
+            return ModifiedView(content: self, modifier: .buttonStyle(borderless: false, custom: nil))
+        }
+        return ModifiedView(content: self, modifier: .buttonStyle(borderless: true, custom: { configuration in
+            AnyView(StyledButtonBody(style: style, configuration: configuration))
+        }))
+    }
+
+    func toggleStyle(_ style: CheckboxToggleStyle) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .noop)
+    }
+
+    func labelsHidden() -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .labelsHidden)
     }
 
     func tag<Value: Hashable>(_ value: Value) -> ModifiedView<Self> {
@@ -387,6 +483,13 @@ public extension View {
 
     func onAppear(perform action: @escaping () -> Void) -> ModifiedView<Self> {
         ModifiedView(content: self, modifier: .onAppear(action))
+    }
+
+    func onDisappear(perform action: (() -> Void)? = nil) -> ModifiedView<Self> {
+        if let action {
+            return ModifiedView(content: self, modifier: .onDisappear(action))
+        }
+        return ModifiedView(content: self, modifier: .noop)
     }
 
     func padding(_ edges: Edge.Set, _ length: CGFloat) -> ModifiedView<Self> {
@@ -414,9 +517,29 @@ public enum Edge {
     }
 }
 
-public enum Alignment { case center, leading, trailing, top, topLeading, topTrailing, bottom, bottomTrailing }
-public enum HorizontalAlignment { case leading, center, trailing }
-public enum VerticalAlignment { case top, center, bottom, firstTextBaseline }
+public struct EdgeInsets: Equatable, Sendable {
+    public var top: CGFloat
+    public var leading: CGFloat
+    public var bottom: CGFloat
+    public var trailing: CGFloat
+
+    public init(top: CGFloat, leading: CGFloat, bottom: CGFloat, trailing: CGFloat) {
+        self.top = top
+        self.leading = leading
+        self.bottom = bottom
+        self.trailing = trailing
+    }
+
+    public init() {
+        self.init(top: 0, leading: 0, bottom: 0, trailing: 0)
+    }
+}
+
+public enum Alignment: Equatable, Sendable {
+    case center, leading, trailing, top, topLeading, topTrailing, bottom, bottomLeading, bottomTrailing
+}
+public enum HorizontalAlignment: Equatable, Sendable { case leading, center, trailing }
+public enum VerticalAlignment: Equatable, Sendable { case top, center, bottom, firstTextBaseline }
 
 public struct HStack<Content: View>: View {
     let alignment: VerticalAlignment
@@ -450,11 +573,42 @@ public struct Spacer: View {
     public var body: Never { fatalError("Spacer is rendered by the host") }
 }
 
-public enum HierarchicalShapeStyle { case primary, secondary }
+public struct HierarchicalShapeStyle: Equatable, Sendable, ShapeStyle {
+    enum Level: Equatable, Sendable { case primary, secondary, tertiary }
+    let level: Level
 
-public struct Font {
+    init(_ level: Level) {
+        self.level = level
+    }
+}
+
+public struct Font: Equatable, Sendable {
     public typealias Weight = NSFont.Weight
-    public enum Design { case `default`, rounded, monospaced, serif }
+    public enum Design: Equatable, Sendable { case `default`, rounded, monospaced, serif }
+    public enum TextStyle: Equatable, Sendable {
+        case largeTitle, title, title2, title3, headline, subheadline, body, callout, footnote, caption, caption2
+
+        var pointSize: CGFloat {
+            switch self {
+            case .largeTitle: return 26
+            case .title: return 22
+            case .title2: return 17
+            case .title3: return 15
+            case .headline: return 13
+            case .subheadline: return 11
+            case .body: return 13
+            case .callout: return 12
+            case .footnote: return 10
+            case .caption: return 10
+            case .caption2: return 10
+            }
+        }
+
+        var defaultWeight: Weight {
+            self == .headline ? .semibold : .regular
+        }
+    }
+
     let pointSize: CGFloat
     var weight: Weight = .regular
     var design: Design = .default
@@ -467,13 +621,44 @@ public struct Font {
         }
     }
 
+    public func weight(_ weight: Weight) -> Font {
+        Font(pointSize: pointSize, weight: weight, design: design)
+    }
+
+    public func bold() -> Font {
+        weight(.bold)
+    }
+
+    public func italic() -> Font {
+        self
+    }
+
+    public func monospaced() -> Font {
+        Font(pointSize: pointSize, weight: weight, design: .monospaced)
+    }
+
     public func monospacedDigit() -> Font {
         Font(pointSize: pointSize, weight: weight, design: .monospaced)
     }
 
+    public static let largeTitle = Font(pointSize: 26)
+    public static let title = Font(pointSize: 22)
+    public static let title2 = Font(pointSize: 17)
+    public static let title3 = Font(pointSize: 15)
     public static let headline = Font(pointSize: 13, weight: .semibold)
+    public static let subheadline = Font(pointSize: 11)
+    public static let body = Font(pointSize: 13)
+    public static let callout = Font(pointSize: 12)
+    public static let footnote = Font(pointSize: 10)
+    public static let caption = Font(pointSize: 10)
+    public static let caption2 = Font(pointSize: 10)
+
     public static func system(size: CGFloat, weight: Weight = .regular, design: Design = .default) -> Font {
         Font(pointSize: size, weight: weight, design: design)
+    }
+
+    public static func system(_ style: TextStyle, design: Design? = nil, weight: Weight? = nil) -> Font {
+        Font(pointSize: style.pointSize, weight: weight ?? style.defaultWeight, design: design ?? .default)
     }
 }
 
@@ -493,7 +678,7 @@ public struct Text: View {
     var string: String
     var nativeFont: NSFont?
     var foreground: HierarchicalShapeStyle?
-    var foregroundColor: NSColor?
+    var textForegroundColor: NSColor?
     var wraps = false
     var alignment = NSTextAlignment.left
     var paragraph: HostedParagraphStyle?
@@ -503,29 +688,55 @@ public struct Text: View {
     var struckThrough: Bool?
     var tracking: CGFloat?
     var truncation: TruncationMode?
+    var monospacedDigits = false
     var fragments: [Text]?
 
     public init(_ string: String) { self.string = string }
+    public init(verbatim content: String) { self.string = content }
+    public init(_ attributedContent: AttributedString) { self.string = String(attributedContent.characters) }
 
     public var body: Never { fatalError("Text is rendered by its host") }
 
     public func foregroundStyle(_ style: HierarchicalShapeStyle) -> Text {
         var result = self
         result.foreground = style
-        result.foregroundColor = nil
+        result.textForegroundColor = nil
         return result
     }
 
     @_disfavoredOverload
     public func foregroundStyle(_ color: Color) -> Text {
         var result = self
-        result.foregroundColor = color.native
+        result.textForegroundColor = color.native
         result.foreground = nil
+        return result
+    }
+
+    public func foregroundColor(_ color: Color?) -> Text {
+        var result = self
+        result.textForegroundColor = color?.native
+        if color != nil { result.foreground = nil }
         return result
     }
 
     public func bold() -> Text {
         fontWeight(.bold)
+    }
+
+    public func italic() -> Text {
+        self
+    }
+
+    public func monospacedDigit() -> Text {
+        var result = self
+        result.monospacedDigits = true
+        return result
+    }
+
+    public func underline(_ isActive: Bool = true, color: Color? = nil) -> Text {
+        var result = self
+        result.underlined = isActive
+        return result
     }
 
     public func fontWeight(_ weight: Font.Weight?) -> Text {
@@ -559,11 +770,13 @@ public struct Text: View {
         return fragments.map { piece in
             var fragment = piece
             fragment.nativeFont = nativeFont ?? piece.nativeFont
-            fragment.foregroundColor = foregroundColor ?? piece.foregroundColor
+            fragment.textForegroundColor = textForegroundColor ?? piece.textForegroundColor
             fragment.foreground = foreground ?? piece.foreground
             fragment.weight = weight ?? piece.weight
             fragment.tracking = tracking ?? piece.tracking
+            fragment.underlined = underlined || piece.underlined
             fragment.struckThrough = struckThrough ?? piece.struckThrough
+            fragment.monospacedDigits = monospacedDigits || piece.monospacedDigits
             return fragment
         }
     }
@@ -594,8 +807,88 @@ public enum TextAlignment {
     }
 }
 
-public struct PlainButtonStyle {
-    public static var plain: Self { Self() }
+public struct ButtonStyleConfiguration {
+    public struct Label: View {
+        let content: AnyView
+        public var body: some View { content }
+    }
+
+    public let role: ButtonRole?
+    public let label: Label
+    public let isPressed: Bool
+}
+
+@preconcurrency @MainActor
+public protocol ButtonStyle {
+    associatedtype Body: View
+    typealias Configuration = ButtonStyleConfiguration
+    @ViewBuilder func makeBody(configuration: Configuration) -> Body
+}
+
+private struct StyledButtonBody<Style: ButtonStyle>: View, HostedView {
+    let style: Style
+    let configuration: ButtonStyleConfiguration
+
+    var body: Never { fatalError("StyledButtonBody is rendered by the host") }
+
+    func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        identity.bindProperties(of: style)
+        return style.makeBody(configuration: configuration).hostedPresentation(at: identity.child())
+    }
+}
+
+public struct PlainButtonStyle: ButtonStyle {
+    public init() {}
+    public func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
+public struct LinkButtonStyle: ButtonStyle {
+    public init() {}
+    public func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
+public struct BorderlessButtonStyle: ButtonStyle {
+    public init() {}
+    public func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
+public struct BorderedButtonStyle: ButtonStyle {
+    public init() {}
+    public func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
+public struct BorderedProminentButtonStyle: ButtonStyle {
+    public init() {}
+    public func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
+public struct DefaultButtonStyle: ButtonStyle {
+    public init() {}
+    public func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
+public extension ButtonStyle where Self == PlainButtonStyle {
+    static var plain: PlainButtonStyle { PlainButtonStyle() }
+}
+
+public extension ButtonStyle where Self == LinkButtonStyle {
+    static var link: LinkButtonStyle { LinkButtonStyle() }
+}
+
+public extension ButtonStyle where Self == BorderlessButtonStyle {
+    static var borderless: BorderlessButtonStyle { BorderlessButtonStyle() }
+}
+
+public extension ButtonStyle where Self == BorderedButtonStyle {
+    static var bordered: BorderedButtonStyle { BorderedButtonStyle() }
+}
+
+public extension ButtonStyle where Self == BorderedProminentButtonStyle {
+    static var borderedProminent: BorderedProminentButtonStyle { BorderedProminentButtonStyle() }
+}
+
+public extension ButtonStyle where Self == DefaultButtonStyle {
+    static var automatic: DefaultButtonStyle { DefaultButtonStyle() }
 }
 
 public struct TextField: View {
@@ -637,8 +930,61 @@ public extension TextField {
     }
 }
 
-public enum ButtonRole { case cancel, destructive }
-public enum KeyboardShortcut { case defaultAction, cancelAction }
+public enum ButtonRole: Equatable, Sendable { case cancel, destructive }
+
+public struct KeyEquivalent: Equatable, Hashable, Sendable, ExpressibleByExtendedGraphemeClusterLiteral {
+    public var character: Character
+
+    public init(_ character: Character) {
+        self.character = character
+    }
+
+    public init(extendedGraphemeClusterLiteral value: Character) {
+        self.character = value
+    }
+
+    public static let upArrow = KeyEquivalent("\u{F700}")
+    public static let downArrow = KeyEquivalent("\u{F701}")
+    public static let leftArrow = KeyEquivalent("\u{F702}")
+    public static let rightArrow = KeyEquivalent("\u{F703}")
+    public static let clear = KeyEquivalent("\u{F739}")
+    public static let delete = KeyEquivalent("\u{007F}")
+    public static let deleteForward = KeyEquivalent("\u{F728}")
+    public static let end = KeyEquivalent("\u{F72B}")
+    public static let escape = KeyEquivalent("\u{001B}")
+    public static let home = KeyEquivalent("\u{F729}")
+    public static let pageDown = KeyEquivalent("\u{F72D}")
+    public static let pageUp = KeyEquivalent("\u{F72C}")
+    public static let `return` = KeyEquivalent("\r")
+    public static let space = KeyEquivalent(" ")
+    public static let tab = KeyEquivalent("\t")
+}
+
+public struct EventModifiers: OptionSet, Hashable, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+    public static let capsLock = Self(rawValue: 1 << 0)
+    public static let shift = Self(rawValue: 1 << 1)
+    public static let control = Self(rawValue: 1 << 2)
+    public static let option = Self(rawValue: 1 << 3)
+    public static let command = Self(rawValue: 1 << 4)
+    public static let numericPad = Self(rawValue: 1 << 5)
+    public static let function = Self(rawValue: 1 << 6)
+    public static let all: Self = [.capsLock, .shift, .control, .option, .command, .numericPad, .function]
+}
+
+public struct KeyboardShortcut: Equatable, Hashable, Sendable {
+    public let key: KeyEquivalent
+    public let modifiers: EventModifiers
+
+    public init(_ key: KeyEquivalent, modifiers: EventModifiers = .command) {
+        self.key = key
+        self.modifiers = modifiers
+    }
+
+    public static let defaultAction = KeyboardShortcut(.return, modifiers: [])
+    public static let cancelAction = KeyboardShortcut(.escape, modifiers: [])
+}
 
 @dynamicMemberLookup
 @propertyWrapper
@@ -724,10 +1070,12 @@ public extension ForEach where Data == Range<Int>, ID == Int {
 }
 
 public struct Button<Label: View>: View {
+    let role: ButtonRole?
     let label: Label
     let action: () -> Void
 
     public init(role: ButtonRole? = nil, action: @escaping () -> Void, @ViewBuilder label: () -> Label) {
+        self.role = role
         self.label = label()
         self.action = action
     }
@@ -737,6 +1085,7 @@ public struct Button<Label: View>: View {
 
 public extension Button where Label == Text {
     init(_ title: String, role: ButtonRole? = nil, action: @escaping () -> Void) {
+        self.role = role
         label = Text(title)
         self.action = action
     }
@@ -757,6 +1106,8 @@ final class HostingStateContext {
     private var current: [Key: Any] = [:]
     private var visibleAppearances: Set<[HostedPosition]> = []
     private var appearances: [([HostedPosition], () -> Void)] = []
+    private var visibleDisappearances: [[HostedPosition]: () -> Void] = [:]
+    private var disappearances: [[HostedPosition]: () -> Void] = [:]
     private var changes: [() -> Void] = []
     private let animationLock = NSLock()
     private var pendingAnimationTransaction: HostedAnimationTransaction?
@@ -809,15 +1160,26 @@ final class HostingStateContext {
         appearances.append((path, action))
     }
 
+    func onDisappear(at path: [HostedPosition], _ action: @escaping () -> Void) {
+        disappearances[path] = action
+    }
+
     func updateVisibility(_ attached: Bool) {
         let next = attached ? Set(appearances.map { $0.0 }) : []
         let appearing = attached ? appearances.filter { !visibleAppearances.contains($0.0) } : []
         visibleAppearances = next
+
+        let nextDisappear = attached ? disappearances : [:]
+        let disappearing = visibleDisappearances.filter { nextDisappear[$0.key] == nil }.map(\.value)
+        visibleDisappearances = nextDisappear
+
         for (_, action) in appearing { action() }
+        for action in disappearing { action() }
     }
 
     func beginUpdate() {
         appearances.removeAll(keepingCapacity: true)
+        disappearances.removeAll(keepingCapacity: true)
         sheets.removeAll(keepingCapacity: true)
         notifications.removeAll(keepingCapacity: true)
     }
@@ -862,6 +1224,8 @@ struct HostedIdentity {
     var textTruncation: Text.TruncationMode?
     var animationTransaction: HostedAnimationTransaction?
     var submit: (() -> Void)?
+    var buttonStyle: (@MainActor (ButtonStyleConfiguration) -> AnyView)?
+    var labelsHidden = false
 
     func bindProperties<T>(of value: T) {
         let view = ObjectIdentifier(T.self)
@@ -1089,6 +1453,12 @@ extension EmptyView: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? { nil }
 }
 
+extension Optional: HostedView where Wrapped: View {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        self?.hostedPresentation(at: identity.child())
+    }
+}
+
 extension ViewList: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         var children: [HostedChild] = []
@@ -1216,7 +1586,9 @@ extension AngularGradientPaint: HostedView {
 
 extension ShapePaint: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
-        HostedPresentation(content: .shape(HostedShape(path: { shape.path(in: $0.insetBy(dx: inset, dy: inset)) }, color: fill.native, strokeStyle: strokeStyle)))
+        let color = fill?.native ?? identity.foregroundColor ??
+            (identity.foreground == .secondary ? .secondaryLabelColor : .labelColor)
+        return HostedPresentation(content: .shape(HostedShape(path: { shape.path(in: $0.insetBy(dx: inset, dy: inset)) }, color: color, strokeStyle: strokeStyle)))
     }
 }
 
@@ -1324,7 +1696,7 @@ extension Image: HostedView {
         guard image != nil else { return nil }
         var copy = self
         copy.foreground = foreground ?? identity.foreground
-        copy.foregroundColor = foreground == nil ? identity.foregroundColor : nil
+        copy.imageForegroundColor = foreground == nil ? identity.foregroundColor : nil
         return HostedPresentation(content: .image(copy))
     }
 }
@@ -1333,11 +1705,11 @@ extension Text: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         var copy = self
         copy.foreground = foreground ?? identity.foreground
-        copy.foregroundColor = foregroundColor ?? (foreground == nil ? identity.foregroundColor : nil)
+        copy.textForegroundColor = textForegroundColor ?? (foreground == nil ? identity.foregroundColor : nil)
         copy.nativeFont = nativeFont ?? identity.font?.native
         copy.paragraph = identity.paragraph
         copy.selectable = identity.textSelectable
-        copy.underlined = identity.textUnderlined
+        copy.underlined = underlined || identity.textUnderlined
         copy.truncation = identity.textTruncation
         return HostedPresentation(content: .text(copy))
     }
@@ -1578,7 +1950,16 @@ extension TextField: HostedView {
 
 extension Button: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
-        guard var presentation = label.hostedPresentation(at: identity.child()) else { return nil }
+        let basePresentation: HostedPresentation?
+        if let customStyle = identity.buttonStyle {
+            var inner = identity.child()
+            inner.buttonStyle = nil
+            let styled = customStyle(ButtonStyleConfiguration(role: role, label: .init(content: AnyView(label)), isPressed: false))
+            basePresentation = styled.hostedPresentation(at: inner)
+        } else {
+            basePresentation = label.hostedPresentation(at: identity.child())
+        }
+        guard var presentation = basePresentation else { return nil }
         let rendered = HostedButtonLabel(presentation)
         if case .content = rendered {
             return HostedPresentation(content: .button(.content(presentation), checked: nil, action: action),
@@ -1656,12 +2037,23 @@ extension ModifiedView: HostedView {
         case .foregroundColor(let color):
             child.foregroundColor = color.native
             child.foreground = nil
+        case .buttonStyle(_, let custom):
+            child.buttonStyle = custom
+        case .labelsHidden:
+            child.labelsHidden = true
+        case .transaction(let transform):
+            var tx = Transaction(animation: child.animationTransaction?.animation)
+            transform(&tx)
+            if tx.disablesAnimations { child.animationTransaction = HostedAnimationTransaction(animation: nil) }
         default:
             break
         }
         guard let presentation = content.hostedPresentation(at: child) else { return nil }
         if case .onAppear(let action) = modifier {
             identity.state?.onAppear(at: identity.path + presentation.structuralPath, action)
+        }
+        if case .onDisappear(let action) = modifier {
+            identity.state?.onDisappear(at: identity.path + presentation.structuralPath, action)
         }
         return presentation.mapGroupMembers { member, _ in
             var presentation = member
@@ -1693,6 +2085,11 @@ extension ModifiedView: HostedView {
                 if edges.contains(.leading) { presentation.padding.left += length; presentation.width? += length }
                 if edges.contains(.bottom) { presentation.padding.bottom += length; presentation.height? += length }
                 if edges.contains(.trailing) { presentation.padding.right += length; presentation.width? += length }
+            case .paddingInsets(let insets):
+                presentation.padding.top += insets.top; presentation.height? += insets.top
+                presentation.padding.left += insets.leading; presentation.width? += insets.leading
+                presentation.padding.bottom += insets.bottom; presentation.height? += insets.bottom
+                presentation.padding.right += insets.trailing; presentation.width? += insets.trailing
             case .fixedSize(let horizontal, let vertical):
                 if case .text(var text) = presentation.content {
                     text.wraps = !horizontal && vertical
@@ -1700,7 +2097,7 @@ extension ModifiedView: HostedView {
                 }
             case .keyboardShortcut(let shortcut):
                 presentation.shortcut = shortcut
-            case .onAppear, .environment, .environmentValue, .scrollIndicators:
+            case .onAppear, .onDisappear, .transaction, .environment, .environmentValue, .scrollIndicators, .labelsHidden, .noop:
                 break
             case .onHover(let action):
                 presentation.hover = action
@@ -1728,8 +2125,8 @@ extension ModifiedView: HostedView {
                 presentation.scale *= scale
             case .controlSize(let size):
                 presentation.controlSize = size
-            case .plainButton:
-                presentation.borderless = true
+            case .buttonStyle(let borderless, _):
+                if borderless { presentation.borderless = true }
             case .menuStyle(let style):
                 if style == .borderlessButton { presentation.borderless = true }
             case .menuIndicator(let visibility):

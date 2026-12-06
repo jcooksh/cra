@@ -1,10 +1,37 @@
 import Foundation
 import WinHost
 
+public enum NSAccessibilityPriorityLevel: Int, Sendable {
+    case low = 10
+    case medium = 50
+    case high = 90
+}
+
+public final class NSAccessibilityCustomAction: NSObject {
+    public var name: String
+    public var handler: (() -> Bool)?
+    public weak var target: AnyObject?
+    public var selector: Selector?
+
+    public init(name: String, handler: (() -> Bool)?) {
+        self.name = name
+        self.handler = handler
+        super.init()
+    }
+
+    public init(name: String, target: AnyObject?, selector: Selector?) {
+        self.name = name
+        self.target = target
+        self.selector = selector
+        super.init()
+    }
+}
+
 public enum NSAccessibility {
-    public enum Role: String {
+    public enum Role: String, Sendable {
         case group, button, checkBox, popUpButton, staticText, textField, image, link, row, scrollArea, toolbar, progressIndicator
-        case menu, menuItem
+        case menu, menuItem, slider, window, sheet, dialog, table, outline, cell, tabGroup, radioButton, radioGroup
+        case splitGroup, splitter, list, menuBar, menuBarItem, unknown
 
         var native: CraAXRole {
             switch self {
@@ -22,6 +49,7 @@ public enum NSAccessibility {
             case .scrollArea: CraAXScrollArea
             case .toolbar: CraAXToolbar
             case .progressIndicator: CraAXProgressIndicator
+            default: CraAXGroup
             }
         }
 
@@ -32,6 +60,96 @@ public enum NSAccessibility {
             }
         }
     }
+
+    public struct Subrole: RawRepresentable, Equatable, Hashable, Sendable {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public init(_ rawValue: String) { self.rawValue = rawValue }
+        public static let standardWindow = Self("AXStandardWindow")
+        public static let dialog = Self("AXDialog")
+        public static let systemDialog = Self("AXSystemDialog")
+        public static let floatingWindow = Self("AXFloatingWindow")
+        public static let systemFloatingWindow = Self("AXSystemFloatingWindow")
+        public static let unknown = Self("AXUnknown")
+        public static let closeButton = Self("AXCloseButton")
+        public static let minimizeButton = Self("AXMinimizeButton")
+        public static let zoomButton = Self("AXZoomButton")
+        public static let fullScreenButton = Self("AXFullScreenButton")
+        public static let tab = Self("AXTabButton")
+        public static let textAttachment = Self("AXTextAttachment")
+    }
+
+    public struct Attribute: RawRepresentable, Equatable, Hashable, Sendable {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public init(_ rawValue: String) { self.rawValue = rawValue }
+        public static let role = Self("AXRole")
+        public static let subrole = Self("AXSubrole")
+        public static let roleDescription = Self("AXRoleDescription")
+        public static let title = Self("AXTitle")
+        public static let description = Self("AXDescription")
+        public static let value = Self("AXValue")
+        public static let help = Self("AXHelp")
+        public static let children = Self("AXChildren")
+        public static let identifier = Self("AXIdentifier")
+    }
+
+    public struct Notification: RawRepresentable, Equatable, Hashable, Sendable {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public init(_ rawValue: String) { self.rawValue = rawValue }
+        public static let announcementRequested = Self("AXAnnouncementRequested")
+        public static let valueChanged = Self("AXValueChanged")
+        public static let focusedUIElementChanged = Self("AXFocusedUIElementChanged")
+        public static let layoutChanged = Self("AXLayoutChanged")
+        public static let uiElementDestroyed = Self("AXUIElementDestroyed")
+        public static let titleChanged = Self("AXTitleChanged")
+    }
+
+    public struct NotificationUserInfoKey: RawRepresentable, Equatable, Hashable, Sendable {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public init(_ rawValue: String) { self.rawValue = rawValue }
+        public static let announcement = Self("AXAnnouncementKey")
+        public static let priority = Self("AXPriorityKey")
+    }
+
+    public static func post(element: Any, notification: Notification,
+                            userInfo: [NotificationUserInfoKey: Any]? = nil) {}
+}
+
+@MainActor
+public protocol NSAccessibilityProtocol: AnyObject {
+    func isAccessibilityElement() -> Bool
+    func accessibilityRole() -> NSAccessibility.Role?
+    func accessibilitySubrole() -> NSAccessibility.Subrole?
+    func accessibilityRoleDescription() -> String?
+    func accessibilityTitle() -> String?
+    func accessibilityLabel() -> String?
+    func accessibilityHelp() -> String?
+    func accessibilityValue() -> Any?
+    func accessibilityIdentifier() -> String
+    func accessibilityChildren() -> [Any]?
+    func accessibilityCustomActions() -> [NSAccessibilityCustomAction]?
+    func isAccessibilityEnabled() -> Bool
+    func isAccessibilitySelected() -> Bool
+    func isAccessibilityExpanded() -> Bool
+    func setAccessibilityElement(_ value: Bool)
+    func setAccessibilityRole(_ role: NSAccessibility.Role?)
+    func setAccessibilitySubrole(_ subrole: NSAccessibility.Subrole?)
+    func setAccessibilityRoleDescription(_ description: String?)
+    func setAccessibilityTitle(_ title: String?)
+    func setAccessibilityLabel(_ label: String?)
+    func setAccessibilityHelp(_ help: String?)
+    func setAccessibilityValue(_ value: Any?)
+    func setAccessibilityIdentifier(_ identifier: String?)
+    func setAccessibilityChildren(_ children: [Any]?)
+    func setAccessibilityCustomActions(_ actions: [NSAccessibilityCustomAction]?)
+    func setAccessibilityEnabled(_ enabled: Bool)
+    func setAccessibilitySelected(_ selected: Bool)
+    func setAccessibilityExpanded(_ expanded: Bool)
+    func accessibilityPerformPress() -> Bool
+    func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any?
 }
 
 @MainActor

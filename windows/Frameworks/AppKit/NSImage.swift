@@ -5,12 +5,21 @@ import CraDrawing
 #endif
 
 /// An image backed by decoded bitmap pixels, a drawing closure, or a supported system glyph.
-public final class NSImage: NSCopying {
+public final class NSImage: NSCopying, Equatable {
+    public enum ResizingMode: Int, Sendable {
+        case tile = 0
+        case stretch = 1
+    }
+
+    public static func == (lhs: NSImage, rhs: NSImage) -> Bool { lhs === rhs }
+
     public let sourceURL: URL?
     public let systemSymbolName: String?
     public var accessibilityDescription: String?
     public var isTemplate = false
     public var size: NSSize
+    public var capInsets: NSEdgeInsets = NSEdgeInsetsZero
+    public var resizingMode: ResizingMode = .stretch
 
     private init(copying source: NSImage) {
         sourceURL = source.sourceURL
@@ -18,6 +27,8 @@ public final class NSImage: NSCopying {
         accessibilityDescription = source.accessibilityDescription
         isTemplate = source.isTemplate
         size = source.size
+        capInsets = source.capInsets
+        resizingMode = source.resizingMode
         symbolStroke = source.symbolStroke
         symbolColors = source.symbolColors
         #if os(Windows)
@@ -42,6 +53,10 @@ public final class NSImage: NSCopying {
     private var addedRepresentations: [NSBitmapImageRep] = []
     private var drawing: ((NSRect) -> Bool)?
     private var drawingIsFlipped = false
+
+    public convenience init() {
+        self.init(size: .zero)
+    }
 
     public init(size: NSSize) {
         self.size = size
@@ -220,6 +235,22 @@ public final class NSImage: NSCopying {
     }
 
     public func draw(in rect: NSRect) { draw(in: rect, tint: nil) }
+
+    public func draw(in dstSpacePortionRect: NSRect, from srcSpacePortionRect: NSRect,
+                     operation op: NSCompositingOperation, fraction requestedAlpha: CGFloat,
+                     respectFlipped respectContextIsFlipped: Bool = false,
+                     hints: [NSImageHintKey: Any]? = nil) {
+        guard let graphics = NSGraphicsContext.current, !dstSpacePortionRect.isEmpty else { return }
+        let cg = graphics.cgContext
+        cg.saveGState()
+        defer { cg.restoreGState() }
+        if requestedAlpha < 1 { cg.setAlpha(max(0, min(1, requestedAlpha))) }
+        if respectContextIsFlipped && graphics.isFlipped {
+            cg.translateBy(x: 0, y: dstSpacePortionRect.minY + dstSpacePortionRect.maxY)
+            cg.scaleBy(x: 1, y: -1)
+        }
+        draw(in: dstSpacePortionRect, tint: nil)
+    }
 
     func draw(in rect: NSRect, tint: NSColor?) {
         guard let context = NSGraphicsContext.current?.cgContext, !rect.isEmpty else { return }

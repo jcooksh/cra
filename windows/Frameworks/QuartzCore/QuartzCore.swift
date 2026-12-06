@@ -1,5 +1,9 @@
 // AppKit's Windows views already use these layers and their HWND display timer.
+@_exported import Foundation
+@_exported import CoreGraphics
 @_exported import class AppKit.CALayer
+@_exported import protocol AppKit.CALayerDelegate
+@_exported import protocol AppKit.CAAction
 @_exported import struct AppKit.CACornerMask
 @_exported import class AppKit.CADisplayLink
 @_exported import func AppKit.CACurrentMediaTime
@@ -13,7 +17,11 @@
 @_exported import enum AppKit.CAMediaTimingFillMode
 @_exported import class AppKit.CABasicAnimation
 @_exported import class AppKit.CAKeyframeAnimation
+@_exported import class AppKit.CATransition
+@_exported import struct AppKit.CATransitionType
+@_exported import struct AppKit.CATransitionSubtype
 @_exported import enum AppKit.CALayerContentsGravity
+@_exported import class AppKit.CAShapeLayer
 @_exported import class AppKit.CAGradientLayer
 @_exported import enum AppKit.CAGradientLayerType
 @_exported import class AppKit.CASpringAnimation
@@ -34,3 +42,7 @@
 @_exported import class AppKit.CATextLayer
 @_exported import enum AppKit.CATextLayerAlignmentMode
 @_exported import enum AppKit.CATextLayerTruncationMode
+@_exported import class AppKit.CAEmitterLayer
+@_exported import struct AppKit.CAEmitterLayerEmitterShape
+@_exported import struct AppKit.CAEmitterLayerEmitterMode
+@_exported import class AppKit.CAEmitterCell

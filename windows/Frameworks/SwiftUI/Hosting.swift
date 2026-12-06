@@ -55,15 +55,29 @@ private final class HostingButton: NSButton, HostingMountContainer {
     }
 
     @MainActor override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard isEnabled, !event.isARepeat, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
-        else { return false }
-        switch (shortcut, event.keyCode) {
-        case (.defaultAction, 36), (.defaultAction, 76), (.cancelAction, 53):
+        guard isEnabled, !event.isARepeat, let shortcut else { return false }
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if flags.isEmpty {
+            if shortcut == .defaultAction && (event.keyCode == 36 || event.keyCode == 76) {
+                performClick(self)
+                return true
+            }
+            if shortcut == .cancelAction && event.keyCode == 53 {
+                performClick(self)
+                return true
+            }
+        }
+        var expected: NSEvent.ModifierFlags = []
+        if shortcut.modifiers.contains(.command) { expected.insert(.command) }
+        if shortcut.modifiers.contains(.control) { expected.insert(.control) }
+        if shortcut.modifiers.contains(.option) { expected.insert(.option) }
+        if shortcut.modifiers.contains(.shift) { expected.insert(.shift) }
+        if flags == expected, let chars = event.charactersIgnoringModifiers?.lowercased(),
+           chars == String(shortcut.key.character).lowercased() {
             performClick(self)
             return true
-        default:
-            return false
         }
+        return false
     }
 }
 
@@ -77,12 +91,12 @@ private extension Text {
     func nativeAttributedLabel() -> NSAttributedString? {
         guard fragments != nil || underlined || struckThrough == true || tracking != nil || nativeFont?.usesSerif == true else { return nil }
         let value = NSMutableAttributedString(string: "")
-        let color = foregroundColor ?? (foreground == .secondary ? NSColor.secondaryLabelColor : .labelColor)
+        let color = textForegroundColor ?? (foreground == .secondary ? NSColor.secondaryLabelColor : .labelColor)
         for fragment in flattenedFragments {
             let font = fragment.nativeLabelFont(fallback: nativeFont, weight: weight) ?? .systemFont(ofSize: 13)
-            let ink = fragment.foregroundColor ?? fragment.foreground.map { $0 == .secondary ? NSColor.secondaryLabelColor : .labelColor } ?? color
+            let ink = fragment.textForegroundColor ?? fragment.foreground.map { $0 == .secondary ? NSColor.secondaryLabelColor : .labelColor } ?? color
             var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
-            if underlined { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            if underlined || fragment.underlined { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
             if fragment.struckThrough == true { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if let spacing = fragment.tracking { attributes[.kern] = NSNumber(value: spacing) }
             value.append(NSAttributedString(string: fragment.string, attributes: attributes))
@@ -252,6 +266,7 @@ private final class HostingShapeView: NSView {
                 context.addPath(strokePath)
                 context.setLineWidth(lineWidth)
                 context.setLineCap(stroke.lineCap)
+                context.setLineJoin(stroke.lineJoin)
                 context.setStrokeColor(color.cgColor)
                 context.strokePath()
                 context.restoreGState()
@@ -496,7 +511,7 @@ private final class HostedMount {
                 switch description.alignment {
                 case .leading, .trailing: frame.origin.y += remaining / 2
                 case .top, .topLeading, .topTrailing: frame.origin.y += remaining
-                case .center, .bottom, .bottomTrailing: break
+                case .center, .bottom, .bottomLeading, .bottomTrailing: break
                 }
                 frame.size.height = height
             }
@@ -563,7 +578,7 @@ private final class HostedMount {
         case .image(let image):
             let view = self.view as? HostingImageView ?? HostingImageView()
             view.image = image.image
-            view.contentTintColor = image.foregroundColor ?? (image.foreground == .secondary ? .secondaryLabelColor : nil)
+            view.contentTintColor = image.imageForegroundColor ?? (image.foreground == .secondary ? .secondaryLabelColor : nil)
             switch image.aspectMode {
             case .fit: view.imageScaling = .scaleProportionallyUpOrDown
             case .fill: view.imageScaling = .scaleProportionallyToFill
@@ -584,7 +599,7 @@ private final class HostedMount {
                 view.stringValue = text.string
             }
             view.font = text.nativeLabelFont()
-            view.textColor = text.foregroundColor ?? (text.foreground == .secondary ? .secondaryLabelColor : nil)
+            view.textColor = text.textForegroundColor ?? (text.foreground == .secondary ? .secondaryLabelColor : nil)
             view.wraps = text.wraps
             view.hostedParagraph = text.paragraph.map { ($0.lineLimit, $0.lineSpacing) }
             view.alignment = text.alignment
@@ -604,7 +619,7 @@ private final class HostedMount {
             view.textColor = field.foregroundColor
             if view.isEditable == isDisabled { view.isEditable = !isDisabled }
             view.stringValue = value
-            if let prompt = field.prompt, let color = prompt.foregroundColor {
+            if let prompt = field.prompt, let color = prompt.textForegroundColor {
                 let attributed = NSAttributedString(string: prompt.string, attributes: [.foregroundColor: color])
                 if view.placeholderAttributedString?.isEqual(to: attributed) != true {
                     view.placeholderAttributedString = attributed
@@ -717,16 +732,18 @@ private final class HostedMount {
         } else {
             view?.hostedContextMenu = nil
         }
-        view?.setAccessibilityLabel(description?.label)
-        view?.setAccessibilityValue(description?.accessibilityValue)
-        view?.setAccessibilitySelected(description?.accessibilityTraits.contains(.isSelected) == true)
-        view?.accessibilityHiddenFromTree = description?.accessibilityHidden == true
-        switch description?.content {
-        case .picker, .menu: view?.setAccessibilityRole(.popUpButton)
-        case _ where description?.accessibilityTraits.contains(.isButton) == true: view?.setAccessibilityRole(.button)
-        case _ where description?.accessibilityChildren == .combine: view?.setAccessibilityRole(.group)
-        default: view?.setAccessibilityRole(nil)
+        MainActor.assumeIsolated {
+            view?.setAccessibilityLabel(description?.label)
+            view?.setAccessibilityValue(description?.accessibilityValue)
+            view?.setAccessibilitySelected(description?.accessibilityTraits.contains(.isSelected) == true)
+            switch description?.content {
+            case .picker, .menu: view?.setAccessibilityRole(.popUpButton)
+            case _ where description?.accessibilityTraits.contains(.isButton) == true: view?.setAccessibilityRole(.button)
+            case _ where description?.accessibilityChildren == .combine: view?.setAccessibilityRole(.group)
+            default: view?.setAccessibilityRole(nil)
+            }
         }
+        view?.accessibilityHiddenFromTree = description?.accessibilityHidden == true
         view?.combinesAccessibilityChildren = description?.accessibilityChildren == .combine
         if let activate = description?.accessibilityAction, !isDisabled {
             view?.accessibilityActivation = { MainActor.assumeIsolated { activate() } }
@@ -774,14 +791,14 @@ private final class HostedMount {
             view.image = nil
             view.imagePosition = .noImage
             view.font = text.nativeLabelFont()
-            view.contentTintColor = text.foregroundColor ?? (text.foreground == .secondary ? .secondaryLabelColor : nil)
+            view.contentTintColor = text.textForegroundColor ?? (text.foreground == .secondary ? .secondaryLabelColor : nil)
         case .image(let image):
             view.setLabel(nil, disabled: disabled)
             view.title = description?.label ?? image.image?.accessibilityDescription ?? ""
             view.image = image.image
             view.imagePosition = .imageOnly
             view.font = nil
-            view.contentTintColor = image.foregroundColor ?? (image.foreground == .secondary ? .secondaryLabelColor : nil)
+            view.contentTintColor = image.imageForegroundColor ?? (image.foreground == .secondary ? .secondaryLabelColor : nil)
         case .content(let label):
             view.setLabel(label, disabled: disabled)
             view.title = description?.label ?? ""
@@ -966,12 +983,12 @@ private final class HostingOverlayView: NSView, HostingMountContainer {
         let x: CGFloat
         let y: CGFloat
         switch alignment {
-        case .leading, .topLeading: x = bounds.minX
+        case .leading, .topLeading, .bottomLeading: x = bounds.minX
         case .trailing, .bottomTrailing, .topTrailing: x = bounds.maxX - width
         default: x = bounds.midX - width / 2
         }
         switch alignment {
-        case .bottom, .bottomTrailing: y = bounds.minY
+        case .bottom, .bottomLeading, .bottomTrailing: y = bounds.minY
         case .top, .topLeading, .topTrailing: y = bounds.maxY - height
         default: y = bounds.midY - height / 2
         }
@@ -1269,13 +1286,13 @@ private final class HostingStackView: NSView, HostingMountContainer {
                 let height = child.expands(horizontal: false) ? bounds.height : ideal.height
                 let x: CGFloat
                 switch alignment {
-                case .leading, .topLeading: x = bounds.minX
+                case .leading, .topLeading, .bottomLeading: x = bounds.minX
                 case .trailing, .bottomTrailing, .topTrailing: x = bounds.maxX - width
                 default: x = bounds.midX - width / 2
                 }
                 let y: CGFloat
                 switch alignment {
-                case .bottom, .bottomTrailing: y = bounds.minY
+                case .bottom, .bottomLeading, .bottomTrailing: y = bounds.minY
                 case .top, .topLeading, .topTrailing: y = bounds.maxY - height
                 case .center, .leading, .trailing: y = bounds.midY - height / 2
                 }
@@ -1364,14 +1381,14 @@ private final class HostingStackView: NSView, HostingMountContainer {
             let alignment = grid.columns[column].alignment ?? .center
             let x: CGFloat
             switch alignment {
-            case .leading, .topLeading: x = left
+            case .leading, .topLeading, .bottomLeading: x = left
             case .trailing, .topTrailing, .bottomTrailing: x = left + track - width
             default: x = left + (track - width) / 2
             }
             let y: CGFloat
             switch alignment {
             case .top, .topLeading, .topTrailing: y = top - height
-            case .bottom, .bottomTrailing: y = top - rowHeight
+            case .bottom, .bottomLeading, .bottomTrailing: y = top - rowHeight
             default: y = top - (rowHeight + height) / 2
             }
             child.place(in: NSRect(x: x, y: y, width: width, height: height))
@@ -1422,6 +1439,7 @@ open class NSHostingView<Content: View>: NSView, HostingGeometryRoot {
             }
         }
     }
+    public var sizingOptions: NSHostingSizingOptions = []
     @_spi(WindowsHosting) public var onFittingSizeChange: (@MainActor (NSSize) -> Void)?
     private var lastFittingSize: NSSize?
     private let mounted = HostedMount()
@@ -1458,6 +1476,10 @@ open class NSHostingView<Content: View>: NSView, HostingGeometryRoot {
     }
 
     open override var fittingSize: NSSize { mounted.minimumSize(horizontal: true) }
+
+    func fittingSize(proposedWidth: CGFloat?, proposedHeight: CGFloat?) -> NSSize {
+        mounted.minimumSize(horizontal: true, proposedWidth: proposedWidth, proposedHeight: proposedHeight)
+    }
 
     open override func layout() {
         super.layout()
@@ -1608,6 +1630,12 @@ open class NSHostingController<Content: View>: NSViewController {
     open override var preferredContentSize: NSSize {
         get { sizingOptions.contains(.preferredContentSize) ? hostingView.fittingSize : super.preferredContentSize }
         set { super.preferredContentSize = newValue }
+    }
+
+    open func sizeThatFits(in size: CGSize) -> CGSize {
+        let proposedWidth = size.width.isFinite && size.width > 0 ? size.width : nil
+        let proposedHeight = size.height.isFinite && size.height > 0 ? size.height : nil
+        return hostingView.fittingSize(proposedWidth: proposedWidth, proposedHeight: proposedHeight)
     }
 
     public init(rootView: Content) {

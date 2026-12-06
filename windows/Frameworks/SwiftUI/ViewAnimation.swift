@@ -9,6 +9,13 @@ public struct Animation: Sendable {
     var autoreverses = false
 
     public static let `default` = Animation(duration: 0.35, timing: CAMediaTimingFunction(name: .default))
+    public static let linear = linear(duration: 0.35)
+    public static let easeIn = easeIn(duration: 0.35)
+    public static let easeOut = easeOut(duration: 0.35)
+    public static let easeInOut = easeInOut(duration: 0.35)
+    public static let spring = spring()
+    public static let smooth = smooth()
+    public static let snappy = snappy()
 
     public static func linear(duration: TimeInterval = 0.35) -> Animation {
         Animation(duration: duration, timing: CAMediaTimingFunction(name: .linear))
@@ -33,8 +40,24 @@ public struct Animation: Sendable {
                                             Float(y1), Float(min(1, max(0, x2))), Float(y2)))
     }
 
-    public static func spring(response: Double = 0.55, dampingFraction: Double = 0.825) -> Animation {
+    public static func spring(response: Double = 0.55, dampingFraction: Double = 0.825,
+                              blendDuration: Double = 0) -> Animation {
         spring(response: response, dampingFraction: dampingFraction, playbackDuration: nil)
+    }
+
+    public static func interpolatingSpring(duration: TimeInterval = 0.5, bounce: Double = 0,
+                                           initialVelocity: Double = 0) -> Animation {
+        spring(duration: duration, bounce: bounce)
+    }
+
+    public static func interpolatingSpring(mass: Double = 1.0, stiffness: Double, damping: Double,
+                                           initialVelocity: Double = 0) -> Animation {
+        guard stiffness.isFinite, stiffness > 0, damping.isFinite, damping >= 0, mass.isFinite, mass > 0 else {
+            return easeInOut(duration: 0)
+        }
+        let response = 2 * Double.pi * sqrt(mass / stiffness)
+        let dampingFraction = damping / (2 * sqrt(stiffness * mass))
+        return spring(response: response, dampingFraction: max(0.05, dampingFraction), playbackDuration: nil)
     }
 
     private static func spring(response: Double, dampingFraction: Double, playbackDuration: TimeInterval?) -> Animation {
@@ -108,6 +131,21 @@ struct HostedAnimationTransaction: Sendable {
         }
         return try body()
     }
+}
+
+public struct Transaction: Sendable {
+    public var animation: Animation?
+    public var disablesAnimations = false
+
+    public init(animation: Animation? = nil) {
+        self.animation = animation
+    }
+}
+
+@discardableResult
+public func withTransaction<Result>(_ transaction: Transaction, _ body: () throws -> Result) rethrows -> Result {
+    let effective = transaction.disablesAnimations ? nil : transaction.animation
+    return try HostedAnimationTransaction(animation: effective).run(body)
 }
 
 @discardableResult
@@ -231,5 +269,9 @@ public extension View {
 
     func animation<Value: Equatable>(_ animation: Animation?, value: Value) -> AnimatedValueView<Self, Value> {
         AnimatedValueView(content: self, animation: animation, value: value)
+    }
+
+    func transaction(_ transform: @escaping (inout Transaction) -> Void) -> ModifiedView<Self> {
+        ModifiedView(content: self, modifier: .transaction(transform))
     }
 }

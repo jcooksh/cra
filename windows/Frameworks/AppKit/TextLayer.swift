@@ -38,6 +38,25 @@ public final class CATextLayer: CALayer {
         propertyChanged(key)
     }
 
+    public override func preferredFrameSize() -> CGSize {
+        let value: NSAttributedString
+        let defaultFont: NSFont
+        let defaultColor: NSColor
+        if let attributed = text as? NSAttributedString {
+            value = attributed
+            defaultFont = .systemFont(ofSize: 13)
+            defaultColor = .white
+        } else if let plain = text as? String {
+            value = NSAttributedString(string: plain)
+            defaultFont = font ?? .systemFont(ofSize: fontSize)
+            defaultColor = foregroundColor.flatMap(NSColor.init(cgColor:)) ?? .white
+        } else {
+            return .zero
+        }
+        guard !value.string.isEmpty else { return .zero }
+        return NativeAttributedLine(value, defaultFont: defaultFont, defaultColor: defaultColor, scale: 1).drawingSize
+    }
+
     func raster(in bounds: CGSize, transform: CGAffineTransform) -> (size: LayerRasterSize, pixels: Data)? {
         let deviceScale = max(hypot(transform.a, transform.b), hypot(transform.c, transform.d))
         let preferredScale = contentsScale.isFinite ? max(1, contentsScale) : 1

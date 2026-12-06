@@ -16,6 +16,7 @@ public final class NSWorkspace {
     private init() {}
 
     public var accessibilityDisplayShouldReduceMotion: Bool { craDisplayReduceMotion() != 0 }
+    public var accessibilityDisplayShouldIncreaseContrast: Bool { false }
 }
 
 /// A selector translated from a Swift instance method receiving one display link.

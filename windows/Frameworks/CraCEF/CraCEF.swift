@@ -1,7 +1,7 @@
 import Foundation
 
 /// Windows bridge for the original engine entry points.
-@MainActor
+@preconcurrency @MainActor
 public enum CraCEFRuntime {
     private static var session: IsolatedCEF?
     public private(set) static var testedEngineVersion: String?

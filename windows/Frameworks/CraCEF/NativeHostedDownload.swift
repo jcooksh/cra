@@ -10,8 +10,7 @@ public enum CraDownloadControl: Int, Sendable {
     case pause, resume, cancel
 }
 
-@MainActor
-public final class CraDownloadInfo {
+public final class CraDownloadInfo: NSObject {
     public var identifier: UInt32 = 0
     public var state: CraDownloadState = .inProgress
     public var paused = false
@@ -24,7 +23,7 @@ public final class CraDownloadInfo {
     public var totalBytes: Int64 = 0
     public var percent = -1
 
-    public init() {}
+    public override init() { super.init() }
 }
 
 @MainActor

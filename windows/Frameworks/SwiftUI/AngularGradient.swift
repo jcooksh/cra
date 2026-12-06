@@ -16,7 +16,7 @@ public struct Angle: Equatable, Hashable, Sendable {
     public static func degrees(_ value: Double) -> Angle { Angle(degrees: value) }
 }
 
-public struct AngularGradient: View {
+public struct AngularGradient: View, ShapeStyle {
     let gradient: Gradient
     let center: UnitPoint
     let startAngle: Angle

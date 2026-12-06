@@ -16,7 +16,7 @@ public enum CraMediaSessionState: Int {
     case inactive = 0, active, ducking, suspended
 }
 
-@MainActor
+@preconcurrency @MainActor
 public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didChangeTitle title: String)
     func browser(_ browser: CraBrowser, didReportBackgroundColor hex: String)
@@ -198,7 +198,7 @@ extension CraCEFRuntime {
     }
 }
 
-@MainActor
+@preconcurrency @MainActor
 open class CraBrowser: NSObject {
     // The macOS bridge counts the original CraBrowser lifetime, including
     // spares and popup owners waiting for their WebContents to attach.
@@ -259,6 +259,14 @@ open class CraBrowser: NSObject {
     public private(set) var testedNativeClose = false
     public var hasExitedProbeProcess: Bool { transport == nil }
     public var userInfo: Any?
+    public var isAgent: Bool { isWindowless }
+    public var interceptedDragData: String?
+    public var suppressesContextMenu = false
+    nonisolated public var agentDownloadReady: Bool { true }
+    public var holdsEscapeKey: Bool { false }
+    public var infoBars: [[String: Any]] { [] }
+    public var isBeingShared: Bool { false }
+    public var canShareInstead: Bool { false }
 
     private lazy var view = WindowsPageView(frame: .zero)
     private var isWindowless = false
@@ -337,6 +345,13 @@ open class CraBrowser: NSObject {
     public init(frame: NSRect, url: String?, delegate: CraBrowserDelegate?, incognito: Bool, profilePath: String?) {
         self.profilePath = profilePath
         isIncognito = incognito
+        super.init()
+        configurePage(frame: frame, url: url, delegate: delegate)
+    }
+
+    public init(frame: NSRect, extensionSidePanelURL url: String, delegate: CraBrowserDelegate?, profilePath: String?) {
+        self.profilePath = profilePath
+        isIncognito = false
         super.init()
         configurePage(frame: frame, url: url, delegate: delegate)
     }
@@ -483,6 +498,11 @@ open class CraBrowser: NSObject {
     open func reloadIgnoringCache() { command("reloadIgnoringCache", action: .reloadIgnoringCache) }
     open func stopLoading() { command("stop", action: .stop) }
 
+    public func showDevToolsInspectingPoint(_ point: NSPoint) {
+        devToolsAction = "inspect"
+        showDevTools()
+    }
+
     public func showDevTools() {
         guard !closing, !isClosed, !isSpare, !NativeHostedPages.stopping else { return }
         askedForDevTools = true
@@ -529,6 +549,25 @@ open class CraBrowser: NSObject {
     public func runChromeCommand(_ name: String) -> Bool {
         guard !closing, !isClosed, !isSpare, let native, let run = native.api.runChromeCommand else { return false }
         return name.withCString { run(native.page, $0, name.utf8.count) != 0 }
+    }
+
+    public func runExtensionCommand(_ command: String, extension extensionID: String) -> Bool { false }
+
+    public func allowAppLink(scheme: String, fromOrigin origin: String) {}
+
+    public func infoBar(_ identifier: Int, action: String) {}
+
+    public func setBoostTint(_ tint: String?) {}
+
+    public func shareInstead() -> Bool { false }
+
+    public func startAgentDownload(_ url: String, path: String,
+                                   update: @escaping (CraDownloadInfo) -> Void) -> Bool { false }
+
+    nonisolated public func cancelAgentDownload() {}
+
+    public func disconnectDevToolsHost(_ completion: @escaping (String) -> Void) {
+        completion("unavailable")
     }
 
     open func print() {
@@ -786,6 +825,10 @@ open class CraBrowser: NSObject {
     public func closePictureInPicture() {
         if let native { native.api.closeVideoPictureInPicture?(native.page, 1) }
     }
+
+    open func togglePictureInPicturePlayback() {}
+    open func skipPictureInPicture(by seconds: Double) {}
+    open func seekPictureInPicture(to seconds: Double) {}
 
     private func updateVideoPictureInPicture(_ state: NativeVideoPictureInPictureState) {
         guard videoPictureInPicture != state else { return }

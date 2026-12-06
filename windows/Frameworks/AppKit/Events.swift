@@ -2,6 +2,8 @@
 @_exported import Observation
 #if os(macOS)
 @_exported import CoreGraphics
+#elseif os(Windows)
+import CoreGraphics
 #endif
 
 public typealias NSPoint = CGPoint
@@ -29,6 +31,7 @@ public final class NSEvent {
         case mouseEntered = 8, mouseExited = 9, keyDown = 10, keyUp = 11, flagsChanged = 12
         case cursorUpdate = 17, scrollWheel = 22
         case otherMouseDown = 25, otherMouseUp = 26, otherMouseDragged = 27
+        case magnify = 30, swipe = 31
 
         var inferredButton: Int {
             switch self {
@@ -61,6 +64,8 @@ public final class NSEvent {
         public static let flagsChanged = Self(.flagsChanged)
         public static let cursorUpdate = Self(.cursorUpdate)
         public static let scrollWheel = Self(.scrollWheel)
+        public static let magnify = Self(.magnify)
+        public static let swipe = Self(.swipe)
     }
 
     private final class LocalMonitor {
@@ -87,6 +92,13 @@ public final class NSEvent {
         localMonitors.lock.withLock { localMonitors.entries.append(entry) }
         return entry
     }
+
+    public static func addGlobalMonitorForEvents(matching mask: EventTypeMask,
+                                                 handler: @escaping (NSEvent) -> Void) -> Any? {
+        NSObject()
+    }
+
+    public static var isSwipeTrackingFromScrollEventsEnabled: Bool { true }
 
     public static func removeMonitor(_ monitor: Any) {
         guard let entry = monitor as? LocalMonitor else { return }
@@ -153,13 +165,19 @@ public final class NSEvent {
     public let pressure: Float
     public let timestamp: TimeInterval
     public let hasPreciseScrollingDeltas: Bool
+    public let isDirectionInvertedFromDevice: Bool
+    public let magnification: CGFloat
     public let phase: Phase
     public let momentumPhase: Phase
     public var scrollingDeltaX: CGFloat { deltaX }
     public var scrollingDeltaY: CGFloat { deltaY }
+    #if os(Windows)
+    private var backingCGEvent: CGEvent?
+    #endif
 
     init(type: EventType, window: NSWindow?, at point: NSPoint, delta: NSPoint = .zero,
          clickCount: Int = 1, modifiers: ModifierFlags = [], precise: Bool = false,
+         directionInverted: Bool = false, magnification: CGFloat = 0,
          phase: Phase = [], momentumPhase: Phase = [], keyCode: UInt16 = 0,
          characters: String? = nil, charactersIgnoringModifiers: String? = nil, nativeMenuKey: String? = nil, isARepeat: Bool = false,
          timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime, eventNumber: Int = 0, pressure: Float = 0, buttonNumber: Int? = nil,
@@ -185,6 +203,8 @@ public final class NSEvent {
         self.eventNumber = eventNumber
         self.pressure = pressure
         hasPreciseScrollingDeltas = precise
+        isDirectionInvertedFromDevice = directionInverted
+        self.magnification = magnification
         self.phase = phase
         self.momentumPhase = momentumPhase
     }
@@ -207,6 +227,126 @@ public final class NSEvent {
         self.init(type: .scrollWheel, window: window, at: point, delta: NSPoint(x: deltaX, y: deltaY),
                   clickCount: 0, modifiers: modifiers, precise: precise, phase: phase, momentumPhase: momentumPhase)
     }
+
+    #if os(Windows)
+    public convenience init?(cgEvent: CGEvent) {
+        let mappedType: EventType
+        var mag: CGFloat = 0
+        var phase = Phase()
+        var momentum = Phase()
+        var delta = NSPoint.zero
+        var precise = false
+        switch cgEvent.type {
+        case .leftMouseDown: mappedType = .leftMouseDown
+        case .leftMouseUp: mappedType = .leftMouseUp
+        case .rightMouseDown: mappedType = .rightMouseDown
+        case .rightMouseUp: mappedType = .rightMouseUp
+        case .mouseMoved: mappedType = .mouseMoved
+        case .leftMouseDragged: mappedType = .leftMouseDragged
+        case .rightMouseDragged: mappedType = .rightMouseDragged
+        case .otherMouseDown: mappedType = .otherMouseDown
+        case .otherMouseUp: mappedType = .otherMouseUp
+        case .otherMouseDragged: mappedType = .otherMouseDragged
+        case .keyDown: mappedType = .keyDown
+        case .keyUp: mappedType = .keyUp
+        case .flagsChanged: mappedType = .flagsChanged
+        case .scrollWheel:
+            mappedType = .scrollWheel
+            precise = cgEvent.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
+            let dx = precise ? cgEvent.getDoubleValueField(.scrollWheelEventPointDeltaAxis2)
+                             : cgEvent.getDoubleValueField(.scrollWheelEventDeltaAxis2)
+            let dy = precise ? cgEvent.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)
+                             : cgEvent.getDoubleValueField(.scrollWheelEventDeltaAxis1)
+            delta = NSPoint(x: CGFloat(dx), y: CGFloat(dy))
+            phase = Self.phase(fromScrollPhase: cgEvent.getIntegerValueField(.scrollWheelEventScrollPhase))
+            momentum = Self.phase(fromMomentumPhase: cgEvent.getIntegerValueField(.scrollWheelEventMomentumPhase))
+        default:
+            if cgEvent.type.rawValue == 29 {
+                mappedType = .magnify
+                if let phaseField = CGEventField(rawValue: 132) {
+                    phase = Self.phase(fromScrollPhase: cgEvent.getIntegerValueField(phaseField))
+                }
+                if let magField = CGEventField(rawValue: 113) {
+                    mag = CGFloat(cgEvent.getDoubleValueField(magField))
+                }
+            } else {
+                return nil
+            }
+        }
+        var flags: ModifierFlags = []
+        if cgEvent.flags.contains(.maskAlphaShift) { flags.insert(.capsLock) }
+        if cgEvent.flags.contains(.maskShift) { flags.insert(.shift) }
+        if cgEvent.flags.contains(.maskControl) { flags.insert(.control) }
+        if cgEvent.flags.contains(.maskAlternate) { flags.insert(.option) }
+        if cgEvent.flags.contains(.maskCommand) { flags.insert(.command) }
+        if cgEvent.flags.contains(.maskNumericPad) { flags.insert(.numericPad) }
+        if cgEvent.flags.contains(.maskSecondaryFn) { flags.insert(.function) }
+        let keyCode = UInt16(truncatingIfNeeded: cgEvent.getIntegerValueField(.keyboardEventKeycode))
+        let clickCount = max(0, Int(cgEvent.getIntegerValueField(.mouseEventClickState)))
+        let buttonNumber = Int(cgEvent.getIntegerValueField(.mouseEventButtonNumber))
+        let pressure = Float(cgEvent.getDoubleValueField(.mouseEventPressure))
+        let eventNumber = Int(cgEvent.getIntegerValueField(.mouseEventNumber))
+        self.init(type: mappedType, window: nil, at: cgEvent.location, delta: delta,
+                  clickCount: clickCount, modifiers: flags, precise: precise,
+                  magnification: mag, phase: phase, momentumPhase: momentum,
+                  keyCode: keyCode, eventNumber: eventNumber, pressure: pressure,
+                  buttonNumber: buttonNumber)
+        backingCGEvent = cgEvent
+    }
+
+    public var cgEvent: CGEvent? {
+        if let backingCGEvent { return backingCGEvent }
+        let event: CGEvent?
+        switch type {
+        case .scrollWheel:
+            event = CGEvent(scrollWheelEvent2Source: nil, units: hasPreciseScrollingDeltas ? .pixel : .line,
+                            wheelCount: 2, wheel1: Int32(deltaY.rounded()), wheel2: Int32(deltaX.rounded()), wheel3: 0)
+        case .keyDown, .keyUp, .flagsChanged:
+            event = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: type == .keyDown)
+            if type == .flagsChanged { event?.type = .flagsChanged }
+        default:
+            let mouseType = CGEventType(rawValue: UInt32(truncatingIfNeeded: type.rawValue)) ?? .null
+            let button: CGMouseButton = buttonNumber == 1 ? .right : (buttonNumber == 2 ? .center : .left)
+            event = CGEvent(mouseEventSource: nil, mouseType: mouseType, mouseCursorPosition: locationInWindow, mouseButton: button)
+        }
+        guard let event else { return nil }
+        var flags: CGEventFlags = []
+        if modifierFlags.contains(.capsLock) { flags.insert(.maskAlphaShift) }
+        if modifierFlags.contains(.shift) { flags.insert(.maskShift) }
+        if modifierFlags.contains(.control) { flags.insert(.maskControl) }
+        if modifierFlags.contains(.option) { flags.insert(.maskAlternate) }
+        if modifierFlags.contains(.command) { flags.insert(.maskCommand) }
+        if modifierFlags.contains(.numericPad) { flags.insert(.maskNumericPad) }
+        if modifierFlags.contains(.function) { flags.insert(.maskSecondaryFn) }
+        event.flags = flags
+        event.location = locationInWindow
+        event.setIntegerValueField(.mouseEventButtonNumber, value: Int64(buttonNumber))
+        event.setIntegerValueField(.mouseEventClickState, value: Int64(clickCount))
+        event.setIntegerValueField(.mouseEventNumber, value: Int64(eventNumber))
+        event.setDoubleValueField(.mouseEventPressure, value: Double(pressure))
+        return event
+    }
+
+    private static func phase(fromScrollPhase raw: Int64) -> Phase {
+        switch raw {
+        case 1: return .began
+        case 2: return .changed
+        case 4: return .ended
+        case 8: return .cancelled
+        case 128: return .mayBegin
+        default: return []
+        }
+    }
+
+    private static func phase(fromMomentumPhase raw: Int64) -> Phase {
+        switch raw {
+        case 1: return .began
+        case 2: return .changed
+        case 3: return .ended
+        default: return []
+        }
+    }
+    #endif
 }
 
 public final class NSTrackingArea {
@@ -220,6 +360,8 @@ public final class NSTrackingArea {
         public static let activeAlways = Self(rawValue: 1 << 4)
         public static let inVisibleRect = Self(rawValue: 1 << 5)
         public static let enabledDuringMouseDrag = Self(rawValue: 1 << 6)
+        public static let activeInActiveApp = Self(rawValue: 1 << 7)
+        public static let assumeInside = Self(rawValue: 1 << 8)
     }
 
     public let rect: NSRect

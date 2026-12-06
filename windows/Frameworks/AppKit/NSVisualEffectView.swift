@@ -16,6 +16,7 @@ open class NSVisualEffectView: NSView {
     public var material: Material = .appearanceBased { didSet { setNeedsDisplay(bounds) } }
     public var blendingMode: BlendingMode = .behindWindow { didSet { setNeedsDisplay(bounds) } }
     public var state: State = .followsWindowActiveState { didSet { setNeedsDisplay(bounds) } }
+    public var maskImage: NSImage? { didSet { setNeedsDisplay(bounds) } }
 
     /// Leaves the material in the view hierarchy while using an opaque surface.
     public var allowsDesktopBackdrop = true { didSet { setNeedsDisplay(bounds) } }

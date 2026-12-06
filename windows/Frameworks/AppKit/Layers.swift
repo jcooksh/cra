@@ -1,7 +1,20 @@
 import Foundation
 @_spi(WindowsDrawing) import CoreGraphics
 
+public protocol CALayerDelegate: AnyObject {}
+extension NSView: CALayerDelegate {}
+
 open class CALayer {
+    public var name: String?
+    public weak var delegate: (any CALayerDelegate)?
+    public var isOpaque = false { didSet { propertyChanged("opaque") } }
+    public var isGeometryFlipped = false { didSet { propertyChanged("geometryFlipped") } }
+    open func contentsAreFlipped() -> Bool { isGeometryFlipped }
+    public var filters: [Any]? { didSet { propertyChanged("filters") } }
+    public var compositingFilter: Any? { didSet { propertyChanged("compositingFilter") } }
+    private var customValues: [String: Any] = [:]
+    private weak var presentationParent: CALayer?
+
     public var actions: [String: any CAAction]?
 
     // A dictionary entry replaces the implicit action for just this property.
@@ -226,6 +239,10 @@ open class CALayer {
         return result
     }
 
+    public func value(forKey key: String) -> Any? {
+        value(forKeyPath: key)
+    }
+
     public func value(forKeyPath keyPath: String) -> Any? {
         switch keyPath {
         case "transform.rotation.z": return atan2(transform.m12, transform.m11)
@@ -235,9 +252,80 @@ open class CALayer {
         case "sublayerTransform.translation.y": return sublayerTransform.m42
         case "strokeStart": return (self as? CAShapeLayer)?.strokeStart
         case "strokeEnd": return (self as? CAShapeLayer)?.strokeEnd
+        case "fillColor": return (self as? CAShapeLayer)?.fillColor
+        case "strokeColor": return (self as? CAShapeLayer)?.strokeColor
+        case "lineWidth": return (self as? CAShapeLayer)?.lineWidth
+        case "colors": return (self as? CAGradientLayer)?.colors
+        case "locations": return (self as? CAGradientLayer)?.locations
+        case "opacity": return opacity
+        case "shadowOpacity": return shadowOpacity
+        case "shadowRadius": return shadowRadius
+        case "shadowOffset": return shadowOffset
+        case "shadowColor": return shadowColor
+        case "backgroundColor": return backgroundColor
+        case "borderColor": return borderColor
+        case "borderWidth": return borderWidth
+        case "cornerRadius": return cornerRadius
+        case "bounds": return bounds
+        case "bounds.size": return bounds.size
+        case "bounds.size.width": return bounds.width
+        case "bounds.size.height": return bounds.height
+        case "position": return position
+        case "position.x": return position.x
+        case "position.y": return position.y
+        case "frame": return frame
+        case "zPosition": return zPosition
+        case "hidden", "isHidden": return isHidden
         case "transform": return transform
         case "sublayerTransform": return sublayerTransform
-        default: return nil
+        default: return customValues[keyPath]
+        }
+    }
+
+    public func setValue(_ value: Any?, forKey key: String) {
+        setValue(value, forKeyPath: key)
+    }
+
+    public func setValue(_ value: Any?, forKeyPath keyPath: String) {
+        func cgFloat(_ v: Any?) -> CGFloat? {
+            if let f = v as? CGFloat { return f }
+            if let d = v as? Double { return CGFloat(d) }
+            if let f = v as? Float { return CGFloat(f) }
+            if let n = v as? NSNumber { return CGFloat(n.doubleValue) }
+            return nil
+        }
+        switch keyPath {
+        case "opacity": if let f = cgFloat(value) { opacity = Float(f) }
+        case "shadowOpacity": if let f = cgFloat(value) { shadowOpacity = Float(f) }
+        case "shadowRadius": if let f = cgFloat(value) { shadowRadius = f }
+        case "shadowOffset": if let s = value as? CGSize { shadowOffset = s }
+        case "shadowColor": shadowColor = value as? CGColor
+        case "backgroundColor": backgroundColor = value as? CGColor
+        case "borderColor": borderColor = value as? CGColor
+        case "borderWidth": if let f = cgFloat(value) { borderWidth = f }
+        case "cornerRadius": if let f = cgFloat(value) { cornerRadius = f }
+        case "bounds": if let r = value as? CGRect { bounds = r }
+        case "bounds.size": if let s = value as? CGSize { bounds.size = s }
+        case "bounds.size.width": if let f = cgFloat(value) { bounds.size.width = f }
+        case "bounds.size.height": if let f = cgFloat(value) { bounds.size.height = f }
+        case "position": if let p = value as? CGPoint { position = p }
+        case "position.x": if let f = cgFloat(value) { position.x = f }
+        case "position.y": if let f = cgFloat(value) { position.y = f }
+        case "frame": if let r = value as? CGRect { frame = r }
+        case "zPosition": if let f = cgFloat(value) { zPosition = f }
+        case "hidden", "isHidden": if let b = value as? Bool { isHidden = b }
+        case "transform": if let t = CATransform3D(animationValue: value) { transform = t }
+        case "sublayerTransform": if let t = CATransform3D(animationValue: value) { sublayerTransform = t }
+        case "strokeStart": if let s = self as? CAShapeLayer, let f = cgFloat(value) { s.strokeStart = f }
+        case "strokeEnd": if let s = self as? CAShapeLayer, let f = cgFloat(value) { s.strokeEnd = f }
+        case "fillColor": if let s = self as? CAShapeLayer { s.fillColor = value as? CGColor }
+        case "strokeColor": if let s = self as? CAShapeLayer { s.strokeColor = value as? CGColor }
+        case "lineWidth": if let s = self as? CAShapeLayer, let f = cgFloat(value) { s.lineWidth = f }
+        case "colors": if let g = self as? CAGradientLayer { g.colors = value as? [Any] }
+        case "locations": if let g = self as? CAGradientLayer { g.locations = value as? [NSNumber] }
+        default:
+            if let value { customValues[keyPath] = value }
+            else { customValues.removeValue(forKey: keyPath) }
         }
     }
 
@@ -303,9 +391,10 @@ open class CALayer {
         let viewFrame = presentedViewFrame?()
         let viewOpacity = presentedViewOpacity?()
         let shape = self as? CAShapeLayer
+        let gradient = self as? CAGradientLayer
         guard viewFrame != nil || viewOpacity != nil || positionTransition != nil || boundsTransition != nil ||
               opacityTransition != nil || !animations.isEmpty || shape?.hasRunningStrokeTransition == true else { return nil }
-        let layer: CALayer = shape?.snapshotShape() ?? CALayer()
+        let layer: CALayer = shape?.snapshotShape() ?? gradient?.snapshotGradient() ?? CALayer()
         let geometry = presentationGeometry()
         layer.modelBounds = geometry.bounds
         layer.modelPosition = geometry.position
@@ -318,6 +407,9 @@ open class CALayer {
         layer.modelOpacity = presentationOpacity * (viewOpacity ?? 1)
         layer.transform = presentationTransform
         layer.sublayerTransform = presentationSublayerTransform
+        layer.isGeometryFlipped = isGeometryFlipped
+        layer.name = name
+        layer.presentationParent = superlayer
         return layer
     }
 
@@ -345,6 +437,112 @@ open class CALayer {
     var presentedViewOpacity: (() -> Float?)?
 
     public init() {}
+
+    public init(layer: Any) {
+        if let source = layer as? CALayer {
+            name = source.name
+            isOpaque = source.isOpaque
+            isGeometryFlipped = source.isGeometryFlipped
+            contents = source.contents
+            contentsCenter = source.contentsCenter
+            contentsGravity = source.contentsGravity
+            contentsScale = source.contentsScale
+            backgroundColor = source.backgroundColor
+            borderColor = source.borderColor
+            borderWidth = source.borderWidth
+            cornerRadius = source.cornerRadius
+            cornerCurve = source.cornerCurve
+            maskedCorners = source.maskedCorners
+            shadowColor = source.shadowColor
+            shadowOpacity = source.shadowOpacity
+            shadowRadius = source.shadowRadius
+            shadowOffset = source.shadowOffset
+            modelShadowPath = source.modelShadowPath
+            masksToBounds = source.masksToBounds
+            modelBounds = source.modelBounds
+            modelPosition = source.modelPosition
+            anchorPoint = source.anchorPoint
+            transform = source.transform
+            sublayerTransform = source.sublayerTransform
+            zPosition = source.zPosition
+            modelOpacity = source.modelOpacity
+            isHidden = source.isHidden
+            filters = source.filters
+            compositingFilter = source.compositingFilter
+            customValues = source.customValues
+        }
+    }
+
+    public required init?(coder: NSCoder) { return nil }
+
+    open func layoutSublayers() {}
+    open func preferredFrameSize() -> CGSize { bounds.size }
+
+    public func convertTime(_ t: CFTimeInterval, from l: CALayer?) -> CFTimeInterval { t }
+    public func convertTime(_ t: CFTimeInterval, to l: CALayer?) -> CFTimeInterval { t }
+
+    private var effectiveParent: CALayer? { superlayer ?? presentationParent }
+
+    private func transformToRoot() -> CGAffineTransform {
+        var result = CGAffineTransform.identity
+        var current: CALayer? = self
+        while let node = current {
+            let layout = Self.frame(position: node.position, size: node.bounds.size, anchor: node.anchorPoint)
+            let local = CGAffineTransform(translationX: -node.bounds.minX, y: -node.bounds.minY)
+            if let placed = node.placement(in: layout, transform: node.transform) {
+                result = result.concatenating(local).concatenating(placed)
+            }
+            if let parent = node.effectiveParent,
+               let sub = parent.sublayerPlacement(in: parent.bounds.size, transform: parent.sublayerTransform) {
+                result = result.concatenating(sub)
+            }
+            current = node.effectiveParent
+        }
+        return result
+    }
+
+    public func convert(_ p: CGPoint, to l: CALayer?) -> CGPoint {
+        if l === self { return p }
+        let inRoot = p.applying(transformToRoot())
+        guard let target = l else { return inRoot }
+        let targetToRoot = target.transformToRoot()
+        let det = targetToRoot.a * targetToRoot.d - targetToRoot.b * targetToRoot.c
+        guard det != 0 else { return inRoot }
+        return inRoot.applying(targetToRoot.inverted())
+    }
+
+    public func convert(_ p: CGPoint, from l: CALayer?) -> CGPoint {
+        if l === self { return p }
+        if let source = l { return source.convert(p, to: self) }
+        let selfToRoot = transformToRoot()
+        let det = selfToRoot.a * selfToRoot.d - selfToRoot.b * selfToRoot.c
+        guard det != 0 else { return p }
+        return p.applying(selfToRoot.inverted())
+    }
+
+    public func convert(_ r: CGRect, to l: CALayer?) -> CGRect {
+        guard !r.isNull else { return .null }
+        let a = convert(CGPoint(x: r.minX, y: r.minY), to: l)
+        let b = convert(CGPoint(x: r.maxX, y: r.minY), to: l)
+        let c = convert(CGPoint(x: r.minX, y: r.maxY), to: l)
+        let d = convert(CGPoint(x: r.maxX, y: r.maxY), to: l)
+        let left = min(a.x, b.x, c.x, d.x)
+        let bottom = min(a.y, b.y, c.y, d.y)
+        return CGRect(x: left, y: bottom, width: max(a.x, b.x, c.x, d.x) - left,
+                      height: max(a.y, b.y, c.y, d.y) - bottom)
+    }
+
+    public func convert(_ r: CGRect, from l: CALayer?) -> CGRect {
+        guard !r.isNull else { return .null }
+        let a = convert(CGPoint(x: r.minX, y: r.minY), from: l)
+        let b = convert(CGPoint(x: r.maxX, y: r.minY), from: l)
+        let c = convert(CGPoint(x: r.minX, y: r.maxY), from: l)
+        let d = convert(CGPoint(x: r.maxX, y: r.maxY), from: l)
+        let left = min(a.x, b.x, c.x, d.x)
+        let bottom = min(a.y, b.y, c.y, d.y)
+        return CGRect(x: left, y: bottom, width: max(a.x, b.x, c.x, d.x) - left,
+                      height: max(a.y, b.y, c.y, d.y) - bottom)
+    }
 
     public func render(in context: CGContext) {
         NSGraphicsContext.renderLayer(self, in: context)

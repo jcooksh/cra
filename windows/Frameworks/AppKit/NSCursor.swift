@@ -39,6 +39,8 @@ public final class NSCursor: Equatable {
     public static let resizeUpDown = NSCursor(.resizeUpDown)
     public static let iBeam = NSCursor(.iBeam)
     public static let pointingHand = NSCursor(.pointingHand)
+    public static let openHand = NSCursor(.pointingHand)
+    public static let closedHand = NSCursor(.pointingHand)
     public static let crosshair = NSCursor(.crosshair)
     private static let diagonalDown = NSCursor(.diagonalDown)
     private static let diagonalUp = NSCursor(.diagonalUp)
@@ -54,8 +56,27 @@ public final class NSCursor: Equatable {
     }
 
     private static let threadKey = "Cra.AppKit.currentCursor"
+    private static let stackKey = "Cra.AppKit.cursorStack"
     private static let hiddenCountKey = "Cra.AppKit.cursorHiddenCount"
     public static var current: NSCursor { Thread.current.threadDictionary[threadKey] as? NSCursor ?? .arrow }
+
+    private final class CursorStack { var items: [NSCursor] = [] }
+
+    public func push() {
+        let storage = Thread.current.threadDictionary
+        let stack = storage[Self.stackKey] as? CursorStack ?? CursorStack()
+        stack.items.append(Self.current)
+        storage[Self.stackKey] = stack
+        set()
+    }
+
+    public static func pop() {
+        let storage = Thread.current.threadDictionary
+        guard let stack = storage[stackKey] as? CursorStack, !stack.items.isEmpty else { return }
+        let previous = stack.items.removeLast()
+        if stack.items.isEmpty { storage.removeObject(forKey: stackKey) }
+        previous.set()
+    }
 
     public func set() {
         #if os(Windows)

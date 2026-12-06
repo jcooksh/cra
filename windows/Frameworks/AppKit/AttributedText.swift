@@ -4,19 +4,207 @@ import CraControls
 
 public enum NSUnderlineStyle: Int { case single = 1 }
 
+open class NSParagraphStyle: NSObject, NSCopying {
+    fileprivate var _lineBreakMode: NSLineBreakMode = .byWordWrapping
+    fileprivate var _alignment: NSTextAlignment = .natural
+    fileprivate var _minimumLineHeight: CGFloat = 0
+    fileprivate var _maximumLineHeight: CGFloat = 0
+    fileprivate var _lineSpacing: CGFloat = 0
+    fileprivate var _paragraphSpacing: CGFloat = 0
+    fileprivate var _paragraphSpacingBefore: CGFloat = 0
+    fileprivate var _lineHeightMultiple: CGFloat = 0
+    fileprivate var _headIndent: CGFloat = 0
+    fileprivate var _firstLineHeadIndent: CGFloat = 0
+    fileprivate var _tailIndent: CGFloat = 0
+    fileprivate var _defaultTabInterval: CGFloat = 0
+    fileprivate var _hyphenationFactor: Float = 0
+    fileprivate var _tighteningFactorForTruncation: Float = 0
+    fileprivate var _allowsDefaultTighteningForTruncation = false
+
+    public static var `default`: NSParagraphStyle { NSParagraphStyle() }
+
+    public override init() { super.init() }
+
+    open var lineBreakMode: NSLineBreakMode { _lineBreakMode }
+    open var alignment: NSTextAlignment { _alignment }
+    open var minimumLineHeight: CGFloat { _minimumLineHeight }
+    open var maximumLineHeight: CGFloat { _maximumLineHeight }
+    open var lineSpacing: CGFloat { _lineSpacing }
+    open var paragraphSpacing: CGFloat { _paragraphSpacing }
+    open var paragraphSpacingBefore: CGFloat { _paragraphSpacingBefore }
+    open var lineHeightMultiple: CGFloat { _lineHeightMultiple }
+    open var headIndent: CGFloat { _headIndent }
+    open var firstLineHeadIndent: CGFloat { _firstLineHeadIndent }
+    open var tailIndent: CGFloat { _tailIndent }
+    open var defaultTabInterval: CGFloat { _defaultTabInterval }
+    open var hyphenationFactor: Float { _hyphenationFactor }
+    open var tighteningFactorForTruncation: Float { _tighteningFactorForTruncation }
+    open var allowsDefaultTighteningForTruncation: Bool { _allowsDefaultTighteningForTruncation }
+
+    fileprivate func copyValues(to target: NSParagraphStyle) {
+        target._lineBreakMode = _lineBreakMode
+        target._alignment = _alignment
+        target._minimumLineHeight = _minimumLineHeight
+        target._maximumLineHeight = _maximumLineHeight
+        target._lineSpacing = _lineSpacing
+        target._paragraphSpacing = _paragraphSpacing
+        target._paragraphSpacingBefore = _paragraphSpacingBefore
+        target._lineHeightMultiple = _lineHeightMultiple
+        target._headIndent = _headIndent
+        target._firstLineHeadIndent = _firstLineHeadIndent
+        target._tailIndent = _tailIndent
+        target._defaultTabInterval = _defaultTabInterval
+        target._hyphenationFactor = _hyphenationFactor
+        target._tighteningFactorForTruncation = _tighteningFactorForTruncation
+        target._allowsDefaultTighteningForTruncation = _allowsDefaultTighteningForTruncation
+    }
+
+    open func copy(with zone: NSZone? = nil) -> Any {
+        let clone = NSParagraphStyle()
+        copyValues(to: clone)
+        return clone
+    }
+
+    open func mutableCopy(with zone: NSZone? = nil) -> Any {
+        let clone = NSMutableParagraphStyle()
+        copyValues(to: clone)
+        return clone
+    }
+}
+
+open class NSMutableParagraphStyle: NSParagraphStyle {
+    open override var lineBreakMode: NSLineBreakMode {
+        get { _lineBreakMode }
+        set { _lineBreakMode = newValue }
+    }
+    open override var alignment: NSTextAlignment {
+        get { _alignment }
+        set { _alignment = newValue }
+    }
+    open override var minimumLineHeight: CGFloat {
+        get { _minimumLineHeight }
+        set { _minimumLineHeight = newValue }
+    }
+    open override var maximumLineHeight: CGFloat {
+        get { _maximumLineHeight }
+        set { _maximumLineHeight = newValue }
+    }
+    open override var lineSpacing: CGFloat {
+        get { _lineSpacing }
+        set { _lineSpacing = newValue }
+    }
+    open override var paragraphSpacing: CGFloat {
+        get { _paragraphSpacing }
+        set { _paragraphSpacing = newValue }
+    }
+    open override var paragraphSpacingBefore: CGFloat {
+        get { _paragraphSpacingBefore }
+        set { _paragraphSpacingBefore = newValue }
+    }
+    open override var lineHeightMultiple: CGFloat {
+        get { _lineHeightMultiple }
+        set { _lineHeightMultiple = newValue }
+    }
+    open override var headIndent: CGFloat {
+        get { _headIndent }
+        set { _headIndent = newValue }
+    }
+    open override var firstLineHeadIndent: CGFloat {
+        get { _firstLineHeadIndent }
+        set { _firstLineHeadIndent = newValue }
+    }
+    open override var tailIndent: CGFloat {
+        get { _tailIndent }
+        set { _tailIndent = newValue }
+    }
+    open override var defaultTabInterval: CGFloat {
+        get { _defaultTabInterval }
+        set { _defaultTabInterval = newValue }
+    }
+    open override var hyphenationFactor: Float {
+        get { _hyphenationFactor }
+        set { _hyphenationFactor = newValue }
+    }
+    open override var tighteningFactorForTruncation: Float {
+        get { _tighteningFactorForTruncation }
+        set { _tighteningFactorForTruncation = newValue }
+    }
+    open override var allowsDefaultTighteningForTruncation: Bool {
+        get { _allowsDefaultTighteningForTruncation }
+        set { _allowsDefaultTighteningForTruncation = newValue }
+    }
+
+    open func setParagraphStyle(_ obj: NSParagraphStyle) {
+        obj.copyValues(to: self)
+    }
+}
+
+open class NSTextAttachment: NSObject {
+    public var image: NSImage?
+    public var bounds: CGRect = .zero
+    public var contents: Data?
+    public var fileType: String?
+
+    public override init() { super.init() }
+}
+
 public extension NSAttributedString.Key {
     static let underlineStyle = Self("NSUnderline")
     static let strikethroughStyle = Self("NSStrikethrough")
     static let kern = Self("NSKern")
+    static let paragraphStyle = Self("NSParagraphStyle")
+    static let attachment = Self("NSAttachment")
+    static let link = Self("NSLink")
+    static let shadow = Self("NSShadow")
+    static let baselineOffset = Self("NSBaselineOffset")
+    static let strokeColor = Self("NSStrokeColor")
+    static let strokeWidth = Self("NSStrokeWidth")
 }
 
 public extension NSString {
+    struct DrawingOptions: OptionSet, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+        public static let usesLineFragmentOrigin = Self(rawValue: 1 << 0)
+        public static let usesFontLeading = Self(rawValue: 1 << 1)
+        public static let usesDeviceMetrics = Self(rawValue: 1 << 3)
+        public static let truncatesLastVisibleLine = Self(rawValue: 1 << 5)
+    }
+
+    var abbreviatingWithTildeInPath: String {
+        let value = self as String
+        let home = NSHomeDirectory()
+        guard !home.isEmpty else { return value }
+        if value == home { return "~" }
+        let normalizedHome = home.hasSuffix("/") || home.hasSuffix("\\") ? String(home.dropLast()) : home
+        if value.hasPrefix(normalizedHome + "/") || value.hasPrefix(normalizedHome + "\\") {
+            return "~" + value.dropFirst(normalizedHome.count)
+        }
+        return value
+    }
+
     func size(withAttributes attributes: [NSAttributedString.Key: Any]? = nil) -> NSSize {
         NSAttributedString(string: self as String, attributes: attributes).size()
     }
 
     func draw(at point: NSPoint, withAttributes attributes: [NSAttributedString.Key: Any]? = nil) {
         NSAttributedString(string: self as String, attributes: attributes).draw(at: point)
+    }
+
+    func draw(in rect: NSRect, withAttributes attributes: [NSAttributedString.Key: Any]? = nil) {
+        NSAttributedString(string: self as String, attributes: attributes).draw(in: rect)
+    }
+
+    func boundingRect(with size: NSSize, options: DrawingOptions = [],
+                      attributes: [NSAttributedString.Key: Any]? = nil, context: Any? = nil) -> NSRect {
+        NSAttributedString(string: self as String, attributes: attributes)
+            .boundingRect(with: size, options: options, context: context)
+    }
+
+    func draw(with rect: NSRect, options: DrawingOptions = [],
+              attributes: [NSAttributedString.Key: Any]? = nil, context: Any? = nil) {
+        NSAttributedString(string: self as String, attributes: attributes)
+            .draw(with: rect, options: options, context: context)
     }
 }
 
@@ -106,8 +294,122 @@ struct NativeAttributedLine {
 }
 
 public extension NSAttributedString {
+    struct DocumentReadingOptionKey: RawRepresentable, Equatable, Hashable, Sendable {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public init(_ rawValue: String) { self.rawValue = rawValue }
+        public static let documentType = Self("DocumentType")
+        public static let characterEncoding = Self("CharacterEncoding")
+    }
+
+    struct DocumentAttributeKey: RawRepresentable, Equatable, Hashable, Sendable {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public init(_ rawValue: String) { self.rawValue = rawValue }
+        public static let documentType = Self("DocumentType")
+        public static let characterEncoding = Self("CharacterEncoding")
+    }
+
+    struct DocumentType: RawRepresentable, Equatable, Hashable, Sendable {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public init(_ rawValue: String) { self.rawValue = rawValue }
+        public static let plain = Self("NSPlainText")
+        public static let rtf = Self("NSRTF")
+        public static let rtfd = Self("NSRTFD")
+        public static let html = Self("NSHTML")
+    }
+
+    convenience init(attachment: NSTextAttachment) {
+        self.init(string: "\u{FFFC}", attributes: [.attachment: attachment])
+    }
+
+    convenience init(data: Data, options: [DocumentReadingOptionKey: Any] = [:],
+                     documentAttributes dict: UnsafeMutablePointer<NSDictionary?>? = nil) throws {
+        let encodingRaw = options[.characterEncoding] as? UInt ?? String.Encoding.utf8.rawValue
+        let encoding = String.Encoding(rawValue: encodingRaw)
+        var text = String(data: data, encoding: encoding) ?? String(decoding: data, as: UTF8.self)
+        if (options[.documentType] as? DocumentType) == .html {
+            text = text.replacingOccurrences(of: "<style[^>]*>[\\s\\S]*?</style>", with: "", options: .regularExpression)
+            text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        }
+        self.init(string: text)
+    }
+
+    func rtf(from range: NSRange, documentAttributes dict: [DocumentAttributeKey: Any] = [:]) -> Data? {
+        let clamped = NSIntersectionRange(range, NSRange(location: 0, length: length))
+        let text = attributedSubstring(from: clamped).string
+        let escaped = text
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "{", with: "\\{")
+            .replacingOccurrences(of: "}", with: "\\}")
+            .replacingOccurrences(of: "\n", with: "\\par\n")
+        return "{\\rtf1\\ansi \(escaped)}".data(using: .utf8)
+    }
+
+    func rtfd(from range: NSRange, documentAttributes dict: [DocumentAttributeKey: Any] = [:]) -> Data? {
+        rtf(from: range, documentAttributes: dict)
+    }
+
     func size() -> NSSize {
         NativeAttributedLine(self, defaultFont: .systemFont(ofSize: 13), defaultColor: .labelColor).drawingSize
+    }
+
+    func boundingRect(with size: NSSize, options: NSString.DrawingOptions = [], context: Any? = nil) -> NSRect {
+        guard length > 0 else { return .zero }
+        let attrs = attributes(at: 0, effectiveRange: nil)
+        let font = attrs[.font] as? NSFont ?? .systemFont(ofSize: 13)
+        let para = attrs[.paragraphStyle] as? NSParagraphStyle
+        let lineHeight = max(para?.minimumLineHeight ?? 0, font.ascender - font.descender + font.leading)
+        let wraps = options.contains(.usesLineFragmentOrigin) && size.width.isFinite && size.width > 0
+        if wraps {
+            let paragraph = CraParagraphStyle(
+                fontSize: Double(font.pointSize),
+                width: min(Double(Int32.max), max(1, Double(size.width))),
+                spacing: Double(para?.lineSpacing ?? 0),
+                weight: font.weight.rawValue,
+                monospaced: font.monospaced ? 1 : 0,
+                lineLimit: 0
+            )
+            let utf16 = Array(string.utf16) + [0]
+            let measured = utf16.withUnsafeBufferPointer { craMeasureParagraph($0.baseAddress, paragraph) }
+            let height = max(CGFloat(measured.height), lineHeight)
+            let clampedHeight = size.height > 0 && size.height.isFinite ? min(height, size.height) : height
+            return NSRect(x: 0, y: 0, width: min(CGFloat(measured.width), size.width), height: clampedHeight)
+        }
+        let single = self.size()
+        return NSRect(x: 0, y: 0, width: single.width, height: max(single.height, lineHeight))
+    }
+
+    func draw(in rect: NSRect) {
+        draw(with: rect, options: [.usesLineFragmentOrigin], context: nil)
+    }
+
+    func draw(with rect: NSRect, options: NSString.DrawingOptions = [], context: Any? = nil) {
+        guard length > 0, !rect.isEmpty,
+              rect.minX.isFinite, rect.minY.isFinite, rect.width.isFinite, rect.height.isFinite,
+              let graphics = NSGraphicsContext.current else { return }
+        let cg = graphics.cgContext
+        let transform = cg.ctm
+        let scale = max(hypot(transform.a, transform.b), hypot(transform.c, transform.d))
+        guard scale.isFinite, scale > 0 else { return }
+        let attrs = attributes(at: 0, effectiveRange: nil)
+        let para = attrs[.paragraphStyle] as? NSParagraphStyle
+        let alignment = CATextLayerAlignmentMode(rawValue: (para?.alignment ?? .left).rawValue) ?? .left
+        let wraps = options.contains(.usesLineFragmentOrigin)
+        let truncate = options.contains(.truncatesLastVisibleLine) || para?.lineBreakMode == .byTruncatingTail
+        let line = NativeAttributedLine(self, defaultFont: .systemFont(ofSize: 13), defaultColor: .labelColor, scale: scale)
+        let targetSize = NSSize(width: rect.width * scale, height: min(rect.height, boundingRect(with: rect.size, options: options).height) * scale)
+        guard let rasterSize = LayerRasterSize(targetSize, transform: .identity),
+              let pixels = line.raster(size: rasterSize, alignment: alignment, truncateTail: truncate, wraps: wraps) else { return }
+        let bounds = NSRect(origin: rect.origin, size: NSSize(width: CGFloat(rasterSize.width) / scale, height: CGFloat(rasterSize.height) / scale))
+        cg.saveGState()
+        defer { cg.restoreGState() }
+        if graphics.isFlipped {
+            cg.translateBy(x: 0, y: bounds.minY + bounds.maxY)
+            cg.scaleBy(x: 1, y: -1)
+        }
+        cg.drawWindowsBGRA(pixels, width: rasterSize.width, height: rasterSize.height, in: bounds)
     }
 
     func draw(at point: NSPoint) {

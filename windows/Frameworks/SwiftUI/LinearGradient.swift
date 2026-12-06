@@ -22,7 +22,7 @@ public struct Gradient {
     }
 }
 
-public struct LinearGradient: View {
+public struct LinearGradient: View, ShapeStyle {
     let gradient: Gradient
     let startPoint: UnitPoint
     let endPoint: UnitPoint

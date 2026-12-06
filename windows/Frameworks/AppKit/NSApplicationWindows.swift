@@ -15,6 +15,9 @@ public extension NSApplication {
     }
     var orderedWindows: [NSWindow] { nativeWindows(visibleOnly: true) }
 
+    var isFullKeyboardAccessEnabled: Bool { true }
+    func accessibilityWindows() -> [Any]? { windows }
+
     var isActive: Bool { keyWindow != nil }
 
     func window(withWindowNumber number: Int) -> NSWindow? {
