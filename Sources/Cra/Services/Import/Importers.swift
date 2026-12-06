@@ -210,8 +210,14 @@ private func tagged<T>(_ value: Any?, _ key: String) -> T? {
 
 extension ArcImporter {
     /// CRA_ARC_DIR points a test instance at a made-up profile (Tests/Fixtures/Arc).
-    static let supportDir = ProcessInfo.processInfo.environment["CRA_ARC_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Arc", isDirectory: true)
+    static let supportDir: URL = {
+        if let fixture = ProcessInfo.processInfo.environment["CRA_ARC_DIR"] { return URL(fileURLWithPath: fixture, isDirectory: true) }
+        #if os(Windows)
+        return WindowsBrowserProfileRoots.current.browserCompanySupport("Arc")
+        #else
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Arc", isDirectory: true)
+        #endif
+    }()
 
     static var isAvailable: Bool { FileManager.default.fileExists(atPath: supportDir.appendingPathComponent("StorableSidebar.json").path) }
 
@@ -458,8 +464,14 @@ extension ArcImporter {
 
 enum DiaImporter {
     /// CRA_DIA_DIR points a test instance at a made-up profile (Tests/Fixtures/Dia).
-    static let supportDir = ProcessInfo.processInfo.environment["CRA_DIA_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Dia", isDirectory: true)
+    static let supportDir: URL = {
+        if let fixture = ProcessInfo.processInfo.environment["CRA_DIA_DIR"] { return URL(fileURLWithPath: fixture, isDirectory: true) }
+        #if os(Windows)
+        return WindowsBrowserProfileRoots.current.browserCompanySupport("Dia")
+        #else
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Dia", isDirectory: true)
+        #endif
+    }()
     static var userData: URL { supportDir.appendingPathComponent("User Data", isDirectory: true) }
 
     static var isAvailable: Bool {

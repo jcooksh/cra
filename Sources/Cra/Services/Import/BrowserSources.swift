@@ -46,9 +46,16 @@ struct ImportSource: Identifiable, Hashable {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
     }
 
+    private static func dataDirectory(for id: String, macPath: String) -> URL {
+        #if os(Windows)
+        if let directory = WindowsBrowserProfileRoots.current.dataDirectory(for: id) { return directory }
+        #endif
+        return support.appendingPathComponent(macPath, isDirectory: true)
+    }
+
     private static func chromium(_ id: String, _ name: String, _ bundleID: String, _ path: String, account: String,
                                  service: String? = nil) -> ImportSource {
-        ImportSource(id: id, name: name, bundleID: bundleID, kind: .chromium, dataDir: support.appendingPathComponent(path, isDirectory: true),
+        ImportSource(id: id, name: name, bundleID: bundleID, kind: .chromium, dataDir: dataDirectory(for: id, macPath: path),
                      keychainService: service ?? "\(account) Safe Storage", keychainAccount: account)
     }
 
@@ -79,9 +86,9 @@ struct ImportSource: Identifiable, Hashable {
         ImportSource(id: "crest", name: "Crest", bundleID: "com.pauldavis.crest", kind: .crest, dataDir: CrestImporter.userData,
                      keychainService: "Crest Safe Storage", keychainAccount: "com.pauldavis.crest", ownFolder: CrestImporter.supportDir),
         ImportSource(id: "firefox", name: "Firefox", bundleID: "org.mozilla.firefox", kind: .firefox,
-                     dataDir: support.appendingPathComponent("Firefox", isDirectory: true)),
+                     dataDir: dataDirectory(for: "firefox", macPath: "Firefox")),
         ImportSource(id: "zen", name: "Zen", bundleID: "app.zen-browser.zen", kind: .zen,
-                     dataDir: support.appendingPathComponent("zen", isDirectory: true)),
+                     dataDir: dataDirectory(for: "zen", macPath: "zen")),
         ImportSource(id: "safari", name: "Safari", bundleID: "com.apple.Safari", kind: .safari,
                      dataDir: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Safari", isDirectory: true)),
         // Last: from any browser, the ones Cra doesn't list too, or one on another computer (#928).
@@ -122,7 +129,22 @@ struct ImportSource: Identifiable, Hashable {
         }
     }
 
-    var isInstalled: Bool { !bundleID.isEmpty && NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil }
+    var installedApplicationURLs: [URL] {
+        bundleID.isEmpty ? [] : NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID)
+    }
+
+    var isInstalled: Bool { !installedApplicationURLs.isEmpty }
+
+    static func bundleIdentifier(forApplicationAt url: URL) -> String? {
+        #if os(Windows)
+        let path = url.standardizedFileURL.path
+        return allCases.first { source in
+            source.installedApplicationURLs.contains { $0.standardizedFileURL.path.caseInsensitiveCompare(path) == .orderedSame }
+        }?.bundleID
+        #else
+        return Bundle(url: url)?.bundleIdentifier
+        #endif
+    }
 
     /// Safari's data and a bookmarks file arrive as a file instead of a plan read from disk.
     var needsExportedFile: Bool { kind.takesExportedFile }
@@ -144,6 +166,10 @@ struct ImportSource: Identifiable, Hashable {
 
     /// Chromium profiles whose passwords and cookies can come over.
     var credentialProfiles: [ChromiumProfile] {
+        #if os(Windows)
+        // This flow unlocks the macOS login Keychain. Windows import can proceed to spaces directly.
+        return []
+        #else
         guard keychainService != nil else { return [] }
         let profiles = ChromiumImporter.profiles(userData: dataDir)
         // Yab, Ardia and Crest name their Chromium folders by an id, shown here by the space's name;
@@ -164,6 +190,7 @@ struct ImportSource: Identifiable, Hashable {
             }
         }
         return profiles.filter { !unused($0) }.map { ChromiumProfile(id: $0.id, name: names[$0.id] ?? $0.name, dir: $0.dir) }
+        #endif
     }
 
     func topSites(limit: Int) -> [TopSite] {
@@ -192,12 +219,12 @@ struct ImportSource: Identifiable, Hashable {
         if kind == .bookmarksFile, let url = Bundle.main.url(forResource: "bookmarks-file", withExtension: "png", subdirectory: "browsers"),
            let image = NSImage(contentsOf: url) { return image }
         if kind == .bookmarksFile { return NSWorkspace.shared.icon(for: .html) }
-        if !bundleID.isEmpty, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+        if let url = installedApplicationURLs.first {
             return NSWorkspace.shared.icon(forFile: url.path)
         }
         if let url = Bundle.main.url(forResource: id, withExtension: "png", subdirectory: "browsers"),
            let image = NSImage(contentsOf: url) { return image }
-        return NSImage(systemSymbolName: "globe", accessibilityDescription: name) ?? NSImage()
+        return NSImage(systemSymbolName: "globe", accessibilityDescription: name) ?? NSWorkspace.shared.icon(for: .data)
     }
 }
 

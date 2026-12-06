@@ -132,7 +132,7 @@ private struct DockArt: View {
             NeighbourTile(icon: neighbours.right.flatMap(Self.icon(bundleID:)), dark: colors.dark)
                 .offset(x: 368, y: 235)
             // A macOS icon's artwork fills 824 of its 1024 pt canvas; Dia's tile is 144 pt.
-            Image(nsImage: NSApp.applicationIconImage)
+            Image(nsImage: Self.applicationIcon)
                 .resizable().interpolation(.high)
                 .frame(width: 144 * 1024 / 824, height: 144 * 1024 / 824)
                 .shadow(color: .black.opacity(0.22), radius: 16, y: 8)
@@ -151,7 +151,7 @@ private struct DockArt: View {
     /// ImportSourceList.dockNeighbours over the browsers installed here.
     private static func neighbours(defaultBrowser: URL?) -> (left: String?, right: String?) {
         let fallbacks = ImportSource.allCases.map(\.bundleID)  // Arc, Dia, then the rest
-        let defaultID = defaultBrowser.flatMap { Bundle(url: $0)?.bundleIdentifier }
+        let defaultID = defaultBrowser.flatMap(ImportSource.bundleIdentifier(forApplicationAt:))
         let installed = Set((fallbacks + [defaultID].compactMap { $0 }).filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil })
         let own = Bundle.main.bundleIdentifier ?? "dk.kildahl.cra"
         return ImportSourceList.dockNeighbours(defaultBrowser: defaultID, installed: installed,
@@ -160,6 +160,14 @@ private struct DockArt: View {
 
     private static func icon(bundleID: String) -> NSImage? {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map { NSWorkspace.shared.icon(forFile: $0.path) }
+    }
+
+    private static var applicationIcon: NSImage {
+        #if os(Windows)
+        return NSApp.applicationIconImage ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+        #else
+        return NSApp.applicationIconImage
+        #endif
     }
 }
 

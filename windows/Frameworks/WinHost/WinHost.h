@@ -234,6 +234,10 @@ void *craSaveDialogOwner(void *requested);
 /* Registers Cra as a candidate. The system user alone changes defaults. */
 int32_t craRegisterDefaultBrowserCandidate(const uint16_t *executable);
 int craReadWebAssociation(int https, int friendlyName, uint16_t *buffer, uint32_t capacity);
+typedef void (*CraRegisteredBrowserVisitor)(void *context, const uint16_t *registration, const uint16_t *path);
+void craVisitRegisteredBrowsers(CraRegisteredBrowserVisitor visit, void *context);
+void craVisitRegisteredAppPath(const uint16_t *executable, CraRegisteredBrowserVisitor visit, void *context);
+int craBrowserAppDataDirectory(int roaming, uint16_t *buffer, uint32_t capacity);
 int craOpenDefaultBrowserSettings(void);
 void craWindowSetTimer(CraWindow *window, unsigned milliseconds);
 void craWindowStopTimer(CraWindow *window);

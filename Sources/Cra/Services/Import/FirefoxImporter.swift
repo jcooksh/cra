@@ -20,11 +20,23 @@ enum FirefoxImporter {
             }
         }
         func resolve(_ path: String, relative: Bool) -> URL? {
-            let u = relative ? root.appendingPathComponent(path, isDirectory: true) : URL(fileURLWithPath: path, isDirectory: true)
+            #if os(Windows)
+            let normalized = path.replacingOccurrences(of: "\\", with: "/")
+            #else
+            let normalized = path
+            #endif
+            let u = relative ? root.appendingPathComponent(normalized, isDirectory: true)
+                             : URL(fileURLWithPath: normalized, isDirectory: true)
             return FileManager.default.fileExists(atPath: u.appendingPathComponent("places.sqlite").path) ? u : nil
         }
+        func isRelative(_ path: String) -> Bool {
+            #if os(Windows)
+            if path.hasPrefix("\\") || path.utf8.dropFirst().first == 58 { return false }
+            #endif
+            return !path.hasPrefix("/")
+        }
         if let install = sections.first(where: { $0.name.hasPrefix("Install") }), let p = install.values["Default"],
-           let u = resolve(p, relative: !p.hasPrefix("/")) { return u }
+           let u = resolve(p, relative: isRelative(p)) { return u }
         let profiles = sections.filter { $0.name.hasPrefix("Profile") }
             .sorted { ($0.values["Default"] == "1") && !($1.values["Default"] == "1") }
         for s in profiles {

@@ -321,8 +321,14 @@ private struct BrowserCard: View {
 
     var body: some View {
         let selected = model.source == source
-        // Listed but not on this Mac (or nothing to bring over): shown dimmed, not pickable.
+        // Unavailable browsers remain visible but dimmed.
         let available = model.sources.contains(source)
+        #if os(Windows)
+        let missingBrowser = "Not on this PC"
+        #else
+        let missingBrowser = "Not on this Mac"
+        #endif
+        let unavailableStatus = available ? nil : source.isInstalled ? "Nothing to import" : missingBrowser
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         ZStack(alignment: .topLeading) {
             shape.fill(hover && available ? c.cardHover : .clear)
@@ -342,8 +348,8 @@ private struct BrowserCard: View {
                     .opacity(available ? 1 : 0.45)
                 if isBookmarksFile && available {
                     Text("An HTML file").font(.system(size: 11)).foregroundStyle(c.caption).lineLimit(1)
-                } else if !available {
-                    Text(source.isInstalled ? "Nothing to import" : "Not on this Mac")
+                } else if let unavailableStatus {
+                    Text(unavailableStatus)
                         .font(.system(size: 11)).foregroundStyle(c.caption).lineLimit(1)
                 } else if blocked {
                     Text("Needs Full Disk Access").font(.system(size: 11)).foregroundStyle(c.body)
@@ -369,7 +375,7 @@ private struct BrowserCard: View {
         .onHover { hover = $0 }
         .onTapGesture { withAnimation(.easeOut(duration: 0.18)) { model.select(source) } }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(available ? source.rawValue : "\(source.rawValue), \(source.isInstalled ? "nothing to import" : "not on this Mac")")
+        .accessibilityLabel(unavailableStatus.map { "\(source.rawValue), \($0)" } ?? source.rawValue)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { withAnimation(.easeOut(duration: 0.18)) { model.select(source) } }
     }
