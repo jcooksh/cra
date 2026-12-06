@@ -30,6 +30,7 @@ public protocol CraBrowserDelegate: AnyObject {
     func browser(_ browser: CraBrowser, didFailLoadingURL url: String, errorCode: Int)
     func browser(_ browser: CraBrowser, didRestoreHistoryEntries count: Int, error: String?)
     func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo)
+    func browser(_ browser: CraBrowser, requestsPermissionForOrigin origin: String, kinds: UInt, completion: @escaping (Bool) -> Void)
     func browser(_ browser: CraBrowser, didFindMatches count: Int, activeMatch: Int, generation: UUID, quote: Bool, identifier: Int, finalUpdate: Bool)
     func browser(_ browser: CraBrowser, didChangeFullscreen fullscreen: Bool)
     func browser(_ browser: CraBrowser, exclusiveAccessNotice notice: CraExclusiveAccessNotice, force: Bool)
@@ -80,6 +81,7 @@ public extension CraBrowserDelegate {
     func browser(_ browser: CraBrowser, didChangePictureInPicture active: Bool) {}
     func browser(_ browser: CraBrowser, didChangePictureInPicturePlayback playing: Bool) {}
     func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo) {}
+    func browser(_ browser: CraBrowser, requestsPermissionForOrigin origin: String, kinds: UInt, completion: @escaping (Bool) -> Void) { completion(false) }
     func browser(_ browser: CraBrowser, didRestoreHistoryEntries count: Int, error: String?) {}
     func browser(_ browser: CraBrowser, acceptsDroppedLink url: String, title: String, at point: NSPoint) -> Bool { false }
 }
@@ -549,6 +551,29 @@ open class CraBrowser: NSObject {
     public func runChromeCommand(_ name: String) -> Bool {
         guard !closing, !isClosed, !isSpare, let native, let run = native.api.runChromeCommand else { return false }
         return name.withCString { run(native.page, $0, name.utf8.count) != 0 }
+    }
+
+    open func responds(to selector: Selector) -> Bool {
+        switch selector {
+        case Selector("runExtensionCommand:extension:"),
+             Selector("allowAppLinkScheme:fromOrigin:"),
+             Selector("extensionActionMenuItems:"),
+             Selector("runExtensionMenuItem:extension:"),
+             Selector("extensionSiteAccess:"),
+             Selector("setExtensionSiteAccess:extension:"),
+             Selector("uninstallExtension:"),
+             Selector("runChromeCommand:"),
+             Selector("prepareAppInstall:"),
+             Selector("finishAppInstallNamed:completion:"),
+             Selector("infoBar:action:"),
+             Selector("setBoostTint:"),
+             Selector("shareInstead"),
+             Selector("chromeZoomBubbleShowing"),
+             Selector("disconnectDevToolsHost:"):
+            return true
+        default:
+            return false
+        }
     }
 
     public func runExtensionCommand(_ command: String, extension extensionID: String) -> Bool { false }
