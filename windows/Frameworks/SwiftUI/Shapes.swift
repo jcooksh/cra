@@ -162,11 +162,23 @@ public struct RoundedRectangle: Shape {
     }
 }
 
+enum HostedGradient: Equatable {
+    case linear(HostedLinearGradient)
+    case angular(HostedAngularGradient)
+
+    func configure(_ layer: CAGradientLayer) {
+        switch self {
+        case .linear(let gradient): gradient.configure(layer)
+        case .angular(let gradient): gradient.configure(layer)
+        }
+    }
+}
+
 struct HostedShape {
     let path: @MainActor (CGRect) -> Path
     enum Paint {
         case color(NSColor, strokeStyle: StrokeStyle?)
-        case linearGradient(HostedLinearGradient)
+        case gradient(HostedGradient, strokeStyle: StrokeStyle?)
     }
 
     let paint: Paint
@@ -176,8 +188,8 @@ struct HostedShape {
         paint = .color(color, strokeStyle: strokeStyle)
     }
 
-    init(path: @escaping @MainActor (CGRect) -> Path, gradient: HostedLinearGradient) {
+    init(path: @escaping @MainActor (CGRect) -> Path, gradient: HostedGradient, strokeStyle: StrokeStyle? = nil) {
         self.path = path
-        paint = .linearGradient(gradient)
+        paint = .gradient(gradient, strokeStyle: strokeStyle)
     }
 }

@@ -11,6 +11,14 @@ public final class CAGradientLayer: CALayer {
     public var type: CAGradientLayerType = .axial { didSet { if type != oldValue { clearRaster("type") } } }
 
     private var cached: GradientRaster?
+    private var conicSweep: (start: Double, end: Double)?
+
+    /// SwiftUI supplies actual screen-space angles, including sweeps other than one turn.
+    @_spi(WindowsHosting) public func setConicSweep(from start: Double, to end: Double) {
+        guard conicSweep?.start != start || conicSweep?.end != end else { return }
+        conicSweep = (start, end)
+        clearRaster("conicSweep")
+    }
 
     private func clearRaster(_ key: String) {
         cached = nil
@@ -74,6 +82,10 @@ public final class CAGradientLayer: CALayer {
             guard dx != 0, dy != 0 else { return nil }
             return { x, y in hypot((x - sx) / dx, (y - sy) / dy) }
         case .conic:
+            if let conicSweep {
+                return angularParameter(center: CGPoint(x: sx, y: sy), aspect: aspect,
+                                        start: conicSweep.start, end: conicSweep.end)
+            }
             guard dx != 0 || dy != 0 else { return nil }
             let turn = 2 * Double.pi
             let direction = atan2(dy, dx * aspect)
@@ -81,6 +93,25 @@ public final class CAGradientLayer: CALayer {
                 let phase = (atan2(y - sy, (x - sx) * aspect) - direction) / turn
                 return phase - floor(phase)
             }
+        }
+    }
+
+    private func angularParameter(center: CGPoint, aspect: Double, start: Double, end: Double)
+        -> ((Double, Double) -> Double)? {
+        let span = abs(end - start)
+        guard span.isFinite else { return nil }
+        let turn = 2 * Double.pi
+        let direction: Double = end < start ? -1 : 1
+        let origin = (span > turn ? end - direction * turn : start).truncatingRemainder(dividingBy: turn)
+        let lastTurn = max(0, span - turn)
+        let seam = span + (turn - span) / 2
+        return { x, y in
+            let angle = atan2(center.y - y, (x - center.x) * aspect)
+            let cycle = direction * (angle - origin) / turn
+            let position = (cycle - floor(cycle)) * turn
+            if span >= turn { return (lastTurn + position) / span }
+            if position < span { return position / span }
+            return position < seam ? 1 : 0
         }
     }
 }

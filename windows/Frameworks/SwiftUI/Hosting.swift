@@ -186,7 +186,8 @@ private final class HostingShapeView: NSView {
     private var presentedLineWidth: CGFloat?
 
     private lazy var gradient = CAGradientLayer()
-    private var appliedGradient: HostedLinearGradient?
+    private lazy var gradientStroke = CAShapeLayer()
+    private var appliedGradient: HostedGradient?
 
     @MainActor func update(_ next: HostedShape, animation: Animation?) {
         let previous = shape
@@ -257,8 +258,10 @@ private final class HostingShapeView: NSView {
                 context.setFillColor(color.cgColor)
                 context.fillPath()
             }
-        case .linearGradient(let fill):
-            let rect = path.boundingBoxOfPath
+        case .gradient(let fill, let stroke):
+            let strokeWidth = stroke?.lineWidth ?? 0
+            guard strokeWidth.isFinite, strokeWidth >= 0, stroke == nil || strokeWidth > 0 else { return }
+            let rect = path.boundingBoxOfPath.insetBy(dx: -strokeWidth / 2, dy: -strokeWidth / 2)
             guard !rect.isEmpty, !rect.isInfinite else { return }
             if fill != appliedGradient {
                 fill.configure(gradient)
@@ -268,7 +271,21 @@ private final class HostingShapeView: NSView {
             context.compositeInDeviceColorSpace()
             context.saveGState()
             defer { context.restoreGState() }
-            context.clip(to: path)
+            if let stroke {
+                var transform = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: -rect.minX, ty: rect.maxY)
+                gradientStroke.frame = gradient.bounds
+                gradientStroke.path = path.copy(using: &transform)
+                gradientStroke.fillColor = nil
+                gradientStroke.strokeColor = NSColor.white.cgColor
+                gradientStroke.lineWidth = stroke.lineWidth
+                gradientStroke.lineCap = stroke.lineCap
+                gradientStroke.lineDashPattern = stroke.dash.map { NSNumber(value: Double($0)) }
+                gradientStroke.lineDashPhase = stroke.dashPhase
+                gradient.mask = gradientStroke
+            } else {
+                gradient.mask = nil
+                context.clip(to: path)
+            }
             context.translateBy(x: rect.minX, y: rect.maxY)
             context.scaleBy(x: 1, y: -1)
             gradient.render(in: context)

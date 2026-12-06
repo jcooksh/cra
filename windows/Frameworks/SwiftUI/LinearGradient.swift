@@ -88,6 +88,7 @@ struct HostedLinearGradient: Equatable {
     }
 
     func configure(_ layer: CAGradientLayer) {
+        layer.type = .axial
         layer.colors = colors
         layer.locations = locations.map { NSNumber(value: Double($0)) }
         layer.startPoint = start

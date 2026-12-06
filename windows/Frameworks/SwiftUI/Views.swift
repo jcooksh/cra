@@ -1194,7 +1194,21 @@ extension LinearGradient: HostedView {
 extension LinearGradientFill: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         HostedPresentation(content: .shape(HostedShape(path: { shape.path(in: $0) },
-                                                        gradient: HostedLinearGradient(gradient))))
+                                                        gradient: .linear(HostedLinearGradient(gradient)))))
+    }
+}
+
+extension AngularGradient: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        Rectangle().fill(self).hostedPresentation(at: identity.child())
+    }
+}
+
+extension AngularGradientPaint: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        HostedPresentation(content: .shape(HostedShape(
+            path: { shape.path(in: $0.insetBy(dx: inset, dy: inset)) },
+            gradient: .angular(HostedAngularGradient(gradient)), strokeStyle: stroke)))
     }
 }
 

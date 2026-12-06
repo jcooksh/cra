@@ -620,6 +620,15 @@ if ($IncludeTranslatedControls) {
             -o $linksPaneProof @linksPaneSources @coreArguments (Join-Path $work 'CraCEF.obj') @objects @frameworkObjects @system
         Copy-CraSwiftRuntime $swift $linksPaneProof $appOutput
         Write-Host "Built $linksPaneProof from the original Links settings pane and its sheets."
+
+        $angularGradientSources = @('App/CraCoreExports', 'UI/Colors', 'UI/Settings/Pictures/SettingsArt',
+            'UI/Settings/Pictures/FavoriteLogoOutlineArt' | ForEach-Object { Join-Path $repo "Sources/Cra/$_.swift" })
+        $angularGradientSources += Join-Path $PSScriptRoot 'Tests/AngularGradient/main.swift'
+        $angularGradientProof = Join-Path $appOutput 'CraAngularGradientTests.exe'
+        & $swift @common -whole-module-optimization -emit-executable -module-name CraAngularGradientTests `
+            -o $angularGradientProof @angularGradientSources @coreArguments @objects @frameworkObjects @system
+        Copy-CraSwiftRuntime $swift $angularGradientProof $appOutput
+        Write-Host "Built $angularGradientProof from the original Settings favorite logo outline."
     }
 
     $linksHeroSources = @(
