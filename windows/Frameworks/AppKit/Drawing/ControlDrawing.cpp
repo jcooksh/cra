@@ -22,12 +22,18 @@
 namespace {
 RECT rect(CraControlRect r) { return RECT{r.x, r.y, r.x + r.width, r.y + r.height}; }
 
-const wchar_t* controlFamily(bool monospaced) { return monospaced ? L"Consolas" : L"Segoe UI"; }
+const wchar_t* controlFamily(int family) {
+    switch (family) {
+    case 1: return L"Consolas";
+    case 2: return L"Cambria";
+    default: return L"Segoe UI";
+    }
+}
 
-HFONT attributedFont(int pixels, int weight, bool monospaced, bool underline = false) {
-    return CreateFontW(-pixels, 0, 0, 0, weight, FALSE, underline, FALSE, DEFAULT_CHARSET,
+HFONT attributedFont(int pixels, int weight, int family, bool underline = false, bool strikethrough = false) {
+    return CreateFontW(-pixels, 0, 0, 0, weight, FALSE, underline, strikethrough, DEFAULT_CHARSET,
                        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                       DEFAULT_PITCH, controlFamily(monospaced));
+                       DEFAULT_PITCH, controlFamily(family));
 }
 
 using Microsoft::WRL::ComPtr;
@@ -42,14 +48,14 @@ IDWriteFactory* textFactory() {
     return factory.Get();
 }
 
-CraFontMetrics loadFontMetrics(int weight, bool monospaced) {
+CraFontMetrics loadFontMetrics(int weight, int family) {
     auto *factory = textFactory();
     ComPtr<IDWriteGdiInterop> interop;
     ComPtr<IDWriteFont> face;
     LOGFONTW request{};
     request.lfWeight = weight;
     request.lfCharSet = DEFAULT_CHARSET;
-    wcscpy_s(request.lfFaceName, controlFamily(monospaced));
+    wcscpy_s(request.lfFaceName, controlFamily(family));
     if (!factory || FAILED(factory->GetGdiInterop(interop.GetAddressOf())) ||
         FAILED(interop->CreateFontFromLOGFONT(&request, face.GetAddressOf()))) return {};
 
@@ -84,13 +90,13 @@ void paintClose(HDC dc, RECT box, bool pressed, COLORREF color) {
 }
 } // namespace
 
-CraFontMetrics craControlFontMetrics(int32_t weight, int32_t monospaced) {
+CraFontMetrics craControlFontMetrics(int32_t weight, int32_t family) {
     // NSFont.Weight uses the seven GDI weights from light (300) to black (900).
-    if (weight < 300 || weight > 900 || weight % 100) return {};
+    if (weight < 300 || weight > 900 || weight % 100 || family < 0 || family > 2) return {};
     struct Face { std::once_flag loaded; CraFontMetrics metrics{}; };
-    static Face faces[2][7];
-    Face& face = faces[monospaced != 0][(weight - 300) / 100];
-    std::call_once(face.loaded, [&] { face.metrics = loadFontMetrics(weight, monospaced != 0); });
+    static Face faces[3][7];
+    Face& face = faces[family][(weight - 300) / 100];
+    std::call_once(face.loaded, [&] { face.metrics = loadFontMetrics(weight, family); });
     return face.metrics;
 }
 
@@ -295,16 +301,21 @@ struct AttributedSize {
     int descent = 0;
 };
 
+int characterSpacing(float spacing) {
+    return std::isfinite(spacing) ? static_cast<int>(std::lround(std::clamp(spacing, -2048.0f, 2048.0f))) : 0;
+}
+
 class AttributedLine {
 public:
     AttributedLine(HDC dc, const wchar_t *s, const CraAttributedRun *runs, uint32_t count) {
         sized_.reserve(count);
         for (uint32_t i = 0; i < count; ++i) {
             const auto &run = runs[i];
-            SizedRun sized{attributedFont(run.fontPixels, run.weight, run.monospaced != 0, run.underline != 0)};
+            SizedRun sized{attributedFont(run.fontPixels, run.weight, run.family, run.underline != 0, run.strikethrough != 0)};
             if (sized.font) {
                 HGDIOBJ previous = SelectObject(dc, sized.font);
                 if (previous && previous != HGDI_ERROR) {
+                    const int spacing = SetTextCharacterExtra(dc, characterSpacing(run.kern));
                     SIZE extent{};
                     TEXTMETRICW metric{};
                     if (GetTextExtentPoint32W(dc, s + run.offset, run.length, &extent) && GetTextMetricsW(dc, &metric)) {
@@ -313,6 +324,7 @@ public:
                         if (metric.tmAscent > size_.ascent) size_.ascent = metric.tmAscent;
                         if (metric.tmDescent > size_.descent) size_.descent = metric.tmDescent;
                     }
+                    if (spacing != INT_MIN) SetTextCharacterExtra(dc, spacing);
                     SelectObject(dc, previous);
                 }
             }
@@ -384,6 +396,7 @@ void craPaintAttributedLabel(void *rawDC, CraControlRect frame, CraControlRect c
             if (!previous || previous == HGDI_ERROR) continue;
             SetTextColor(dc, blendedText(run.foregroundARGB, background));
             const auto *part = text + run.offset;
+            SetTextCharacterExtra(dc, characterSpacing(run.kern));
             SIZE ellipsis{};
             const bool canEllipsize = shortened && GetTextExtentPoint32W(dc, L"\x2026", 1, &ellipsis);
             const int available = bounds.right - x;
@@ -448,7 +461,7 @@ ComPtr<IDWriteTextLayout> attributedTextLayout(const uint16_t *text, uint32_t te
 
     const auto &base = runs[0];
     ComPtr<IDWriteTextFormat> format;
-    if (FAILED(write->CreateTextFormat(controlFamily(base.monospaced != 0), nullptr,
+    if (FAILED(write->CreateTextFormat(controlFamily(base.family), nullptr,
                static_cast<DWRITE_FONT_WEIGHT>(base.weight), DWRITE_FONT_STYLE_NORMAL,
                DWRITE_FONT_STRETCH_NORMAL, static_cast<float>(std::max(1, base.fontPixels)), L"",
                format.GetAddressOf()))) return {};
@@ -476,10 +489,11 @@ ComPtr<IDWriteTextLayout> attributedTextLayout(const uint16_t *text, uint32_t te
         const auto &run = runs[n];
         const auto range = attributedRange(run, textLength);
         if (!range.length) continue;
-        if (run.monospaced != base.monospaced) layout->SetFontFamilyName(controlFamily(run.monospaced != 0), range);
+        if (run.family != base.family) layout->SetFontFamilyName(controlFamily(run.family), range);
         if (run.weight != base.weight) layout->SetFontWeight(static_cast<DWRITE_FONT_WEIGHT>(run.weight), range);
         if (run.fontPixels != base.fontPixels) layout->SetFontSize(static_cast<float>(std::max(1, run.fontPixels)), range);
         if (run.underline) layout->SetUnderline(TRUE, range);
+        if (run.strikethrough) layout->SetStrikethrough(TRUE, range);
         if (run.kern != 0 && std::isfinite(run.kern) &&
             (expandedLayout || SUCCEEDED(layout.As(&expandedLayout)))) {
             expandedLayout->SetCharacterSpacing(0, run.kern, 0, range);

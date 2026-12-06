@@ -6,6 +6,7 @@ public enum NSUnderlineStyle: Int { case single = 1 }
 
 public extension NSAttributedString.Key {
     static let underlineStyle = Self("NSUnderline")
+    static let strikethroughStyle = Self("NSStrikethrough")
     static let kern = Self("NSKern")
 }
 
@@ -34,8 +35,9 @@ struct NativeAttributedLine {
             let alpha = UInt32((color.alpha * 255).rounded())
             let kern = Float(((attributes[.kern] as? NSNumber)?.doubleValue ?? 0) * scale)
             runs.append(CraAttributedRun(offset: offset, length: length, fontPixels: Int32((font.pointSize * scale).rounded()),
-                                         weight: font.weight.rawValue, monospaced: font.monospaced ? 1 : 0,
+                                         weight: font.weight.rawValue, family: font.nativeFamily,
                                          underline: attributes[.underlineStyle] as? Int == NSUnderlineStyle.single.rawValue ? 1 : 0,
+                                         strikethrough: attributes[.strikethroughStyle] as? Int == NSUnderlineStyle.single.rawValue ? 1 : 0,
                                          foregroundARGB: (alpha << 24) | color.nativeRGB,
                                          kern: kern.isFinite ? kern : 0))
         }
@@ -43,6 +45,7 @@ struct NativeAttributedLine {
     }
 
     var size: NSSize {
+        if runs.contains(where: { $0.kern != 0 }) { return drawingSize }
         let size = text.withUnsafeBufferPointer { characters in
             runs.withUnsafeBufferPointer { runs in
                 craMeasureAttributedLabel(characters.baseAddress, runs.baseAddress, UInt32(runs.count))
@@ -64,6 +67,19 @@ struct NativeAttributedLine {
 
     func draw(in dc: UnsafeMutableRawPointer, frame: CraControlRect, clip: CraControlRect, truncateTail: Bool,
               alignment: NSTextAlignment) {
+        if runs.contains(where: { $0.kern != 0 }),
+           let mode = CATextLayerAlignmentMode(rawValue: alignment.rawValue),
+           let size = LayerRasterSize(CGSize(width: CGFloat(frame.width), height: min(CGFloat(frame.height), drawingSize.height)),
+                                      transform: .identity),
+           let pixels = raster(size: size, alignment: mode, truncateTail: truncateTail, wraps: false) {
+            let y = Int(frame.y) + (Int(frame.height) - size.height) / 2
+            let destination = CGRect(x: Int(frame.x), y: y, width: size.width, height: size.height)
+            let clipping = CGRect(x: Int(clip.x), y: Int(clip.y), width: Int(clip.width), height: Int(clip.height))
+            let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: destination.minY + destination.maxY)
+            if WindowsCoreGraphics.draw(in: dc, clip: clipping.intersection(destination), transform: flip, { context in
+                context.drawWindowsBGRA(pixels, width: size.width, height: size.height, in: destination)
+            }) { return }
+        }
         text.withUnsafeBufferPointer { characters in
             runs.withUnsafeBufferPointer { runs in
                 craPaintAttributedLabel(dc, frame, clip, characters.baseAddress, runs.baseAddress,

@@ -23,11 +23,7 @@ struct ImportProgressHeader: View {
     }
 
     private var title: some View {
-        let text = Text("\(finished ? "Imported" : "Importing") from \(sourceName)")
-        #if os(macOS)
-        return text.font(.system(size: 29, weight: .regular, design: .serif)).tracking(-0.6)
-        #else
-        return text.font(.system(size: 29, weight: .regular))
-        #endif
+        Text("\(finished ? "Imported" : "Importing") from \(sourceName)")
+            .font(.system(size: 29, weight: .regular, design: .serif)).tracking(-0.6)
     }
 }

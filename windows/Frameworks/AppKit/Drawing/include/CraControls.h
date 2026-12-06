@@ -19,7 +19,7 @@ typedef struct {
     double ascent, descent, lineGap, capHeight, xHeight;
 } CraFontMetrics;
 
-CraFontMetrics craControlFontMetrics(int32_t weight, int32_t monospaced);
+CraFontMetrics craControlFontMetrics(int32_t weight, int32_t family);
 
 enum CraControlColor {
     CraWindowBackground,
@@ -56,7 +56,7 @@ enum CraControlButton {
 };
 typedef struct {
     int32_t offset, length;
-    int32_t fontPixels, weight, monospaced, underline;
+    int32_t fontPixels, weight, family, underline, strikethrough;
     uint32_t foregroundARGB;
     float kern;
 } CraAttributedRun;

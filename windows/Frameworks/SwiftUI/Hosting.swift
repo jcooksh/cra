@@ -71,14 +71,16 @@ private extension Text {
     }
 
     func nativeAttributedLabel() -> NSAttributedString? {
-        guard fragments != nil || underlined else { return nil }
+        guard fragments != nil || underlined || struckThrough == true || tracking != nil || nativeFont?.usesSerif == true else { return nil }
         let value = NSMutableAttributedString(string: "")
         let color = foregroundColor ?? (foreground == .secondary ? NSColor.secondaryLabelColor : .labelColor)
-        for fragment in fragments ?? [self] {
+        for fragment in flattenedFragments {
             let font = fragment.nativeLabelFont(fallback: nativeFont, weight: weight) ?? .systemFont(ofSize: 13)
             let ink = fragment.foregroundColor ?? fragment.foreground.map { $0 == .secondary ? NSColor.secondaryLabelColor : .labelColor } ?? color
             var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
             if underlined { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            if fragment.struckThrough == true { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            if let spacing = fragment.tracking { attributes[.kern] = NSNumber(value: spacing) }
             value.append(NSAttributedString(string: fragment.string, attributes: attributes))
         }
         return value

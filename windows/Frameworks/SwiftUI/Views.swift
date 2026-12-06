@@ -1,4 +1,5 @@
 @_exported import AppKit
+@_spi(WindowsHosting) import AppKit
 @_exported import Foundation
 import CraDrawing
 import Observation
@@ -435,14 +436,17 @@ public enum HierarchicalShapeStyle { case primary, secondary }
 
 public struct Font {
     public typealias Weight = NSFont.Weight
-    public enum Design { case `default`, rounded, monospaced }
+    public enum Design { case `default`, rounded, monospaced, serif }
     let pointSize: CGFloat
     var weight: Weight = .regular
     var design: Design = .default
 
     var native: NSFont {
-        design == .monospaced ? .monospacedSystemFont(ofSize: pointSize, weight: weight)
-                              : .systemFont(ofSize: pointSize, weight: weight)
+        switch design {
+        case .monospaced: .monospacedSystemFont(ofSize: pointSize, weight: weight)
+        case .serif: .serifSystemFont(ofSize: pointSize, weight: weight)
+        case .default, .rounded: .systemFont(ofSize: pointSize, weight: weight)
+        }
     }
 
     public func monospacedDigit() -> Font {
@@ -478,6 +482,8 @@ public struct Text: View {
     var weight: NSFont.Weight?
     var selectable = false
     var underlined = false
+    var struckThrough: Bool?
+    var tracking: CGFloat?
     var truncation: TruncationMode?
     var fragments: [Text]?
 
@@ -501,10 +507,28 @@ public struct Text: View {
     }
 
     public func bold() -> Text {
+        fontWeight(.bold)
+    }
+
+    public func fontWeight(_ weight: Font.Weight?) -> Text {
         var result = self
-        result.weight = .bold
+        result.weight = weight
         return result
     }
+
+    public func strikethrough(_ active: Bool = true) -> Text {
+        var result = self
+        result.struckThrough = active
+        return result
+    }
+
+    public func tracking(_ spacing: CGFloat) -> Text {
+        var result = self
+        result.tracking = spacing
+        return result
+    }
+
+    public func kerning(_ spacing: CGFloat) -> Text { tracking(spacing) }
 
     public static func + (lhs: Text, rhs: Text) -> Text {
         var joined = Text(lhs.string + rhs.string)
@@ -512,7 +536,7 @@ public struct Text: View {
         return joined
     }
 
-    private var flattenedFragments: [Text] {
+    var flattenedFragments: [Text] {
         guard let fragments else { return [self] }
         return fragments.map { piece in
             var fragment = piece
@@ -520,6 +544,8 @@ public struct Text: View {
             fragment.foregroundColor = foregroundColor ?? piece.foregroundColor
             fragment.foreground = foreground ?? piece.foreground
             fragment.weight = weight ?? piece.weight
+            fragment.tracking = tracking ?? piece.tracking
+            fragment.struckThrough = struckThrough ?? piece.struckThrough
             return fragment
         }
     }

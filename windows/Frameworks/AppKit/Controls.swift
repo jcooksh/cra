@@ -70,9 +70,11 @@ public struct NSFont: Equatable {
     }
     public let pointSize: CGFloat
     let weight: Weight
-    let monospaced: Bool
+    let nativeFamily: Int32
+    var monospaced: Bool { nativeFamily == 1 }
+    @_spi(WindowsHosting) public var usesSerif: Bool { nativeFamily == 2 }
 
-    private var metrics: CraFontMetrics { craControlFontMetrics(weight.rawValue, monospaced ? 1 : 0) }
+    private var metrics: CraFontMetrics { craControlFontMetrics(weight.rawValue, nativeFamily) }
 
     public var ascender: CGFloat { pointSize * CGFloat(metrics.ascent) }
     public var descender: CGFloat { pointSize * CGFloat(metrics.descent) }
@@ -80,23 +82,27 @@ public struct NSFont: Equatable {
     public var capHeight: CGFloat { pointSize * CGFloat(metrics.capHeight) }
     public var xHeight: CGFloat { pointSize * CGFloat(metrics.xHeight) }
 
-    private init(pointSize: CGFloat, weight: Weight, monospaced: Bool) {
+    private init(pointSize: CGFloat, weight: Weight, family: Int32) {
         self.pointSize = pointSize.isFinite ? min(2048, max(1, pointSize)) : 13
         self.weight = weight
-        self.monospaced = monospaced
+        nativeFamily = family
     }
 
     @_spi(WindowsHosting)
     public func replacingWeight(_ weight: Weight) -> Self {
-        NSFont(pointSize: pointSize, weight: weight, monospaced: monospaced)
+        NSFont(pointSize: pointSize, weight: weight, family: nativeFamily)
     }
 
     public static func systemFont(ofSize pointSize: CGFloat, weight: Weight = .regular) -> NSFont {
-        NSFont(pointSize: pointSize, weight: weight, monospaced: false)
+        NSFont(pointSize: pointSize, weight: weight, family: 0)
     }
 
     public static func monospacedSystemFont(ofSize pointSize: CGFloat, weight: Weight = .regular) -> NSFont {
-        NSFont(pointSize: pointSize, weight: weight, monospaced: true)
+        NSFont(pointSize: pointSize, weight: weight, family: 1)
+    }
+
+    @_spi(WindowsHosting) public static func serifSystemFont(ofSize pointSize: CGFloat, weight: Weight = .regular) -> NSFont {
+        NSFont(pointSize: pointSize, weight: weight, family: 2)
     }
 }
 

@@ -1,4 +1,4 @@
-import AppKit
+@_spi(WindowsHosting) import AppKit
 import Dispatch
 import Foundation
 import SwiftUI
@@ -68,6 +68,7 @@ private struct MotionPreferenceProbe: View {
         let localMotion = NSHostingView(rootView: overridden)
         window.contentView?.addSubview(localMotion)
         record(localValue == !nativeValue && systemValue == nativeValue, "an environment override stays in its SwiftUI subtree")
+        checkTextStyles()
         host.frame.size = CGSize(width: 440, height: 260)
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(450)) {
             self.record(self.reading?.frame(in: .global) == CGRect(x: 147, y: 91, width: 76, height: 36) &&
@@ -75,6 +76,21 @@ private struct MotionPreferenceProbe: View {
                         "resizing updates the global origin and preserves named coordinates")
             self.checkSafeArea()
         }
+    }
+
+    private func checkTextStyles() {
+        let plain = Text("EEEE").font(.system(size: 32, design: .serif))
+        let expanded = plain.tracking(5).fontWeight(.semibold).strikethrough()
+        let plainView = NSHostingView(rootView: plain)
+        let expandedView = NSHostingView(rootView: expanded)
+        expandedView.frame.origin = CGPoint(x: 450, y: 200)
+        window.contentView?.addSubview(expandedView)
+        let attributes = (expandedView.subviews.first as? NSTextField)?.attributedStringValue.attributes(at: 0, effectiveRange: nil)
+        record((attributes?[.font] as? NSFont)?.usesSerif == true &&
+               (attributes?[.kern] as? NSNumber)?.doubleValue == 5 &&
+               (attributes?[.strikethroughStyle] as? Int) == NSUnderlineStyle.single.rawValue &&
+               expandedView.fittingSize.width > plainView.fittingSize.width + 12,
+               "host applies native serif and strikethrough attributes and measures tracked text")
     }
 
     private func checkSafeArea() {
