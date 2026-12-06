@@ -15,8 +15,6 @@ final class TabSwitcherPanel: NSPanel {
         hasShadow = false
         hidesOnDeactivate = false
         animationBehavior = .none
-        #if os(macOS)
         collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
-        #endif
     }
 }

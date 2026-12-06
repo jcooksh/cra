@@ -56,6 +56,20 @@ open class NSWindow: NSResponder {
         didSet { platformHost?.updateLevel() }
     }
 
+    public struct CollectionBehavior: OptionSet, Sendable {
+        public let rawValue: UInt
+        public init(rawValue: UInt) { self.rawValue = rawValue }
+        public static let moveToActiveSpace = Self(rawValue: 1 << 1)
+        public static let transient = Self(rawValue: 1 << 3)
+        public static let ignoresCycle = Self(rawValue: 1 << 6)
+        public static let fullScreenPrimary = Self(rawValue: 1 << 7)
+        public static let fullScreenAuxiliary = Self(rawValue: 1 << 8)
+    }
+
+    open var collectionBehavior: CollectionBehavior = [] {
+        didSet { if oldValue != collectionBehavior { platformHost?.updateCollectionBehavior() } }
+    }
+
     public enum OrderingMode: Int {
         case below = -1, out = 0, above = 1
     }

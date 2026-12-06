@@ -115,6 +115,14 @@ enum CraPanelOptions {
     CraPanelOnlyKeyIfNeeded = 1 << 6
 };
 void craWindowConfigurePanel(CraWindow *window, unsigned options);
+enum CraWindowCollectionBehavior {
+    CraCollectionMoveToActiveDesktop = 1 << 1,
+    CraCollectionTransient = 1 << 3,
+    CraCollectionIgnoresCycle = 1 << 6,
+    CraCollectionFullscreenPrimary = 1 << 7,
+    CraCollectionFullscreenAuxiliary = 1 << 8
+};
+void craWindowSetCollectionBehavior(CraWindow *window, unsigned behavior);
 enum CraCaptionControl { CraCaptionClose = 0, CraCaptionMinimize = 1, CraCaptionZoom = 2 };
 typedef struct {
     CraRect frame;               /* Client-relative points, lower-left origin. */

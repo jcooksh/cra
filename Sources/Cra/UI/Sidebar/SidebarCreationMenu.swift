@@ -79,9 +79,7 @@ final class SidebarCreationMenuController {
         popup.isReleasedWhenClosed = false
         popup.hidesOnDeactivate = false
         popup.animationBehavior = .default
-        #if os(macOS)
         popup.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
-        #endif
         popup.contentView = menu
         panel = popup
         self.anchor = anchor

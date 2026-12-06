@@ -78,6 +78,7 @@ public final class PlatformWindow {
                 accessibility.install(on: handle)
                 dropDestination.install(on: handle)
                 if let panel = window as? NSPanel { configure(panel: panel) }
+                updateCollectionBehavior()
                 updateLevel()
                 updateCaption()
                 updateBackgroundDragging()
@@ -157,6 +158,10 @@ public final class PlatformWindow {
         guard let host else { return }
         // Win32 exposes one always-on-top band for above-normal levels.
         craWindowSetFloatingLevel(host, window.level.rawValue > 0 ? 1 : 0)
+    }
+
+    func updateCollectionBehavior() {
+        if let host { craWindowSetCollectionBehavior(host, UInt32(truncatingIfNeeded: window.collectionBehavior.rawValue)) }
     }
 
     func updateMinimumSize() {

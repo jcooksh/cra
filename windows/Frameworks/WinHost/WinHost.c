@@ -33,6 +33,8 @@ struct CraWindow {
     POINT screenOrigin;
     HWND attachedParent;
     int attachedOrder;
+    HWND fullscreenOwner;
+    unsigned collectionBehavior;
     BOOL panel;
     BOOL captionConfigured;
     unsigned captionStyle, captionHidden, captionDisabled, captionAppearance;
@@ -373,6 +375,44 @@ static CraWindow *findApplicationWindow(HWND hwnd) {
     return NULL;
 }
 
+static BOOL isFullscreenAuxiliary(const CraWindow *window) {
+    return (window->collectionBehavior & (CraCollectionFullscreenPrimary | CraCollectionFullscreenAuxiliary)) ==
+        CraCollectionFullscreenAuxiliary;
+}
+
+static BOOL setNativeWindowOwner(HWND hwnd, HWND owner) {
+    if (GetWindow(hwnd, GW_OWNER) == owner) return TRUE;
+    SetLastError(ERROR_SUCCESS);
+    return SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, (LONG_PTR)owner) != 0 || GetLastError() == ERROR_SUCCESS;
+}
+
+static void setFullscreenOwner(CraWindow *window, HWND owner) {
+    if (window->attachedParent || window->fullscreenOwner == owner) return;
+    const HWND hwnd = window->hwnd;
+    if (setNativeWindowOwner(hwnd, owner) && findApplicationWindow(hwnd) == window) {
+        window->fullscreenOwner = owner;
+    }
+}
+
+static void releaseFullscreenFollowers(HWND owner) {
+    for (CraWindow *window = windows; window; window = window->next)
+        if (window->fullscreenOwner == owner) setFullscreenOwner(window, NULL);
+}
+
+static void attachToForegroundFullscreenWindow(CraWindow *window) {
+    if (!isFullscreenAuxiliary(window) || window->attachedParent) return;
+    CraWindow *anchor = findApplicationWindow(craForegroundApplicationWindow());
+    if (anchor == window) return; // Keep our owner when the auxiliary window itself is key.
+    for (; anchor && !anchor->closing; anchor = findApplicationWindow(GetWindow(anchor->hwnd, GW_OWNER))) {
+        if (anchor == window) return;
+        if (anchor->fullscreen || GetPropW(anchor->hwnd, hostedFullscreenProperty)) {
+            setFullscreenOwner(window, anchor->hwnd);
+            return;
+        }
+    }
+    setFullscreenOwner(window, NULL);
+}
+
 static BOOL panelMayActivate(CraWindow *w) {
     return !w->panel || ((w->panelOptions & CraPanelCanBecomeKey) &&
            (!(w->panelOptions & CraPanelNonactivating) || craForegroundApplicationWindow()));
@@ -460,15 +500,12 @@ int craWindowSetAttachment(void *window, void *parent, int order) {
     /* Windows constrains HWND-owned popups to the front of their owner. A
        below attachment uses the desktop z-order with the same lifecycle. */
     HWND nativeOwner = order > 0 ? owner : NULL;
-    if (GetWindow(hwnd, GW_OWNER) != nativeOwner) {
-        SetLastError(ERROR_SUCCESS);
-        if (!SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, (LONG_PTR)nativeOwner) &&
-            GetLastError() != ERROR_SUCCESS) return 0;
-    }
+    if (!setNativeWindowOwner(hwnd, nativeOwner)) return 0;
     child = findApplicationWindow(hwnd);
     if (!child) return 0;
     child->attachedParent = owner;
     child->attachedOrder = order;
+    child->fullscreenOwner = NULL;
     if (owner) child->requestedVisible = TRUE;
     updateWindowLevel(child);
     orderAttachedWindows(findApplicationWindow(owner), 0, 0);
@@ -528,26 +565,67 @@ int craVisitVisibleWindowNumbers(unsigned options, CraApplicationWindowVisitor v
     return result != FALSE;
 }
 
+static IVirtualDesktopManager *openVirtualDesktopManager(BOOL *uninitialize) {
+    const HRESULT apartment = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    *uninitialize = SUCCEEDED(apartment);
+    if (!*uninitialize && apartment != RPC_E_CHANGED_MODE) return NULL;
+    IVirtualDesktopManager *manager = NULL;
+    if (FAILED(CoCreateInstance(&CLSID_VirtualDesktopManager, NULL, CLSCTX_INPROC_SERVER,
+                                &IID_IVirtualDesktopManager, (void **)&manager))) return NULL;
+    return manager;
+}
+
 int craWindowIsOnActiveDesktop(void *window) {
     const HWND hwnd = (HWND)window;
     if (!findApplicationWindow(hwnd)) return -1;
-    const HRESULT apartment = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    if (SUCCEEDED(apartment) || apartment == RPC_E_CHANGED_MODE) {
-        IVirtualDesktopManager *manager = NULL;
-        HRESULT result = CoCreateInstance(&CLSID_VirtualDesktopManager, NULL, CLSCTX_INPROC_SERVER,
-                                          &IID_IVirtualDesktopManager, (void **)&manager);
-        BOOL active = FALSE;
-        if (SUCCEEDED(result)) {
-            result = manager->lpVtbl->IsWindowOnCurrentVirtualDesktop(manager, hwnd, &active);
-            manager->lpVtbl->Release(manager);
-        }
-        if (SUCCEEDED(apartment)) CoUninitialize();
-        if (SUCCEEDED(result)) return active != FALSE;
+    BOOL uninitialize;
+    IVirtualDesktopManager *manager = openVirtualDesktopManager(&uninitialize);
+    HRESULT result = E_FAIL;
+    BOOL active = FALSE;
+    if (manager) {
+        result = manager->lpVtbl->IsWindowOnCurrentVirtualDesktop(manager, hwnd, &active);
+        manager->lpVtbl->Release(manager);
     }
+    if (uninitialize) CoUninitialize();
+    if (SUCCEEDED(result)) return active != FALSE;
     DWORD cloaked = 0;
     if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) &&
         (cloaked & DWM_CLOAKED_SHELL)) return 0;
     return -1;
+}
+
+static BOOL activeDesktopOfWindow(IVirtualDesktopManager *manager, HWND hwnd, GUID *desktop) {
+    BOOL current = FALSE;
+    return hwnd && SUCCEEDED(manager->lpVtbl->IsWindowOnCurrentVirtualDesktop(manager, hwnd, &current)) && current &&
+        SUCCEEDED(manager->lpVtbl->GetWindowDesktopId(manager, hwnd, desktop)) &&
+        !IsEqualGUID(desktop, &GUID_NULL);
+}
+
+// Public Windows APIs identify virtual desktops through a top-level window.
+// The foreground HWND is only a reference. Only the Cra window is moved.
+static BOOL moveWindowToActiveDesktop(CraWindow *window) {
+    const HWND hwnd = window->hwnd;
+    BOOL uninitialize;
+    IVirtualDesktopManager *manager = openVirtualDesktopManager(&uninitialize);
+    BOOL placed = TRUE;
+    if (manager) {
+        BOOL current = FALSE;
+        if (SUCCEEDED(manager->lpVtbl->IsWindowOnCurrentVirtualDesktop(manager, hwnd, &current)) && !current) {
+            GUID desktop;
+            BOOL found = activeDesktopOfWindow(manager, GetForegroundWindow(), &desktop);
+            for (CraWindow *reference = windows; !found && reference; reference = reference->next) {
+                if (reference != window && !reference->closing && IsWindowVisible(reference->hwnd))
+                    found = activeDesktopOfWindow(manager, reference->hwnd, &desktop);
+            }
+            placed = found && findApplicationWindow(hwnd) == window &&
+                SUCCEEDED(manager->lpVtbl->MoveWindowToDesktop(manager, hwnd, &desktop));
+        }
+        manager->lpVtbl->Release(manager);
+    } else {
+        placed = craWindowIsOnActiveDesktop(hwnd) != 0;
+    }
+    if (uninitialize) CoUninitialize();
+    return placed;
 }
 
 struct DesktopWindowVisit {
@@ -1389,6 +1467,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         CraHostEvent notification = eventFor(hwnd, CraWillClose);
         w->callback(w, &notification, w->context);
+        releaseFullscreenFollowers(hwnd);
         DestroyWindow(hwnd);
         return 0;
     }
@@ -1448,6 +1527,11 @@ CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, vo
     return w;
 }
 
+static BOOL wantsToolWindow(const CraWindow *w) {
+    return w->panel || w->accessory ||
+        (w->collectionBehavior & (CraCollectionTransient | CraCollectionIgnoresCycle));
+}
+
 static void applyWindowChrome(CraWindow *w) {
     if (w->fullscreen || GetPropW(w->hwnd, hostedFullscreenProperty)) return;
     HWND hwnd = w->hwnd;
@@ -1467,9 +1551,8 @@ static void applyWindowChrome(CraWindow *w) {
     } else {
         style |= WS_POPUP;
     }
-    DWORD extended = oldExtended;
+    DWORD extended = wantsToolWindow(w) ? oldExtended | WS_EX_TOOLWINDOW : oldExtended & ~WS_EX_TOOLWINDOW;
     if (w->panel) {
-        extended |= WS_EX_TOOLWINDOW;
         if ((w->panelOptions & CraPanelNonactivating) || !(w->panelOptions & CraPanelCanBecomeKey))
             extended |= WS_EX_NOACTIVATE;
         else
@@ -1521,13 +1604,19 @@ int craWindowHasHostedFullscreen(void *window) {
 int craWindowCanFullscreen(void *window) {
     HWND hwnd = (HWND)window;
     CraWindow *w = findApplicationWindow(hwnd);
-    return w && !w->closing && !w->attachedParent && IsWindowVisible(hwnd) && IsWindowEnabled(hwnd) && !IsIconic(hwnd);
+    if (!w || w->closing || w->attachedParent || !IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd) || IsIconic(hwnd))
+        return 0;
+    if (w->fullscreen || GetPropW(hwnd, hostedFullscreenProperty)) return 1;
+    return !isFullscreenAuxiliary(w) && (!w->panel || (w->collectionBehavior & CraCollectionFullscreenPrimary));
 }
 
 void craWindowRefreshFullscreenTaskbar(void *window) {
     HWND hwnd = (HWND)window;
     CraWindow *w = findApplicationWindow(hwnd);
-    if (w && !GetPropW(hwnd, hostedFullscreenProperty)) updateFullscreenTaskbar(hwnd, w->fullscreen);
+    if (w && !GetPropW(hwnd, hostedFullscreenProperty)) {
+        if (!w->fullscreen) releaseFullscreenFollowers(hwnd);
+        updateFullscreenTaskbar(hwnd, w->fullscreen);
+    }
 }
 
 static BOOL setFullscreenStyle(HWND hwnd, int index, LONG_PTR style) {
@@ -1607,6 +1696,7 @@ int craWindowSetFullscreen(void *window, int fullscreen) {
         applyWindowChrome(w);
         if (findApplicationWindow(hwnd) != w) return 0;
     }
+    if (!entering) releaseFullscreenFollowers(hwnd);
     updateFullscreenTaskbar(hwnd, entering);
     return 1;
 }
@@ -1761,16 +1851,30 @@ void craWindowSetActivationSuppressed(CraWindow *w, int suppressed) {
         craWindowOrderFront(w, 0);
 }
 
+static BOOL prepareCollectionPresentation(CraWindow *window) {
+    if (window->attachedParent) return TRUE;
+    const HWND hwnd = window->hwnd;
+    if ((window->collectionBehavior & CraCollectionMoveToActiveDesktop) && !moveWindowToActiveDesktop(window))
+        return FALSE;
+    CraWindow *live = findApplicationWindow(hwnd);
+    if (live != window || live->closing) return FALSE;
+    attachToForegroundFullscreenWindow(live);
+    return findApplicationWindow(hwnd) == live;
+}
+
 void craWindowShow(CraWindow *w, int maximized) {
     if (w->applicationHidden) { w->requestedVisible = TRUE; return; }
     if (w->panel || w->activationSuppressed) {
         craWindowOrderFront(w, 1);
         return;
     }
+    const HWND hwnd = w->hwnd;
+    const BOOL activate = prepareCollectionPresentation(w);
+    if (findApplicationWindow(hwnd) != w || w->closing) return;
     w->requestedVisible = TRUE;
-    ShowWindow(w->hwnd, maximized ? SW_MAXIMIZE : SW_SHOWNORMAL);
-    SetForegroundWindow(w->hwnd);
-    UpdateWindow(w->hwnd);
+    ShowWindow(hwnd, activate ? (maximized ? SW_MAXIMIZE : SW_SHOWNORMAL) : SW_SHOWNOACTIVATE);
+    if (activate) SetForegroundWindow(hwnd);
+    UpdateWindow(hwnd);
 }
 void craWindowOrderFront(CraWindow *w, int activate) {
     const HWND orderWindow = w->hwnd;
@@ -1779,6 +1883,9 @@ void craWindowOrderFront(CraWindow *w, int activate) {
     if (w->applicationHidden) return;
     if (!panelMayActivate(w) || w->attachedOrder < 0) activate = 0;
     if (wasSuppressed && !activate) return;
+    if (!prepareCollectionPresentation(w)) activate = 0;
+    w = findApplicationWindow(orderWindow);
+    if (!w || w->closing) return;
     if (activate) w->activationSuppressed = FALSE;
     if (w->attachedParent) {
         const HWND hwnd = w->hwnd;
@@ -1878,26 +1985,48 @@ void craWindowSetApplicationHidden(CraWindow *w, int hidden) {
     }
 }
 
-int craWindowSetAccessory(CraWindow *w, int accessory) {
-    if (!w || w->closing) return 0;
-    if (w->panel || w->accessory == !!accessory) return 1;
+static BOOL updateToolWindowEligibility(CraWindow *w) {
     const HWND hwnd = w->hwnd;
+    const BOOL tool = wantsToolWindow(w);
+    const BOOL wasTool = (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0;
+    if (wasTool == tool) return TRUE;
     // Explorer updates its taskbar entry when the window becomes visible.
     const BOOL visible = IsWindowVisible(hwnd);
     const BOOL active = GetForegroundWindow() == hwnd;
     if (visible) ShowWindow(hwnd, SW_HIDE);
     if (findApplicationWindow(hwnd) != w) return 0;
-    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-    style = accessory ? style | WS_EX_TOOLWINDOW : style & ~WS_EX_TOOLWINDOW;
-    SetLastError(0);
-    const BOOL ok = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style) != 0 || GetLastError() == 0;
-    if (ok) w->accessory = !!accessory;
+    if (w->fullscreen || GetPropW(hwnd, hostedFullscreenProperty)) {
+        const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        setFullscreenStyle(hwnd, GWL_EXSTYLE, tool ? style | WS_EX_TOOLWINDOW : style & ~WS_EX_TOOLWINDOW);
+    } else {
+        applyWindowChrome(w);
+    }
+    if (findApplicationWindow(hwnd) != w) return FALSE;
+    const BOOL ok = ((GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0) == tool;
     UINT flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
     if (visible && !w->applicationHidden && w->requestedVisible && !w->activationSuppressed)
         flags |= SWP_SHOWWINDOW;
     SetWindowPos(hwnd, NULL, 0, 0, 0, 0, flags);
     if (active && (flags & SWP_SHOWWINDOW)) craActivateApplicationWindow(hwnd);
     return ok;
+}
+
+int craWindowSetAccessory(CraWindow *w, int accessory) {
+    if (!w || w->closing) return 0;
+    if (w->accessory == !!accessory) return 1;
+    const HWND hwnd = w->hwnd;
+    w->accessory = !!accessory;
+    if (updateToolWindowEligibility(w)) return 1;
+    if (findApplicationWindow(hwnd) == w) w->accessory = !accessory;
+    return 0;
+}
+
+void craWindowSetCollectionBehavior(CraWindow *w, unsigned behavior) {
+    if (!w || w->closing) return;
+    const HWND hwnd = w->hwnd;
+    w->collectionBehavior = behavior;
+    if (!isFullscreenAuxiliary(w)) setFullscreenOwner(w, NULL);
+    if (findApplicationWindow(hwnd) == w) updateToolWindowEligibility(w);
 }
 
 void craWindowSetTitle(CraWindow *w, const uint16_t *title) {
