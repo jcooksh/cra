@@ -32,7 +32,7 @@ public struct Picker<SelectionValue: Hashable, Content: View>: View {
         let rows = content.hostedPresentation(at: identity.child()).map { children(in: $0, selected: selected) } ?? []
         let value = rows.first { $0.checked }?.title
         let label = hidesLabel ? value ?? title : value.map { "\(title): \($0)" } ?? title
-        return HostedPicker(title: title, label: label + "  ▾", rows: rows, inline: style == .inline)
+        return HostedPicker(title: title, label: label + "  ▾", rows: rows, style: style)
     }
 
     private func children(in presentation: HostedPresentation, selected: AnyHashable, enabled inherited: Bool = true) -> [HostedMenuRow] {
@@ -60,10 +60,10 @@ struct HostedPicker {
     let title: String
     let label: String
     let rows: [HostedMenuRow]
-    let inline: Bool
+    let style: PickerStyle
 }
 
-public enum PickerStyle { case automatic, inline }
+public enum PickerStyle { case automatic, inline, segmented }
 
 public struct Section<Content: View>: View {
     let title: String

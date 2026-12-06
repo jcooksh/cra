@@ -18,6 +18,7 @@ private final class Routes {
     var patterns: [Foundation.UUID: String] = [:]
     var includeWork = true
     var menuScope = 1
+    var segment = 0
     @ObservationIgnored var reportedScopes: [[Int]] = []
     @ObservationIgnored var reportedWork: [Bool] = []
     @ObservationIgnored var contextActions = 0
@@ -83,6 +84,14 @@ private struct RouteEditor: View {
                     Button("Use this option") { store.contextActions += 1 }
                     Button("Unavailable option") { store.contextActions += 10 }.disabled(true)
                 }
+            Picker("Mode", selection: $store.segment) {
+                Text("Default").tag(0)
+                Text("Fast").tag(1)
+                Text("Disabled").tag(2).disabled(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 180)
             Button("Close") { dismiss() }
         }
         .frame(width: 300, height: 320)
@@ -252,8 +261,34 @@ private final class Checks: NSApplicationDelegate {
                 self.expect(self.settings.reportedScopes == [[1, 1], [1, 0]],
                             "two-argument onChange retains the old value across redraws")
                 self.verifyContextMenu(handle)
-                self.finish()
+                self.verifySegments(handle)
             }
+        }
+    }
+
+    private func verifySegments(_ handle: UnsafeMutableRawPointer) {
+        let buttons = descendants(sheet.contentView).compactMap { $0 as? NSButton }
+        guard let first = buttons.first(where: { $0.title == "Default" }),
+              let fast = buttons.first(where: { $0.title == "Fast" }),
+              let disabled = buttons.first(where: { $0.title == "Disabled" }) else {
+            expect(false, "mount all original Picker tags as adjacent buttons")
+            finish()
+            return
+        }
+        expect(first.isAccessibilitySelected() && !fast.isAccessibilitySelected() && !disabled.isEnabled,
+               "segmented Picker exposes its selected and disabled choices")
+        let point = fast.convert(NSPoint(x: fast.bounds.midX, y: fast.bounds.midY), to: nil)
+        let scale = sheet.backingScaleFactor
+        let x = Int32((point.x * scale).rounded())
+        let y = Int32(((sheet.frame.height - point.y) * scale).rounded())
+        let packed = UInt32(UInt16(truncatingIfNeeded: x)) | UInt32(UInt16(truncatingIfNeeded: y)) << 16
+        let hwnd = handle.assumingMemoryBound(to: HWND__.self)
+        _ = SendMessageW(hwnd, UINT(WM_LBUTTONDOWN), WPARAM(MK_LBUTTON), LPARAM(packed))
+        _ = SendMessageW(hwnd, UINT(WM_LBUTTONUP), 0, LPARAM(packed))
+        DispatchQueue.main.async {
+            self.expect(self.settings.segment == 1 && fast.isAccessibilitySelected() && !first.isAccessibilitySelected(),
+                        "a native segment click changes the bound selection and retains its controls")
+            self.finish()
         }
     }
 

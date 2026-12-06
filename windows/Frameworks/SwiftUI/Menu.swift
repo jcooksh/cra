@@ -95,7 +95,7 @@ struct HostedMenuRow {
             let parts = menu.label.menuLabel
             return [.init(title: parts.title ?? presentation.label ?? "", image: parts.image,
                           submenu: menu.rows, enabled: enabled)]
-        case .picker(let picker) where picker.inline:
+        case .picker(let picker) where picker.style == .inline:
             return picker.rows.map { row in
                 var row = row
                 row.enabled = row.enabled && enabled

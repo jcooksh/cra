@@ -1521,7 +1521,9 @@ extension Section: HostedView {
 
 extension Picker: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
-        HostedPresentation(content: .picker(hostedPicker(at: identity)))
+        let picker = hostedPicker(at: identity)
+        if picker.style == .segmented { return picker.segmentedPresentation(at: identity) }
+        return HostedPresentation(content: .picker(picker))
     }
 }
 
