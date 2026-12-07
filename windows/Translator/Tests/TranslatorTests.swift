@@ -38,6 +38,24 @@ final class TranslatorTests: XCTestCase {
         return (process.terminationStatus, stdout, stderr, generated)
     }
 
+    func testFiltersOnlyDuplicateExtensionPagesDuringLateWindowsStartup() throws {
+        let source = """
+        let dropsStartUpPage = { [weak self] (url: String) -> Bool in
+            guard let self, Date().timeIntervalSince(launchedAt) < 10,
+                  !hasNewExtension || self.store.allTabs().contains(where: { $0.tab?.url == url }) else { return false }
+            return true
+        }
+        let otherStartupCheck = Date().timeIntervalSince(launchedAt) < 10
+        """
+        let result = try runTranslator(fileName: "AppDelegate.swift", source: source)
+        XCTAssertEqual(result.status, 0, result.stderr)
+        let out = try XCTUnwrap(result.output)
+        XCTAssertTrue(out.contains("Date().timeIntervalSince(launchedAt) < 10 ||"))
+        XCTAssertTrue(out.contains("Date().timeIntervalSince(launchedAt) < 60 && self.store.allTabs().contains(where: { $0.tab?.url == url })"))
+        XCTAssertTrue(out.contains("!hasNewExtension || self.store.allTabs()"))
+        XCTAssertTrue(out.contains("let otherStartupCheck = Date().timeIntervalSince(launchedAt) < 10"))
+    }
+
     func testStripsObjCAndObjectSpecifierOverride() throws {
         let source = """
         import AppKit

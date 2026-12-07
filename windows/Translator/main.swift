@@ -410,6 +410,16 @@ private final class CompatibilityEdits: SyntaxVisitor {
     }
 
     override func visit(_ node: SequenceExprSyntax) -> SyntaxVisitorContinueKind {
+        if prepareApplication, fileName == "AppDelegate.swift",
+           ancestor(PatternBindingSyntax.self, from: Syntax(node))?.pattern.trimmedDescription == "dropsStartUpPage",
+           node.trimmedDescription == "Date().timeIntervalSince(launchedAt) < 10" {
+            // Windows loads imported extension profiles asynchronously. Keep the
+            // existing startup rule, then filter exact duplicates during late startup.
+            edits.append(Edit(node, """
+                (Date().timeIntervalSince(launchedAt) < 10 || (Date().timeIntervalSince(launchedAt) < 60 && self.store.allTabs().contains(where: { $0.tab?.url == url })))
+                """))
+            return .skipChildren
+        }
         guard fileName == "ArcThemeImport.swift",
               let owner = ancestor(EnumDeclSyntax.self, from: Syntax(node)), owner.name.text == "ArcThemeImport"
         else { return .visitChildren }
