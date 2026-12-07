@@ -7,12 +7,28 @@ import QuartzCore
 
 private final class HostingImageView: NSImageView {
     var interpolation: CGInterpolationQuality = .default
+    var tiles = false { didSet { if tiles != oldValue { needsDisplay = true } } }
 
     @MainActor override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
         defer { context.restoreGState() }
         context.interpolationQuality = interpolation
+        if tiles, let image, image.size.width > 0, image.size.height > 0, !bounds.isEmpty {
+            context.clip(to: bounds)
+            let stepX = max(1, image.size.width)
+            let stepY = max(1, image.size.height)
+            var y = bounds.minY
+            while y < bounds.maxY {
+                var x = bounds.minX
+                while x < bounds.maxX {
+                    image.draw(in: NSRect(x: x, y: y, width: stepX, height: stepY))
+                    x += stepX
+                }
+                y += stepY
+            }
+            return
+        }
         super.draw(dirtyRect)
     }
 }
@@ -202,6 +218,7 @@ private final class HostingShapeView: NSView {
     private lazy var gradient = CAGradientLayer()
     private lazy var gradientStroke = CAShapeLayer()
     private var appliedGradient: HostedGradient?
+    private var appliedGradientSize: CGSize?
 
     @MainActor func update(_ next: HostedShape, animation: Animation?) {
         let previous = shape
@@ -280,9 +297,10 @@ private final class HostingShapeView: NSView {
             guard strokeWidth.isFinite, strokeWidth >= 0, stroke == nil || strokeWidth > 0 else { return }
             let rect = path.boundingBoxOfPath.insetBy(dx: -strokeWidth / 2, dy: -strokeWidth / 2)
             guard !rect.isEmpty, !rect.isInfinite else { return }
-            if fill != appliedGradient {
-                fill.configure(gradient)
+            if fill != appliedGradient || appliedGradientSize != rect.size {
+                fill.configure(gradient, size: rect.size)
                 appliedGradient = fill
+                appliedGradientSize = rect.size
             }
             gradient.frame = CGRect(origin: .zero, size: rect.size)
             context.compositeInDeviceColorSpace()
@@ -457,6 +475,7 @@ private final class HostedMount {
         if maximum == .infinity { return true }
         if case .spacer = description.content { return true }
         if case .shape = description.content { return true }
+        if case .image(let image) = description.content, image.stretches { return true }
         if case .divider = description.content { return horizontal }
         if let button = view as? HostingButton { return button.expands(horizontal: horizontal) }
         if let progress = view as? HostingProgressView { return horizontal && progress.fillsWidth }
@@ -464,6 +483,63 @@ private final class HostedMount {
         if let effect = view as? HostingEffectView { return effect.expands(horizontal: horizontal) }
         if let overlay = view as? HostingOverlayView { return overlay.expands(horizontal: horizontal) }
         return (view as? HostingStackView)?.expands(horizontal: horizontal) == true
+    }
+
+    /// Whether the mounted NSView itself fills its allocated frame rather than being
+    /// aligned at its intrinsic size inside a larger `.frame(...)` box.
+    private func contentExpands(horizontal: Bool) -> Bool {
+        guard let description else { return false }
+        if description.isGeometryReader { return true }
+        switch description.content {
+        case .spacer, .shape, .shadow, .scroll, .native, .textField, .button, .picker, .menu:
+            return true
+        case .divider:
+            return horizontal
+        case .image(let image):
+            return image.stretches
+        default:
+            break
+        }
+        if let progress = view as? HostingProgressView { return horizontal && progress.fillsWidth }
+        if let popover = view as? HostingPopoverAnchor { return popover.expands(horizontal: horizontal) }
+        if let effect = view as? HostingEffectView { return effect.expands(horizontal: horizontal) }
+        if let overlay = view as? HostingOverlayView { return overlay.expands(horizontal: horizontal) }
+        return (view as? HostingStackView)?.expands(horizontal: horizontal) == true
+    }
+
+    private func preservesFullFrame(for view: NSView) -> Bool {
+        guard let description else { return false }
+        let interactive = description.hitShape != nil || description.hostedTap != nil ||
+            description.hostedDrag != nil || description.hover != nil || !description.contextMenuRows.isEmpty
+        if let stack = view as? HostingStackView {
+            return stack.matchesOverlayAlignment(description.alignment) || interactive
+        }
+        return interactive
+    }
+
+    private func intrinsicSize(of view: NSView, proposedWidth: CGFloat, proposedHeight: CGFloat) -> NSSize {
+        if let native = view as? HostingNativeView {
+            return native.fittingSize(proposal: ProposedViewSize(width: proposedWidth, height: proposedHeight))
+        }
+        if let text = view as? NSTextField, !(text is HostingTextField) {
+            return text.fittingSize(proposedWidth: proposedWidth)
+        }
+        if let stack = view as? HostingStackView {
+            return stack.fittingSize(proposedWidth: proposedWidth, proposedHeight: proposedHeight)
+        }
+        if let overlay = view as? HostingOverlayView {
+            return overlay.fittingSize(proposedWidth: proposedWidth, proposedHeight: proposedHeight)
+        }
+        if let effect = view as? HostingEffectView {
+            return effect.fittingSize(proposedWidth: proposedWidth, proposedHeight: proposedHeight)
+        }
+        if let popover = view as? HostingPopoverAnchor {
+            return popover.fittingSize(proposedWidth: proposedWidth, proposedHeight: proposedHeight)
+        }
+        if let button = view as? HostingButton {
+            return button.fittingSize(proposedWidth: proposedWidth, proposedHeight: proposedHeight)
+        }
+        return view.fittingSize
     }
 
     var canReduceWidthForFit: Bool {
@@ -489,31 +565,33 @@ private final class HostedMount {
         var frame = NSRect(x: rect.minX + inset.left, y: rect.minY + inset.bottom,
                            width: max(0, min(description.maxWidth ?? .infinity, rect.width) - inset.left - inset.right),
                            height: max(0, min(description.maxHeight ?? .infinity, rect.height) - inset.top - inset.bottom))
-        if description.alignment != .center, let view {
-            let size: NSSize
-            if let text = view as? NSTextField, text.hostedParagraph != nil {
-                size = text.fittingSize(proposedWidth: frame.width)
-            } else if let native = view as? HostingNativeView {
-                size = native.fittingSize(proposal: ProposedViewSize(frame.size))
-            } else {
-                size = (view as? HostingStackView)?.fittingSize(proposedWidth: frame.width, proposedHeight: frame.height)
-                    ?? view.fittingSize
-            }
-            if !expands(horizontal: true) {
-                let width = min(frame.width, size.width)
-                if description.alignment == .top || description.alignment == .bottom { frame.origin.x += (frame.width - width) / 2 }
-                else if description.alignment == .trailing || description.alignment == .bottomTrailing || description.alignment == .topTrailing { frame.origin.x += frame.width - width }
-                frame.size.width = width
-            }
-            if !expands(horizontal: false) {
-                let height = min(frame.height, size.height)
-                let remaining = frame.height - height
-                switch description.alignment {
-                case .leading, .trailing: frame.origin.y += remaining / 2
-                case .top, .topLeading, .topTrailing: frame.origin.y += remaining
-                case .center, .bottom, .bottomLeading, .bottomTrailing: break
+        if let stack = view as? HostingStackView {
+            stack.frameAlignment = description.alignment
+        }
+        if let view, !preservesFullFrame(for: view) {
+            let shrinksHorizontal = !contentExpands(horizontal: true)
+            let shrinksVertical = !contentExpands(horizontal: false)
+            if shrinksHorizontal || shrinksVertical {
+                let size = intrinsicSize(of: view, proposedWidth: frame.width, proposedHeight: frame.height)
+                if shrinksHorizontal {
+                    let width = min(frame.width, size.width)
+                    switch description.alignment {
+                    case .leading, .topLeading, .bottomLeading: break
+                    case .trailing, .bottomTrailing, .topTrailing: frame.origin.x += frame.width - width
+                    case .center, .top, .bottom: frame.origin.x += (frame.width - width) / 2
+                    }
+                    frame.size.width = width
                 }
-                frame.size.height = height
+                if shrinksVertical {
+                    let height = min(frame.height, size.height)
+                    let remaining = frame.height - height
+                    switch description.alignment {
+                    case .bottom, .bottomLeading, .bottomTrailing: break
+                    case .top, .topLeading, .topTrailing: frame.origin.y += remaining
+                    case .center, .leading, .trailing: frame.origin.y += remaining / 2
+                    }
+                    frame.size.height = height
+                }
             }
         }
         let unscaled = frame.size
@@ -578,6 +656,7 @@ private final class HostedMount {
         case .image(let image):
             let view = self.view as? HostingImageView ?? HostingImageView()
             view.image = image.image
+            view.tiles = image.tiles
             view.contentTintColor = image.imageForegroundColor ?? (image.foreground == .secondary ? .secondaryLabelColor : nil)
             switch image.aspectMode {
             case .fit: view.imageScaling = .scaleProportionallyUpOrDown
@@ -966,6 +1045,17 @@ private final class HostingOverlayView: NSView, HostingMountContainer {
         (hostedOpacityMask == nil ? overlay.view(withID: id) : nil) ?? base.view(withID: id)
     }
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard participatesInHitTesting, !isHiddenOrHasHiddenAncestor else { return nil }
+        let local = convert(point, from: superview)
+        let inside = bounds.contains(local) && hitTestRegion?(local) != false
+        if !inside && (clipsToBounds || layer?.mask != nil || hostedOpacityMask != nil) { return nil }
+        for child in subviews.reversed() where !child.isHidden {
+            if let hit = child.hitTest(local) { return hit }
+        }
+        return inside ? self : nil
+    }
+
     override func layout() {
         super.layout()
         base.place(in: bounds)
@@ -1043,11 +1133,16 @@ private final class HostingEffectView: NSView, HostingMountContainer {
     func unmountHostedChildren() { content.unmount() }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard case .rotation = effect else { return super.hitTest(point) }
         guard participatesInHitTesting, !isHiddenOrHasHiddenAncestor else { return nil }
         let local = convert(point, from: superview)
-        guard hitTestRegion?(local) != false else { return nil }
-        return surface.hitTest(local)
+        if case .rotation = effect {
+            guard hitTestRegion?(local) != false else { return nil }
+            return surface.hitTest(local)
+        }
+        if case .clip = effect { return super.hitTest(point) }
+        let inside = bounds.contains(local) && hitTestRegion?(local) != false
+        if let hit = surface.hitTest(local) { return hit }
+        return inside ? self : nil
     }
 
     override func layout() {
@@ -1185,6 +1280,23 @@ private final class HostingStackView: NSView, HostingMountContainer {
     private var stack = HostedStack.vertical(.center, 8)
     private var children: [HostedMount] = []
     private var mounts: [HostedPosition: HostedMount] = [:]
+    var frameAlignment = Alignment.center
+
+    func matchesOverlayAlignment(_ alignment: Alignment) -> Bool {
+        if case .overlaid(let stackAlignment) = stack { return stackAlignment == alignment }
+        return false
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard participatesInHitTesting, !isHiddenOrHasHiddenAncestor else { return nil }
+        let local = convert(point, from: superview)
+        let inside = bounds.contains(local) && hitTestRegion?(local) != false
+        if !inside && (clipsToBounds || layer?.mask != nil || hostedOpacityMask != nil) { return nil }
+        for child in subviews.reversed() where !child.isHidden {
+            if let hit = child.hitTest(local) { return hit }
+        }
+        return inside ? self : nil
+    }
 
     func render(_ stack: HostedStack, children descriptions: [HostedChild], disabled: Bool, animation: Animation?) {
         self.stack = stack
@@ -1308,6 +1420,21 @@ private final class HostingStackView: NSView, HostingMountContainer {
         let fitsCount = horizontal ? visible.count { $0.canReduceWidthForFit } : 0
         let widthReduction = fitsCount > 0 ? max(0, -extra) / CGFloat(fitsCount) : 0
         var cursor = horizontal ? bounds.minX : bounds.maxY
+        if flexibleCount == 0 && extra > 0 {
+            if horizontal {
+                switch frameAlignment {
+                case .leading, .topLeading, .bottomLeading: break
+                case .trailing, .topTrailing, .bottomTrailing: cursor += extra
+                case .center, .top, .bottom: cursor += extra / 2
+                }
+            } else {
+                switch frameAlignment {
+                case .top, .topLeading, .topTrailing: break
+                case .bottom, .bottomLeading, .bottomTrailing: cursor -= extra
+                case .center, .leading, .trailing: cursor -= extra / 2
+                }
+            }
+        }
 
         for child in visible {
             var size = child.minimumSize(horizontal: horizontal, proposedWidth: horizontal ? nil : bounds.width,

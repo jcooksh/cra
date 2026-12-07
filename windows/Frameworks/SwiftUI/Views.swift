@@ -229,6 +229,7 @@ public struct Image: View {
     var foreground: HierarchicalShapeStyle?
     var imageForegroundColor: NSColor?
     var stretches = false
+    var tiles = false
     var aspectMode: ContentMode?
     var sampling = Interpolation.medium
     var templateRenderingMode: TemplateRenderingMode?
@@ -252,6 +253,7 @@ public struct Image: View {
     public func resizable(capInsets: EdgeInsets = EdgeInsets(), resizingMode: ResizingMode = .stretch) -> Image {
         var copy = self
         copy.stretches = true
+        copy.tiles = resizingMode == .tile
         return copy
     }
 
@@ -1567,6 +1569,19 @@ extension LinearGradientFill: HostedView {
     fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
         HostedPresentation(content: .shape(HostedShape(path: { shape.path(in: $0) },
                                                         gradient: .linear(HostedLinearGradient(gradient)))))
+    }
+}
+
+extension RadialGradient: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        Rectangle().fill(self).hostedPresentation(at: identity.child())
+    }
+}
+
+extension RadialGradientFill: HostedView {
+    fileprivate func presentation(at identity: HostedIdentity) -> HostedPresentation? {
+        HostedPresentation(content: .shape(HostedShape(path: { shape.path(in: $0) },
+                                                        gradient: .radial(HostedRadialGradient(gradient)))))
     }
 }
 

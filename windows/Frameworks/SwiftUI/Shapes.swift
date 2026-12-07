@@ -366,11 +366,13 @@ public struct RoundedRectangle: InsettableShape {
 
 enum HostedGradient: Equatable {
     case linear(HostedLinearGradient)
+    case radial(HostedRadialGradient)
     case angular(HostedAngularGradient)
 
-    func configure(_ layer: CAGradientLayer) {
+    func configure(_ layer: CAGradientLayer, size: CGSize) {
         switch self {
         case .linear(let gradient): gradient.configure(layer)
+        case .radial(let gradient): gradient.configure(layer, size: size)
         case .angular(let gradient): gradient.configure(layer)
         }
     }

@@ -119,6 +119,7 @@ public struct Canvas<Symbols: View>: View {
 
     public var body: some View {
         CanvasRepresentable(renderer: renderer)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
