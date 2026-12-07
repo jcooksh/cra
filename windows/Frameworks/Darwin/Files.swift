@@ -93,7 +93,11 @@ public func realpath(_ path: String, _ buffer: UnsafeMutablePointer<CChar>?) -> 
     return strcpy(buffer, found)
 }
 
-public func open(_ path: String, _ flags: Int32, _ mode: mode_t = 0o666) -> Int32 {
+public func open(_ path: String, _ flags: Int32) -> Int32 {
+    open(path, flags, 0o666)
+}
+
+public func open(_ path: String, _ flags: Int32, _ mode: mode_t) -> Int32 {
     path.withCString { craOpenFileEx($0, flags, mode) }
 }
 
