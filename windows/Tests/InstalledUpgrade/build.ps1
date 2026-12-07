@@ -8,6 +8,8 @@ param(
     [string] $VelopackArchive,
     [string] $TranslatorExecutable,
     [switch] $FullProduct,
+    [string] $BaselineSourceRoot,
+    [string] $BaselineEngineDirectory,
     [string] $SourceCommit,
     [string] $SourceRoot = (Join-Path $PSScriptRoot '../../..')
 )
@@ -19,11 +21,32 @@ $source=(Get-Item -LiteralPath $SourceRoot).FullName
 $windows=Join-Path $source 'windows'
 $frameworks=Join-Path $windows 'Frameworks'
 $base=Join-Path $windows 'Tests/HostedChromium'
+$engine=(Get-Item -LiteralPath $EngineDirectory).FullName
+$pins = @{}
+if ($FullProduct) {
+    if (!$BaselineSourceRoot -or !$BaselineEngineDirectory) {
+        throw '-FullProduct requires a baseline source checkout and its compatible engine directory.'
+    }
+    $baseline=(Get-Item -LiteralPath $BaselineSourceRoot).FullName
+    $baselineEngine=(Get-Item -LiteralPath $BaselineEngineDirectory).FullName
+    foreach ($release in @(@{ Version = '0.0.101'; Checkout = $baseline }, @{ Version = '0.0.102'; Checkout = $source })) {
+        $releaseWindows=Join-Path $release.Checkout 'windows'
+        & python.exe (Join-Path $releaseWindows 'verify-upstream-sources.py') | Out-Host
+        $pins[$release.Version]=(Get-Content -LiteralPath (Join-Path $releaseWindows 'upstream-source-commit.txt') -Raw).Trim()
+    }
+    if ($pins['0.0.101'] -ceq $pins['0.0.102']) {
+        throw 'The baseline and replacement must use different upstream commits.'
+    }
+    try {
+        & git -C $source merge-base --is-ancestor $pins['0.0.101'] $pins['0.0.102']
+    } catch [System.Management.Automation.NativeCommandExitException] {
+        throw 'The replacement checkout must include both upstream commits, with the baseline an ancestor of the replacement.'
+    }
+}
 $parent=(Get-Item -LiteralPath $ScratchDirectory).FullName
 $tag=[guid]::NewGuid().ToString('N')
 $root=(New-Item -ItemType Directory -Path (Join-Path $parent "CraDisposableRelease-$tag")).FullName
 $packageID="Cra.IsolatedUpgrade.$tag"
-$engine=(Get-Item -LiteralPath $EngineDirectory).FullName
 $dotnet=(Get-Item -LiteralPath $DotnetExecutable).FullName
 $vpk=(Get-Item -LiteralPath $VelopackAssembly).FullName
 $env:DOTNET_ROOT=Split-Path $dotnet -Parent
@@ -42,12 +65,40 @@ try {
     $cached=Join-Path $root 'browser-build'
     $launcher=Join-Path $cached 'launcher'
     $work=(New-Item -ItemType Directory -Path (Join-Path $root 'updater-build')).FullName
+    $productBuilds = @{}
     if ($FullProduct) {
-        & (Join-Path $windows 'build.ps1') -BuildApplication -OutputDirectory $cached -TranslatorExecutable $TranslatorExecutable `
-            -VelopackArchive $VelopackArchive -ReleaseBaseURL "https://127.0.0.1:$port/" -ReleasePackageID $packageID -ReleasePublicKey $public
-        & (Join-Path $windows 'build-launcher.ps1') -OutputDirectory $launcher -VelopackArchive $VelopackArchive
-        $component=Join-Path $cached 'app'
-        New-Item -ItemType File -Path (Join-Path $root 'full-product') | Out-Null
+        $releases = @(
+            @{ Version = '0.0.101'; Checkout = $baseline; Engine = $baselineEngine }
+            @{ Version = '0.0.102'; Checkout = $source; Engine = $engine }
+        )
+        foreach ($release in $releases) {
+            $releaseWindows=Join-Path $release.Checkout 'windows'
+            $binary=Join-Path $root "browser-build-$($release.Version)"
+            $installerLauncher=Join-Path $binary 'launcher'
+            # Use the translator shipped with each compatibility checkout.
+            & (Join-Path $releaseWindows 'build.ps1') -BuildApplication -OutputDirectory $binary `
+                -VelopackArchive $VelopackArchive -ReleaseBaseURL "https://127.0.0.1:$port/" -ReleasePackageID $packageID -ReleasePublicKey $public
+            & (Join-Path $releaseWindows 'build-launcher.ps1') -OutputDirectory $installerLauncher -VelopackArchive $VelopackArchive
+            & python.exe (Join-Path $releaseWindows 'verify-upstream-sources.py') | Out-Host
+            $pin=(Get-Content -LiteralPath (Join-Path $releaseWindows 'upstream-source-commit.txt') -Raw).Trim()
+            if ($pin -cne $pins[$release.Version]) { throw "The source pin for $($release.Version) changed during its build." }
+            $application=Join-Path $binary 'app'
+            $productBuilds[$release.Version]=@{
+                Windows = $releaseWindows
+                Engine = $release.Engine
+                Launcher = (Join-Path $installerLauncher 'app')
+                Application = $application
+                Commit = $pin
+                Hash = (Get-FileHash -LiteralPath (Join-Path $application 'CraApp.dll') -Algorithm SHA256).Hash
+            }
+        }
+        $initial=$productBuilds['0.0.101']
+        $replacement=$productBuilds['0.0.102']
+        if ($initial.Hash -ceq $replacement.Hash) { throw 'The two upstream builds produced identical application binaries.' }
+        @{
+            initial = @{ commit = $initial.Commit; sha256 = $initial.Hash }
+            replacement = @{ commit = $replacement.Commit; sha256 = $replacement.Hash }
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'full-product')
     } else {
         & (Join-Path $base 'build.ps1') -SourceRoot $source -OutputDirectory $cached -VelopackArchive $VelopackArchive -TranslatorExecutable $TranslatorExecutable -SourceCommit $SourceCommit
         $swift=Find-CraSwiftCompiler
@@ -89,8 +140,11 @@ try {
 
     foreach ($version in '0.0.101','0.0.102') {
         $application=Join-Path $root "app-$version"
-        & (Join-Path $windows 'stage-application.ps1') -EngineDirectory $engine -LauncherDirectory (Join-Path $launcher 'app') `
-            -ApplicationDirectory $component -OutputDirectory $application -Version $version
+        $build = if ($FullProduct) { $productBuilds[$version] } else {
+            @{ Windows = $windows; Engine = $engine; Launcher = (Join-Path $launcher 'app'); Application = $component }
+        }
+        & (Join-Path $build.Windows 'stage-application.ps1') -EngineDirectory $build.Engine -LauncherDirectory $build.Launcher `
+            -ApplicationDirectory $build.Application -OutputDirectory $application -Version $version
         $metadata=Join-Path $application 'Info.plist'
         (Get-Content -LiteralPath $metadata -Raw).Replace('dk.kildahl.cra',$packageID) | Set-Content -LiteralPath $metadata -Encoding utf8NoBOM
         $release=Join-Path $root "release-$version"

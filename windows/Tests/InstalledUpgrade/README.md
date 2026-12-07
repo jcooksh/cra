@@ -20,6 +20,6 @@ The runner validates HTTPS with a disposable loopback CA in the account's own ro
 
 ## Full application acceptance
 
-Add `-FullProduct` to the build command to build the original Windows Cra application against the same disposable signed feed. It requires a checkout that passes the full Windows application build.
+Pass `-FullProduct -BaselineSourceRoot $olderCheckout -BaselineEngineDirectory $olderEngine -SourceRoot $newerCheckout` to the build command. `-EngineDirectory` is the replacement engine. Each checkout builds the full Windows app using its own compatibility code and verified upstream source pin. The older pin must be an ancestor of the newer pin. Both apps use the same disposable signed feed, with package versions 0.0.101 and 0.0.102. The runner records the upstream commit and verifies the installed application DLL hash for each package.
 
 Run the same foreground runner. It opens tabs, creates a space, and changes settings through Cra's existing command-file input and SidebarStore. The runner checks matching Space, tab, window, and selection identities on disk across the automatic installed update. On both versions it also switches away and back using Cra’s Next Tab and Previous Tab actions and reads each active Chromium document’s title. The replacement must show the restored selection, tab order, and sidebar side before those actions.

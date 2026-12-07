@@ -33,7 +33,13 @@ function Assert-Version([string] $expected) {
     $manifest=[xml](Get-Content -LiteralPath (Join-Path $build 'sq.version') -Raw)
     if ($manifest.package.metadata.version -ne $expected) { throw "Expected installed version $expected." }
 }
+function Assert-ProductBuild($product) {
+    $hash=(Get-FileHash -LiteralPath (Join-Path $build 'CraApp.dll') -Algorithm SHA256).Hash
+    if ($hash -cne $product.sha256) { throw "Installed application does not match the Windows build from $($product.commit)." }
+    Add-Content -LiteralPath (Join-Path $result 'supervisor.log') "PASS installed upstream $($product.commit), CraApp.dll SHA256 $hash"
+}
 Assert-Version $plan.versionA
+if ($plan.fullProduct) { Assert-ProductBuild $plan.products.initial }
 Add-Content (Join-Path $result 'supervisor.log') "PASS Velopack setup installed version $($plan.versionA) under the disposable test account"
 
 # CRA_SHARED_RENDERER_CHECKS
@@ -93,5 +99,6 @@ if (!$plan.fullProduct -and !(Test-Path -LiteralPath (Join-Path $result 'initial
 # Only Velopack's actual restart can provide this replacement receipt.
 $null=Wait-ForBrowser replacement $prior
 Assert-Version $plan.versionB
+if ($plan.fullProduct) { Assert-ProductBuild $plan.products.replacement }
 Add-Content (Join-Path $result 'supervisor.log') "PASS Velopack upgraded to and restarted $($plan.versionB)"
 Set-Content -LiteralPath (Join-Path $result 'success') -Value 'Verified live installed A-to-B upgrade'
