@@ -73,11 +73,28 @@ func checkViewGeometry() -> [(Bool, String)] {
         && abs(view.bounds.origin.x - 4 * 60.0 / 63) < 0.00001
         && abs(view.bounds.origin.y - 7 * 30.0 / 37) < 0.00001
     let pan = dispatched(["bounds origin"], [boundsNote]) { view.setBoundsOrigin(NSPoint(x: 9, y: 9)) }
+
+    // The child extends beyond its offset parent but remains inside the root.
+    // hitTest takes a point in the receiver's superview coordinates.
+    let root = NSView(frame: NSRect(x: 0, y: 0, width: 120, height: 80))
+    let parent = NSView(frame: NSRect(x: 20, y: 10, width: 30, height: 30))
+    let child = NSView(frame: NSRect(x: 35, y: 5, width: 20, height: 20))
+    root.addSubview(parent)
+    parent.addSubview(child)
+    let childPoint = NSPoint(x: 60, y: 20)
+    let unclippedChild = root.hitTest(childPoint) === child
+    parent.clipsToBounds = true
+    let clippedChild = root.hitTest(childPoint) === root
+    parent.clipsToBounds = false
+    let outsideChildren = root.hitTest(NSPoint(x: 115, y: 75)) === root
     return [
         (frameSet, "setting a frame dispatches origin then size and sends one frame notification"),
         (unchanged, "unchanged frames reach subclass layout overrides without notifying observers"),
         (move && resize, "direct frame component setters reach their respective subclass overrides once"),
         (boundsSet, "setting bounds dispatches size then origin and sends one bounds notification"),
         (scale && pan, "direct bounds setters preserve scaling and dispatch order"),
+        (unclippedChild, "hit testing reaches an offset child outside its unclipped parent"),
+        (clippedChild, "hit testing rejects an offset child outside its clipped parent"),
+        (outsideChildren, "hit testing falls back to the containing view outside its children"),
     ]
 }
