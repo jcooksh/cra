@@ -28,8 +28,10 @@ public extension NSWindow {
 
     @MainActor func center() {
         guard let screen = screen ?? NSScreen.main else { return }
-        setFrame(NSRect(x: screen.visibleFrame.midX - frame.width / 2,
-                        y: screen.visibleFrame.midY - frame.height / 2,
+        let visible = screen.visibleFrame
+        let x = max(visible.minX, min(visible.maxX - frame.width, visible.midX - frame.width / 2))
+        let y = min(visible.maxY - frame.height, max(visible.minY, visible.midY - frame.height / 2))
+        setFrame(NSRect(x: x.rounded(), y: y.rounded(),
                         width: frame.width, height: frame.height), display: false, on: screen)
     }
 
@@ -120,6 +122,7 @@ public extension NSWindow {
     }
 
     private func applyWindowsContentFrame(_ frame: NSRect, using screen: NSScreen, to hwnd: HWND) -> Bool {
+        craEnsurePerMonitorDpiAwareness()
         let top = screen.nativePoint(fromLogical: NSPoint(x: frame.minX, y: frame.maxY))
         let scale = screen.backingScaleFactor
         let dpi = UINT((scale * 96).rounded())

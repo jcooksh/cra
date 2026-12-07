@@ -186,7 +186,12 @@ public final class NSApplication: NSObject {
     public var helpMenu: NSMenu?
 
 
-    private override init() { super.init() }
+    private override init() {
+        super.init()
+        #if os(Windows)
+        craEnsurePerMonitorDpiAwareness()
+        #endif
+    }
 
     func withCurrentEvent<Result>(_ event: NSEvent, perform: () -> Result) -> Result {
         let previous = currentEvent

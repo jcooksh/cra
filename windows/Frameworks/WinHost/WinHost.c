@@ -115,11 +115,17 @@ static LRESULT CALLBACK sessionObserverProc(HWND hwnd, UINT message, WPARAM reas
     return DefWindowProcW(hwnd, message, reason, session);
 }
 
+void craEnsurePerMonitorDpiAwareness(void) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+}
+
 int craSessionLockState(void) {
     if (sessionObserver) {
         if (sessionLockState < 0) sessionLockState = querySessionLock(observedSession);
         return sessionLockState;
     }
+    craEnsurePerMonitorDpiAwareness();
     if (!ProcessIdToSessionId(GetCurrentProcessId(), &observedSession)) return -1;
     const WNDCLASSW observerClass = {
         .lpfnWndProc = sessionObserverProc,
@@ -200,6 +206,22 @@ void craWindowSetShadow(CraWindow *window, int enabled) {
     FreeLibrary(dwm);
 }
 
+void craWindowSetDarkMode(CraWindow *window, int dark) {
+    if (!window || !window->hwnd) return;
+    HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!dwm) return;
+    SetDwmAttribute setAttribute = (SetDwmAttribute)GetProcAddress(dwm, "DwmSetWindowAttribute");
+    if (setAttribute) {
+        const BOOL enabled = dark != 0;
+        const DWORD modernAttribute = 20; /* DWMWA_USE_IMMERSIVE_DARK_MODE (Windows 10 20H1+ / 11) */
+        const DWORD legacyAttribute = 19; /* Pre-20H1 Windows 10 dark mode attribute */
+        if (FAILED(setAttribute(window->hwnd, modernAttribute, &enabled, sizeof(enabled)))) {
+            setAttribute(window->hwnd, legacyAttribute, &enabled, sizeof(enabled));
+        }
+    }
+    FreeLibrary(dwm);
+}
+
 void craWindowSetTransitionsDisabled(CraWindow *window, int disabled) {
     if (!window || !window->hwnd) return;
     HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -271,6 +293,7 @@ static void setWindowIcons(HWND hwnd, HICON largeIcon, HICON smallIcon) {
 }
 
 CraIconSize craApplicationIconSize(int smallIcon) {
+    craEnsurePerMonitorDpiAwareness();
     UINT dpi = GetDpiForSystem();
     return (CraIconSize){
         (uint32_t)GetSystemMetricsForDpi(smallIcon ? SM_CXSMICON : SM_CXICON, dpi),
@@ -1081,7 +1104,7 @@ static int routeWindowKey(CraWindow *window, UINT message, UINT key, LPARAM deta
             state[VK_MENU] = state[VK_LMENU] = state[VK_RMENU] = 0;
             keyText(key, scan, state, layout, unmodified);
         }
-        if (down && control && !repeated && GetMenu(hwnd)) {
+        if (down && control && !repeated && (!window->panel || GetMenu(hwnd))) {
             const BYTE empty[256] = {0};
             WCHAR base[8] = {0};
             keyText(key, scan, empty, layout, base);
@@ -1499,7 +1522,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 CraWindow *craWindowCreate(const uint16_t *title, CraWindowCallback callback, void *context) {
     if (!callback) return NULL;
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    craEnsurePerMonitorDpiAwareness();
     WNDCLASSW wc = {0};
     wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = windowProc;

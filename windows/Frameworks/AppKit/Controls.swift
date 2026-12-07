@@ -387,6 +387,7 @@ open class NSControl: NSView {
     }
     public enum ControlSize { case mini, small, regular, large }
     public var controlSize: ControlSize = .regular { didSet { needsDisplay = true } }
+    open override var mouseDownCanMoveWindow: Bool { false }
     public func sizeToFit() { setFrameSize(fittingSize) }
     public enum StateValue: Int { case off, on }
 }

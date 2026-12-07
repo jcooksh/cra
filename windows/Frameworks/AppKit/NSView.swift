@@ -283,12 +283,16 @@ open class NSView: NSResponder, NSAccessibilityProtocol {
     func invalidateAccessibility() { window?.platformHost?.invalidateAccessibility() }
 
     func helpView(at point: NSPoint) -> NSView? {
-        guard !isHidden, visibleRect.contains(convert(point, from: nil)) else { return nil }
+        guard !isHidden else { return nil }
+        let local = convert(point, from: nil)
+        let clips = clipsToBounds || layer?.masksToBounds == true || layer?.mask != nil || hostedOpacityMask != nil
+        let inside = visibleRect.contains(local)
+        if clips && !inside { return nil }
         for child in subviews.reversed() {
             if let target = child.helpView(at: point) { return target }
-            if child.hitTest(convert(point, from: nil)) != nil { break }
+            if child.hitTest(local) != nil { break }
         }
-        return toolTip?.isEmpty == false ? self : nil
+        return inside && toolTip?.isEmpty == false ? self : nil
     }
 
     public var clipsToBounds = false { didSet { setNeedsDisplay(bounds) } }
@@ -837,14 +841,17 @@ open class NSView: NSResponder, NSAccessibilityProtocol {
     open func hitTest(_ point: NSPoint) -> NSView? {
         guard participatesInHitTesting, !isHiddenOrHasHiddenAncestor else { return nil }
         let local = convert(point, from: superview)
-        guard bounds.contains(local), hitTestRegion?(local) != false else { return nil }
+        let insideBounds = bounds.contains(local)
+        let clips = clipsToBounds || layer?.masksToBounds == true || layer?.mask != nil || hostedOpacityMask != nil
+        if clips && !insideBounds { return nil }
+        if hitTestRegion?(local) == false { return nil }
         for child in subviews.reversed() where !child.isHidden {
             if let hit = child.hitTest(local) { return hit }
         }
-        return self
+        return insideBounds ? self : nil
     }
 
-    open var mouseDownCanMoveWindow: Bool { false }
+    open var mouseDownCanMoveWindow: Bool { true }
     @MainActor open override var nextResponder: NSResponder? {
         if let superview { return superview }
         return window

@@ -83,6 +83,7 @@ open class NSTextView: NSView, NSTextInputClient {
     public var isRichText = true
     public var isEditable = true
     public var isSelectable = true
+    open override var mouseDownCanMoveWindow: Bool { false }
     public var drawsBackground = true
     public var backgroundColor: NSColor = .windowBackgroundColor
     public var textColor: NSColor?

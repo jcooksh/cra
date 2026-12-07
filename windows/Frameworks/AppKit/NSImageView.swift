@@ -25,6 +25,7 @@ open class NSImageView: NSControl {
     }
 
     open override var fittingSize: NSSize { displayedImage?.size ?? .zero }
+    open override var mouseDownCanMoveWindow: Bool { true }
 
     private func updateSymbol() {
         configuredSymbol = symbolConfiguration.flatMap { image?.withSymbolConfiguration($0) }

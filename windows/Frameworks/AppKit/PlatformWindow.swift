@@ -81,6 +81,7 @@ public final class PlatformWindow {
                 updateCollectionBehavior()
                 updateLevel()
                 updateCaption()
+                updateDarkMode()
                 updateBackgroundDragging()
                 updateAnimationBehavior()
                 updateShadow()
@@ -197,6 +198,15 @@ public final class PlatformWindow {
         if window.titleVisibility == .hidden { appearance |= UInt32(CraCaptionHideTitle.rawValue) }
         if window.titlebarAppearsTransparent { appearance |= UInt32(CraCaptionTransparent.rawValue) }
         craWindowSetCaptionAppearance(host, appearance)
+        MainActor.assumeIsolated { setApplicationMenu(NSApplication.shared.mainMenu) }
+    }
+
+    func updateDarkMode() {
+        #if os(Windows)
+        guard let host else { return }
+        let dark = MainActor.assumeIsolated { window.effectiveAppearance.name == .darkAqua }
+        craWindowSetDarkMode(host, dark ? 1 : 0)
+        #endif
     }
 
     func updateAnimationBehavior() {
@@ -268,11 +278,19 @@ public final class PlatformWindow {
         else { craWindowSetTimer(host, milliseconds) }
     }
 
+    private var usesNativeMenuBar: Bool {
+        guard window.canBecomeMain else { return false }
+        if window.titlebarAppearsTransparent && window.titleVisibility == .hidden { return false }
+        if window.styleMask.contains(.fullSizeContentView) && !window.styleMask.contains(.resizable) { return false }
+        return true
+    }
+
     @MainActor
     func setApplicationMenu(_ source: NSMenu?) {
         guard let handle else { return }
-        let next = window.canBecomeMain ? source.flatMap { WindowsApplicationMenu($0, owner: handle.assumingMemoryBound(to: HWND__.self)) } : nil
-        if source != nil, window.canBecomeMain, next == nil { return }
+        let wantsNative = usesNativeMenuBar
+        let next = wantsNative ? source.flatMap { WindowsApplicationMenu($0, owner: handle.assumingMemoryBound(to: HWND__.self)) } : nil
+        if source != nil, wantsNative, next == nil { return }
         if next == nil, applicationMenu == nil { return }
         if craSetApplicationWindowMenu(handle, next.map { UnsafeMutableRawPointer($0.handle) }) != 0 {
             applicationMenu = next
@@ -280,7 +298,7 @@ public final class PlatformWindow {
     }
 
     @MainActor func performMenuEquivalent(_ event: NSEvent) -> Bool {
-        guard applicationMenu != nil else { return false }
+        guard window.canBecomeMain || applicationMenu != nil else { return false }
         return NSApplication.shared.mainMenu?.performKeyEquivalent(with: event) == true
     }
 
@@ -332,9 +350,9 @@ public final class PlatformWindow {
         case CraCaptionHit:
             guard window.isMovable else { return 0 }
             guard let content = window.contentView, content.frame.contains(point) else { return 1 }
-            let hit = content.hitTest(point)
-            let background = hit == nil || (hit === content && !(content is NSControl))
-            return (background || hit?.mouseDownCanMoveWindow == true) ? 1 : 0
+            content.layoutSubtreeIfNeeded()
+            guard let hit = content.hitTest(point) else { return 1 }
+            return window.canMoveWindow(forHit: hit, at: point) ? 1 : 0
         case CraPanelKeyRequest:
             return MainActor.assumeIsolated { window.panelNeedsKey(at: point) ? 1 : 0 }
         case CraKeyDown, CraKeyUp, CraFlagsChanged:

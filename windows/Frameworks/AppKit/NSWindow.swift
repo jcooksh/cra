@@ -32,7 +32,9 @@ open class NSWindow: NSResponder, NSAccessibilityProtocol {
     public var effectiveAppearance: NSAppearance { appearance ?? NSApplication.shared.effectiveAppearance }
 
     private func updateAppearance(from previous: NSAppearance) {
-        if previous != effectiveAppearance { contentView?.inheritedAppearanceChanged(from: previous) }
+        guard previous != effectiveAppearance else { return }
+        platformHost?.updateDarkMode()
+        contentView?.inheritedAppearanceChanged(from: previous)
     }
     #endif
 
@@ -1199,6 +1201,11 @@ open class NSWindow: NSResponder, NSAccessibilityProtocol {
         }
         drag.update(event)
         return true
+    }
+
+    @MainActor func canMoveWindow(forHit hit: NSView, at point: NSPoint) -> Bool {
+        guard hit.mouseDownCanMoveWindow, hit.hostedContextMenu == nil, hit.menu == nil else { return false }
+        return tapTarget(for: hit) == nil && dragTarget(for: hit, at: point) == nil
     }
 
     @MainActor private func dragTarget(for hit: NSView, at point: NSPoint) -> NSView? {
