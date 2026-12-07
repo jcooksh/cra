@@ -672,6 +672,16 @@ final class SidebarTopBarView: NSView {
     var debugReloadGlyph: String { lastReloadSymbol == SidebarSymbols.ignoreCacheReload ? "double-headed" : lastReloadSymbol }
     private var lastReloadSymbol = ""
 
+    private func usesNarrowHeader(width: CGFloat) -> Bool {
+        #if os(Windows)
+        // Windows caption controls are outside the sidebar. Four controls and
+        // the developer chevron fit at the minimum supported sidebar width.
+        return width < 157
+        #else
+        return SidebarHeaderLayout.isNarrow(width: Double(width))
+        #endif
+    }
+
     func debugURLFieldHover(_ on: Bool) -> [ToolbarComposition.Item]? {
         hoverHeader = on
         layoutSubtreeIfNeeded()
@@ -795,7 +805,7 @@ final class SidebarTopBarView: NSView {
         // Below 212 pt Arc's header goes narrow (#287): where it carries ← → ↻ (toolbar hidden, or
         // a Developer Mode page) the toggle goes and ← → ••• take its place, Reload and Toggle
         // Sidebar under the •••; with only the toggle, the toggle shrinks to 28 pt.
-        narrowWidth = SidebarHeaderLayout.isNarrow(width: Double(bounds.width))
+        narrowWidth = usesNarrowHeader(width: bounds.width)
         narrow = (compact || devNav) && narrowWidth
         if !narrow, let p = morePanel {
             morePanel = nil
@@ -895,32 +905,33 @@ final class SidebarTopBarView: NSView {
         super.layout()
         let w = bounds.width
         // A drag across 212 pt swaps the header's layout (#287).
-        if SidebarHeaderLayout.isNarrow(width: Double(w)) != narrowWidth { apply() }
+        if usesNarrowHeader(width: w) != narrowWidth { apply() }
         // Row 1: 71 pt for the traffic lights, then the toggle. In fullscreen the lights are gone and
         // Arc draws it from 20 pt in (glyph 20–38.5 pt), in the floating panel too (#315); a windowed
         // floating panel draws stand-in lights.
         // It moves left to stay 2 pt clear of ← when the sidebar is just wide enough for both.
         // Every glyph in the row is centred on the lights, as in Arc (#876: Cra drew them 1 pt higher).
-        let lights = !fullscreen
         let nav = toggleShown ? Array(rowButtons.dropFirst()) : rowButtons
-        let afterLights: CGFloat = lights ? 6 + 71 + 2 : 13
+        #if os(Windows)
+        let toggleInset: CGFloat = 13
+        #else
+        let toggleInset: CGFloat = fullscreen ? 13 : 6 + 71 + 2
+        #endif
         if toggleShown, let t = rowButtons.first {
             let size = t.size.width
-            t.frame = NSRect(x: afterLights, y: CraMetrics.titleRowCenter - size / 2, width: size, height: size)
+            t.frame = NSRect(x: toggleInset, y: CraMetrics.titleRowCenter - size / 2, width: size, height: size)
         }
-        if narrow {
-            for (b, box) in zip(nav, SidebarHeaderLayout.navButtons(width: Double(w))) {
-                b.frame = NSRect(x: box.x, y: CraMetrics.titleRowCenter - box.size / 2, width: box.size, height: box.size)
+        if narrow || compact {
+            let gap: CGFloat = narrow ? 0 : 2
+            var x = w - CGFloat(SidebarHeaderLayout.edgeInset)
+            for button in nav.reversed() {
+                x -= button.size.width
+                button.frame = NSRect(x: x, y: CraMetrics.titleRowCenter - button.size.height / 2,
+                                      width: button.size.width, height: button.size.height)
+                x -= gap
             }
         }
         if compact {
-            // ← → ↻ 2 pt apart (32 pt), or ← → ••• touching (28 pt) when narrow; 6 pt from the
-            // edge, centred on the same line.
-            if !narrow {
-                for (b, box) in zip(nav, SidebarHeaderLayout.navButtons(width: Double(w))) {
-                    b.frame = NSRect(x: box.x, y: CraMetrics.titleRowCenter - box.size / 2, width: box.size, height: box.size)
-                }
-            }
             pill.frame = NSRect(x: 8, y: CraMetrics.titleAreaHeight + 2, width: w - 16, height: pill.height)
         } else if devNav, !narrow {
             let y = CraMetrics.titleRowCenter - 14
@@ -936,7 +947,11 @@ final class SidebarTopBarView: NSView {
         }
         // The toggle steps left to stay 2 pt clear of ← (Arc, #287).
         if toggleShown, compact || devNav, !narrow, let t = rowButtons.first {
-            t.frame.origin.x = SidebarHeaderLayout.toggleX(width: Double(w), afterLights: afterLights, developer: devNav)
+            if devNav {
+                t.frame.origin.x = SidebarHeaderLayout.toggleX(width: Double(w), afterLights: toggleInset, developer: true)
+            } else if let back = nav.first {
+                t.frame.origin.x = min(toggleInset, back.frame.minX - 2 - t.frame.width)
+            }
         }
     }
 
