@@ -111,16 +111,38 @@ private final class CompatibilityEdits: SyntaxVisitor {
 
     override func visit(_ node: IfConfigDeclSyntax) -> SyntaxVisitorContinueKind {
         guard prepareApplication else { return .visitChildren }
+        // Under `-parse-as-library`, Swift parses inactive `#if` branches at top level as
+        // declaration lists and rejects top-level statements/expressions such as `runCraApplication()`.
+        let topLevel = isTopLevel(node)
+        if topLevel, node.clauses.count == 1, let clause = node.clauses.first,
+           ["os(macOS)", "!os(Windows)", "canImport(ObjectiveC)"].contains(clause.condition?.trimmedDescription),
+           containsTopLevelStatementsOrExpressions(clause.elements) {
+            edits.append(Edit(node, ""))
+            return .skipChildren
+        }
+        var matchedActiveBranch = false
         for clause in node.clauses {
+            if matchedActiveBranch {
+                if topLevel, case .statements(let statements) = clause.elements,
+                   containsTopLevelStatementsOrExpressions(clause.elements) {
+                    edits.append(Edit(statements, ""))
+                }
+                continue
+            }
             switch clause.condition?.trimmedDescription {
             case "os(macOS)", "!os(Windows)", "canImport(ObjectiveC)":
+                if topLevel, case .statements(let statements) = clause.elements,
+                   containsTopLevelStatementsOrExpressions(clause.elements) {
+                    edits.append(Edit(statements, ""))
+                }
                 continue
             case "os(Windows)", "!os(macOS)", "!canImport(ObjectiveC)", nil:
                 if let elements = clause.elements { walk(elements) }
+                matchedActiveBranch = true
             default:
                 break
             }
-            break
+            if !matchedActiveBranch { break }
         }
         return .skipChildren
     }
@@ -447,6 +469,38 @@ private final class CompatibilityEdits: SyntaxVisitor {
               let cast = parts[1].as(UnresolvedAsExprSyntax.self), cast.questionOrExclamationMark == nil,
               parts[2].as(TypeExprSyntax.self)?.type.as(IdentifierTypeSyntax.self)?.name.text == "AnyObject" else { return nil }
         return operand.baseName.text
+    }
+
+    private func isTopLevel(_ node: some SyntaxProtocol) -> Bool {
+        var parent = node.parent
+        while let level = parent {
+            if level.is(SourceFileSyntax.self) { return true }
+            if level.is(CodeBlockItemSyntax.self)
+                || level.is(CodeBlockItemListSyntax.self)
+                || level.is(IfConfigClauseSyntax.self)
+                || level.is(IfConfigClauseListSyntax.self)
+                || level.is(IfConfigDeclSyntax.self) {
+                parent = level.parent
+                continue
+            }
+            return false
+        }
+        return false
+    }
+
+    private func containsTopLevelStatementsOrExpressions(_ elements: IfConfigClauseSyntax.Elements?) -> Bool {
+        guard case .statements(let statements) = elements else { return false }
+        return statements.contains { item in
+            switch item.item {
+            case .stmt, .expr:
+                return true
+            case .decl(let decl):
+                if let nestedIf = decl.as(IfConfigDeclSyntax.self) {
+                    return nestedIf.clauses.contains { containsTopLevelStatementsOrExpressions($0.elements) }
+                }
+                return false
+            }
+        }
     }
 
     private func ancestor<T: SyntaxProtocol>(_ type: T.Type, from node: Syntax) -> T? {

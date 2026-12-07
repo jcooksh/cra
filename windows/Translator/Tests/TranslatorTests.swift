@@ -380,6 +380,64 @@ final class TranslatorTests: XCTestCase {
         XCTAssertNil(spacesSecond.output)
     }
 
+    func testStripsTopLevelInactiveEntryExpressionsForLibraryCompilation() throws {
+        let source = """
+        import AppKit
+
+        func runCraApplication() {
+            #if os(macOS)
+            print("inside function stays")
+            #endif
+        }
+
+        #if os(macOS)
+        func macOnlyDeclarationStays() {}
+        #endif
+
+        #if !os(Windows)
+        runCraApplication()
+        #endif
+        """
+        let result = try runTranslator(fileName: "main.swift", source: source)
+        XCTAssertEqual(result.status, 0, result.stderr)
+        let out = try XCTUnwrap(result.output)
+        XCTAssertTrue(out.contains("func runCraApplication()"))
+        // Inside-function `#if os(macOS)` expression must remain untouched.
+        XCTAssertTrue(out.contains(#"print("inside function stays")"#))
+        // Top-level declaration-only `#if os(macOS)` block must remain untouched.
+        XCTAssertTrue(out.contains("func macOnlyDeclarationStays() {}"))
+        // Top-level `#if !os(Windows) runCraApplication() #endif` block must be stripped.
+        XCTAssertFalse(out.contains("#if !os(Windows)"))
+        XCTAssertFalse(out.contains("\nrunCraApplication()\n"))
+        // Exact line count preserved inside `#sourceLocation` wrapper.
+        let inputLines = source.components(separatedBy: "\n").count
+        let outputLines = out.components(separatedBy: "\n").count
+        XCTAssertEqual(outputLines - 3, inputLines)
+        // Idempotent on second run.
+        let second = try runTranslator(fileName: "main.swift", source: out)
+        XCTAssertEqual(second.status, 0, second.stderr)
+        XCTAssertNil(second.output)
+
+        let multiClause = """
+        func start() {}
+        #if os(macOS)
+        start()
+        #else
+        func windowsEntry() {}
+        #endif
+        """
+        let multiResult = try runTranslator(fileName: "main.swift", source: multiClause)
+        XCTAssertEqual(multiResult.status, 0, multiResult.stderr)
+        let multiOut = try XCTUnwrap(multiResult.output)
+        XCTAssertFalse(multiOut.contains("\nstart()\n"))
+        XCTAssertTrue(multiOut.contains("func windowsEntry() {}"))
+        XCTAssertEqual(multiOut.components(separatedBy: "\n").count - 3,
+                       multiClause.components(separatedBy: "\n").count)
+        let multiSecond = try runTranslator(fileName: "main.swift", source: multiOut)
+        XCTAssertEqual(multiSecond.status, 0, multiSecond.stderr)
+        XCTAssertNil(multiSecond.output)
+    }
+
     func testStrictModeStillRejectsUnsupportedObjC() throws {
         let source = """
         import AppKit
