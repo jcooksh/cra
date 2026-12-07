@@ -18,7 +18,7 @@ An update that uses an additional macOS API needs a Windows implementation and t
 
 ## Build and run the checks
 
-Use x64 Windows, Swift 6.4.3, PowerShell 7.4 or newer, Visual Studio C++ build tools and the Windows SDK. The build verifies the SHA-256 of its pinned zlib source. The SwiftSyntax translator emits generated source into the build directory and preserves the original source locations. [Swift for Windows](https://www.swift.org/install/windows/)
+Use x64 Windows, Swift 6.4.3, PowerShell 7.4 or newer, Python 3.9 or newer, Visual Studio C++ build tools and the Windows SDK. The build verifies the SHA-256 of its pinned zlib source. The SwiftSyntax translator emits generated source into the build directory and preserves the original source locations. [Swift for Windows](https://www.swift.org/install/windows/)
 
 From the repository root on Windows, build the test executables with the complete CraCore library.
 

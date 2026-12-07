@@ -1,2 +1,4 @@
 *.swift text eol=lf
-Packages/CraCore/Tests/CraCoreTests/Fixtures/**/*.json text eol=lf
+# Preserve the exact Git blob bytes used by the upstream source verification.
+Sources/Cra/** -text !eol
+Packages/CraCore/** -text !eol
