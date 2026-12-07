@@ -473,17 +473,28 @@ static void orderAttachedWindows(CraWindow *parent, int dx, int dy) {
     HWND *children = calloc(count, sizeof(*children));
     if (!children) return;
     size_t index = 0;
-    for (CraWindow *w = windows; w; w = w->next)
-        if (w->attachedParent == owner) children[index++] = w->hwnd;
+    // Preserve the siblings' actual front-to-back order. The windows list is
+    // creation order, and replaying it here undoes explicit sibling ordering.
+    for (HWND hwnd = GetTopWindow(NULL); hwnd && index < count; hwnd = GetWindow(hwnd, GW_HWNDNEXT)) {
+        CraWindow *child = findApplicationWindow(hwnd);
+        if (child && child->attachedParent == owner) children[index++] = hwnd;
+    }
+    count = index;
     parent->orderingAttached = TRUE;
 
     /* Position changes call our window procedure synchronously. Resolve each
        handle again in case the AppKit callback detached or closed a sibling. */
-    for (index = 0; index < count; ++index) {
+    for (size_t pass = 0; pass < 2; ++pass) {
+      for (size_t position = 0; position < count; ++position) {
+        index = pass == 0 ? position : count - 1 - position;
         CraWindow *anchor = findApplicationWindow(owner);
         CraWindow *child = findApplicationWindow(children[index]);
         if (anchor != parent || anchor->closing) break;
         if (!child || child->closing || child->attachedParent != owner) continue;
+        // Above siblings are inserted immediately above the owner; below
+        // siblings are inserted immediately below it, so replay them in the
+        // opposite direction to preserve each group's front-to-back order.
+        if ((pass == 0) != (child->attachedOrder > 0)) continue;
 
         const HWND hwnd = child->hwnd;
         updateWindowLevel(child);
@@ -506,9 +517,31 @@ static void orderAttachedWindows(CraWindow *parent, int dx, int dy) {
         if ((flags & SWP_NOMOVE) && (flags & SWP_NOZORDER) &&
             !(flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))) continue;
         SetWindowPos(hwnd, after ? after : HWND_TOP, frame.left + dx, frame.top + dy, 0, 0, flags);
+      }
     }
     if (findApplicationWindow(owner) == parent) parent->orderingAttached = FALSE;
     free(children);
+}
+
+int craWindowOrderRelative(void *window, void *relative, int order) {
+    CraWindow *child = findApplicationWindow((HWND)window);
+    CraWindow *sibling = findApplicationWindow((HWND)relative);
+    if (!child || !sibling || child == sibling || child->closing || sibling->closing ||
+        !IsWindowVisible(child->hwnd) || !IsWindowVisible(sibling->hwnd) ||
+        !child->attachedParent || child->attachedParent != sibling->attachedParent ||
+        child->attachedOrder != sibling->attachedOrder || (order != 1 && order != -1) ||
+        isTopmost(child->hwnd) != isTopmost(sibling->hwnd)) return 0;
+    CraWindow *parent = findApplicationWindow(child->attachedParent);
+    if (!parent || parent->closing || parent->orderingAttached) return 0;
+    const HWND owner = parent->hwnd;
+    HWND hwnd = child->hwnd;
+    HWND after = order > 0 ? GetWindow(sibling->hwnd, GW_HWNDPREV) : sibling->hwnd;
+    if (after == hwnd || GetWindow(hwnd, GW_HWNDPREV) == after) return 1;
+    parent->orderingAttached = TRUE;
+    BOOL ok = SetWindowPos(hwnd, after ? after : HWND_TOP, 0, 0, 0, 0,
+                           SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    if (findApplicationWindow(owner) == parent) parent->orderingAttached = FALSE;
+    return ok != 0;
 }
 
 int craWindowSetAttachment(void *window, void *parent, int order) {

@@ -109,6 +109,7 @@ void craWindowFocus(CraWindow *window);
 /* Both handles must belong to WinHost on this thread. Order is 1 above, -1
    below, or 0 to detach (parent must then be NULL). */
 int craWindowSetAttachment(void *window, void *parent, int order);
+int craWindowOrderRelative(void *window, void *relative, int order);
 void craWindowSetTitle(CraWindow *window, const uint16_t *title);
 enum CraPanelOptions {
     CraPanelTitled = 1 << 0, CraPanelClosable = 1 << 1,

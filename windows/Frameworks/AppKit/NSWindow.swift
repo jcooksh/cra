@@ -543,6 +543,9 @@ open class NSWindow: NSResponder, NSAccessibilityProtocol {
     open func orderFrontRegardless() { orderFront(nil) }
 
     open func order(_ place: OrderingMode, relativeTo otherWin: Int) {
+        if place != .out, let handle = nativeWindowHandle,
+           let other = UnsafeMutableRawPointer(bitPattern: otherWin),
+           craWindowOrderRelative(handle, other, Int32(place.rawValue)) != 0 { return }
         switch place {
         case .out: orderOut(nil)
         case .above: orderFront(nil)

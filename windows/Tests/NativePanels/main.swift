@@ -90,6 +90,63 @@ final class PanelChecks: NSApplicationDelegate {
         second.close()
     }
 
+    private func checkSiblingOrder() {
+        let parent = NSWindow(contentRect: .init(x: 100, y: 100, width: 360, height: 260),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        let sidebar = NSPanel(contentRect: .init(x: 110, y: 110, width: 180, height: 200),
+                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let shadow = NSPanel(contentRect: .init(x: 105, y: 105, width: 190, height: 210),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let belowOne = NSPanel(contentRect: .init(x: 90, y: 90, width: 380, height: 280),
+                               styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let belowTwo = NSPanel(contentRect: .init(x: 85, y: 85, width: 390, height: 290),
+                               styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        shadow.ignoresMouseEvents = true
+        parent.orderFront(nil)
+        parent.addChildWindow(sidebar, ordered: .above)
+        parent.addChildWindow(shadow, ordered: .above)
+        parent.addChildWindow(belowOne, ordered: .below)
+        parent.addChildWindow(belowTwo, ordered: .below)
+        guard let parentHandle = hwnd(parent), let sidebarHandle = hwnd(sidebar), let shadowHandle = hwnd(shadow),
+              hwnd(belowOne) != nil, hwnd(belowTwo) != nil else {
+            check(false, "create sibling sidebar and shadow panels")
+            parent.close()
+            return
+        }
+        let foreground = GetForegroundWindow()
+        check(GetWindow(sidebarHandle, UINT(GW_OWNER)) == parentHandle &&
+              GetWindow(shadowHandle, UINT(GW_OWNER)) == parentHandle &&
+              GetWindowLongPtrW(shadowHandle, GWL_EXSTYLE) & LONG_PTR(WS_EX_TRANSPARENT) != 0,
+              "sidebar and mouse-transparent shadow are native siblings of the same owner")
+        sidebar.order(.above, relativeTo: shadow.windowNumber)
+        let belowOneFirst = precedes(belowOne, belowTwo)
+        let belowTwoFirst = precedes(belowTwo, belowOne)
+        func stable() -> Bool {
+            precedes(sidebar, shadow) && precedes(shadow, parent) &&
+            precedes(parent, belowOne) && precedes(parent, belowTwo) &&
+            belowOneFirst != belowTwoFirst && precedes(belowOne, belowTwo) == belowOneFirst &&
+            precedes(belowTwo, belowOne) == belowTwoFirst
+        }
+        check(stable() && GetForegroundWindow() == foreground,
+              "relative ordering puts the interactive sidebar above its shadow without activation")
+
+        var frame = RECT()
+        _ = GetWindowRect(parentHandle, &frame)
+        _ = SetWindowPos(parentHandle, nil, frame.left + 25, frame.top + 15, 0, 0,
+                         UINT(SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE))
+        check(stable() && GetForegroundWindow() == foreground,
+              "moving the owner preserves sidebar, shadow and owner order")
+        parent.orderFront(nil)
+        check(stable() && GetForegroundWindow() == foreground,
+              "ordering the owner front preserves sibling order without activation")
+        _ = SetWindowPos(parentHandle, nil, frame.left + 50, frame.top + 30, 0, 0,
+                         UINT(SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE))
+        parent.orderFront(nil)
+        check(stable() && GetForegroundWindow() == foreground,
+              "repeated owner moves and reordering preserve both attached window groups")
+        parent.close()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         check(PlatformWindow(window: root).open(title: "Cra native panels", maximized: true),
               "create foreground host")
@@ -104,6 +161,7 @@ final class PanelChecks: NSApplicationDelegate {
               "use maximized primary interactive desktop")
 
         checkLevels()
+        checkSiblingOrder()
         find.setFrameOrigin(NSPoint(x: 230, y: 386))
         find.contentView = probe
         root.addChildWindow(find, ordered: .above)
