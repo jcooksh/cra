@@ -84,10 +84,53 @@ struct WindowsLauncher {
         var command = Array("\"\(executable)\" --cra-hosted-browser \"--user-data-dir=\(String(cString: profilePath))\"".utf16) + [0]
         var startup = STARTUPINFOW()
         startup.cb = DWORD(MemoryLayout<STARTUPINFOW>.size)
+
+        // Bind CraHost.exe's standard handles to NUL and spawn with CREATE_NO_WINDOW
+        // so Chromium's --enable-logging (RouteStdioToConsole) sees valid stdio streams
+        // and does not allocate a visible console window via AllocConsole().
+        var security = SECURITY_ATTRIBUTES()
+        security.nLength = DWORD(MemoryLayout<SECURITY_ATTRIBUTES>.size)
+        security.bInheritHandle = true
+        let nulDevice = Array("NUL".utf16) + [0]
+        let nulHandle: HANDLE? = nulDevice.withUnsafeBufferPointer { device in
+            CreateFileW(
+                device.baseAddress,
+                DWORD(GENERIC_READ) | DWORD(GENERIC_WRITE),
+                DWORD(FILE_SHARE_READ) | DWORD(FILE_SHARE_WRITE),
+                &security,
+                DWORD(OPEN_EXISTING),
+                DWORD(FILE_ATTRIBUTE_NORMAL),
+                nil
+            )
+        }
+        let validNullHandle: HANDLE? = (nulHandle != nil && nulHandle != INVALID_HANDLE_VALUE) ? nulHandle : nil
+        defer {
+            if let validNullHandle {
+                CloseHandle(validNullHandle)
+            }
+        }
+        if let validNullHandle {
+            startup.dwFlags = DWORD(STARTF_USESTDHANDLES)
+            startup.hStdInput = validNullHandle
+            startup.hStdOutput = validNullHandle
+            startup.hStdError = validNullHandle
+        }
+
         var child = PROCESS_INFORMATION()
         let launched = application.withUnsafeBufferPointer { path in
             command.withUnsafeMutableBufferPointer {
-                CreateProcessW(path.baseAddress, $0.baseAddress, nil, nil, false, 0, nil, nil, &startup, &child)
+                CreateProcessW(
+                    path.baseAddress,
+                    $0.baseAddress,
+                    nil,
+                    nil,
+                    validNullHandle != nil ? true : false,
+                    DWORD(CREATE_NO_WINDOW),
+                    nil,
+                    nil,
+                    &startup,
+                    &child
+                )
             }
         }
         guard launched else { throw win32Error() }
