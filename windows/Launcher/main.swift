@@ -103,18 +103,12 @@ struct WindowsLauncher {
                 nil
             )
         }
-        let validNullHandle: HANDLE? = (nulHandle != nil && nulHandle != INVALID_HANDLE_VALUE) ? nulHandle : nil
-        defer {
-            if let validNullHandle {
-                CloseHandle(validNullHandle)
-            }
-        }
-        if let validNullHandle {
-            startup.dwFlags = DWORD(STARTF_USESTDHANDLES)
-            startup.hStdInput = validNullHandle
-            startup.hStdOutput = validNullHandle
-            startup.hStdError = validNullHandle
-        }
+        guard let nulHandle, nulHandle != INVALID_HANDLE_VALUE else { throw win32Error() }
+        defer { CloseHandle(nulHandle) }
+        startup.dwFlags = DWORD(STARTF_USESTDHANDLES)
+        startup.hStdInput = nulHandle
+        startup.hStdOutput = nulHandle
+        startup.hStdError = nulHandle
 
         var child = PROCESS_INFORMATION()
         let launched = application.withUnsafeBufferPointer { path in
@@ -124,7 +118,7 @@ struct WindowsLauncher {
                     $0.baseAddress,
                     nil,
                     nil,
-                    validNullHandle != nil ? true : false,
+                    true,
                     DWORD(CREATE_NO_WINDOW),
                     nil,
                     nil,
