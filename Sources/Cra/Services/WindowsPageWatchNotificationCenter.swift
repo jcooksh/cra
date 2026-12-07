@@ -18,7 +18,7 @@ final class SystemPageWatchNotificationCenter: PageWatchNotificationCenter {
                     guard let argument else { return }
                     let data = Data(String(decodingCString: argument, as: UTF16.self).utf8)
                     guard let info = try? JSONDecoder().decode([String: String].self, from: data) else { return }
-                    Task { @MainActor in active?.opened(info) }
+                    Task { @MainActor in SystemPageWatchNotificationCenter.active?.opened(info) }
                 }
             }
         }
