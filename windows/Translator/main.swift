@@ -99,16 +99,6 @@ private final class CompatibilityEdits: SyntaxVisitor {
         errors.append("\(location.file):\(location.line):\(location.column): \(message)")
     }
 
-    override func visit(_ node: ImportDeclSyntax) -> SyntaxVisitorContinueKind {
-        guard prepareApplication, node.importKindSpecifier == nil else { return .visitChildren }
-        switch node.path.trimmedDescription {
-        case "Carbon.HIToolbox": edits.append(Edit(node.path, "Carbon"))
-        case "IOKit.ps": edits.append(Edit(node.path, "IOKitPowerSources"))
-        default: break
-        }
-        return .skipChildren
-    }
-
     override func visit(_ node: IfConfigDeclSyntax) -> SyntaxVisitorContinueKind {
         guard prepareApplication else { return .visitChildren }
         // Under `-parse-as-library`, Swift parses inactive `#if` branches at top level as
@@ -572,31 +562,15 @@ private func siteKeySource(from tree: SourceFileSyntax, input: URL) throws -> St
         + declaration.trimmedDescription + "\n#sourceLocation()\n"
 }
 
-private func platformImportSource(_ source: String, tree: SourceFileSyntax, input: URL,
-                                  oldPath: String, newPath: String) throws -> String {
-    let imports = tree.statements.compactMap { $0.item.as(ImportDeclSyntax.self) }
-        .filter { $0.path.trimmedDescription == oldPath && $0.importKindSpecifier == nil }
-    guard imports.count == 1, let entry = imports.first else {
-        throw TranslationError(message: "Expected exactly one top-level \(oldPath) import in \(input.lastPathComponent).")
-    }
-    let edit = Edit(entry.path, newPath)
-    var bytes = Array(source.utf8)
-    bytes.replaceSubrange(edit.range, with: edit.replacement.utf8)
-    return "#sourceLocation(file: \(String(reflecting: input.path)), line: 1)\n"
-        + String(decoding: bytes, as: UTF8.self) + "\n#sourceLocation()\n"
-}
-
 do {
     var args = Array(CommandLine.arguments.dropFirst())
     let extractSiteKey = args.first == "--extract-site-key"
-    let adaptCarbon = args.first == "--adapt-carbon-import"
-    let adaptPower = args.first == "--adapt-power-source-import"
     let adaptSigning = args.first == "--adapt-newest-copy-signing"
     let extractSigning = args.first == "--extract-newest-copy-signing"
     let adaptLoopObserver = args.first == "--adapt-main-loop-observer"
     let translateSelectors = args.first == "--translate-selectors"
     let prepareApplication = args.first == "--prepare-application"
-    if extractSiteKey || adaptCarbon || adaptPower || adaptSigning || extractSigning || adaptLoopObserver || translateSelectors || prepareApplication { args.removeFirst() }
+    if extractSiteKey || adaptSigning || extractSigning || adaptLoopObserver || translateSelectors || prepareApplication { args.removeFirst() }
     guard args.count == 2 else {
         throw TranslationError(message: "Usage: translate-button-actions [mode] source.swift generated.swift")
     }
@@ -611,12 +585,6 @@ do {
     let generated: String
     if extractSiteKey {
         generated = try siteKeySource(from: tree, input: input)
-    } else if adaptCarbon {
-        generated = try platformImportSource(source, tree: tree, input: input,
-                                             oldPath: "Carbon.HIToolbox", newPath: "Carbon")
-    } else if adaptPower {
-        generated = try platformImportSource(source, tree: tree, input: input,
-                                             oldPath: "IOKit.ps", newPath: "IOKitPowerSources")
     } else if adaptSigning || extractSigning {
         generated = try newestCopySigningSource(source, tree: tree, input: input, extract: extractSigning)
     } else if adaptLoopObserver {

@@ -2,3 +2,10 @@ module CarbonWindowsNative {
     header "CarbonKeyboard.h"
     export *
 }
+
+module Carbon {
+    module HIToolbox {
+        header "HIToolbox.h"
+        export *
+    }
+}

@@ -4,6 +4,7 @@ param(
     [string] $OutputDirectory,
     [switch] $CheckApplication,
     [switch] $BuildApplication,
+    [string] $UpstreamSourceRoot,
     [switch] $FullCore,
     [string] $TranslatorExecutable,
     [switch] $IncludeTranslatedControls,
@@ -41,9 +42,29 @@ if ($CheckApplication -and $BuildApplication) {
     throw 'Choose either -CheckApplication or -BuildApplication.'
 }
 $application = $CheckApplication -or $BuildApplication
-if ($application) {
+$originalCore = @()
+$originalApp = @()
+if ($UpstreamSourceRoot) {
+    if (!$application) { throw 'Use -UpstreamSourceRoot with -CheckApplication or -BuildApplication.' }
+    $FullCore = $true
+    $UpstreamSourceRoot = (Resolve-Path -LiteralPath $UpstreamSourceRoot).Path
+    $revision = git -C $UpstreamSourceRoot rev-parse HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'Pass a Git checkout of the upstream release.' }
+    . (Join-Path $PSScriptRoot 'FullCore.ps1')
+    $originalCore = @(Get-CraOriginalSwiftSources -Checkout $UpstreamSourceRoot -Revision $revision -Directory 'Packages/CraCore/Sources/CraCore')
+    $originalApp = @(Get-CraOriginalSwiftSources -Checkout $UpstreamSourceRoot -Revision $revision -Directory 'Sources/Cra')
+} elseif ($application) {
     $sourceVerifier = Join-Path $PSScriptRoot 'verify-upstream-sources.py'
     & python.exe $sourceVerifier
+}
+
+function Confirm-CraApplicationSources {
+    if ($UpstreamSourceRoot) {
+        $null = Get-CraOriginalSwiftSources -Checkout $UpstreamSourceRoot -Revision $revision -Directory 'Packages/CraCore/Sources/CraCore'
+        $null = Get-CraOriginalSwiftSources -Checkout $UpstreamSourceRoot -Revision $revision -Directory 'Sources/Cra'
+    } else {
+        & python.exe $sourceVerifier
+    }
 }
 $linksPaneProofEnabled = $FullCore -and $IncludeTranslatedControls
 if ($application -and $IncludeTranslatedControls) {
@@ -129,17 +150,20 @@ if ($FullCore) {
     $displayProjection = Build-CraDisplayProjection -Compiler $swift -CompilerFlags $common -IntermediateDirectory $work
     $common += '-I', $displayProjection.Include, '-I', (Join-Path $frameworks 'IOKitPowerSources/Native')
     Build-Framework 'IOKitPowerSources'
+    Build-Framework 'IOKit'
     Build-Framework 'AVFoundation'
     . (Join-Path $PSScriptRoot 'FullCore.ps1')
-    if (!$TranslatorExecutable) {
+    if (!$UpstreamSourceRoot -and !$TranslatorExecutable) {
         if (!$TranslatorBuildDirectory) { $TranslatorBuildDirectory = Join-Path $work 'translator-build' }
         $TranslatorExecutable = Build-CraTranslator $swift (Join-Path $PSScriptRoot 'Translator') $TranslatorBuildDirectory
     }
-    $coreLibrary = Build-CraCompleteCore -Compiler $swift -CompilerFlags $common -PackageDirectory (Join-Path $repo 'Packages/CraCore') -PlatformSources $coreSupport -IntermediateDirectory $work -Translator $TranslatorExecutable
+    $coreLibrary = Build-CraCompleteCore -Compiler $swift -CompilerFlags $common -PackageDirectory (Join-Path $repo 'Packages/CraCore') -PlatformSources $coreSupport -IntermediateDirectory $work -Translator $TranslatorExecutable -OriginalInputs $originalCore
     Build-Framework 'os'
-    $loopSource = (Get-Item -LiteralPath (Join-Path $repo 'Sources/Cra/Perf/MainLoopObserver.swift')).FullName
-    $loopObserver = Join-Path $work 'MainLoopObserver.windows.swift'
-    & $TranslatorExecutable --adapt-main-loop-observer $loopSource $loopObserver
+    if (!$UpstreamSourceRoot) {
+        $loopSource = (Get-Item -LiteralPath (Join-Path $repo 'Sources/Cra/Perf/MainLoopObserver.swift')).FullName
+        $loopObserver = Join-Path $work 'MainLoopObserver.windows.swift'
+        & $TranslatorExecutable --adapt-main-loop-observer $loopSource $loopObserver
+    }
 }
 
 if ($linksPaneProofEnabled) {
@@ -149,7 +173,7 @@ if ($linksPaneProofEnabled) {
 
 if ($application) {
     # Prepare one canonical source list for both typechecking and linking Cra.
-    $app = Get-SwiftSources (Join-Path $repo 'Sources/Cra')
+    $app = if ($UpstreamSourceRoot) { $originalApp } else { Get-SwiftSources (Join-Path $repo 'Sources/Cra') }
     if ($FullCore) {
         $security = Join-Path $frameworks 'Security/Native'
         $common += @('-I', (Join-Path $frameworks 'Sparkle/UpdateHost/include'),
@@ -167,14 +191,14 @@ if ($application) {
     }
     $appList = Join-Path $audit 'app-sources.rsp'
     $appInputs = @($app)
-    if ($FullCore) {
+    if ($FullCore -and !$UpstreamSourceRoot) {
         $appInputs = @(foreach ($file in $app) {
             if ($file -eq $loopSource) {
                 $loopObserver
             } else {
                 $adaptation = if ($file -eq (Join-Path $repo 'Sources/Cra/App/NewestCopy.swift')) {
                     '--adapt-newest-copy-signing'
-                } elseif ($file -eq (Join-Path $repo 'Sources/Cra/App/main.swift') -or (Select-String -LiteralPath $file -Pattern '#\s*selector\b|@objc(?:Members)?\b|\b(?:browser|windowDidBecomeKey|windowDidResignKey|windowDidResize|menuNeedsUpdate)\s*\?|\bextension\s+(?:AppKit\.)?NSColor\b|@convention\s*\(\s*c\s*\)|as\s+AnyObject\s*\)\s*\.responds\s*\(|^\s*import\s+(?:Carbon\.HIToolbox|IOKit\.ps)\s*$' -Quiet)) {
+                } elseif ($file -eq (Join-Path $repo 'Sources/Cra/App/main.swift') -or (Select-String -LiteralPath $file -Pattern '#\s*selector\b|@objc(?:Members)?\b|\b(?:browser|windowDidBecomeKey|windowDidResignKey|windowDidResize|menuNeedsUpdate)\s*\?|\bextension\s+(?:AppKit\.)?NSColor\b|@convention\s*\(\s*c\s*\)|as\s+AnyObject\s*\)\s*\.responds\s*\(' -Quiet)) {
                     '--prepare-application'
                 }
                 if ($adaptation) {
@@ -190,6 +214,8 @@ if ($application) {
                 } else { $file }
             }
         })
+    }
+    if ($FullCore) {
         $appInputs += Get-SwiftSources (Join-Path $frameworks 'AppSupport')
     }
     $appInputs += Join-Path $frameworks 'FoundationSupport/RectangleIntersection.swift'
@@ -226,7 +252,7 @@ if ($application) {
     }
     if ($CheckApplication) {
         $PSNativeCommandUseErrorActionPreference = $true
-        & python.exe $sourceVerifier
+        Confirm-CraApplicationSources
         return
     }
     $PSNativeCommandUseErrorActionPreference = $true
@@ -312,7 +338,7 @@ $system = @('user32', 'gdi32', 'gdiplus', 'windowscodecs', 'msimg32', 'ole32', '
 if ($BuildApplication) {
     . (Join-Path $PSScriptRoot 'NativeUpdateHost.ps1')
     $updateHost = Build-CraNativeUpdateHost $work $cl $VelopackArchive
-    $appFrameworkObjects = @('AVFoundation', 'os', 'Carbon', 'IOKitPowerSources', 'CraCEF', 'Sparkle' |
+    $appFrameworkObjects = @('AVFoundation', 'os', 'Carbon', 'IOKitPowerSources', 'IOKit', 'CraCEF', 'Sparkle' |
         ForEach-Object { Join-Path $work "$_.obj" })
     $appNativeObjects = @($displayProjection.Objects) + @($updateHost.Objects)
     $builtDLL = Join-Path $audit 'CraApp.dll'
@@ -326,7 +352,7 @@ if ($BuildApplication) {
     if (!($exports -match '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+CraStartWindowsBrowser\s*$')) {
         throw "CraApp.dll is missing the CraStartWindowsBrowser export."
     }
-    & python.exe $sourceVerifier
+    Confirm-CraApplicationSources
     $appOutput = Join-Path $output 'app'
     $null = New-Item -ItemType Directory -Path $appOutput -Force
     $dll = Join-Path $appOutput 'CraApp.dll'

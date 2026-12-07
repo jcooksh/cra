@@ -3,7 +3,7 @@
 param(
     [string] $OutputDirectory,
     [string] $FrameworkDirectory,
-    [string] $TranslatorBuildDirectory
+    [string] $UpstreamSourceRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,6 +11,8 @@ $PSNativeCommandUseErrorActionPreference = $true
 Set-StrictMode -Version Latest
 if (!$IsWindows) { throw 'The power-source probe requires Windows x64.' }
 $repo = Split-Path $PSScriptRoot -Parent
+if (!$UpstreamSourceRoot) { $UpstreamSourceRoot = $repo }
+$UpstreamSourceRoot = (Resolve-Path -LiteralPath $UpstreamSourceRoot).Path
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $repo 'build/windows-power-source-probe' }
 if (!$FrameworkDirectory) { $FrameworkDirectory = Join-Path $repo 'build/windows-frameworks/intermediate' }
 if (!(Test-Path -LiteralPath (Join-Path $FrameworkDirectory 'AppKit.swiftmodule') -PathType Leaf)) {
@@ -33,8 +35,6 @@ if (!(Get-Command cl.exe -ErrorAction SilentlyContinue) -or !(Get-Command dumpbi
 
 . (Join-Path $PSScriptRoot 'SwiftToolchain.ps1')
 $swift = Find-CraSwiftCompiler
-if (!$TranslatorBuildDirectory) { $TranslatorBuildDirectory = Join-Path $work 'translator' }
-$translator = Build-CraTranslator $swift (Join-Path $PSScriptRoot 'Translator') $TranslatorBuildDirectory
 
 $frameworks = Join-Path $PSScriptRoot 'Frameworks'
 $module = Join-Path $frameworks 'IOKitPowerSources'
@@ -44,18 +44,20 @@ $object = Join-Path $work 'PowerSource.obj'
 
 $common = @('-target', 'x86_64-unknown-windows-msvc', '-swift-version', '5', '-I', $work, '-I', $native,
     '-I', [IO.Path]::GetFullPath($FrameworkDirectory), '-module-cache-path', (Join-Path $work 'module-cache'))
-foreach ($path in 'WinHost', 'CoreGraphics/WindowsDrawing/include', 'AppKit/Drawing/include', 'UniformTypeIdentifiers/Native') {
+foreach ($path in 'WinHost', 'CoreGraphics/WindowsDrawing/include', 'AppKit/Drawing/include', 'SwiftUI/Drawing/include', 'UniformTypeIdentifiers/Native') {
     $common += '-I', (Join-Path $frameworks $path)
 }
 $power = Join-Path $work 'IOKitPowerSources.obj'
 & $swift @common -parse-as-library -enable-testing -static -emit-object -emit-module -module-name IOKitPowerSources `
     -emit-module-path (Join-Path $work 'IOKitPowerSources.swiftmodule') -o $power (Join-Path $module 'PowerSources.swift')
 
-$generated = Join-Path $work 'PowerSource.windows.swift'
-& $translator --adapt-power-source-import (Join-Path $repo 'Sources/Cra/Services/PowerSource.swift') $generated
+$ioKit = Join-Path $work 'IOKit.obj'
+& $swift @common -parse-as-library -static -emit-object -emit-module -module-name IOKit `
+    -emit-module-path (Join-Path $work 'IOKit.swiftmodule') -o $ioKit (Join-Path $frameworks 'IOKit/PowerSources.swift')
+$source = (Get-Item -LiteralPath (Join-Path $UpstreamSourceRoot 'Sources/Cra/Services/PowerSource.swift')).FullName
 $compiled = Join-Path $work 'PowerSourceCompatibilityChecks.exe'
 & $swift @common -parse-as-library -whole-module-optimization -emit-executable -module-name PowerSourceCompatibilityChecks `
-    -o $compiled $generated (Join-Path $PSScriptRoot 'Tests/PowerSourceCompatibility/main.swift') $power $object `
+    -o $compiled $source (Join-Path $PSScriptRoot 'Tests/PowerSourceCompatibility/main.swift') $ioKit $power $object `
     -Xlinker PowrProf.lib
 $executable = Join-Path $app 'PowerSourceCompatibilityChecks.exe'
 Copy-Item -LiteralPath $compiled -Destination $executable -Force

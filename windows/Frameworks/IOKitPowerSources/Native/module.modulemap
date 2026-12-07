@@ -2,3 +2,10 @@ module CraPowerNative {
     header "PowerSource.h"
     export *
 }
+
+module IOKit {
+    module ps {
+        header "IOKitPS.h"
+        export *
+    }
+}

@@ -2,7 +2,7 @@
 
 The Windows compatibility layer implements the framework APIs used by Cra’s Swift source. Win32 handles windows and input, GDI+ draws shapes and transparency layers, and Windows Imaging Component decodes the original brand artwork.
 
-`windows/upstream-source-commit.txt` pins the Mac source revision used by the Windows application build. Run `python windows/verify-upstream-sources.py` in a Git checkout with that commit available. The check compares the working files in `Sources/Cra` and `Packages/CraCore` to the pinned Git tree, including ignored and untracked files. The application build runs this check before translating sources and before staging its output. Windows compatibility code lives under `windows/`. Generated Swift stays in the build directory.
+`windows/upstream-source-commit.txt` pins the Mac source revision used by the Windows application build. Run `python windows/verify-upstream-sources.py` in a Git checkout with that commit available. The check compares the working files in `Sources/Cra` and `Packages/CraCore` to the pinned Git tree, including ignored and untracked files. The default application build runs this check before translating sources and before staging its output. Windows compatibility code lives under `windows/`. Generated Swift stays in the build directory.
 
 ## How an upstream change reaches Windows
 
@@ -19,6 +19,15 @@ An update that uses an additional macOS API needs a Windows implementation and t
 ## Build and run the checks
 
 Use x64 Windows, Swift 6.4.3, PowerShell 7.4 or newer, Python 3.9 or newer, Visual Studio C++ build tools and the Windows SDK. The build verifies the SHA-256 of its pinned zlib source. The SwiftSyntax translator emits generated source into the build directory and preserves the original source locations. [Swift for Windows](https://www.swift.org/install/windows/)
+
+To check a release without generating adapted Swift, pass its Git checkout as `-UpstreamSourceRoot`. The build enumerates tracked Swift files in the release commit, compares the working bytes with their Git blobs, and passes the verified paths directly to Swift alongside the Windows framework support files.
+
+```powershell
+git -c core.autocrlf=false clone --depth 1 --branch v0.1.67 https://github.com/VictorKildahl/cra.git ./upstream-cra
+./windows/build.ps1 -CheckApplication -UpstreamSourceRoot ./upstream-cra -OutputDirectory ./build/windows-untouched
+```
+
+The keyboard and power-source probes also accept `-UpstreamSourceRoot`. They exercise the original `Carbon.HIToolbox` and `IOKit.ps` imports and the native Windows services they use. The full v0.1.67 check still encounters Objective-C interop gaps in the Windows toolchain.
 
 From the repository root on Windows, build the test executables with the complete CraCore library.
 
