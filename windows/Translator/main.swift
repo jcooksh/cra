@@ -333,6 +333,24 @@ private final class CompatibilityEdits: SyntaxVisitor {
     }
 
     override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+        if prepareApplication, fileName == "AppDelegate.swift",
+           node.calledExpression.trimmedDescription == "PageWindowStart.install",
+           node.arguments.isEmpty, node.trailingClosure == nil {
+            edits.append(Edit(node, """
+                CraCEFRuntime.setStartupTabFilter { [weak self] url, folder in
+                    guard let self, let target = CraCEFRuntime.startupPageIdentity(url) else { return false }
+                    let duplicate = self.store.allTabs().contains { item in
+                        guard let raw = item.tab?.url, CraCEFRuntime.startupPageIdentity(raw) == target,
+                              let space = self.store.spaceID(ofItem: item.id) else { return false }
+                        return self.store.profileDirectoryName(space: space) == folder
+                    }
+                    if duplicate { CraLog.note("extension startup: suppressed duplicate tab") }
+                    return duplicate
+                }
+                PageWindowStart.install()
+                """))
+            return .skipChildren
+        }
         // The Windows CraCEF and AppKit protocols supply Swift defaults for optional
         // Objective-C requirements. The delegate itself is still weak and optional.
         if prepareApplication, let optional = node.calledExpression.as(OptionalChainingExprSyntax.self),
@@ -410,16 +428,6 @@ private final class CompatibilityEdits: SyntaxVisitor {
     }
 
     override func visit(_ node: SequenceExprSyntax) -> SyntaxVisitorContinueKind {
-        if prepareApplication, fileName == "AppDelegate.swift",
-           ancestor(PatternBindingSyntax.self, from: Syntax(node))?.pattern.trimmedDescription == "dropsStartUpPage",
-           node.trimmedDescription == "Date().timeIntervalSince(launchedAt) < 10" {
-            // Windows loads imported extension profiles asynchronously. Keep the
-            // existing startup rule, then filter exact duplicates during late startup.
-            edits.append(Edit(node, """
-                (Date().timeIntervalSince(launchedAt) < 10 || (Date().timeIntervalSince(launchedAt) < 60 && self.store.allTabs().contains(where: { $0.tab?.url == url })))
-                """))
-            return .skipChildren
-        }
         guard fileName == "ArcThemeImport.swift",
               let owner = ancestor(EnumDeclSyntax.self, from: Syntax(node)), owner.name.text == "ArcThemeImport"
         else { return .visitChildren }
