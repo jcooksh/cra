@@ -1018,6 +1018,12 @@ open class NSView: NSResponder, NSAccessibilityProtocol {
         let rect = visualRect(layoutBounds)
         let intersection = rect.intersection(clip)
         if !bypassesOwnBitmapEffect {
+            // A gradient mask needs alpha compositing; a native clip region only
+            // represents binary coverage. Include its overhang in the dirty clip.
+            if let mask = layer?.mask as? CAGradientLayer {
+                if opacity > 0 { drawBitmapEffect?(self, .layerMask(mask), clip, opacity) }
+                return
+            }
             if let mask = hostedOpacityMask {
                 if opacity > 0, !intersection.isEmpty { drawBitmapEffect?(self, .mask(mask), intersection, opacity) }
                 return
@@ -1053,7 +1059,7 @@ open class NSView: NSResponder, NSAccessibilityProtocol {
         }
         defer { if let boundsClip { popLayerMask?(boundsClip) } }
         var maskState: Int32?
-        if let mask = layer?.mask, let pushLayerMask {
+        if let mask = layer?.mask, !(bypassesOwnBitmapEffect && mask is CAGradientLayer), let pushLayerMask {
             guard let state = pushLayerMask(self, mask) else { return }
             maskState = state
         }
@@ -1098,6 +1104,7 @@ open class NSView: NSResponder, NSAccessibilityProtocol {
 
 enum ViewBitmapEffect {
     case mask(NSView)
+    case layerMask(CALayer)
     case rotation
     case blur(radius: CGFloat, opaque: Bool)
 }

@@ -223,6 +223,8 @@ public final class NSGraphicsContext {
         switch effect {
         case .mask(let mask):
             return maskedViewBitmap(view, mask: mask, in: clip, scale: scale).map { ($0, clip) }
+        case .layerMask(let mask):
+            return layerMaskedViewBitmap(view, mask: mask, clip: clip, scale: scale)
         case .rotation:
             let rect = shadowCoverageBounds(of: view).intersection(clip)
             guard !rect.isEmpty else { return nil }
@@ -246,6 +248,30 @@ public final class NSGraphicsContext {
                                                           opaque: opaque) else { return nil }
             return (image, rect)
         }
+    }
+
+    /// Rasterize the mask in the same window-space crop as the view subtree.
+    /// Unlike an HRGN, the resulting alpha preserves gradient fades.
+    private static func layerMaskedViewBitmap(_ view: NSView, mask: CALayer, clip: CGRect, scale: CGFloat)
+        -> (image: CGImage, rect: CGRect)? {
+        guard let transform = view.backingGeometry()?.transform else { return nil }
+        let maskBounds = layerPaintBounds(mask)
+        let rect = maskBounds.applying(transform).intersection(clip)
+        guard !rect.isEmpty, !rect.isInfinite,
+              let size = LayerRasterSize(rect.size, transform: CGAffineTransform(scaleX: scale, y: scale), rounding: .up),
+              let coverage = CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: 8,
+                                       bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        coverage.scaleBy(x: CGFloat(size.width) / rect.width, y: CGFloat(size.height) / rect.height)
+        coverage.translateBy(x: -rect.minX, y: -rect.minY)
+        coverage.concatenate(transform)
+        paintLayers(mask, in: coverage, opacity: 1, flipped: view.isFlipped, castsShadows: false)
+        guard let maskImage = coverage.makeImage(),
+              let content = renderViewBitmap(view, in: rect, scale: scale, includesOwnOpacity: false,
+                                             bypassesOwnBitmapEffect: true, rounding: .up,
+                                             drawControl: paintCachedNativeControl),
+              let pixels = applyingAlphaMask(maskImage, to: content) else { return nil }
+        return (CGImage(width: content.width, height: content.height, alphaInfo: content.alphaInfo, windowsBGRA: pixels), rect)
     }
 
     private static func maskedViewBitmap(_ view: NSView, mask: NSView, in source: CGRect, scale: CGFloat) -> CGImage? {

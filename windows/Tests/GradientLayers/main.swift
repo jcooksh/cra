@@ -26,6 +26,7 @@ final class GradientChecks: NSApplicationDelegate {
         guard PlatformWindow(window: window).open(title: "Original Cra capture hint gradient", maximized: true) else { finish(); return }
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(350)) {
             self.verifyBitmap()
+            self.verifyViewMask()
             self.verifyCapture()
             self.finish()
         }
@@ -95,6 +96,49 @@ final class GradientChecks: NSApplicationDelegate {
         } else { check(false, "Obtained a native soft-mask bitmap") }
     }
 
+    private func verifyViewMask() {
+        // A sidebar-style mask is attached to a view and covers its descendants.
+        let owner = NSView(frame: NSRect(x: 20, y: 20, width: 100, height: 40))
+        owner.wantsLayer = true
+        let child = NSView(frame: owner.bounds)
+        child.wantsLayer = true
+        child.layer?.backgroundColor = NSColor(red: 1, green: 0, blue: 0, alpha: 1).cgColor
+        owner.addSubview(child)
+        window.contentView?.addSubview(owner)
+        defer { owner.removeFromSuperview() }
+
+        let mask = CAGradientLayer()
+        // Extending beyond the owner exercises the mask's coordinate conversion.
+        mask.frame = CGRect(x: -20, y: 0, width: 140, height: 40)
+        mask.startPoint = CGPoint(x: 0, y: 0.5)
+        mask.endPoint = CGPoint(x: 1, y: 0.5)
+        mask.locations = [0, 0.25, 0.75, 1]
+        owner.layer?.mask = mask
+
+        func alphas() -> [Int]? {
+            guard let rep = owner.bitmapImageRepForCachingDisplay(in: owner.bounds) else { return nil }
+            owner.cacheDisplay(in: owner.bounds, to: rep)
+            guard let bytes = rep.bitmapData else { return nil }
+            let y = rep.pixelsHigh / 2
+            return [0.1, 0.5, 0.9].map { fraction in
+                let x = min(rep.pixelsWide - 1, Int(CGFloat(rep.pixelsWide) * fraction))
+                return Int(bytes[y * rep.bytesPerRow + x * 4 + 3])
+            }
+        }
+
+        mask.colors = [NSColor.white.cgColor, NSColor.white.cgColor,
+                       NSColor.white.cgColor, NSColor.white.cgColor]
+        let closed = alphas()
+        check(closed.map { $0.allSatisfy { $0 >= 245 } } == true,
+              "Opaque gradient mask preserves the view's child across its bounds (\(String(describing: closed)))")
+
+        mask.colors = [NSColor.clear.cgColor, NSColor.clear.cgColor,
+                       NSColor.white.cgColor, NSColor.white.cgColor]
+        let open = alphas()
+        check(open.map { $0[0] <= 10 && (100...155).contains($0[1]) && $0[2] >= 245 } == true,
+              "Overhanging gradient mask applies clear, translucent and opaque alpha to a child (\(String(describing: open)))")
+    }
+
     private func verifyCapture() {
         guard let hwnd = window.nativeWindowHandle?.assumingMemoryBound(to: HWND__.self),
               GetForegroundWindow() == hwnd, IsZoomed(hwnd),
@@ -144,7 +188,7 @@ final class GradientChecks: NSApplicationDelegate {
     private func check(_ passed: Bool, _ label: String) { results.append((passed ? "PASS " : "FAIL ") + label) }
 
     private func finish() {
-        let ok = results.count == 6 && results.allSatisfy { $0.hasPrefix("PASS ") }
+        let ok = results.count == 8 && results.allSatisfy { $0.hasPrefix("PASS ") }
         if ok { results.append("PASS framework integration finished") }
         let receipt = URL(fileURLWithPath: CommandLine.arguments.last!)
         try? (results.joined(separator: "\n") + "\n").write(to: receipt, atomically: true, encoding: .utf8)
