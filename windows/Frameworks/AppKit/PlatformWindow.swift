@@ -392,6 +392,7 @@ public final class PlatformWindow {
                     app.checkActivationSoon()
                 }
             }
+            let previousScale = scale
             scale = CGFloat(e.scale)
             let fallback = NSRect(x: e.screenX, y: e.screenY, width: e.width, height: e.height)
             #if os(Windows)
@@ -402,11 +403,17 @@ public final class PlatformWindow {
             #endif
             let previousFrame = window.frame
             let resized = contentFrame.size != size
+            let visibilityChanged = window.isVisible != (e.visible != 0)
+            let keyChanged = window.isKeyWindow != (e.active != 0)
             size = contentFrame.size
             window.updatePlatformGeometry(contentFrameInScreen: contentFrame, backingScaleFactor: scale)
             window.updatePlatformState(isVisible: e.visible != 0, isKeyWindow: e.active != 0)
             if e.kind == CraActive { window.focusInitialFirstResponder() }
-            invalidateAccessibility()
+            // Accessibility snapshots use client coordinates. Their screen
+            // position follows the HWND without rebuilding the tree on a move.
+            if resized || scale != previousScale || visibilityChanged || keyChanged || e.kind == CraActive {
+                invalidateAccessibility()
+            }
             if resized { didResize?(size) }
             #if os(Windows)
             // Ignore initial HWND construction and frames superseded in a callback.

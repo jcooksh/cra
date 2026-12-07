@@ -101,12 +101,15 @@ final class PanelChecks: NSApplicationDelegate {
                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         let belowTwo = NSPanel(contentRect: .init(x: 85, y: 85, width: 390, height: 290),
                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        [sidebar, shadow, belowOne, belowTwo].forEach { $0.hidesOnDeactivate = false }
         shadow.ignoresMouseEvents = true
         parent.orderFront(nil)
         parent.addChildWindow(sidebar, ordered: .above)
         parent.addChildWindow(shadow, ordered: .above)
         parent.addChildWindow(belowOne, ordered: .below)
         parent.addChildWindow(belowTwo, ordered: .below)
+        sidebar.orderFront(nil)
+        shadow.orderFront(nil)
         guard let parentHandle = hwnd(parent), let sidebarHandle = hwnd(sidebar), let shadowHandle = hwnd(shadow),
               hwnd(belowOne) != nil, hwnd(belowTwo) != nil else {
             check(false, "create sibling sidebar and shadow panels")
@@ -147,6 +150,58 @@ final class PanelChecks: NSApplicationDelegate {
         parent.close()
     }
 
+    private func checkNativeMove() {
+        let owner = NSWindow(contentRect: .init(x: 100, y: 100, width: 360, height: 260),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        func panel(_ x: CGFloat) -> NSPanel {
+            NSPanel(contentRect: .init(x: x, y: 120, width: 120, height: 100),
+                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        }
+        let above = panel(120), below = panel(130), nested = panel(140)
+        [above, below, nested].forEach { $0.hidesOnDeactivate = false }
+        owner.orderFront(nil)
+        owner.addChildWindow(above, ordered: .above)
+        owner.addChildWindow(below, ordered: .below)
+        above.addChildWindow(nested, ordered: .above)
+        above.orderFront(nil)
+        below.orderFront(nil)
+        nested.orderFront(nil)
+        defer { owner.close() }
+        let windows: [NSWindow] = [owner, above, below, nested]
+        let handles = windows.compactMap { hwnd($0) }
+        guard handles.count == windows.count else {
+            check(false, "create native windows for owner movement")
+            return
+        }
+        func frame(_ handle: HWND) -> RECT? {
+            var rect = RECT()
+            return GetWindowRect(handle, &rect) ? rect : nil
+        }
+        let before = handles.compactMap { frame($0) }
+        guard before.count == handles.count else {
+            check(false, "read native frames before owner movement")
+            return
+        }
+        let foreground = GetForegroundWindow()
+        let order = windows.indices.flatMap { i in
+            windows.indices.filter { $0 != i }.map { precedes(windows[i], windows[$0]) }
+        }
+        let visible = handles.map { IsWindowVisible($0) }
+        let moved = SetWindowPos(handles[0], nil, before[0].left + 37, before[0].top + 23, 0, 0,
+                                 UINT(SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE))
+        let after = handles.compactMap { frame($0) }
+        check(moved && after.count == before.count && zip(before, after).allSatisfy { old, new in
+            new.left - old.left == 37 && new.top - old.top == 23 &&
+            new.right - old.right == 37 && new.bottom - old.bottom == 23
+        }, "native owner movement translates each attached window exactly once")
+        let afterOrder = windows.indices.flatMap { i in
+            windows.indices.filter { $0 != i }.map { precedes(windows[i], windows[$0]) }
+        }
+        check(visible.allSatisfy { $0 } && handles.map { IsWindowVisible($0) } == visible &&
+              order == afterOrder && GetForegroundWindow() == foreground,
+              "native owner movement preserves window visibility, stacking and foreground")
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         check(PlatformWindow(window: root).open(title: "Cra native panels", maximized: true),
               "create foreground host")
@@ -162,6 +217,7 @@ final class PanelChecks: NSApplicationDelegate {
 
         checkLevels()
         checkSiblingOrder()
+        checkNativeMove()
         find.setFrameOrigin(NSPoint(x: 230, y: 386))
         find.contentView = probe
         root.addChildWindow(find, ordered: .above)

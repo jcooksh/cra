@@ -496,6 +496,35 @@ void craWindowSetFloatingLevel(CraWindow *w, int floating) {
     updateWindowLevel(w);
 }
 
+// A pure owner move cannot change sibling order, level, or visibility. Move
+// attached windows without replaying the desktop z-order for every drag step.
+static void moveAttachedWindows(CraWindow *parent, int dx, int dy) {
+    if (!parent || parent->closing || parent->orderingAttached || (!dx && !dy)) return;
+    const HWND owner = parent->hwnd;
+    size_t count = 0;
+    for (CraWindow *child = windows; child; child = child->next)
+        if (child->attachedParent == owner) ++count;
+    if (!count) return;
+    HWND *children = calloc(count, sizeof(*children));
+    if (!children) return;
+    size_t index = 0;
+    for (CraWindow *child = windows; child; child = child->next)
+        if (child->attachedParent == owner) children[index++] = child->hwnd;
+    parent->orderingAttached = TRUE;
+    for (index = 0; index < count; ++index) {
+        CraWindow *anchor = findApplicationWindow(owner);
+        CraWindow *child = findApplicationWindow(children[index]);
+        if (anchor != parent || anchor->closing) break;
+        if (!child || child->closing || child->attachedParent != owner) continue;
+        RECT frame;
+        if (GetWindowRect(child->hwnd, &frame))
+            SetWindowPos(child->hwnd, NULL, frame.left + dx, frame.top + dy, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+    if (findApplicationWindow(owner) == parent) parent->orderingAttached = FALSE;
+    free(children);
+}
+
 static void orderAttachedWindows(CraWindow *parent, int dx, int dy) {
     if (!parent || parent->closing || parent->orderingAttached) return;
     const HWND owner = parent->hwnd;
@@ -1350,7 +1379,11 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (dx || dy || !(position->flags & SWP_NOZORDER) ||
             (position->flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW)) ||
             !(position->flags & SWP_NOSIZE)) {
-            orderAttachedWindows(w, dx, dy);
+            const BOOL pureMove = (position->flags & SWP_NOZORDER) &&
+                (position->flags & SWP_NOSIZE) &&
+                !(position->flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW));
+            if (pureMove) moveAttachedWindows(w, dx, dy);
+            else orderAttachedWindows(w, dx, dy);
             w = findApplicationWindow(hwnd);
             if (!w) break;
         }
