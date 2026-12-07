@@ -4,10 +4,14 @@
 #include <objidl.h>
 #include <gdiplus.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
+#include <list>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <vector>
 #include "include/CraGraphics.h"
 #include "GaussianBlur.h"
@@ -108,10 +112,37 @@ LineJoin lineJoin(CraGraphicsLineJoin join) {
     }
 }
 
+enum class RasterKind { Image, Path };
+
+struct RasterKey {
+    int x, y, width, height;
+    RasterKind kind;
+    std::array<double, 17> parameters;
+    std::vector<BYTE> clip;
+
+    bool operator==(const RasterKey &other) const {
+        return x == other.x && y == other.y && width == other.width && height == other.height &&
+            kind == other.kind && parameters == other.parameters && clip == other.clip;
+    }
+};
+
+struct Raster {
+    RasterKey key;
+    std::vector<BYTE> source, rendered;
+    std::vector<BYTE> background, composited;
+    std::vector<BYTE> destinationClip;
+    HDC destination = nullptr;
+    HGDIOBJ destinationBitmap = nullptr;
+    bool deviceSpace = false;
+    size_t byteCount() const { return source.size() + rendered.size() * 3 + key.clip.size() + 8192 + sizeof(RECT); }
+};
+
 struct Layer {
+    std::unique_ptr<BYTE[]> retainedPixels;
     std::unique_ptr<Bitmap> bitmap;
     REAL alpha;
     bool clear;
+    bool empty = true;
 };
 } // namespace
 
@@ -120,6 +151,7 @@ struct CraGraphicsCanvas {
     int x, y, width, height;
     std::vector<Layer> layers;
     std::unique_ptr<Graphics> drawing;
+    std::shared_ptr<Raster> raster;
 
     bool newLayer(REAL alpha, bool clear) {
         auto bitmap = std::make_unique<Bitmap>(width, height, PixelFormat32bppPARGB);
@@ -128,7 +160,7 @@ struct CraGraphicsCanvas {
             Graphics graphics(bitmap.get());
             if (graphics.Clear(Color(0, 0, 0, 0)) != Ok) return false;
         }
-        layers.push_back({std::move(bitmap), alpha, clear});
+        layers.push_back({nullptr, std::move(bitmap), alpha, clear});
         return true;
     }
 };
@@ -219,6 +251,202 @@ bool paintImage(Graphics &graphics, const void *pixels, int width, int height, c
     }
     if (graphics.SetInterpolationMode(sampling) != Ok || attributes.SetWrapMode(WrapModeTileFlipXY) != Ok) return false;
     return graphics.DrawImage(&source, points, 3, 0, 0, REAL(width), REAL(height), UnitPixel, &attributes) == Ok;
+}
+
+bool canCacheRaster(const CraGraphicsCanvas &canvas) {
+    return canvas.dc && canvas.layers.back().empty && size_t(canvas.width) * canvas.height * 4 >= 1024 * 1024;
+}
+
+// Cache the actual GDI+ output on an empty layer, keeping the same renderer
+// on misses. A subsequent draw invalidates reuse of the finished composite.
+struct RasterCache {
+    std::list<std::shared_ptr<Raster>> entries;
+    size_t bytes = 0;
+};
+
+RasterCache &rasterCache() {
+    static thread_local RasterCache cache;
+    return cache;
+}
+
+template <typename Paint>
+std::optional<bool> paintCachedRaster(CraGraphicsCanvas &canvas, std::unique_ptr<Graphics> &graphics,
+                                      RasterKind kind, std::array<double, 17> parameters,
+                                      const void *source, size_t sourceBytes, Paint paint) {
+    constexpr size_t capacity = 192 * 1024 * 1024;
+    auto &cache = rasterCache();
+    auto &entries = cache.entries;
+    auto &layer = canvas.layers.back();
+    const size_t rasterBytes = size_t(canvas.width) * canvas.height * 4;
+    if (rasterBytes * 3 + sourceBytes + 8192 + sizeof(RECT) > capacity) return std::nullopt;
+    try {
+        Region clip;
+        if (graphics->GetClip(&clip) != Ok) return std::nullopt;
+        const UINT size = clip.GetDataSize();
+        if (!size || size > 4096 || rasterBytes * 3 + sourceBytes + size + 8192 + sizeof(RECT) > capacity) return std::nullopt;
+        RasterKey key{canvas.x, canvas.y, canvas.width, canvas.height, kind, parameters, std::vector<BYTE>(size)};
+        UINT written = 0;
+        if (clip.GetData(key.clip.data(), size, &written) != Ok || written != size) return std::nullopt;
+        for (auto found = entries.begin(); found != entries.end(); ++found) {
+            auto &entry = **found;
+            if (!(entry.key == key) || entry.source.size() != sourceBytes ||
+                std::memcmp(entry.source.data(), source, sourceBytes) != 0) continue;
+            auto copy = std::unique_ptr<BYTE[]>(new BYTE[rasterBytes]);
+            std::memcpy(copy.get(), entry.rendered.data(), rasterBytes);
+            auto bitmap = std::make_unique<Bitmap>(canvas.width, canvas.height, canvas.width * 4,
+                                                   PixelFormat32bppPARGB, copy.get());
+            if (bitmap->GetLastStatus() != Ok) return std::nullopt;
+            graphics.reset();
+            layer.bitmap = std::move(bitmap);
+            layer.retainedPixels = std::move(copy);
+            layer.empty = false;
+            canvas.raster = *found;
+            entries.splice(entries.begin(), entries, found);
+            return true;
+        }
+        auto entry = std::make_shared<Raster>();
+        entry->key = std::move(key);
+        entry->source.resize(sourceBytes);
+        entry->rendered.resize(rasterBytes);
+        std::memcpy(entry->source.data(), source, sourceBytes);
+        if (!paint(*graphics)) return false;
+        layer.empty = false;
+        graphics.reset();
+        const Rect bounds(0, 0, canvas.width, canvas.height);
+        BitmapData data{};
+        auto &bitmap = *layer.bitmap;
+        if (bitmap.LockBits(&bounds, ImageLockModeRead, PixelFormat32bppPARGB, &data) != Ok) return true;
+        const size_t stride = size_t(canvas.width) * 4;
+        for (int row = 0; row < canvas.height; ++row) {
+            const auto *from = static_cast<const BYTE *>(data.Scan0) + std::ptrdiff_t(row) * data.Stride;
+            std::memcpy(entry->rendered.data() + size_t(row) * stride, from, stride);
+        }
+        if (bitmap.UnlockBits(&data) != Ok) return true;
+        while (!entries.empty() && cache.bytes + entry->byteCount() > capacity) {
+            cache.bytes -= entries.back()->byteCount();
+            entries.pop_back();
+        }
+        entries.push_front(entry);
+        cache.bytes += entry->byteCount();
+        canvas.raster = std::move(entry);
+        return true;
+    } catch (...) {
+        // A cache allocation can fail before drawing or after a valid draw.
+        if (!graphics) return true;
+        return std::nullopt;
+    }
+}
+
+bool present(CraGraphicsCanvas &canvas, bool deviceSpace) {
+    Graphics graphics(canvas.dc);
+    configure(graphics);
+    if (deviceSpace && graphics.SetCompositingQuality(CompositingQualityAssumeLinear) != Ok) return false;
+    return blend(graphics, *canvas.layers.back().bitmap, Rect(canvas.x, canvas.y, canvas.width, canvas.height), 1);
+}
+
+struct PixelCapture {
+    HDC dc = nullptr;
+    HBITMAP bitmap = nullptr;
+    HGDIOBJ previous = nullptr;
+    void *pixels = nullptr;
+
+    PixelCapture(HDC target, int width, int height) {
+        dc = CreateCompatibleDC(target);
+        if (!dc) return;
+        BITMAPINFO format{};
+        format.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        format.bmiHeader.biWidth = width;
+        format.bmiHeader.biHeight = -height;
+        format.bmiHeader.biPlanes = 1;
+        format.bmiHeader.biBitCount = 32;
+        bitmap = CreateDIBSection(target, &format, DIB_RGB_COLORS, &pixels, nullptr, 0);
+        if (bitmap) {
+            const auto old = SelectObject(dc, bitmap);
+            if (old != HGDI_ERROR) previous = old;
+        }
+    }
+    ~PixelCapture() {
+        if (previous) SelectObject(dc, previous);
+        if (bitmap) DeleteObject(bitmap);
+        if (dc) DeleteDC(dc);
+    }
+    explicit operator bool() const { return previous && pixels; }
+};
+
+std::optional<bool> presentCached(CraGraphicsCanvas &canvas, bool deviceSpace) {
+    if (!canvas.raster || GetObjectType(canvas.dc) != OBJ_MEMDC || GetMapMode(canvas.dc) != MM_TEXT ||
+        GetGraphicsMode(canvas.dc) != GM_COMPATIBLE || GetLayout(canvas.dc) != 0 ||
+        GetDeviceCaps(canvas.dc, BITSPIXEL) != 32) return std::nullopt;
+    POINT window{}, viewport{};
+    if (!GetWindowOrgEx(canvas.dc, &window) || !GetViewportOrgEx(canvas.dc, &viewport) ||
+        window.x || window.y || viewport.x || viewport.y) return std::nullopt;
+    RECT clip{};
+    const int regionType = GetClipBox(canvas.dc, &clip);
+    if (regionType != SIMPLEREGION && regionType != COMPLEXREGION) return std::nullopt;
+    const auto target = GetCurrentObject(canvas.dc, OBJ_BITMAP);
+    BITMAP geometry{};
+    if (!target || !GetObjectW(target, sizeof(geometry), &geometry) || canvas.x < 0 || canvas.y < 0 ||
+        int64_t(canvas.x) + canvas.width > geometry.bmWidth ||
+        int64_t(canvas.y) + canvas.height > geometry.bmHeight) return std::nullopt;
+
+    // A partially clipped blend can also be replayed when the native clip
+    // is identical. BitBlt applies the current clip on the destination only.
+    std::vector<BYTE> destinationClip;
+    if (regionType == COMPLEXREGION || clip.left > canvas.x || clip.top > canvas.y ||
+        clip.right < canvas.x + canvas.width || clip.bottom < canvas.y + canvas.height) {
+        const auto region = CreateRectRgn(0, 0, 0, 0);
+        if (!region) return std::nullopt;
+        const DWORD size = GetClipRgn(canvas.dc, region) == 1 ? GetRegionData(region, 0, nullptr) : 0;
+        bool captured = false;
+        if (size && size <= 8192) {
+            try {
+                destinationClip.resize(sizeof(clip) + size);
+                std::memcpy(destinationClip.data(), &clip, sizeof(clip));
+                captured = GetRegionData(region, size,
+                    reinterpret_cast<RGNDATA *>(destinationClip.data() + sizeof(clip))) == size;
+            } catch (...) {
+                // Fall back to native compositing if the clip cannot be saved.
+            }
+        }
+        DeleteObject(region);
+        if (!captured) return std::nullopt;
+    }
+    PixelCapture capture(canvas.dc, canvas.width, canvas.height);
+    const auto read = [&] {
+        return BitBlt(capture.dc, 0, 0, canvas.width, canvas.height, canvas.dc, canvas.x, canvas.y, SRCCOPY) &&
+            GdiFlush();
+    };
+    if (!capture || !read()) return std::nullopt;
+    auto &cache = *canvas.raster;
+    const auto bytes = cache.rendered.size();
+    if (cache.destination == canvas.dc && cache.destinationBitmap == target && cache.deviceSpace == deviceSpace &&
+        cache.destinationClip == destinationClip &&
+        cache.background.size() == bytes && cache.composited.size() == bytes &&
+        std::memcmp(capture.pixels, cache.background.data(), bytes) == 0) {
+        std::memcpy(capture.pixels, cache.composited.data(), bytes);
+        if (BitBlt(canvas.dc, canvas.x, canvas.y, canvas.width, canvas.height, capture.dc, 0, 0, SRCCOPY)) {
+            GdiFlush();
+            return true;
+        }
+        return std::nullopt;
+    }
+    try {
+        cache.background.resize(bytes);
+        cache.composited.resize(bytes);
+    } catch (...) {
+        return std::nullopt;
+    }
+    cache.destination = nullptr;
+    std::memcpy(cache.background.data(), capture.pixels, bytes);
+    if (!present(canvas, deviceSpace)) return false;
+    if (read()) {
+        std::memcpy(cache.composited.data(), capture.pixels, bytes);
+        cache.destinationClip = std::move(destinationClip);
+        cache.destination = canvas.dc;
+        cache.destinationBitmap = target;
+        cache.deviceSpace = deviceSpace;
+    }
+    return true;
 }
 
 // Project in base space and composite before the source, as in WinObjC's
@@ -361,23 +589,23 @@ int craGraphicsTransferBitmap(CraGraphicsCanvas *canvas, void *pixels, int strid
             }
         }
     }
-    return bitmap.UnlockBits(&data) == Ok;
+    const bool transferred = bitmap.UnlockBits(&data) == Ok;
+    if (transferred && intoCanvas) canvas->layers.front().empty = false;
+    return transferred;
 }
 
 void craGraphicsDestroy(CraGraphicsCanvas *canvas) { delete canvas; }
 
 int craGraphicsFinish(CraGraphicsCanvas *canvas, int inDeviceColorSpace) {
     if (!canvas || !canvas->dc || canvas->layers.size() != 1 || canvas->drawing) return 0;
-    Graphics graphics(canvas->dc);
-    configure(graphics);
-    if (inDeviceColorSpace &&
-        graphics.SetCompositingQuality(CompositingQualityAssumeLinear) != Ok) return 0;
-    return blend(graphics, *canvas->layers.back().bitmap,
-                 Rect(canvas->x, canvas->y, canvas->width, canvas->height), 1);
+    if (canvas->layers.back().empty) return 1;
+    if (auto cached = presentCached(*canvas, inDeviceColorSpace != 0)) return *cached;
+    return present(*canvas, inDeviceColorSpace != 0);
 }
 
 int craGraphicsBeginLayer(CraGraphicsCanvas *canvas, double alpha, int clear) {
     if (!canvas || canvas->drawing || !std::isfinite(alpha) || canvas->layers.size() >= 32) return 0;
+    canvas->raster.reset();
     try {
         return canvas->newLayer(REAL(std::clamp(alpha, 0.0, 1.0)), clear != 0);
     } catch (...) {
@@ -387,6 +615,7 @@ int craGraphicsBeginLayer(CraGraphicsCanvas *canvas, double alpha, int clear) {
 
 int craGraphicsEndLayer(CraGraphicsCanvas *canvas) {
     if (!canvas || canvas->drawing || canvas->layers.size() <= 1) return 0;
+    canvas->raster.reset();
     auto layer = std::move(canvas->layers.back());
     canvas->layers.pop_back();
     if (layer.alpha == 0) return 1;
@@ -396,7 +625,8 @@ int craGraphicsEndLayer(CraGraphicsCanvas *canvas) {
     const Rect rect(0, 0, canvas->width, canvas->height);
     BitmapData src{}, dst{};
     if (layer.bitmap->LockBits(&rect, ImageLockModeRead, PixelFormat32bppPARGB, &src) != Ok) return 0;
-    auto &target = *canvas->layers.back().bitmap;
+    auto &parent = canvas->layers.back();
+    auto &target = *parent.bitmap;
     if (target.LockBits(&rect, ImageLockModeRead | ImageLockModeWrite, PixelFormat32bppPARGB, &dst) != Ok) {
         layer.bitmap->UnlockBits(&src);
         return 0;
@@ -416,11 +646,13 @@ int craGraphicsEndLayer(CraGraphicsCanvas *canvas) {
     }
     const auto sourceStatus = layer.bitmap->UnlockBits(&src);
     const auto destinationStatus = target.UnlockBits(&dst);
+    parent.empty = parent.empty && layer.empty;
     return sourceStatus == Ok && destinationStatus == Ok;
 }
 
 int craGraphicsBeginPath(CraGraphicsCanvas *canvas) {
     if (!canvas || canvas->drawing) return 0;
+    canvas->raster.reset();
     try {
         auto graphics = std::make_unique<Graphics>(canvas->layers.back().bitmap.get());
         if (graphics->GetLastStatus() != Ok) return 0;
@@ -451,22 +683,46 @@ int craGraphicsDrawPath(CraGraphicsCanvas *canvas, const CraGraphicsElement *ele
                       ? FillModeAlternate : FillModeWinding);
     if (!buildPath(path, elements, count)) return 0;
     auto graphics = std::move(canvas->drawing);
-    if (style.shadow.color >> 24 && path.GetPointCount()) {
-        RectF bounds;
-        if (path.GetBounds(&bounds) != Ok) return 0;
-        if (style.mode != CraGraphicsFill && style.mode != CraGraphicsEvenOddFill) {
-            // Include transformed caps and miter joins in the mask's extent.
-            const auto &t = style.transform;
-            const double scale = std::hypot(t.a, t.b) + std::hypot(t.c, t.d);
-            const REAL outset = REAL(std::max(1.0, style.width * scale * 5));
-            bounds.Inflate(outset, outset);
+    const auto paint = [&](Graphics &target) {
+        if (style.shadow.color >> 24 && path.GetPointCount()) {
+            RectF bounds;
+            if (path.GetBounds(&bounds) != Ok) return false;
+            if (style.mode != CraGraphicsFill && style.mode != CraGraphicsEvenOddFill) {
+                // Include transformed caps and miter joins in the mask's extent.
+                const auto &t = style.transform;
+                const double scale = std::hypot(t.a, t.b) + std::hypot(t.c, t.d);
+                const REAL outset = REAL(std::max(1.0, style.width * scale * 5));
+                bounds.Inflate(outset, outset);
+            }
+            if (!paintShadow(*canvas, target, style.shadow, bounds, [&](Graphics &mask, double x, double y) {
+                std::unique_ptr<GraphicsPath> copy(path.Clone());
+                return copy && paintPath(mask, *copy, style, x, y);
+            })) return false;
         }
-        if (!paintShadow(*canvas, *graphics, style.shadow, bounds, [&](Graphics &mask, double x, double y) {
-            std::unique_ptr<GraphicsPath> copy(path.Clone());
-            return copy && paintPath(mask, *copy, style, x, y);
-        })) return 0;
+        return style.shadow.projectsSourceOnly || paintPath(target, path, style, canvas->x, canvas->y);
+    };
+    if (count > 0 && count <= 256 && canCacheRaster(*canvas)) {
+        const auto &t = style.transform;
+        const auto &shadow = style.shadow;
+        const std::array<double, 17> parameters = {
+            t.a, t.b, t.c, t.d, t.tx, t.ty, style.width, double(style.fill), double(style.stroke),
+            double(style.cap), double(style.join), double(style.mode), double(style.clear),
+            shadow.offsetX, shadow.offsetY, shadow.blur, double(shadow.color)
+        };
+        // Serialize fields instead of struct padding, including shadow-only mode.
+        std::array<double, 1 + 7 * 256> commands;
+        auto *out = commands.data();
+        *out++ = double(shadow.projectsSourceOnly);
+        for (int i = 0; i < count; ++i) {
+            const auto &e = elements[i];
+            for (double value : {double(e.verb), e.x1, e.y1, e.x2, e.y2, e.x3, e.y3}) *out++ = value;
+        }
+        if (auto reused = paintCachedRaster(*canvas, graphics, RasterKind::Path, parameters,
+                                          commands.data(), sizeof(double) * (out - commands.data()), paint))
+            return *reused;
     }
-    return style.shadow.projectsSourceOnly || paintPath(*graphics, path, style, canvas->x, canvas->y);
+    if (path.GetPointCount()) canvas->layers.back().empty = false;
+    return paint(*graphics);
 }
 
 int craGraphicsDrawBGRA(CraGraphicsCanvas *canvas, const void *pixels, int width, int height,
@@ -475,6 +731,17 @@ int craGraphicsDrawBGRA(CraGraphicsCanvas *canvas, const void *pixels, int width
     if (!canvas || !canvas->drawing) return 0;
     auto graphics = std::move(canvas->drawing);
     if (!pixels || width < 1 || height < 1 || width > 16777216 / height || !std::isfinite(alpha)) return 0;
+    if (!(shadow.color >> 24) && !shadow.projectsSourceOnly && alpha > 0 && canCacheRaster(*canvas)) {
+        const auto &t = destination;
+        const std::array<double, 17> parameters = {
+            t.a, t.b, t.c, t.d, t.tx, t.ty, double(width), double(height), alpha, double(interpolation)
+        };
+        if (auto result = paintCachedRaster(*canvas, graphics, RasterKind::Image, parameters,
+                                          pixels, size_t(width) * height * 4, [&](Graphics &target) {
+            return paintImage(target, pixels, width, height, destination, alpha, interpolation);
+        })) return *result;
+    }
+    canvas->layers.back().empty = false;
     if (shadow.color >> 24) {
         const auto &t = destination;
         const auto xs = std::minmax({t.tx, t.tx + t.a, t.tx + t.c, t.tx + t.a + t.c});
