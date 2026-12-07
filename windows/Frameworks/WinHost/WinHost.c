@@ -1488,9 +1488,10 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             RECT bounds;
             GetClientRect(hwnd, &bounds);
             // During a native move, Windows may expose pixels without the app
-            // changing its content. Reuse only a complete, clean opaque buffer.
+            // changing its content. The bitmap holds client pixels including
+            // DWM's black cutouts. The compositor still supplies the backdrop.
             if (w->inLiveMove && w->paintClean && w->paintBuffer.dc &&
-                !w->desktopBackdrop && !w->transparentClient &&
+                !w->compositionNeedsRefresh &&
                 w->paintBuffer.width == bounds.right && w->paintBuffer.height == bounds.bottom) {
                 RECT r = ps.rcPaint;
                 if (BitBlt(screen, r.left, r.top, r.right - r.left, r.bottom - r.top,
