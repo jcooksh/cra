@@ -21,10 +21,43 @@
 
 static void captureTextEditBackgrounds(HWND parent, HDC canvas, const RECT *painted);
 
+typedef struct {
+    HDC dc;
+    HBITMAP bitmap;
+    HGDIOBJ previous;
+    LONG width, height;
+} CraPaintBuffer;
+
+static void releasePaintBuffer(CraPaintBuffer *buffer) {
+    if (buffer->previous) SelectObject(buffer->dc, buffer->previous);
+    if (buffer->bitmap) DeleteObject(buffer->bitmap);
+    if (buffer->dc) DeleteDC(buffer->dc);
+    *buffer = (CraPaintBuffer){0};
+}
+
+static BOOL preparePaintBuffer(CraPaintBuffer *buffer, HDC screen, LONG width, LONG height) {
+    releasePaintBuffer(buffer);
+    if (width <= 0 || height <= 0) return FALSE;
+    buffer->dc = CreateCompatibleDC(screen);
+    if (buffer->dc) buffer->bitmap = CreateCompatibleBitmap(screen, width, height);
+    if (buffer->bitmap) {
+        HGDIOBJ previous = SelectObject(buffer->dc, buffer->bitmap);
+        if (previous && previous != HGDI_ERROR) {
+            buffer->previous = previous;
+            buffer->width = width;
+            buffer->height = height;
+            return TRUE;
+        }
+    }
+    releasePaintBuffer(buffer);
+    return FALSE;
+}
+
 struct CraWindow {
     HWND hwnd;
     CraWindowCallback callback;
     void *context;
+    CraPaintBuffer paintBuffer;
     BOOL tracking;
     BOOL creating;
     BOOL closing;
@@ -1281,6 +1314,10 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return HTCLIENT;
     }
     case WM_SIZE:
+        // Resizing can change the layout of the retained area as well as
+        // expose new pixels. Invalidate both before rebuilding the surface.
+        if (wp != SIZE_MINIMIZED) InvalidateRect(hwnd, NULL, FALSE);
+        /* fall through */
     case WM_MOVE:
     case WM_SHOWWINDOW: {
         CraHostEvent e = eventFor(hwnd, CraGeometry);
@@ -1391,26 +1428,41 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC screen = BeginPaint(hwnd, &ps);
-        if (!IsRectEmpty(&ps.rcPaint)) {
+        if (screen && !IsRectEmpty(&ps.rcPaint)) {
             RECT bounds;
             GetClientRect(hwnd, &bounds);
-            HDC mem = CreateCompatibleDC(screen);
-            HBITMAP bitmap = mem ? CreateCompatibleBitmap(screen, bounds.right, bounds.bottom) : NULL;
-            HDC target = bitmap ? mem : screen;
-            HGDIOBJ old = bitmap ? SelectObject(mem, bitmap) : NULL;
-            CraHostEvent e = eventFor(hwnd, CraPaint);
-            FillRect(target, &bounds, GetSysColorBrush(COLOR_WINDOW));
-            e.dc = target;
-            w->callback(w, &e, w->context);
-            if (bitmap) {
-                captureTextEditBackgrounds(hwnd, mem, &ps.rcPaint);
-                RECT r = ps.rcPaint;
-                BitBlt(screen, r.left, r.top, r.right-r.left, r.bottom-r.top,
-                       mem, r.left, r.top, SRCCOPY);
-                SelectObject(mem, old);
-                DeleteObject(bitmap);
+            // The Swift callback can run a modal loop or destroy its window.
+            // Keep the bitmap in this paint's scope until the callback returns.
+            CraPaintBuffer buffer = w->paintBuffer;
+            w->paintBuffer = (CraPaintBuffer){0};
+            const BOOL redrawAll = !buffer.dc || buffer.width != bounds.right || buffer.height != bounds.bottom;
+            if (redrawAll) preparePaintBuffer(&buffer, screen, bounds.right, bounds.bottom);
+            HDC target = buffer.dc ? buffer.dc : screen;
+            RECT damage = redrawAll || !buffer.dc ? bounds : ps.rcPaint;
+            const int saved = buffer.dc ? SaveDC(target) : 0;
+            if (saved) {
+                if (IntersectClipRect(target, damage.left, damage.top, damage.right, damage.bottom) == ERROR)
+                    damage = bounds;
+            } else if (buffer.dc) {
+                damage = bounds;
             }
-            if (mem) DeleteDC(mem);
+            CraHostEvent e = eventFor(hwnd, CraPaint);
+            FillRect(target, &damage, GetSysColorBrush(COLOR_WINDOW));
+            e.dc = target;
+            e.paintRect = (CraRect){damage.left, damage.top, damage.right - damage.left, damage.bottom - damage.top};
+            w->callback(w, &e, w->context);
+            if (saved) RestoreDC(target, saved);
+            if (buffer.dc && findApplicationWindow(hwnd) == w) {
+                captureTextEditBackgrounds(hwnd, buffer.dc, &damage);
+                const RECT r = ps.rcPaint;
+                BitBlt(screen, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                       buffer.dc, r.left, r.top, SRCCOPY);
+                if (!w->paintBuffer.dc) {
+                    w->paintBuffer = buffer;
+                    buffer = (CraPaintBuffer){0};
+                }
+            }
+            releasePaintBuffer(&buffer);
         }
         EndPaint(hwnd, &ps);
         return 0;
@@ -1547,6 +1599,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_NCDESTROY:
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        releasePaintBuffer(&w->paintBuffer);
         if (!w->creating) free(w);
         break;
     }
@@ -2138,6 +2191,18 @@ void *craWindowHandle(CraWindow *w) { return w->hwnd; }
 void craWindowClose(CraWindow *w) { PostMessageW(w->hwnd, closeFromApp, 0, 0); }
 void craWindowCloseSynchronously(CraWindow *w) { SendMessageW(w->hwnd, closeFromApp, 0, 0); }
 void craWindowInvalidate(CraWindow *w) { InvalidateRect(w->hwnd, NULL, FALSE); }
+
+void craWindowInvalidateRect(CraWindow *w, CraRect pixels) {
+    RECT bounds;
+    if (!GetClientRect(w->hwnd, &bounds)) return;
+    const RECT rect = {
+        (LONG)fmax(0, fmin(bounds.right, floor(pixels.x))),
+        (LONG)fmax(0, fmin(bounds.bottom, floor(pixels.y))),
+        (LONG)fmax(0, fmin(bounds.right, ceil(pixels.x + pixels.width))),
+        (LONG)fmax(0, fmin(bounds.bottom, ceil(pixels.y + pixels.height)))
+    };
+    if (!IsRectEmpty(&rect)) InvalidateRect(w->hwnd, &rect, FALSE);
+}
 void craWindowSetTimer(CraWindow *w, unsigned ms) { SetTimer(w->hwnd, timerID, ms, NULL); }
 void craWindowStopTimer(CraWindow *w) { KillTimer(w->hwnd, timerID); }
 

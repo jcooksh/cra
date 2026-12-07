@@ -36,6 +36,7 @@ typedef struct {
     int keyRepeat;
     uint16_t pointerButton;     /* AppKit numbering: left 0, right 1, middle 2, X1 3, X2 4. */
     const uint16_t *keyCharacters, *keyUnmodified; /* Borrowed NUL-terminated strings. */
+    CraRect paintRect;          /* Client pixels, origin at top left, valid only for CraPaint. */
 } CraHostEvent;
 
 enum CraCursor {
@@ -186,6 +187,7 @@ int craRunModalEventLoop(CraRunLoopDeadline foundationDeadline, CraRunLoopWaitOb
 void craWindowClose(CraWindow *window);
 void craWindowCloseSynchronously(CraWindow *window);
 void craWindowInvalidate(CraWindow *window);
+void craWindowInvalidateRect(CraWindow *window, CraRect pixels);
 // -1 means the current session's lock state could not be queried.
 int craSessionLockState(void);
 void craStopObservingSessionLock(void);

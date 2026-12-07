@@ -1016,7 +1016,11 @@ private func paintNativeControl(_ view: NSView, in dc: UnsafeMutableRawPointer, 
 public extension NSWindow {
     /// Renders the controls in device pixels, overlaying their view layers.
     func renderNativeControls(in dc: UnsafeMutableRawPointer, windowHeight: CGFloat, scale: CGFloat) {
-        renderControls(in: dc, windowHeight: windowHeight, scale: scale) { view, frame, clip, opacity in
+        renderNativeControls(in: dc, damage: nil, windowHeight: windowHeight, scale: scale)
+    }
+
+    internal func renderNativeControls(in dc: UnsafeMutableRawPointer, damage: NSRect?, windowHeight: CGFloat, scale: CGFloat) {
+        renderControls(in: dc, damage: damage, windowHeight: windowHeight, scale: scale) { view, frame, clip, opacity in
             guard opacity > 0, (view as? NSTextField)?.nativeEditor?.isPlaced != true else { return }
             if let button = view as? NSButton {
                 guard let cell = button.cell else { return }

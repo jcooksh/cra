@@ -1288,20 +1288,27 @@ open class NSWindow: NSResponder, NSAccessibilityProtocol {
     }
 
     #if os(Windows)
-    func renderLayers(in dc: UnsafeMutableRawPointer, windowHeight: CGFloat, scale: CGFloat,
+    func prepareForPlatformPaint() {
+        layoutIfNeeded()
+        updatePlatformPresentation()
+    }
+
+    func renderLayers(in dc: UnsafeMutableRawPointer, damage: NSRect, windowHeight: CGFloat, scale: CGFloat,
                       materials: @escaping (NSView, NSRect, NSRect, CGFloat) -> Void,
                       _ draw: (NSViewLayerSnapshot) -> Void) {
-        render(draw, backing: { view, clip, opacity in
-            NSGraphicsContext.paintBacking(view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
+        // Material eligibility belongs to the whole window. Only raster work
+        // is limited to damage, so a disjoint repaint cannot turn off DWM.
+        render(draw, preparesViews: false, backing: { view, clip, opacity in
+            NSGraphicsContext.paintBacking(view, in: dc, clip: clip.intersection(damage), opacity: opacity, windowHeight: windowHeight, scale: scale)
         }, views: { view, clip, opacity in
-            NSGraphicsContext.paint(view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
+            NSGraphicsContext.paint(view, in: dc, clip: clip.intersection(damage), opacity: opacity, windowHeight: windowHeight, scale: scale)
         }, materials: materials, shadows: { view, clip, opacity in
-            NSGraphicsContext.paintShadow(of: view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
+            NSGraphicsContext.paintShadow(of: view, in: dc, clip: clip.intersection(damage), opacity: opacity, windowHeight: windowHeight, scale: scale)
         }, bitmapEffects: { view, effect, clip, opacity in
-            NSGraphicsContext.paintViewBitmapEffect(view, effect: effect, in: dc, clip: clip,
+            NSGraphicsContext.paintViewBitmapEffect(view, effect: effect, in: dc, clip: clip.intersection(damage),
                                                     opacity: opacity, windowHeight: windowHeight, scale: scale)
         }, sublayers: { view, layer, clip, opacity in
-            NSGraphicsContext.paint(layer, of: view, in: dc, clip: clip, opacity: opacity, windowHeight: windowHeight, scale: scale)
+            NSGraphicsContext.paint(layer, of: view, in: dc, clip: clip.intersection(damage), opacity: opacity, windowHeight: windowHeight, scale: scale)
         }, pushMask: { view, mask in
             NSGraphicsContext.pushMask(mask, of: view, in: dc, windowHeight: windowHeight, scale: scale)
         }, pushBounds: { view in
@@ -1314,9 +1321,9 @@ open class NSWindow: NSResponder, NSAccessibilityProtocol {
         render({ _ in }, controls: draw)
     }
 
-    func renderControls(in dc: UnsafeMutableRawPointer, windowHeight: CGFloat, scale: CGFloat,
+    func renderControls(in dc: UnsafeMutableRawPointer, damage: NSRect?, windowHeight: CGFloat, scale: CGFloat,
                         _ draw: @escaping (NSView, NSRect, NSRect, CGFloat) -> Void) {
-        render({ _ in }, controls: draw, pushMask: { view, mask in
+        render({ _ in }, preparesViews: damage == nil, initialClip: damage, controls: draw, pushMask: { view, mask in
             NSGraphicsContext.pushMask(mask, of: view, in: dc, windowHeight: windowHeight, scale: scale, composited: false)
         }, pushBounds: { view in
             NSGraphicsContext.pushBoundsClip(view, in: dc, windowHeight: windowHeight, scale: scale, composited: false)
@@ -1324,6 +1331,7 @@ open class NSWindow: NSResponder, NSAccessibilityProtocol {
     }
 
     private func render(_ draw: (NSViewLayerSnapshot) -> Void,
+                        preparesViews: Bool = true, initialClip: NSRect? = nil,
                         backing: ((NSView, NSRect, CGFloat) -> Void)? = nil,
                         controls: ((NSView, NSRect, NSRect, CGFloat) -> Void)? = nil,
                         views: ((NSView, NSRect, CGFloat) -> Void)? = nil,
@@ -1335,9 +1343,12 @@ open class NSWindow: NSResponder, NSAccessibilityProtocol {
                         pushBounds: ((NSView) -> Int32?)? = nil,
                         popMask: ((Int32) -> Void)? = nil) {
         guard let content else { return }
-        content.layoutSubtreeIfNeeded()
-        updatePlatformPresentation()
-        let clip = frame.isEmpty ? content.convert(content.bounds, to: nil) : NSRect(origin: .zero, size: frame.size)
+        if preparesViews {
+            content.layoutSubtreeIfNeeded()
+            updatePlatformPresentation()
+        }
+        let bounds = frame.isEmpty ? content.convert(content.bounds, to: nil) : NSRect(origin: .zero, size: frame.size)
+        let clip = initialClip.map { bounds.intersection($0) } ?? bounds
         content.render(clip: clip, opacity: 1, drawLayer: draw, drawBacking: backing,
                        drawControl: controls, drawView: views, drawMaterial: materials, drawShadow: shadows,
                        drawBitmapEffect: bitmapEffects, drawSublayer: sublayers, pushLayerMask: pushMask, pushBoundsClip: pushBounds, popLayerMask: popMask)

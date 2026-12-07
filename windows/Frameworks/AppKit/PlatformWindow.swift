@@ -93,7 +93,7 @@ public final class PlatformWindow {
                 app.refreshWindowModality()
             }
         }
-        window.onInvalidate = { [weak self] _ in self?.invalidate() }
+        window.onInvalidate = { [weak self] rect in self?.invalidate(rect) }
         if let contentFrame {
             #if os(Windows)
             MainActor.assumeIsolated {
@@ -268,6 +268,18 @@ public final class PlatformWindow {
         invalidateAccessibility()
     }
 
+    private func invalidate(_ rect: NSRect) {
+        if let host, !rect.isNull, !rect.isInfinite, !rect.isEmpty {
+            craWindowInvalidateRect(host, paintPixels(rect))
+        }
+        invalidateAccessibility()
+    }
+
+    private func paintPixels(_ rect: NSRect) -> CraRect {
+        CraRect(x: Double(rect.minX * scale), y: Double((size.height - rect.maxY) * scale),
+                width: Double(rect.width * scale), height: Double(rect.height * scale))
+    }
+
     func invalidateAccessibility() {
         if let handle { craInvalidateAccessibility(handle) }
     }
@@ -413,31 +425,33 @@ public final class PlatformWindow {
         #endif
         case CraPaint:
             guard let dc = e.dc else { break }
-            window.layoutIfNeeded()
+            let client = NSRect(origin: .zero, size: size)
+            let pixels = e.paintRect
+            let damage = NSRect(x: pixels.x / scale, y: size.height - (pixels.y + pixels.height) / scale,
+                                width: pixels.width / scale, height: pixels.height / scale).intersection(client)
+            guard !damage.isEmpty else { break }
+            window.prepareForPlatformPaint()
             updateWindowMask()
-            func pixels(_ r: CGRect) -> CraRect {
-                CraRect(x: Double(r.minX * scale), y: Double((size.height - r.maxY) * scale),
-                        width: Double(r.width * scale), height: Double(r.height * scale))
-            }
             func paintLayer(_ layer: NSViewLayerSnapshot) {
+                let clip = layer.clip.intersection(damage)
+                guard !clip.isEmpty else { return }
                 func argb(_ color: NSColor?) -> UInt32 {
                     guard let color else { return 0 }
                     func byte(_ value: CGFloat) -> UInt32 { UInt32((min(1, max(0, value)) * 255).rounded()) }
                     return byte(color.alpha * layer.opacity) << 24 | byte(color.red) << 16 |
                         byte(color.green) << 8 | byte(color.blue)
                 }
-                craPaintLayer(dc, pixels(layer.rect), pixels(layer.clip), Double(layer.cornerRadius * scale),
+                craPaintLayer(dc, paintPixels(layer.rect), paintPixels(clip), Double(layer.cornerRadius * scale),
                               argb(layer.fill), argb(layer.border), Double(layer.borderWidth * scale))
             }
-            let client = NSRect(origin: .zero, size: size)
             func paintBackground(_ color: NSColor) {
-                paintLayer(NSViewLayerSnapshot(rect: client, clip: client, fill: color, border: nil,
+                paintLayer(NSViewLayerSnapshot(rect: client, clip: damage, fill: color, border: nil,
                                               borderWidth: 0, cornerRadius: 0, opacity: 1))
             }
             window.effectiveAppearance.performAsCurrentDrawingAppearance {
                 let background = window.backgroundColor
                 if craSetTransparentWindowBackground(native, !window.isOpaque && background.alphaComponent < 1 ? 1 : 0) != 0 {
-                    craClearDesktopBackdrop(dc, pixels(client))
+                    craClearDesktopBackdrop(dc, paintPixels(damage))
                 }
                 if window.isOpaque && background.alphaComponent < 1 {
                     paintBackground(.windowBackgroundColor)
@@ -448,7 +462,7 @@ public final class PlatformWindow {
             }
             var nativeBackdrop: Bool?
             var highContrast: Bool?
-            window.renderLayers(in: dc, windowHeight: size.height, scale: scale, materials: { view, rect, clip, opacity in
+            window.renderLayers(in: dc, damage: damage, windowHeight: size.height, scale: scale, materials: { view, rect, clip, opacity in
                 guard let material = view as? NSVisualEffectView else { return }
                 MainActor.assumeIsolated {
                     let contrast = highContrast ?? (craSystemHighContrast() != 0)
@@ -457,7 +471,8 @@ public final class PlatformWindow {
                         let available = nativeBackdrop ?? (craSetDesktopBackdrop(native, 1) != 0)
                         nativeBackdrop = available
                         if available {
-                            craClearDesktopBackdrop(dc, pixels(clip))
+                            let affected = clip.intersection(damage)
+                            if !affected.isEmpty { craClearDesktopBackdrop(dc, self.paintPixels(affected)) }
                             return
                         }
                     }
@@ -467,7 +482,7 @@ public final class PlatformWindow {
                 }
             }, paintLayer)
             if nativeBackdrop != true { _ = craSetDesktopBackdrop(native, 0) }
-            window.renderNativeControls(in: dc, windowHeight: size.height, scale: scale)
+            window.renderNativeControls(in: dc, damage: damage, windowHeight: size.height, scale: scale)
             didPaint?(dc)
             craWindowPaintClientCaption(native, dc, window.effectiveAppearance.name == .darkAqua ? 1 : 0)
         case CraPointerDown, CraPointerDouble:

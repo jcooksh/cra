@@ -106,7 +106,8 @@ function Build-Framework([string] $Name, [string[]] $GeneratedSources = @()) {
     $sources = @(Get-SwiftSources (Join-Path $frameworks $Name)) + $GeneratedSources
     if (!$sources) { throw "No sources for $Name." }
     Write-Host "Compiling $Name compatibility module."
-    & $swift @common -parse-as-library -static -whole-module-optimization -emit-object -emit-module -module-name $Name `
+    $drawingOptions = @(if ($Name -in 'AppKit', 'CoreGraphics') { '-O' })
+    & $swift @common @drawingOptions -parse-as-library -static -whole-module-optimization -emit-object -emit-module -module-name $Name `
         -emit-module-path (Join-Path $work "$Name.swiftmodule") -o (Join-Path $work "$Name.obj") @sources
 }
 
