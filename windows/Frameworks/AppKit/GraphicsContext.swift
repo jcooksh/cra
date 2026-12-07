@@ -689,6 +689,27 @@ public final class NSGraphicsContext {
         bitmap.draw(in: bounds, scale: layer.contentsScale, gravity: layer.contentsGravity, context: context)
     }
 
+    /// An opaque gradient fills its bounds exactly and can use the native clip
+    /// path, avoiding a full subtree raster on every window paint.
+    static func isOpaqueGradientMask(_ layer: CALayer) -> Bool {
+        guard let gradient = layer as? CAGradientLayer, !gradient.isHidden,
+              gradient.presentationOpacity == 1, gradient.mask == nil,
+              gradient.type == .axial, gradient.cornerRadius == 0,
+              gradient.backgroundColor == nil, gradient.borderColor == nil,
+              gradient.contents == nil, gradient.orderedSublayers.isEmpty,
+              let colors = gradient.colors, !colors.isEmpty,
+              colors.allSatisfy({ ($0 as? CGColor)?.alpha == 1 }) else { return false }
+        if let locations = gradient.locations {
+            let values = locations.map(\.doubleValue)
+            guard values.count == colors.count, values.allSatisfy({ (0...1).contains($0) }),
+                  zip(values, values.dropFirst()).allSatisfy({ $0 <= $1 }) else { return false }
+        }
+        let dx = gradient.endPoint.x - gradient.startPoint.x
+        let dy = gradient.endPoint.y - gradient.startPoint.y
+        guard [gradient.startPoint.x, gradient.startPoint.y, dx, dy].allSatisfy(\.isFinite) else { return false }
+        return dx != 0 || dy != 0
+    }
+
     static func maskRegion(_ mask: CALayer, of view: NSView, windowHeight: CGFloat, scale: CGFloat,
                            composited: Bool = true) -> HRGN? {
         guard let device = deviceTransform(of: view, windowHeight: windowHeight, scale: scale, composited: composited),
@@ -705,6 +726,10 @@ public final class NSGraphicsContext {
         if let shape = mask as? CAShapeLayer {
             path = (shape.fillColor?.alpha ?? 0) > 0 ? shape.path : nil
             fillRule = shape.fillRule
+        } else if isOpaqueGradientMask(mask) {
+            let bounds = CGRect(origin: .zero, size: frame.size)
+            path = !bounds.isEmpty ? mask.cornerPath(in: bounds) ?? CGPath(rect: bounds, transform: nil) : nil
+            fillRule = .winding
         } else {
             let bounds = CGRect(origin: .zero, size: frame.size)
             path = (mask.backgroundColor?.alpha ?? 0) > 0 && !bounds.isEmpty

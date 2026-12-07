@@ -1020,7 +1020,7 @@ open class NSView: NSResponder, NSAccessibilityProtocol {
         if !bypassesOwnBitmapEffect {
             // A gradient mask needs alpha compositing; a native clip region only
             // represents binary coverage. Include its overhang in the dirty clip.
-            if let mask = layer?.mask as? CAGradientLayer {
+            if let mask = layer?.mask as? CAGradientLayer, !NSGraphicsContext.isOpaqueGradientMask(mask) {
                 if opacity > 0 { drawBitmapEffect?(self, .layerMask(mask), clip, opacity) }
                 return
             }
@@ -1059,7 +1059,9 @@ open class NSView: NSResponder, NSAccessibilityProtocol {
         }
         defer { if let boundsClip { popLayerMask?(boundsClip) } }
         var maskState: Int32?
-        if let mask = layer?.mask, !(bypassesOwnBitmapEffect && mask is CAGradientLayer), let pushLayerMask {
+        if let mask = layer?.mask,
+           !(bypassesOwnBitmapEffect && mask is CAGradientLayer && !NSGraphicsContext.isOpaqueGradientMask(mask)),
+           let pushLayerMask {
             guard let state = pushLayerMask(self, mask) else { return }
             maskState = state
         }
