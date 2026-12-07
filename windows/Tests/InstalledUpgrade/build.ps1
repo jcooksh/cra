@@ -69,9 +69,11 @@ try {
             -emit-module-path (Join-Path $work 'Sparkle.swiftmodule') -o $sparkle @sparkleSources $configuration
 
         $inputs='windows/Tests/HostedChromium/main.swift','Sources/Cra/App/EngineFramework.swift','windows/Frameworks/FoundationSupport/Compatibility.swift',
-            'Packages/CraCore/Sources/CraCore/EngineVersion.swift','Sources/Cra/App/WindowsBrowserEntry.swift','Sources/Cra/App/WindowsLaunchArguments.swift','Sources/Cra/App/WindowsHostedPointer.swift',
+            'Packages/CraCore/Sources/CraCore/EngineVersion.swift','windows/Frameworks/AppSupport/WindowsBrowserEntry.swift','windows/Frameworks/AppSupport/WindowsLaunchArguments.swift','windows/Frameworks/AppSupport/WindowsHostedPointer.swift',
             'Sources/Cra/Services/ChromiumQuitCancel.swift','Packages/CraCore/Sources/CraCore/DataFolderPath.swift',
-            'Sources/Cra/Services/Persistence.swift','Sources/Cra/Perf/Perf.swift','windows/Frameworks/FoundationSupport/LinkDetector.swift','windows/Frameworks/Darwin/Clocks.swift','windows/Frameworks/Darwin/Files.swift' |
+            'windows/Frameworks/AppSupport/WindowsDataFolder.swift',
+            'Sources/Cra/Services/Persistence.swift','Sources/Cra/Perf/Perf.swift','windows/Frameworks/FoundationSupport/LinkDetector.swift',
+            'windows/Frameworks/Darwin/Clocks.swift','windows/Frameworks/Darwin/Files.swift','windows/Frameworks/Darwin/Runtime.swift' |
             ForEach-Object { Join-Path $source $_ }
         $inputs+=Join-Path $cached 'ChromiumLocale.windows.swift'
         $projected=@(Get-ChildItem -LiteralPath $fixture -Filter '*.swift' -File | ForEach-Object FullName)

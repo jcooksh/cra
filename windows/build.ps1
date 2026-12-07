@@ -41,6 +41,10 @@ if ($CheckApplication -and $BuildApplication) {
     throw 'Choose either -CheckApplication or -BuildApplication.'
 }
 $application = $CheckApplication -or $BuildApplication
+if ($application) {
+    $sourceVerifier = Join-Path $PSScriptRoot 'verify-upstream-sources.py'
+    & python.exe $sourceVerifier
+}
 $linksPaneProofEnabled = $FullCore -and $IncludeTranslatedControls
 if ($application -and $IncludeTranslatedControls) {
     throw 'The original application and translated-control harness are separate builds.'
@@ -116,6 +120,7 @@ Build-Framework 'QuickLookThumbnailing'
 Build-Framework 'ImageIO'
 Build-Framework 'SwiftUI'
 $foundationSupport = @(Get-SwiftSources (Join-Path $frameworks 'FoundationSupport'))
+$coreSupport = $foundationSupport + @(Get-SwiftSources (Join-Path $frameworks 'CraCoreSupport'))
 
 $coreLibrary = $null
 if ($FullCore) {
@@ -129,7 +134,7 @@ if ($FullCore) {
         if (!$TranslatorBuildDirectory) { $TranslatorBuildDirectory = Join-Path $work 'translator-build' }
         $TranslatorExecutable = Build-CraTranslator $swift (Join-Path $PSScriptRoot 'Translator') $TranslatorBuildDirectory
     }
-    $coreLibrary = Build-CraCompleteCore -Compiler $swift -CompilerFlags $common -PackageDirectory (Join-Path $repo 'Packages/CraCore') -PlatformSources $foundationSupport -IntermediateDirectory $work -Translator $TranslatorExecutable
+    $coreLibrary = Build-CraCompleteCore -Compiler $swift -CompilerFlags $common -PackageDirectory (Join-Path $repo 'Packages/CraCore') -PlatformSources $coreSupport -IntermediateDirectory $work -Translator $TranslatorExecutable
     Build-Framework 'os'
     $loopSource = (Get-Item -LiteralPath (Join-Path $repo 'Sources/Cra/Perf/MainLoopObserver.swift')).FullName
     $loopObserver = Join-Path $work 'MainLoopObserver.windows.swift'
@@ -201,7 +206,7 @@ if ($application) {
     if (!$FullCore) {
         $core = Get-SwiftSources (Join-Path $repo 'Packages/CraCore/Sources/CraCore')
         $coreList = Join-Path $audit 'core-sources.rsp'
-        ($core + $foundationSupport) | ForEach-Object { '"{0}"' -f ($_.Replace('\', '/')) } |
+        ($core + $coreSupport) | ForEach-Object { '"{0}"' -f ($_.Replace('\', '/')) } |
             Set-Content -LiteralPath $coreList -Encoding utf8
         Write-Host "Checking the original CraCore module ($($core.Count) Swift files)."
         & $swift @common -parse-as-library -emit-module -module-name CraCore `
@@ -218,7 +223,11 @@ if ($application) {
     if ($coreStatus -ne 0 -or $appStatus -ne 0) {
         throw "Original application check failed (CraCore $coreStatus, Cra $appStatus)."
     }
-    if ($CheckApplication) { return }
+    if ($CheckApplication) {
+        $PSNativeCommandUseErrorActionPreference = $true
+        & python.exe $sourceVerifier
+        return
+    }
     $PSNativeCommandUseErrorActionPreference = $true
 }
 
@@ -316,6 +325,7 @@ if ($BuildApplication) {
     if (!($exports -match '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+CraStartWindowsBrowser\s*$')) {
         throw "CraApp.dll is missing the CraStartWindowsBrowser export."
     }
+    & python.exe $sourceVerifier
     $appOutput = Join-Path $output 'app'
     $null = New-Item -ItemType Directory -Path $appOutput -Force
     $dll = Join-Path $appOutput 'CraApp.dll'
@@ -429,7 +439,7 @@ if ($IncludeTranslatedControls) {
 
     if ($FullCore) {
         $perfProof = Join-Path $appOutput 'CraProcessSamplerTests.exe'
-        $perfSources = @('Sources/Cra/App/CraCoreExports.swift','Sources/Cra/Perf/WindowsProcessSampler.swift',
+        $perfSources = @('Sources/Cra/App/CraCoreExports.swift','windows/Frameworks/AppSupport/WindowsProcessSampler.swift',
                          'windows/Tests/ProcessSampler/main.swift' | ForEach-Object { Join-Path $repo $_ })
         & $swift @common -whole-module-optimization -emit-executable -module-name CraProcessSamplerTests `
             -o $perfProof @perfSources $coreLibrary @objects @frameworkObjects @system

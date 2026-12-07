@@ -1,6 +1,8 @@
 # Cra on Windows
 
-The Windows compatibility build uses Cra’s original Swift source with Windows implementations of the framework APIs it imports. Win32 handles windows and input, GDI+ draws shapes and transparency layers, and Windows Imaging Component decodes the original brand artwork. The original source stays in the same tree as the macOS build.
+The Windows compatibility layer implements the framework APIs used by Cra’s Swift source. Win32 handles windows and input, GDI+ draws shapes and transparency layers, and Windows Imaging Component decodes the original brand artwork.
+
+`windows/upstream-source-commit.txt` pins the Mac source revision used by the Windows application build. Run `python windows/verify-upstream-sources.py` in a Git checkout with that commit available. The check compares the working files in `Sources/Cra` and `Packages/CraCore` to the pinned Git tree, including ignored and untracked files. The application build runs this check before translating sources and before staging its output. Windows compatibility code lives under `windows/`. Generated Swift stays in the build directory.
 
 ## How an upstream change reaches Windows
 

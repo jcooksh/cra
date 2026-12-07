@@ -25,8 +25,20 @@ enum ProfileCleanup {
 }
 
 enum AppPaths {
-    static var supportDir: URL { DataFolderPath.craSupportDirectory }
-    static var chromiumCache: URL { DataFolderPath.craChromiumDirectory }
+    static let supportDir: URL = {
+        // CRA_DATA_DIR runs a second, independent Cra (testing next to the installed one).
+        // Finder launches have no shell environment. The dev bundle must still stay
+        // out of the signed application's profile when opened directly.
+        let folder = Bundle.main.bundleIdentifier == "dk.kildahl.cra.dev" ? "CraDev" : "Cra"
+        let base = ProcessInfo.processInfo.environment["CRA_DATA_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent(folder, isDirectory: true)
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        // Through any symbolic link, as Chromium names its user data folder: a folder moved to another disk with a
+        // link left in its place made every profile but Default fail to load (#906).
+        return DataFolderPath.resolved(base)
+    }()
+    static var chromiumCache: URL { supportDir.appendingPathComponent("Chromium", isDirectory: true) }
     static var favicons: URL {
         let u = supportDir.appendingPathComponent("Favicons", isDirectory: true)
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)

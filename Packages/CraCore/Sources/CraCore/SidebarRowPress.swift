@@ -13,10 +13,6 @@ public enum SidebarRowPress {
     public static var stiffness: Double { pow(2 * .pi / response, 2) }
     public static var damping: Double { 4 * .pi * dampingRatio / response }
 
-    public static func becomesDrag(from down: CGPoint, to point: CGPoint) -> Bool {
-        hypot(point.x - down.x, point.y - down.y) > 3
-    }
-
     /// Arc switches tabs on the press, not the release (Arc 1.173.1, 12 Nov 2026, live: 250 ms into
     /// a held press the window already shows the pressed tab, and a press that becomes a drag has
     /// switched too). A ⌘ or ⇧ press (picking), a double-click's second press (rename) and a press

@@ -58,6 +58,7 @@ try {
         $env:CRA_WINDOWS_SIGN_PARAMS = $signParams
     }
 
+    & python.exe (Join-Path $PSScriptRoot 'verify-upstream-sources.py')
     $paired = @{}
     if ($PairedRelease) {
         if ((& $python $pairedTool source --checkout $repo).Trim() -cne $commit) {

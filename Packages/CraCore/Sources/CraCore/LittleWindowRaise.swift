@@ -16,12 +16,16 @@ public struct StackedWindow: Equatable {
         self.bounds = bounds
     }
 
-    #if os(macOS) || os(Windows)
+    #if os(macOS)
     /// The window server's description of each window, front to back; entries it can't read are left out.
     public static func stack(from info: [[String: Any]]) -> [StackedWindow] {
         info.compactMap { w in
-            guard let row = WindowCoverage.Listed(w), w["kCGWindowLayer"] is NSNumber else { return nil }
-            return StackedWindow(number: row.number, pid: row.ownerPID, layer: row.layer, bounds: row.frame)
+            guard let number = (w[kCGWindowNumber as String] as? NSNumber)?.intValue,
+                  let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  let layer = (w[kCGWindowLayer as String] as? NSNumber)?.intValue,
+                  let dict = w[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: dict as CFDictionary) else { return nil }
+            return StackedWindow(number: number, pid: pid, layer: layer, bounds: bounds)
         }
     }
     #endif
@@ -40,8 +44,9 @@ public enum LittleWindowRaise {
         return stack[..<i].filter { $0.pid != pid && $0.layer == 0 && $0.bounds.intersects(mine.bounds) }.count
     }
 
-    #if os(macOS) || os(Windows)
-    public static func othersOver(_ number: Int, in info: [[String: Any]], pid: Int32 = ProcessInfo.processInfo.processIdentifier) -> Int {
+    #if os(macOS)
+    // The window server's list exists only on the Mac (the iPhone app builds CraCore too).
+    public static func othersOver(_ number: Int, in info: [[String: Any]], pid: Int32 = getpid()) -> Int {
         othersOver(number, in: StackedWindow.stack(from: info), pid: pid)
     }
     #endif

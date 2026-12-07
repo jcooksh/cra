@@ -41,10 +41,11 @@ $exe = Join-Path $app 'Cra.exe'
 $sources = @((Join-Path $PSScriptRoot 'Launcher/main.swift'),
     (Join-Path $PSScriptRoot 'Frameworks/Darwin/Files.swift'),
     (Join-Path $PSScriptRoot 'Frameworks/Darwin/Runtime.swift'),
-    (Join-Path $repo 'Sources/Cra/App/WindowsLaunchArguments.swift'),
-    (Join-Path $repo 'Sources/Cra/App/WindowsNotificationIdentity.swift'),
+    (Join-Path $PSScriptRoot 'Frameworks/AppSupport/WindowsLaunchArguments.swift'),
+    (Join-Path $PSScriptRoot 'Frameworks/AppSupport/WindowsNotificationIdentity.swift'),
     (Join-Path $PSScriptRoot 'Frameworks/AppSupport/WindowsLaunchAtLogin.swift'),
-    (Join-Path $repo 'Sources/Cra/App/WindowsApplicationRelaunch.swift'),
+    (Join-Path $PSScriptRoot 'Frameworks/AppSupport/WindowsApplicationRelaunch.swift'),
+    (Join-Path $PSScriptRoot 'Frameworks/AppSupport/WindowsDataFolder.swift'),
     (Join-Path $repo 'Packages/CraCore/Sources/CraCore/DataFolderPath.swift'))
 & $swift -target x86_64-unknown-windows-msvc -swift-version 5 -parse-as-library -whole-module-optimization `
     -module-cache-path (Join-Path $intermediate 'module-cache') -I $files -I $sandbox -I $winHost -I $updateHost.Include `

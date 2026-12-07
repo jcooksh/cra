@@ -63,7 +63,8 @@ $nativeInputs = @(
     'WinHost/WinHost.c', 'WinHost/WinSaveDialog.c', 'WinHost/WinDisplayLink.c', 'WinHost/WinWorkspace.cpp', 'WinHost/WinStatusItem.c',
     'WinHost/WinAppearance.cpp', 'WinHost/WinHaptics.cpp', 'WinHost/WinPaint.cpp', 'WinHost/WinAccessibility.cpp', 'WinHost/WinDragDrop.cpp', 'SwiftUI/Drawing/CraDrawing.cpp',
     'CoreGraphics/WindowsDrawing/CraGraphics.cpp', 'AppKit/Drawing/ControlDrawing.cpp', 'FoundationSupport/LocaleSupport/LocaleSupport.cpp',
-    'UniformTypeIdentifiers/Native/FileAssociations.c', 'Darwin/SocketSupport/Files.c', 'CraCEF/Transport/CraCefTransport.cpp'
+    'UniformTypeIdentifiers/Native/FileAssociations.c', 'Darwin/SocketSupport/Files.c', 'Darwin/SocketSupport/SocketSupport.c',
+    'CraCEF/Transport/CraCefTransport.cpp'
 )
 if (Test-Path -LiteralPath (Join-Path $native 'WinDefaultBrowser.c')) { $nativeInputs += 'WinHost/WinDefaultBrowser.c' }
 $objects += @(foreach ($inputFile in $nativeInputs) {
@@ -93,14 +94,15 @@ $inputs = @((Join-Path $PSScriptRoot 'main.swift'), (Join-Path $PSScriptRoot 'Ad
     (Join-Path $PSScriptRoot 'PopupSiteProof.swift'),
     (Join-Path $PSScriptRoot 'VideoPictureInPictureProof.swift'),
     (Join-Path $PSScriptRoot 'ExtensionSettingsProof.swift'), $locale, $menuOutput)
-$inputs += 'Sources/Cra/App/WindowsBrowserEntry.swift', 'Sources/Cra/App/WindowsLaunchArguments.swift',
+$inputs += 'windows/Frameworks/AppSupport/WindowsBrowserEntry.swift', 'windows/Frameworks/AppSupport/WindowsLaunchArguments.swift',
     'Sources/Cra/Services/ChromiumQuitCancel.swift', 'Packages/CraCore/Sources/CraCore/DataFolderPath.swift',
+    'windows/Frameworks/AppSupport/WindowsDataFolder.swift',
     'Sources/Cra/App/EngineFramework.swift', 'windows/Frameworks/FoundationSupport/Compatibility.swift',
     'Packages/CraCore/Sources/CraCore/EngineVersion.swift', 'Packages/CraCore/Sources/CraCore/PageTranslation.swift',
     'Packages/CraCore/Sources/CraCore/LinkMenu.swift', 'Packages/CraCore/Sources/CraCore/PageMenuLabels.swift',
     'Packages/CraCore/Sources/CraCore/PageZoomSteps.swift', 'Packages/CraCore/Sources/CraCore/GmailPreview.swift',
-    'windows/Frameworks/Darwin/Files.swift' | ForEach-Object { Join-Path $source $_ }
-$pointer = Join-Path $source 'Sources/Cra/App/WindowsHostedPointer.swift'
+    'windows/Frameworks/Darwin/Files.swift', 'windows/Frameworks/Darwin/Runtime.swift' | ForEach-Object { Join-Path $source $_ }
+$pointer = Join-Path $source 'windows/Frameworks/AppSupport/WindowsHostedPointer.swift'
 if (Test-Path -LiteralPath $pointer) { $inputs += $pointer }
 if ($CheckPreferences) {
     $flags += '-D', 'CRA_VERIFY_HOSTED_PREFERENCES'

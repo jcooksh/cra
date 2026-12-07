@@ -196,3 +196,12 @@ public struct ToolbarAutoHideTracker: Equatable, Sendable {
         return nil
     }
 }
+
+extension AppSettings {
+    /// Whether a page shown alone has its toolbar floating over it (`autoHideToolbar`). The
+    /// developer bar on a Developer Mode site stays where it is; the shell adds the rules that
+    /// need the window (a split, DevTools, a page in full screen).
+    public func hidesToolbar(above url: String?) -> Bool {
+        autoHideToolbar && showToolbar && url.map(isDeveloperMode) != true
+    }
+}

@@ -1,4 +1,3 @@
-import CoreFoundation
 import Foundation
 
 /// The price and availability a page states for machines (schema.org offers in JSON-LD or microdata, OpenGraph product
