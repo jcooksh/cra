@@ -58,6 +58,9 @@ struct CraWindow {
     CraWindowCallback callback;
     void *context;
     CraPaintBuffer paintBuffer;
+    uint64_t paintGeneration;
+    BOOL paintClean;
+    BOOL inLiveMove;
     BOOL tracking;
     BOOL creating;
     BOOL closing;
@@ -294,6 +297,7 @@ static BOOL setClientComposition(CraWindow *window, BOOL acrylic, BOOL transpare
     }
     if (applied) {
         const BOOL changed = window->desktopBackdrop != acrylic || window->transparentClient != transparent;
+        if (changed) { ++window->paintGeneration; window->paintClean = FALSE; }
         window->desktopBackdrop = acrylic;
         window->transparentClient = transparent;
         window->compositionNeedsRefresh = FALSE;
@@ -429,6 +433,16 @@ static CraWindow *findApplicationWindow(HWND hwnd) {
         if (window->hwnd == hwnd) return window;
     }
     return NULL;
+}
+
+static void markPaintDirty(HWND hwnd) {
+    CraWindow *window = findApplicationWindow(hwnd);
+    if (window) { ++window->paintGeneration; window->paintClean = FALSE; }
+}
+
+static BOOL invalidateHostRect(HWND hwnd, const RECT *rect, BOOL erase) {
+    markPaintDirty(hwnd);
+    return InvalidateRect(hwnd, rect, erase);
 }
 
 static BOOL isFullscreenAuxiliary(const CraWindow *window) {
@@ -1282,6 +1296,12 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return result;
     }
     switch (msg) {
+    case WM_ENTERSIZEMOVE:
+        w->inLiveMove = TRUE;
+        break;
+    case WM_EXITSIZEMOVE:
+        w->inLiveMove = FALSE;
+        break;
     case WM_MOUSEACTIVATE:
         if (w->panel) {
             if (!panelMayActivate(w) || w->attachedOrder < 0) return MA_NOACTIVATE;
@@ -1345,10 +1365,11 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SIZE:
         // Resizing can change the layout of the retained area as well as
         // expose new pixels. Invalidate both before rebuilding the surface.
-        if (wp != SIZE_MINIMIZED) InvalidateRect(hwnd, NULL, FALSE);
+        if (wp != SIZE_MINIMIZED) invalidateHostRect(hwnd, NULL, FALSE);
         /* fall through */
     case WM_MOVE:
     case WM_SHOWWINDOW: {
+        if (msg == WM_SHOWWINDOW) markPaintDirty(hwnd);
         CraHostEvent e = eventFor(hwnd, CraGeometry);
         w->callback(w, &e, w->context);
         break;
@@ -1360,7 +1381,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (!w) return result;
         CraHostEvent e = eventFor(hwnd, CraActive);
         e.active = e.visible && LOWORD(wp) != WA_INACTIVE;
-        if (hasClientCaption(w)) InvalidateRect(hwnd, NULL, FALSE);
+        if (hasClientCaption(w)) invalidateHostRect(hwnd, NULL, FALSE);
         w->callback(w, &e, w->context);
         return result;
     }
@@ -1398,12 +1419,13 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_DWMCOMPOSITIONCHANGED:
         w->compositionNeedsRefresh = TRUE;
-        InvalidateRect(hwnd, NULL, FALSE);
+        invalidateHostRect(hwnd, NULL, FALSE);
         break;
     case WM_DISPLAYCHANGE:
     case WM_SETTINGCHANGE:
     case WM_SYSCOLORCHANGE:
     case WM_THEMECHANGED: {
+        markPaintDirty(hwnd);
         if (msg == WM_DISPLAYCHANGE && w->fullscreen && !GetPropW(hwnd, hostedFullscreenProperty)) {
             MONITORINFO monitor = {.cbSize = sizeof(monitor)};
             if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
@@ -1418,7 +1440,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             w->callback(w, &e, w->context);
         }
         if (msg != WM_DISPLAYCHANGE) {
-            InvalidateRect(hwnd, NULL, FALSE);
+            invalidateHostRect(hwnd, NULL, FALSE);
             CraHostEvent e = eventFor(hwnd, CraAppearanceChanged);
             w->callback(w, &e, w->context);
         }
@@ -1445,6 +1467,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     }
     case WM_DPICHANGED: {
+        markPaintDirty(hwnd);
         if (hasClientCaption(w)) w->compositionNeedsRefresh = TRUE;
         RECT *r = (RECT *)lp;
         CraHostEvent e = eventFor(hwnd, CraDisplayChanged);
@@ -1464,18 +1487,35 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (screen && !IsRectEmpty(&ps.rcPaint)) {
             RECT bounds;
             GetClientRect(hwnd, &bounds);
+            // During a native move, Windows may expose pixels without the app
+            // changing its content. Reuse only a complete, clean opaque buffer.
+            if (w->inLiveMove && w->paintClean && w->paintBuffer.dc &&
+                !w->desktopBackdrop && !w->transparentClient &&
+                w->paintBuffer.width == bounds.right && w->paintBuffer.height == bounds.bottom) {
+                RECT r = ps.rcPaint;
+                if (BitBlt(screen, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                           w->paintBuffer.dc, r.left, r.top, SRCCOPY)) {
+                    EndPaint(hwnd, &ps);
+                    return 0;
+                }
+            }
             // The Swift callback can run a modal loop or destroy its window.
             // Keep the bitmap in this paint's scope until the callback returns.
             CraPaintBuffer buffer = w->paintBuffer;
             w->paintBuffer = (CraPaintBuffer){0};
+            const uint64_t generation = w->paintGeneration;
+            w->paintClean = FALSE;
             const BOOL redrawAll = !buffer.dc || buffer.width != bounds.right || buffer.height != bounds.bottom;
             if (redrawAll) preparePaintBuffer(&buffer, screen, bounds.right, bounds.bottom);
             HDC target = buffer.dc ? buffer.dc : screen;
             RECT damage = redrawAll || !buffer.dc ? bounds : ps.rcPaint;
             const int saved = buffer.dc ? SaveDC(target) : 0;
+            BOOL bufferValid = saved != 0;
             if (saved) {
-                if (IntersectClipRect(target, damage.left, damage.top, damage.right, damage.bottom) == ERROR)
+                if (IntersectClipRect(target, damage.left, damage.top, damage.right, damage.bottom) == ERROR) {
                     damage = bounds;
+                    bufferValid = FALSE;
+                }
             } else if (buffer.dc) {
                 damage = bounds;
             }
@@ -1490,9 +1530,11 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 const RECT r = ps.rcPaint;
                 BitBlt(screen, r.left, r.top, r.right - r.left, r.bottom - r.top,
                        buffer.dc, r.left, r.top, SRCCOPY);
-                if (!w->paintBuffer.dc) {
+                if (bufferValid && !w->paintBuffer.dc) {
                     w->paintBuffer = buffer;
                     buffer = (CraPaintBuffer){0};
+                    // New invalidations during a reentrant callback must remain dirty.
+                    w->paintClean = w->paintGeneration == generation;
                 }
             }
             releasePaintBuffer(&buffer);
@@ -1866,7 +1908,7 @@ void craWindowSetCaptionAppearance(CraWindow *w, unsigned appearance) {
     w->captionAppearance = appearance;
     const HWND hwnd = w->hwnd;
     applyWindowChrome(w);
-    if (findApplicationWindow(hwnd) == w) InvalidateRect(hwnd, NULL, FALSE);
+    if (findApplicationWindow(hwnd) == w) invalidateHostRect(hwnd, NULL, FALSE);
 }
 
 void craWindowSetBackgroundDraggable(CraWindow *w, int enabled) {
@@ -2095,6 +2137,7 @@ void craWindowSetLayeredInput(CraWindow *w, uint8_t alpha, int ignoresMouse) {
     if (style & WS_EX_LAYERED) {
         SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
     } else if (oldStyle & WS_EX_LAYERED) {
+        markPaintDirty(hwnd);
         RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
     }
     if (occlusionInvalidation && usedToCover != windowCoversPixels(hwnd, w)) occlusionInvalidation();
@@ -2175,7 +2218,7 @@ void craWindowSetTitle(CraWindow *w, const uint16_t *title) {
     const HWND hwnd = w->hwnd;
     const BOOL redraw = hasClientCaption(w);
     SetWindowTextW(hwnd, (LPCWSTR)title);
-    if (redraw && findApplicationWindow(hwnd) == w) InvalidateRect(hwnd, NULL, FALSE);
+    if (redraw && findApplicationWindow(hwnd) == w) invalidateHostRect(hwnd, NULL, FALSE);
 }
 
 void craWindowSetContentFrame(CraWindow *w, CraRect frame) {
@@ -2223,7 +2266,7 @@ int craSystemShowsArrowCursor(void) {
 void *craWindowHandle(CraWindow *w) { return w->hwnd; }
 void craWindowClose(CraWindow *w) { PostMessageW(w->hwnd, closeFromApp, 0, 0); }
 void craWindowCloseSynchronously(CraWindow *w) { SendMessageW(w->hwnd, closeFromApp, 0, 0); }
-void craWindowInvalidate(CraWindow *w) { InvalidateRect(w->hwnd, NULL, FALSE); }
+void craWindowInvalidate(CraWindow *w) { invalidateHostRect(w->hwnd, NULL, FALSE); }
 
 void craWindowInvalidateRect(CraWindow *w, CraRect pixels) {
     RECT bounds;
@@ -2234,7 +2277,7 @@ void craWindowInvalidateRect(CraWindow *w, CraRect pixels) {
         (LONG)fmax(0, fmin(bounds.right, ceil(pixels.x + pixels.width))),
         (LONG)fmax(0, fmin(bounds.bottom, ceil(pixels.y + pixels.height)))
     };
-    if (!IsRectEmpty(&rect)) InvalidateRect(w->hwnd, &rect, FALSE);
+    if (!IsRectEmpty(&rect)) invalidateHostRect(w->hwnd, &rect, FALSE);
 }
 void craWindowSetTimer(CraWindow *w, unsigned ms) { SetTimer(w->hwnd, timerID, ms, NULL); }
 void craWindowStopTimer(CraWindow *w) { KillTimer(w->hwnd, timerID); }
@@ -2629,7 +2672,7 @@ void craTextEditPlace(CraTextEdit *edit, int x, int y, int width, int height, Cr
         if (region && !SetWindowRgn(hwnd, region, TRUE)) DeleteObject(region);
     }
     if (!IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-    if (!edit->drawsBackground) InvalidateRect(edit->parent, NULL, FALSE);
+    if (!edit->drawsBackground) invalidateHostRect(edit->parent, NULL, FALSE);
 }
 
 int craTextEditFocus(CraTextEdit *edit) {
@@ -2690,7 +2733,7 @@ void craTextEditSetOptions(CraTextEdit *edit, const CraTextEditOptions *options)
     edit->attributedCue = NULL;
     edit->textRGB = options->textRGB;
     edit->focusRing = options->focusRing != 0;
-    if (edit->drawsBackground && !options->drawsBackground) InvalidateRect(edit->parent, NULL, FALSE);
+    if (edit->drawsBackground && !options->drawsBackground) invalidateHostRect(edit->parent, NULL, FALSE);
     edit->drawsBackground = options->drawsBackground != 0;
     if (edit->backgroundRGB != options->backgroundRGB) {
         if (edit->background) DeleteObject(edit->background);

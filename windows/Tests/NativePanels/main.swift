@@ -3,6 +3,14 @@ import Dispatch
 import Foundation
 import WinSDK
 
+@MainActor
+private final class PaintCountView: NSView {
+    var drawCount = 0
+    override func draw(_ dirtyRect: NSRect) {
+        drawCount += 1
+    }
+}
+
 private final class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
@@ -202,6 +210,42 @@ final class PanelChecks: NSApplicationDelegate {
               "native owner movement preserves window visibility, stacking and foreground")
     }
 
+    private func checkMoveExposurePaint() {
+        let window = NSWindow(contentRect: .init(x: 180, y: 160, width: 240, height: 180),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        let view = PaintCountView(frame: .init(x: 0, y: 0, width: 240, height: 180))
+        window.contentView = view
+        window.orderFront(nil)
+        defer { window.close() }
+        guard let handle = hwnd(window) else {
+            check(false, "create native window for move exposure paint")
+            return
+        }
+        view.setNeedsDisplay(view.bounds)
+        _ = UpdateWindow(handle)
+        check(view.drawCount > 0, "initial display draws the move exposure fixture")
+
+        _ = SendMessageW(handle, UINT(WM_ENTERSIZEMOVE), 0, 0)
+        let initial = view.drawCount
+        _ = InvalidateRect(handle, nil, false)
+        _ = UpdateWindow(handle)
+        check(view.drawCount == initial, "native exposure during a move reuses retained pixels")
+
+        view.setNeedsDisplay(view.bounds)
+        _ = UpdateWindow(handle)
+        let afterDirty = view.drawCount
+        check(afterDirty > initial, "AppKit invalidation still redraws during a move")
+        _ = InvalidateRect(handle, nil, false)
+        _ = UpdateWindow(handle)
+        check(view.drawCount == afterDirty, "subsequent move exposure reuses the refreshed pixels")
+
+        _ = SendMessageW(handle, UINT(WM_EXITSIZEMOVE), 0, 0)
+        let afterExit = view.drawCount
+        view.setNeedsDisplay(view.bounds)
+        _ = UpdateWindow(handle)
+        check(view.drawCount > afterExit, "AppKit invalidation redraws after leaving move mode")
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         check(PlatformWindow(window: root).open(title: "Cra native panels", maximized: true),
               "create foreground host")
@@ -218,6 +262,7 @@ final class PanelChecks: NSApplicationDelegate {
         checkLevels()
         checkSiblingOrder()
         checkNativeMove()
+        checkMoveExposurePaint()
         find.setFrameOrigin(NSPoint(x: 230, y: 386))
         find.contentView = probe
         root.addChildWindow(find, ordered: .above)
