@@ -5,6 +5,7 @@ public typealias CFArray = NSArray
 public typealias CFDictionary = [String: Any]
 public typealias CFData = NSData
 public typealias CFBoolean = NSNumber
+public typealias CFURL = URL
 
 public let kCFBooleanTrue: CFBoolean = NSNumber(value: true)
 public let kCFBooleanFalse: CFBoolean = NSNumber(value: false)

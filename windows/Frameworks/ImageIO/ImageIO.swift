@@ -1,4 +1,5 @@
 import Foundation
+@_exported import typealias CoreFoundation.CFURL
 @_spi(WindowsDrawing) @_exported import CoreGraphics
 import CraDrawing
 
@@ -10,7 +11,6 @@ public let kCGImageDestinationLossyCompressionQuality = "kCGImageDestinationLoss
 public typealias CFData = NSData
 public typealias CFDictionary = [String: Any]
 public typealias CFString = String
-public typealias CFURL = URL
 public let kCGImageSourceShouldCacheImmediately = "kCGImageSourceShouldCacheImmediately"
 public let kCGImagePropertyPixelWidth = "kCGImagePropertyPixelWidth"
 public let kCGImagePropertyPixelHeight = "kCGImagePropertyPixelHeight"

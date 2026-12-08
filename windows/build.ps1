@@ -184,6 +184,7 @@ if ($application) {
         Build-Framework 'CraCEF'
         Build-Framework 'Sparkle' @($updateConfig)
         if ($UpstreamSourceRoot) {
+            Build-Framework 'AudioToolbox'
             Build-Framework 'ServiceManagement' @((Join-Path $frameworks 'AppSupport/WindowsLaunchAtLogin.swift'))
         }
     }
@@ -335,7 +336,8 @@ if ($BuildApplication) {
     $appFrameworkObjects = @('AVFoundation', 'os', 'Carbon', 'IOKitPowerSources', 'IOKit', 'CraCEF', 'Sparkle' |
         ForEach-Object { Join-Path $work "$_.obj" })
     if ($UpstreamSourceRoot) {
-        $appFrameworkObjects += Join-Path $work 'ServiceManagement.obj'
+        $appFrameworkObjects += @('AudioToolbox', 'ServiceManagement' | ForEach-Object { Join-Path $work "$_.obj" })
+        $system += '-Xlinker', 'winmm.lib'
     }
     $appNativeObjects = @($displayProjection.Objects) + @($updateHost.Objects)
     $builtDLL = Join-Path $audit 'CraApp.dll'
