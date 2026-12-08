@@ -281,6 +281,13 @@ void craMediaPlayerPlace(CraMediaPlayer *player, int x, int y, int width, int he
 void craMediaPlayerHide(CraMediaPlayer *player);
 int craMediaPlayerRead(CraMediaPlayer *player, CraMediaPlayerState *state);
 int craMediaPlayerToggle(CraMediaPlayer *player);
+
+typedef struct {
+    uint32_t width;
+    uint32_t height;
+    uint32_t rotation;
+} CraVideoMetadata;
+int craReadVideoMetadata(const uint16_t *path, CraVideoMetadata *metadata);
 typedef struct CraTextEdit CraTextEdit;
 enum CraTextEditEvent { CraTextChanged, CraTextFocused, CraTextKey, CraTextBlurred };
 /* A native Unicode EDIT on the owning Cra window's UI thread. */

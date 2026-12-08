@@ -2,7 +2,9 @@
 #define NOMINMAX
 #include <windows.h>
 #include <mfapi.h>
+#include <mferror.h>
 #include <mfmediaengine.h>
+#include <mfreadwrite.h>
 #include <oleauto.h>
 #include <wrl/client.h>
 #include <atomic>
@@ -159,4 +161,47 @@ int craMediaPlayerToggle(CraMediaPlayer *player) {
         return SUCCEEDED(engine->Play());
     }
     return SUCCEEDED(engine->IsPaused() ? engine->Play() : engine->Pause());
+}
+
+int craReadVideoMetadata(const uint16_t *path, CraVideoMetadata *metadata) {
+    if (!metadata) return 0;
+    *metadata = {};
+    if (!path) return 0;
+    const auto filename = reinterpret_cast<const wchar_t *>(path);
+    const DWORD attributes = GetFileAttributesW(filename);
+    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) return 0;
+
+    MediaRuntime runtime;
+    if (!runtime) return 0;
+    const HMODULE readWrite = LoadLibraryExW(L"mfreadwrite.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!readWrite) return 0;
+    const auto createReader = mediaFunction<decltype(&MFCreateSourceReaderFromURL)>(readWrite, "MFCreateSourceReaderFromURL");
+    const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (!createReader || (FAILED(apartment) && apartment != RPC_E_CHANGED_MODE)) {
+        if (SUCCEEDED(apartment)) CoUninitialize();
+        FreeLibrary(readWrite);
+        return 0;
+    }
+    int success = 0;
+    if (SUCCEEDED(runtime.startup(MF_VERSION, MFSTARTUP_LITE))) {
+        {
+            ComPtr<IMFSourceReader> reader;
+            ComPtr<IMFMediaType> type;
+            UINT32 width = 0, height = 0, rotation = 0;
+            if (SUCCEEDED(createReader(filename, nullptr, &reader)) &&
+                SUCCEEDED(reader->GetNativeMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), 0, &type)) &&
+                SUCCEEDED(MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &width, &height)) && width && height) {
+                const HRESULT rotationResult = type->GetUINT32(MF_MT_VIDEO_ROTATION, &rotation);
+                if ((SUCCEEDED(rotationResult) || rotationResult == MF_E_ATTRIBUTENOTFOUND) &&
+                    (rotation == 0 || rotation == 90 || rotation == 180 || rotation == 270)) {
+                    *metadata = {width, height, rotation};
+                    success = 1;
+                }
+            }
+        }
+        runtime.shutdown();
+    }
+    if (SUCCEEDED(apartment)) CoUninitialize();
+    FreeLibrary(readWrite);
+    return success;
 }
