@@ -62,6 +62,8 @@ struct CraWindow {
     BOOL paintClean;
     BOOL inLiveMove;
     BOOL dragQueued;
+    BOOL resizePreview;
+    BOOL resizeNeedsPaint;
     BOOL tracking;
     BOOL creating;
     BOOL closing;
@@ -110,6 +112,7 @@ static const wchar_t className[] = L"CraFrameworkWindow";
 // The existing Chromium viewport owns the frame while this property is set.
 static const wchar_t hostedFullscreenProperty[] = L"CraHostedContentFullscreen";
 static const UINT_PTR timerID = 1;
+static const UINT_PTR resizePreviewTimerID = 0x43524152;
 enum { closeFromApp = WM_APP + 1, dragFromApp = WM_APP + 2 };
 
 // A hidden window observes only the process's own Windows session.
@@ -444,6 +447,16 @@ static void markPaintDirty(HWND hwnd) {
 static BOOL invalidateHostRect(HWND hwnd, const RECT *rect, BOOL erase) {
     markPaintDirty(hwnd);
     return InvalidateRect(hwnd, rect, erase);
+}
+
+static void finishResizePreview(CraWindow *window) {
+    if (!window->resizePreview && !window->resizeNeedsPaint) return;
+    KillTimer(window->hwnd, resizePreviewTimerID);
+    window->resizePreview = FALSE;
+    if (window->resizeNeedsPaint) {
+        window->resizeNeedsPaint = FALSE;
+        invalidateHostRect(window->hwnd, NULL, FALSE);
+    }
 }
 
 static BOOL isFullscreenAuxiliary(const CraWindow *window) {
@@ -1314,8 +1327,15 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ENTERSIZEMOVE:
         w->inLiveMove = TRUE;
         break;
+    case WM_SIZING:
+        if (w->inLiveMove && w->paintBuffer.dc) {
+            if (SetTimer(hwnd, resizePreviewTimerID, 100, NULL)) w->resizePreview = TRUE;
+            else finishResizePreview(w);
+        }
+        break;
     case WM_EXITSIZEMOVE:
         w->inLiveMove = FALSE;
+        finishResizePreview(w);
         break;
     case WM_MOUSEACTIVATE:
         if (w->panel) {
@@ -1502,6 +1522,23 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (screen && !IsRectEmpty(&ps.rcPaint)) {
             RECT bounds;
             GetClientRect(hwnd, &bounds);
+            // Keep the Win32 resize loop responsive while the edge is moving.
+            // The native page follows WM_SIZE. Repaint the Swift chrome at its
+            // final size as soon as the edge pauses or the drag ends.
+            if (w->resizePreview && w->paintBuffer.dc && !w->compositionNeedsRefresh &&
+                bounds.right > 0 && bounds.bottom > 0 &&
+                (w->resizeNeedsPaint || w->paintBuffer.width != bounds.right || w->paintBuffer.height != bounds.bottom)) {
+                const int previousMode = SetStretchBltMode(screen, COLORONCOLOR);
+                const BOOL preview = StretchBlt(screen, 0, 0, bounds.right, bounds.bottom,
+                                                w->paintBuffer.dc, 0, 0,
+                                                w->paintBuffer.width, w->paintBuffer.height, SRCCOPY);
+                if (previousMode) SetStretchBltMode(screen, previousMode);
+                if (preview) {
+                    w->resizeNeedsPaint = TRUE;
+                    EndPaint(hwnd, &ps);
+                    return 0;
+                }
+            }
             // During a native move, Windows may expose pixels without the app
             // changing its content. The bitmap holds client pixels including
             // DWM's black cutouts. The compositor still supplies the backdrop.
@@ -1551,6 +1588,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     buffer = (CraPaintBuffer){0};
                     // New invalidations during a reentrant callback must remain dirty.
                     w->paintClean = w->paintGeneration == generation;
+                    if (w->paintClean) w->resizeNeedsPaint = FALSE;
                 }
             }
             releasePaintBuffer(&buffer);
@@ -1633,6 +1671,10 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     }
     case WM_TIMER:
+        if (wp == resizePreviewTimerID) {
+            finishResizePreview(w);
+            return 0;
+        }
         if (wp == timerID) {
             CraHostEvent e = eventFor(hwnd, CraTimer);
             w->callback(w, &e, w->context);

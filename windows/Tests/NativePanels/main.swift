@@ -6,8 +6,10 @@ import WinSDK
 @MainActor
 private final class PaintCountView: NSView {
     var drawCount = 0
+    var lastDrawnSize = NSSize.zero
     override func draw(_ dirtyRect: NSRect) {
         drawCount += 1
+        lastDrawnSize = bounds.size
     }
 }
 
@@ -261,6 +263,61 @@ final class PanelChecks: NSApplicationDelegate {
         check(view.drawCount > afterExit, "AppKit invalidation redraws after leaving move mode (\(surface))")
     }
 
+    private func checkResizePreview() {
+        let window = NSWindow(contentRect: .init(x: 180, y: 160, width: 240, height: 180),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        let view = PaintCountView(frame: .init(x: 0, y: 0, width: 240, height: 180))
+        window.contentView = view
+        window.orderFront(nil)
+        defer { window.close() }
+        guard let handle = hwnd(window) else {
+            check(false, "create native resize fixture")
+            return
+        }
+        view.setNeedsDisplay(view.bounds)
+        _ = UpdateWindow(handle)
+        let initial = view.drawCount
+        check(initial > 0, "initial resize fixture paint establishes retained pixels")
+
+        var original = RECT(), before = RECT()
+        _ = GetWindowRect(handle, &original)
+        _ = GetClientRect(handle, &before)
+        func grow(_ width: LONG, _ height: LONG) {
+            var proposed = RECT(left: original.left, top: original.top,
+                                right: original.right + width, bottom: original.bottom + height)
+            withUnsafeMutablePointer(to: &proposed) {
+                _ = SendMessageW(handle, UINT(WM_SIZING), WPARAM(WMSZ_BOTTOMRIGHT), LPARAM(Int(bitPattern: $0)))
+            }
+            _ = SetWindowPos(handle, nil, 0, 0, proposed.right - proposed.left, proposed.bottom - proposed.top,
+                             UINT(SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE))
+            _ = UpdateWindow(handle)
+        }
+        _ = SendMessageW(handle, UINT(WM_ENTERSIZEMOVE), 0, 0)
+        grow(60, 40)
+        var grown = RECT()
+        _ = GetClientRect(handle, &grown)
+        check(grown.right > before.right && grown.bottom > before.bottom && view.drawCount == initial,
+              "native resizing changes the client size while reusing the previous paint")
+
+        let deadline = ProcessInfo.processInfo.systemUptime + 2
+        while view.drawCount == initial && ProcessInfo.processInfo.systemUptime < deadline {
+            var message = MSG()
+            while PeekMessageW(&message, nil, 0, 0, UINT(PM_REMOVE)) { _ = DispatchMessageW(&message) }
+            _ = UpdateWindow(handle)
+            Sleep(5)
+        }
+        let afterPause = view.drawCount
+        check(afterPause > initial && view.lastDrawnSize == view.bounds.size,
+              "pausing a native resize redraws at the current size")
+
+        grow(100, 70)
+        check(view.drawCount == afterPause, "moving the resize edge again resumes the preview")
+        _ = SendMessageW(handle, UINT(WM_EXITSIZEMOVE), 0, 0)
+        _ = UpdateWindow(handle)
+        check(view.drawCount > afterPause && view.lastDrawnSize == view.bounds.size,
+              "leaving native resize redraws at the final size")
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         check(PlatformWindow(window: root).open(title: "Cra native panels", maximized: true),
               "create foreground host")
@@ -279,6 +336,7 @@ final class PanelChecks: NSApplicationDelegate {
         checkNativeMove()
         checkMoveExposurePaint()
         checkMoveExposurePaint(withBackdrop: true)
+        checkResizePreview()
         find.setFrameOrigin(NSPoint(x: 230, y: 386))
         find.contentView = probe
         root.addChildWindow(find, ordered: .above)
