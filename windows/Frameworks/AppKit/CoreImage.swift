@@ -23,6 +23,7 @@ public enum CIFormat: Sendable {
 public final class CIImage: NSObject {
     enum Operation {
         case colorMatrix(red: SIMD3<Double>, green: SIMD3<Double>, blue: SIMD3<Double>)
+        case affineTransform(CGAffineTransform)
         case gaussianBlur(radius: Double)
         case colorControls(saturation: Double, brightness: Double, contrast: Double)
     }
@@ -64,6 +65,20 @@ public final class CIImage: NSObject {
         var combined = params
         combined[kCIInputImageKey] = self
         return CIFilter(name: filterName, parameters: combined)?.outputImage ?? self
+    }
+
+    public func transformed(by transform: CGAffineTransform) -> CIImage {
+        let determinant = transform.a * transform.d - transform.b * transform.c
+        guard determinant.isFinite, determinant != 0, transform.tx.isFinite, transform.ty.isFinite else {
+            return CIImage(sourceImage: nil, extent: .null, clamped: false, cropRect: nil, operations: [])
+        }
+        let bounds = extent.isInfinite ? extent : extent.applying(transform)
+        return CIImage(sourceImage: sourceImage, extent: bounds, clamped: clamped,
+                       cropRect: cropRect?.applying(transform), operations: operations + [.affineTransform(transform)])
+    }
+
+    public func applyingGaussianBlur(sigma: Double) -> CIImage {
+        applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: sigma])
     }
 }
 
@@ -176,11 +191,17 @@ public final class CIContext: NSObject {
     public func createCGImage(_ image: CIImage, from fromRect: CGRect) -> CGImage? {
         #if os(Windows)
         guard var current = image.sourceImage, current.hasValidWindowsBitmap else { return nil }
+        var rasterBounds = CGRect(x: 0, y: 0, width: current.width, height: current.height)
         for operation in image.operations {
             switch operation {
             case let .colorMatrix(red, green, blue):
                 guard preservesEncodedColors, let result = Self.applyColorMatrix(current, red: red, green: green, blue: blue) else { return nil }
                 current = result
+            case .affineTransform(let transform):
+                let transformedBounds = rasterBounds.applying(transform).integral
+                guard let result = Self.resample(current, from: rasterBounds, to: transformedBounds, using: transform) else { return nil }
+                current = result
+                rasterBounds = transformedBounds
             case .gaussianBlur(let radius):
                 guard radius.isFinite, radius > 0 else { continue }
                 if radius <= 64, let native = current.applyingGaussianBlur(sigma: CGFloat(radius), opaque: image.clamped) {
@@ -194,12 +215,11 @@ public final class CIContext: NSObject {
                 }
             }
         }
-        let full = CGRect(x: 0, y: 0, width: current.width, height: current.height)
-        let target = fromRect.isInfinite ? full : fromRect.integral
-        if target == full {
+        let target = fromRect.isInfinite ? rasterBounds : fromRect.integral
+        if target == rasterBounds {
             return current
         }
-        let topDown = CGRect(x: target.minX, y: CGFloat(current.height) - target.maxY,
+        let topDown = CGRect(x: target.minX - rasterBounds.minX, y: rasterBounds.maxY - target.maxY,
                              width: target.width, height: target.height)
         return current.cropping(to: topDown) ?? current
         #else
@@ -208,6 +228,22 @@ public final class CIContext: NSObject {
     }
 
     #if os(Windows)
+    private static func resample(_ image: CGImage, from source: CGRect, to destination: CGRect,
+                                 using transform: CGAffineTransform) -> CGImage? {
+        guard !destination.isNull, !destination.isEmpty, destination.minX.isFinite, destination.minY.isFinite,
+              let width = Int(exactly: destination.width), let height = Int(exactly: destination.height),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else {
+            return nil
+        }
+        context.interpolationQuality = .high
+        context.translateBy(x: -destination.minX, y: -destination.minY)
+        context.concatenate(transform)
+        context.draw(image, in: source)
+        return context.makeImage()
+    }
+
     /// With identity alpha and zero bias, the RGB transform can operate on premultiplied pixels directly.
     private static func applyColorMatrix(_ image: CGImage, red: SIMD3<Double>, green: SIMD3<Double>, blue: SIMD3<Double>) -> CGImage? {
         var pixels = image.windowsBGRA
