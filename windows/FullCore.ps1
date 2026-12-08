@@ -36,7 +36,8 @@ function Build-CraCompleteCore {
         [string[]] $PlatformSources,
         [string] $IntermediateDirectory,
         [string] $Translator,
-        [string[]] $OriginalInputs
+        [string[]] $OriginalInputs,
+        [string] $OriginalSettingsMerge
     )
     if ($OriginalInputs) {
         $files = $OriginalInputs
@@ -60,7 +61,21 @@ function Build-CraCompleteCore {
     $object = Join-Path $IntermediateDirectory 'CraCore.obj'
     $library = Join-Path $IntermediateDirectory 'CraCore.lib'
     Write-Host "Building the complete CraCore Windows library from $($files.Count) upstream files."
-    & $Compiler @CompilerFlags -enable-testing -parse-as-library -whole-module-optimization -static -emit-object -emit-module -module-name CraCore -emit-module-path $module -o $object "@$list" | Out-Host
-    & lib.exe /nologo "/out:$library" $object | Out-Host
+    $base = $list
+    $options = @()
+    if ($OriginalSettingsMerge) {
+        $base = Join-Path $IntermediateDirectory 'full-core-base-inputs.rsp'
+        @($files | Where-Object { $_ -ne $OriginalSettingsMerge }) + $PlatformSources |
+            ForEach-Object { '"{0}"' -f ($_.Replace('\','/')) } | Set-Content -LiteralPath $base -Encoding utf8
+        $options += '-no-emit-module-separately-wmo'
+    }
+    & $Compiler @CompilerFlags @options -enable-testing -parse-as-library -whole-module-optimization -static -emit-object -emit-module -module-name CraCore -emit-module-path $module -o $object "@$base" | Out-Host
+    $objects = @($object)
+    if ($OriginalSettingsMerge) {
+        Write-Host 'Compiling the original SettingsMerge.swift with the Windows Foundation bridge.'
+        . (Join-Path $PSScriptRoot 'StrictSettingsMerge.ps1')
+        $objects += Build-CraOriginalSettingsMerge -Compiler $Compiler -CompilerFlags $CompilerFlags -IntermediateDirectory $IntermediateDirectory -OriginalSource $OriginalSettingsMerge
+    }
+    & lib.exe /nologo "/out:$library" @objects | Out-Host
     $library
 }

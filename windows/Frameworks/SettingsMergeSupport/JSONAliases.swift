@@ -1,0 +1,5 @@
+import CraSettingsFoundation
+
+typealias JSONEncoder = CraSettingsFoundation.JSONEncoder
+typealias JSONDecoder = CraSettingsFoundation.JSONDecoder
+typealias JSONSerialization = CraSettingsFoundation.JSONSerialization

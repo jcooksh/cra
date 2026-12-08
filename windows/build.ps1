@@ -44,6 +44,7 @@ if ($CheckApplication -and $BuildApplication) {
 $application = $CheckApplication -or $BuildApplication
 $originalCore = @()
 $originalApp = @()
+$originalSettingsMerge = $null
 if ($UpstreamSourceRoot) {
     if (!$application) { throw 'Use -UpstreamSourceRoot with -CheckApplication or -BuildApplication.' }
     $FullCore = $true
@@ -53,6 +54,12 @@ if ($UpstreamSourceRoot) {
     . (Join-Path $PSScriptRoot 'FullCore.ps1')
     $originalCore = @(Get-CraOriginalSwiftSources -Checkout $UpstreamSourceRoot -Revision $revision -Directory 'Packages/CraCore/Sources/CraCore')
     $originalApp = @(Get-CraOriginalSwiftSources -Checkout $UpstreamSourceRoot -Revision $revision -Directory 'Sources/Cra')
+    $mergeSource = Join-Path $UpstreamSourceRoot 'Packages/CraCore/Sources/CraCore/SettingsMerge.swift'
+    if ($mergeSource -in $originalCore) {
+        $mergeBlob = git -C $UpstreamSourceRoot hash-object --no-filters -- $mergeSource
+        # The bridge implements the single equality call in this verified implementation.
+        if ($mergeBlob -ceq 'ef53eeacde276844f304e29b4054e5823cf1568f') { $originalSettingsMerge = $mergeSource }
+    }
 } elseif ($application) {
     $sourceVerifier = Join-Path $PSScriptRoot 'verify-upstream-sources.py'
     & python.exe $sourceVerifier
@@ -158,7 +165,7 @@ if ($FullCore) {
         if (!$TranslatorBuildDirectory) { $TranslatorBuildDirectory = Join-Path $work 'translator-build' }
         $TranslatorExecutable = Build-CraTranslator $swift (Join-Path $PSScriptRoot 'Translator') $TranslatorBuildDirectory
     }
-    $coreLibrary = Build-CraCompleteCore -Compiler $swift -CompilerFlags $common -PackageDirectory (Join-Path $repo 'Packages/CraCore') -PlatformSources $coreSupport -IntermediateDirectory $work -Translator $TranslatorExecutable -OriginalInputs $originalCore
+    $coreLibrary = Build-CraCompleteCore -Compiler $swift -CompilerFlags $common -PackageDirectory (Join-Path $repo 'Packages/CraCore') -PlatformSources $coreSupport -IntermediateDirectory $work -Translator $TranslatorExecutable -OriginalInputs $originalCore -OriginalSettingsMerge $originalSettingsMerge
     Build-Framework 'os'
 }
 
@@ -224,6 +231,10 @@ if ($application) {
 
 if ($application) {
     # Gate product linking on the same original-source diagnostics as the audit.
+    if ($originalSettingsMerge) {
+        $common += '-I', (Join-Path $frameworks 'SettingsMergeSupport/ObjC'),
+            '-Xfrontend', '-import-module', '-Xfrontend', 'CraCoreSettingsMerge'
+    }
     $PSNativeCommandUseErrorActionPreference = $false
     $coreStatus = 0
     if (!$FullCore) {
