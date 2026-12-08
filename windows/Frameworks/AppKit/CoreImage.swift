@@ -7,8 +7,22 @@ public let kCIInputSaturationKey: String = "inputSaturation"
 public let kCIInputBrightnessKey: String = "inputBrightness"
 public let kCIInputContrastKey: String = "inputContrast"
 
+public final class CIVector: NSObject {
+    fileprivate let value: SIMD4<Double>
+
+    public init(x: CGFloat, y: CGFloat, z: CGFloat, w: CGFloat) {
+        value = SIMD4(Double(x), Double(y), Double(z), Double(w))
+        super.init()
+    }
+}
+
+public enum CIFormat: Sendable {
+    case BGRA8
+}
+
 public final class CIImage: NSObject {
     enum Operation {
+        case colorMatrix(red: SIMD3<Double>, green: SIMD3<Double>, blue: SIMD3<Double>)
         case gaussianBlur(radius: Double)
         case colorControls(saturation: Double, brightness: Double, contrast: Double)
     }
@@ -82,6 +96,17 @@ public final class CIFilter: NSObject {
     public var outputImage: CIImage? {
         guard let input = parameters[kCIInputImageKey] as? CIImage else { return nil }
         switch name {
+        case "CIColorMatrix":
+            guard let red = matrixRow("inputRVector", default: SIMD4(1, 0, 0, 0)),
+                  let green = matrixRow("inputGVector", default: SIMD4(0, 1, 0, 0)),
+                  let blue = matrixRow("inputBVector", default: SIMD4(0, 0, 1, 0)),
+                  red.w == 0, green.w == 0, blue.w == 0,
+                  matrixRow("inputAVector", default: SIMD4(0, 0, 0, 1)) == SIMD4(0, 0, 0, 1),
+                  matrixRow("inputBiasVector", default: .zero) == .zero else { return nil }
+            let matrix = CIImage.Operation.colorMatrix(
+                red: SIMD3(red.x, red.y, red.z), green: SIMD3(green.x, green.y, green.z), blue: SIMD3(blue.x, blue.y, blue.z))
+            return CIImage(sourceImage: input.sourceImage, extent: input.extent, clamped: input.clamped,
+                           cropRect: input.cropRect, operations: input.operations + [matrix])
         case "CIGaussianBlur":
             let radius = Self.doubleValue(parameters[kCIInputRadiusKey]) ?? 10
             let nextExtent: CGRect
@@ -105,6 +130,13 @@ public final class CIFilter: NSObject {
         }
     }
 
+    private func matrixRow(_ key: String, default defaultValue: SIMD4<Double>) -> SIMD4<Double>? {
+        guard let parameter = parameters[key] else { return defaultValue }
+        guard let row = (parameter as? CIVector)?.value, row.x.isFinite, row.y.isFinite,
+              row.z.isFinite, row.w.isFinite else { return nil }
+        return row
+    }
+
     private static func doubleValue(_ value: Any?) -> Double? {
         if let d = value as? Double { return d }
         if let f = value as? CGFloat { return Double(f) }
@@ -116,6 +148,8 @@ public final class CIFilter: NSObject {
 }
 
 public final class CIContext: NSObject {
+    private let preservesEncodedColors: Bool
+
     public struct Option: RawRepresentable, Equatable, Hashable, Sendable {
         public let rawValue: String
         public init(rawValue: String) { self.rawValue = rawValue }
@@ -124,14 +158,29 @@ public final class CIContext: NSObject {
         public static let outputColorSpace = Self("output_color_space")
     }
 
-    public override init() { super.init() }
-    public init(options: [Option: Any]?) { super.init() }
+    public override init() {
+        preservesEncodedColors = false
+        super.init()
+    }
+
+    public init(options: [Option: Any]?) {
+        preservesEncodedColors = options?[.workingColorSpace] is NSNull && options?[.outputColorSpace] is NSNull
+        super.init()
+    }
+
+    public func createCGImage(_ image: CIImage, from fromRect: CGRect, format: CIFormat, colorSpace: CGColorSpace?) -> CGImage? {
+        if let colorSpace, let source = image.sourceImage, colorSpace != source.colorSpace { return nil }
+        return createCGImage(image, from: fromRect)
+    }
 
     public func createCGImage(_ image: CIImage, from fromRect: CGRect) -> CGImage? {
         #if os(Windows)
         guard var current = image.sourceImage, current.hasValidWindowsBitmap else { return nil }
         for operation in image.operations {
             switch operation {
+            case let .colorMatrix(red, green, blue):
+                guard preservesEncodedColors, let result = Self.applyColorMatrix(current, red: red, green: green, blue: blue) else { return nil }
+                current = result
             case .gaussianBlur(let radius):
                 guard radius.isFinite, radius > 0 else { continue }
                 if radius <= 64, let native = current.applyingGaussianBlur(sigma: CGFloat(radius), opaque: image.clamped) {
@@ -159,6 +208,27 @@ public final class CIContext: NSObject {
     }
 
     #if os(Windows)
+    /// With identity alpha and zero bias, the RGB transform can operate on premultiplied pixels directly.
+    private static func applyColorMatrix(_ image: CGImage, red: SIMD3<Double>, green: SIMD3<Double>, blue: SIMD3<Double>) -> CGImage? {
+        var pixels = image.windowsBGRA
+        let valid = pixels.withUnsafeMutableBytes { storage in
+            let bytes = storage.bindMemory(to: UInt8.self)
+            for i in stride(from: 0, to: bytes.count, by: 4) {
+                let rgb = SIMD3(Double(bytes[i + 2]), Double(bytes[i + 1]), Double(bytes[i]))
+                let alpha = Double(bytes[i + 3])
+                let output = SIMD3((rgb * blue).sum(), (rgb * green).sum(), (rgb * red).sum())
+                guard output.x.isFinite, output.y.isFinite, output.z.isFinite else { return false }
+                let clamped = pointwiseMax(.zero, pointwiseMin(output, SIMD3(repeating: alpha)))
+                bytes[i] = UInt8(clamped.x.rounded())
+                bytes[i + 1] = UInt8(clamped.y.rounded())
+                bytes[i + 2] = UInt8(clamped.z.rounded())
+            }
+            return true
+        }
+        guard valid else { return nil }
+        return CGImage(width: image.width, height: image.height, alphaInfo: image.alphaInfo, windowsBGRA: pixels)
+    }
+
     /// Three-pass separable box blur approximating a Gaussian with standard deviation `sigma`.
     private static func boxBlurBGRA(_ image: CGImage, sigma: Double, clampEdges: Bool) -> CGImage? {
         let width = image.width
