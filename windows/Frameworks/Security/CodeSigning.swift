@@ -34,7 +34,7 @@ public let kSecMatchLimit = "m_Limit"
 public let kSecMatchLimitOne = "m_LimitOne"
 public let kSecMatchLimitAll = "m_LimitAll"
 
-private let errSecParam: Int32 = -50
+let errSecParam: Int32 = -50
 private let errSecCSSignatureFailed: Int32 = -67061
 
 public struct SecCode {

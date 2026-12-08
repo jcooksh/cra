@@ -14,6 +14,6 @@ function Build-CraSecurityCompatibility {
     & cl.exe /nologo /c /MD /O2 /std:c17 /utf-8 "/Fo$certificateObject" (Join-Path $native 'CertificateViewer.c') | Out-Host
     & $Compiler @CompilerFlags -I $native -parse-as-library -static -whole-module-optimization -emit-object -emit-module -module-name Security `
         -emit-module-path (Join-Path $IntermediateDirectory 'Security.swiftmodule') -o $swiftObject `
-        (Join-Path $framework 'CodeSigning.swift') (Join-Path $framework 'CertificateViewer.swift') | Out-Host
+        (Join-Path $framework 'CodeSigning.swift') (Join-Path $framework 'CertificateViewer.swift') (Join-Path $framework 'Random.swift') | Out-Host
     $nativeObject, $certificateObject, $swiftObject
 }
