@@ -17,6 +17,8 @@ struct WindowsLaunchAtLogin {
         self.registrySubkey = registrySubkey
     }
 
+    var isInstalled: Bool { command != nil }
+
     var isEnabled: Bool {
         guard let command, let current = try? registeredCommand() else { return false }
         return Self.sameCommand(current, command)

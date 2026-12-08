@@ -567,10 +567,9 @@ do {
     let extractSiteKey = args.first == "--extract-site-key"
     let adaptSigning = args.first == "--adapt-newest-copy-signing"
     let extractSigning = args.first == "--extract-newest-copy-signing"
-    let adaptLoopObserver = args.first == "--adapt-main-loop-observer"
     let translateSelectors = args.first == "--translate-selectors"
     let prepareApplication = args.first == "--prepare-application"
-    if extractSiteKey || adaptSigning || extractSigning || adaptLoopObserver || translateSelectors || prepareApplication { args.removeFirst() }
+    if extractSiteKey || adaptSigning || extractSigning || translateSelectors || prepareApplication { args.removeFirst() }
     guard args.count == 2 else {
         throw TranslationError(message: "Usage: translate-button-actions [mode] source.swift generated.swift")
     }
@@ -587,12 +586,6 @@ do {
         generated = try siteKeySource(from: tree, input: input)
     } else if adaptSigning || extractSigning {
         generated = try newestCopySigningSource(source, tree: tree, input: input, extract: extractSigning)
-    } else if adaptLoopObserver {
-        guard input.lastPathComponent == "MainLoopObserver.swift" else {
-            throw TranslationError(message: "Expected the upstream MainLoopObserver.swift.")
-        }
-        generated = "import CoreFoundation\n#sourceLocation(file: \(String(reflecting: input.path)), line: 1)\n"
-            + source + "\n#sourceLocation()\n"
     } else {
         let compatibility = CompatibilityEdits(tree: tree, file: input.path, prepareApplication: prepareApplication)
         compatibility.walk(tree)

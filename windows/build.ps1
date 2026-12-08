@@ -159,11 +159,6 @@ if ($FullCore) {
     }
     $coreLibrary = Build-CraCompleteCore -Compiler $swift -CompilerFlags $common -PackageDirectory (Join-Path $repo 'Packages/CraCore') -PlatformSources $coreSupport -IntermediateDirectory $work -Translator $TranslatorExecutable -OriginalInputs $originalCore
     Build-Framework 'os'
-    if (!$UpstreamSourceRoot) {
-        $loopSource = (Get-Item -LiteralPath (Join-Path $repo 'Sources/Cra/Perf/MainLoopObserver.swift')).FullName
-        $loopObserver = Join-Path $work 'MainLoopObserver.windows.swift'
-        & $TranslatorExecutable --adapt-main-loop-observer $loopSource $loopObserver
-    }
 }
 
 if ($linksPaneProofEnabled) {
@@ -188,31 +183,30 @@ if ($application) {
         Build-Framework 'Carbon'
         Build-Framework 'CraCEF'
         Build-Framework 'Sparkle' @($updateConfig)
+        if ($UpstreamSourceRoot) {
+            Build-Framework 'ServiceManagement' @((Join-Path $frameworks 'AppSupport/WindowsLaunchAtLogin.swift'))
+        }
     }
     $appList = Join-Path $audit 'app-sources.rsp'
     $appInputs = @($app)
     if ($FullCore -and !$UpstreamSourceRoot) {
         $appInputs = @(foreach ($file in $app) {
-            if ($file -eq $loopSource) {
-                $loopObserver
-            } else {
-                $adaptation = if ($file -eq (Join-Path $repo 'Sources/Cra/App/NewestCopy.swift')) {
-                    '--adapt-newest-copy-signing'
-                } elseif ($file -eq (Join-Path $repo 'Sources/Cra/App/main.swift') -or (Select-String -LiteralPath $file -Pattern '#\s*selector\b|@objc(?:Members)?\b|\b(?:browser|windowDidBecomeKey|windowDidResignKey|windowDidResize|menuNeedsUpdate)\s*\?|\bextension\s+(?:AppKit\.)?NSColor\b|@convention\s*\(\s*c\s*\)|as\s+AnyObject\s*\)\s*\.responds\s*\(' -Quiet)) {
-                    '--prepare-application'
-                }
-                if ($adaptation) {
-                    $relative = [IO.Path]::GetRelativePath($repo, $file)
-                    $translated = Join-Path $audit "generated/$relative"
-                    $null = New-Item -ItemType Directory -Force -Path (Split-Path $translated)
-                    if ($adaptation -eq '--prepare-application') {
-                        & $TranslatorExecutable $adaptation $file $translated
-                    } else {
-                        & $TranslatorExecutable $adaptation $file $translated | Out-Host
-                        $translated
-                    }
-                } else { $file }
+            $adaptation = if ($file -eq (Join-Path $repo 'Sources/Cra/App/NewestCopy.swift')) {
+                '--adapt-newest-copy-signing'
+            } elseif ($file -eq (Join-Path $repo 'Sources/Cra/App/main.swift') -or (Select-String -LiteralPath $file -Pattern '#\s*selector\b|@objc(?:Members)?\b|\b(?:browser|windowDidBecomeKey|windowDidResignKey|windowDidResize|menuNeedsUpdate)\s*\?|\bextension\s+(?:AppKit\.)?NSColor\b|@convention\s*\(\s*c\s*\)|as\s+AnyObject\s*\)\s*\.responds\s*\(' -Quiet)) {
+                '--prepare-application'
             }
+            if ($adaptation) {
+                $relative = [IO.Path]::GetRelativePath($repo, $file)
+                $translated = Join-Path $audit "generated/$relative"
+                $null = New-Item -ItemType Directory -Force -Path (Split-Path $translated)
+                if ($adaptation -eq '--prepare-application') {
+                    & $TranslatorExecutable $adaptation $file $translated
+                } else {
+                    & $TranslatorExecutable $adaptation $file $translated | Out-Host
+                    $translated
+                }
+            } else { $file }
         })
     }
     if ($FullCore) {
@@ -340,6 +334,9 @@ if ($BuildApplication) {
     $updateHost = Build-CraNativeUpdateHost $work $cl $VelopackArchive
     $appFrameworkObjects = @('AVFoundation', 'os', 'Carbon', 'IOKitPowerSources', 'IOKit', 'CraCEF', 'Sparkle' |
         ForEach-Object { Join-Path $work "$_.obj" })
+    if ($UpstreamSourceRoot) {
+        $appFrameworkObjects += Join-Path $work 'ServiceManagement.obj'
+    }
     $appNativeObjects = @($displayProjection.Objects) + @($updateHost.Objects)
     $builtDLL = Join-Path $audit 'CraApp.dll'
     Write-Host "Building the original Cra application ($($app.Count) Swift files)."
@@ -388,7 +385,7 @@ if ($FullCore) { $coreArguments = @('-D', 'CRA_COMPLETE_CORE', $coreLibrary)
     $sources += Join-Path $test 'CaptureAccessChecks.swift'
     $sources += (Join-Path $test 'TrackingEventChecks.swift'), (Join-Path $test 'BezierDrawingChecks.swift')
     $sources += (Join-Path $test 'IconPixelChecks.swift'), (Join-Path $test 'WindowIconChecks.swift'), (Join-Path $test 'HostedQuitChecks.swift')
-    $sources += $loopObserver, (Join-Path $test 'MainLoopChecks.swift')
+    $sources += (Join-Path $repo 'Sources/Cra/Perf/MainLoopObserver.swift'), (Join-Path $test 'MainLoopChecks.swift')
     $sources += (Join-Path $repo 'Sources/Cra/UI/ReduceTransparency.swift'), (Join-Path $test 'DisplayAccessibilityChecks.swift')
     $coreArguments += (Join-Path $work 'os.obj'), (Join-Path $work 'AVFoundation.obj'), (Join-Path $work 'IOKitPowerSources.obj'),
         '-Xlinker', 'runtimeobject.lib', '-Xlinker', 'powrprof.lib'
