@@ -61,6 +61,7 @@ struct CraWindow {
     uint64_t paintGeneration;
     BOOL paintClean;
     BOOL inLiveMove;
+    BOOL dragQueued;
     BOOL tracking;
     BOOL creating;
     BOOL closing;
@@ -109,7 +110,7 @@ static const wchar_t className[] = L"CraFrameworkWindow";
 // The existing Chromium viewport owns the frame while this property is set.
 static const wchar_t hostedFullscreenProperty[] = L"CraHostedContentFullscreen";
 static const UINT_PTR timerID = 1;
-enum { closeFromApp = WM_APP + 1 };
+enum { closeFromApp = WM_APP + 1, dragFromApp = WM_APP + 2 };
 
 // A hidden window observes only the process's own Windows session.
 static __declspec(thread) HWND sessionObserver;
@@ -1296,6 +1297,20 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return result;
     }
     switch (msg) {
+    case dragFromApp: {
+        if (!w->dragQueued) return 0;
+        w->dragQueued = FALSE;
+        const int button = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
+        if (w->closing || w->fullscreen || GetPropW(hwnd, hostedFullscreenProperty) ||
+            !IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd) || GetForegroundWindow() != hwnd ||
+            GetCapture() != (HWND)wp || GetAsyncKeyState(button) >= 0) return 0;
+        POINT cursor;
+        if (!GetCursorPos(&cursor)) return 0;
+        ReleaseCapture();
+        if (findApplicationWindow(hwnd) == w && GetForegroundWindow() == hwnd)
+            SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(cursor.x, cursor.y));
+        return 0;
+    }
     case WM_ENTERSIZEMOVE:
         w->inLiveMove = TRUE;
         break;
@@ -2265,6 +2280,14 @@ int craSystemShowsArrowCursor(void) {
 }
 
 void *craWindowHandle(CraWindow *w) { return w->hwnd; }
+void craBeginWindowDrag(void *window) {
+    const HWND hwnd = (HWND)window;
+    CraWindow *w = findApplicationWindow(hwnd);
+    if (!w || w->closing || w->inLiveMove || w->dragQueued) return;
+    // Releasing capture dispatches a cancel synchronously. Let AppKit finish
+    // the current mouse handler before handing off to Windows' move loop.
+    w->dragQueued = PostMessageW(hwnd, dragFromApp, (WPARAM)GetCapture(), 0) != 0;
+}
 void craWindowClose(CraWindow *w) { PostMessageW(w->hwnd, closeFromApp, 0, 0); }
 void craWindowCloseSynchronously(CraWindow *w) { SendMessageW(w->hwnd, closeFromApp, 0, 0); }
 void craWindowInvalidate(CraWindow *w) { invalidateHostRect(w->hwnd, NULL, FALSE); }

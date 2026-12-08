@@ -112,13 +112,7 @@ public extension NSWindow {
               event.type == .leftMouseDown || event.type == .leftMouseDragged,
               GetKeyState(VK_LBUTTON) < 0, let handle = placementHandle,
               GetForegroundWindow() == handle else { return }
-        var pointer = POINT()
-        guard GetCursorPos(&pointer) else { return }
-        let packed = UInt32(UInt16(truncatingIfNeeded: pointer.x))
-                   | UInt32(UInt16(truncatingIfNeeded: pointer.y)) << 16
-        _ = ReleaseCapture()
-        _ = SendMessageW(handle, UINT(WM_NCLBUTTONDOWN), WPARAM(HTCAPTION),
-                         LPARAM(Int32(bitPattern: packed)))
+        craBeginWindowDrag(UnsafeMutableRawPointer(handle))
     }
 
     private func applyWindowsContentFrame(_ frame: NSRect, using screen: NSScreen, to hwnd: HWND) -> Bool {

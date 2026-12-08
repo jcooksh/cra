@@ -198,6 +198,7 @@ int craSetTransparentWindowBackground(CraWindow *window, int enabled);
 int craSetDesktopBackdrop(CraWindow *window, int enabled);
 void craClearDesktopBackdrop(void *dc, CraRect rect);
 void *craWindowHandle(CraWindow *window);
+void craBeginWindowDrag(void *window);
 /* Returns -1 when Windows cannot identify the desktop for this window. */
 int craWindowIsOnActiveDesktop(void *window);
 /* Owned WinHost windows only, in the desktop's front-to-back order. */
